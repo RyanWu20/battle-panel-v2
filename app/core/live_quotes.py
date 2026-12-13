@@ -1775,6 +1775,18 @@ def live_snapshot(
     now: _dt.datetime | None = None,
     for_date: str | None = None,
 ) -> dict[str, Any]:
+    # SelfAiStation：PANEL_V2_REMOTE_LIVE 优先，不启本进程 Tdx / LiveQuoteHub
+    from app.core.remote_live import live_snapshot_remote, remote_base  # noqa: PLC0415
+
+    if remote_base():
+        return live_snapshot_remote(
+            codes,
+            include_etf=include_etf,
+            allow_fetch=allow_fetch,
+            wait_s=wait_s,
+            now=now,
+            for_date=for_date,
+        )
     return get_hub().live_snapshot(
         codes,
         include_etf=include_etf,
@@ -1794,6 +1806,17 @@ def live_quotes_map(
     now: _dt.datetime | None = None,
     for_date: str | None = None,
 ) -> dict[str, dict[str, Any]]:
+    from app.core.remote_live import live_quotes_map_remote, remote_base  # noqa: PLC0415
+
+    if remote_base():
+        return live_quotes_map_remote(
+            codes,
+            include_etf=include_etf,
+            allow_fetch=allow_fetch,
+            wait_s=wait_s,
+            now=now,
+            for_date=for_date,
+        )
     return get_hub().live_quotes_map(
         codes,
         include_etf=include_etf,
@@ -1812,6 +1835,11 @@ def live_quote(
     now: _dt.datetime | None = None,
     for_date: str | None = None,
 ) -> dict[str, Any] | None:
+    from app.core.remote_live import fetch_quotes_map, remote_base  # noqa: PLC0415
+
+    if remote_base():
+        qmap = fetch_quotes_map([code])
+        return qmap.get(str(code).strip().upper())
     return get_hub().live_quote(
         code,
         allow_fetch=allow_fetch,
