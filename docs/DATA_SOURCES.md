@@ -58,7 +58,8 @@ AMV v9 死筹源有界递推引擎现已完整开源在 `tools/amv/` 与 `tools/
   # 1. 拉取全 A 不复权日线 + 流通股本（首次默认 260 日，后续自动增量）
   python tools/data_sources/build_kline.py
 
-  # 2. 运行 AMV v9 引擎（写 amv_board.db + sector_temp / regime / breadth / position_cap / all_a）
+  # 2. 运行 AMV 引擎（默认 amvstk-20260921；`--engine v9` 可选）
+  #    写 amv_board.db + sector_temp / regime / breadth / position_cap / all_a
   python tools/amv_engine.py
 
   # 或者直接跑完整每日更新链（boards -> kline -> amv -> mainline -> sentiment -> panic -> hcl -> index880008 -> score -> selection -> six）
@@ -67,7 +68,7 @@ AMV v9 死筹源有界递推引擎现已完整开源在 `tools/amv/` 与 `tools/
 - **市场范围约定**：`stock_amv` 保留全 A（含北交所 43/83/87/92），供 K 线个股四态读取；板块与全市场汇总（`daily_total` / `sector_daily` / `stock_top`）剔除北交所，`daily_total = sum(L2 AMV)` 保证 `sum(L2 share) == 1.0`。
 - **防误覆盖护栏**：若目标 `amv_board.db` 的 `store_meta.init_date < 2010-01-01`（多年历史生产库），`--full` 会默认拒绝覆盖，需显式 `--force-full`。
 
-**契约**：`amv_board.db::store_meta` 中的 `engine` 含 `v9` 时，面板 `/api/p/amv/caliber.json` 判定 `is_amv = true` 且不挂「非 AMV 口径」告警条；如果跳过 `kline`/`amv` 仅使用 `build_boards.py` 的成交额份额替代口径（`engine = turnover_share v1（非 AMV）`），面板会自动挂提示条并允许六格以 `--allow-degraded` 正常运行。
+**契约**：`amv_board.db::store_meta` 中的 `engine` 含 `v9`（死筹递推）**或** `amvstk-`（明文套件 `amvstk-20260921`，见 `tools/amv/amvstk.py`）时，面板 `/api/p/amv/caliber.json` 判定 `is_amv = true` 且不挂「非 AMV 口径」告警条；如果跳过 `kline`/`amv` 仅使用 `build_boards.py` 的成交额份额替代口径（`engine = turnover_share v1（非 AMV）`），面板会自动挂提示条并允许六格以 `--allow-degraded` 正常运行。
 
 ---
 
@@ -121,3 +122,5 @@ python tools/start_panel.py --init     # 首次拉数并启动；日常直接 py
 - 本仓库不含任何行情数据、成分数据、交易记录。所有取数脚本都是「客户端」，跑到你自己的机器上、拉到你自己的目录。
 - 数据源的可用性、频率限制、是否合规，由你使用的源决定，不由本仓库保证。
 - 板块口径（通达信板块 vs 同花顺板块 vs 申万行业）数量与名称都不同，换了源，历史数据不要混用。
+
+> 面板口径门：`store_meta.engine` 含 `v9` **或** `amvstk-`（明文套件 `amvstk-20260921`，见 `tools/amv/amvstk.py`）即视为完整 AMV。

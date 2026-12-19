@@ -298,6 +298,28 @@ def test_eltdx_source_digest_yoy_and_spread_parsing():
     assert label == "2026-09-30（2026年 三季报）"
 
 
+def test_local_maps_read_panel_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """便携布局把行情库放在 PANEL_V2_DATA_DIR，不能只认工作区 data/。"""
+    import json
+    import sqlite3
+
+    ws = tmp_path / "ws"
+    data = tmp_path / "panel_data"
+    (ws / "data").mkdir(parents=True)
+    data.mkdir()
+    (data / "stock_names.json").write_text(json.dumps({"names": {"601857.SH": "中国石油"}}), encoding="utf-8")
+    con = sqlite3.connect(data / "ths_board.db")
+    con.execute("create table board (code text, name text, sw_level integer)")
+    con.execute("create table board_member (board_code text, stock text)")
+    con.execute("insert into board values ('801960', '油气开采', 2)")
+    con.execute("insert into board_member values ('801960', '601857')")
+    con.commit()
+    con.close()
+    monkeypatch.setenv("PANEL_V2_DATA_DIR", str(data))
+    assert eltdx_source.load_local_stock_names(ws)["601857"] == "中国石油"
+    assert eltdx_source.load_local_industry_map(ws)["601857"] == "油气开采"
+
+
 def test_valuation_node_unit_tests_pass():
     import shutil
     import subprocess

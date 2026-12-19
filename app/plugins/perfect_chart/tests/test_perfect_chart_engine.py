@@ -391,6 +391,20 @@ def test_v2_needle_macro_rs_guard_and_dual_ctx_model(tmp_path):
         assert res[s]["scores"].shape == (1,) and np.isfinite(res[s]["scores"]).all()
 
 
+def test_load_stock_names_maps_dotted_ts_code_to_bare(tmp_path):
+    """stock_names.json 常见键是 301421.SZ，引擎按 6 位代码取名。"""
+    from tools.perfect_chart_engine import load_stock_names
+
+    (tmp_path / "stock_names.json").write_text(
+        '{"names": {"301421.SZ": "波长光电", "600366": "宁波韵升"}}',
+        encoding="utf-8",
+    )
+    names = load_stock_names(tmp_path)
+    assert names["301421"] == "波长光电"
+    assert names["301421.SZ"] == "波长光电"
+    assert names["600366"] == "宁波韵升"
+
+
 def test_portable_engine_with_bundled_model_and_sqlite(tmp_path):
     """End-to-end portable SQLite engine smoke test with bundled open-source model_v1 weights."""
     import json
@@ -436,7 +450,7 @@ def test_portable_engine_with_bundled_model_and_sqlite(tmp_path):
     finally:
         con.close()
     (ddir / "stock_names.json").write_text(
-        json.dumps({"600366": "测试标的A", "300308": "测试标的B"}, ensure_ascii=False),
+        json.dumps({"names": {"600366.SH": "测试标的A", "300308.SZ": "测试标的B"}}, ensure_ascii=False),
         encoding="utf-8",
     )
 
@@ -446,6 +460,9 @@ def test_portable_engine_with_bundled_model_and_sqlite(tmp_path):
     assert (out_dir / "latest.json").is_file()
     saved = json.loads((out_dir / "latest.json").read_text(encoding="utf-8"))
     assert len(saved["rows"]) == 2
+    by_code = {r["code6"]: r for r in saved["rows"]}
+    assert by_code["600366"]["name"] == "测试标的A"
+    assert by_code["300308"]["name"] == "测试标的B"
     for r in saved["rows"]:
         assert 0.0 <= float(r["best_score"]) <= 100.0
         assert r["float_mv_yi"] is not None and r["float_mv_yi"] > 0.0

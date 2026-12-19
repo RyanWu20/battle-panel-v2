@@ -88,3 +88,32 @@ def test_fetch_all_indices_rescues_transient_failures_and_falls_back_honestly(tm
     assert "2026-12-10" in (by_code["000985"].get("note") or "")
     assert by_code["000016"]["close"] is None
     assert by_code["000016"]["note"] == "指数估值序列不可用"
+
+
+def test_local_db_reads_portable_schema_without_total_shares(tmp_path):
+    import sqlite3
+
+    db = tmp_path / "track_pool.db"
+    conn = sqlite3.connect(db)
+    conn.execute("create table kline (ts_code text, trade_date text)")
+    conn.execute("create table float_anchor (ts_code text, float_shares real, asof text, source text)")
+    conn.execute("insert into float_anchor values ('000001.SZ', 1000.0, '20261217', 'tushare')")
+    conn.commit()
+    assert jb.local_fund_n(conn) == 0
+    assert jb.local_share_map(conn) == {"000001.SZ": 1000.0}
+    assert jb.local_pool_codes(conn) == []
+    conn.execute("create table float_anchor_total (ts_code text, total_shares real)")
+    conn.execute("drop table float_anchor")
+    conn.execute("alter table float_anchor_total rename to float_anchor")
+    conn.execute("insert into float_anchor values ('600000.SH', 2000.0)")
+    conn.execute("create table pool (ts_code text, status text)")
+    conn.execute("insert into pool values ('000002.SZ', 'active'), ('000003.SZ', 'closed')")
+    conn.execute("create table holdings (ts_code text)")
+    conn.execute("insert into holdings values ('600519.SH')")
+    conn.execute("create table fundamental (ts_code text)")
+    conn.execute("insert into fundamental values ('000001.SZ'), ('000001.SZ'), ('600000.SH')")
+    conn.commit()
+    assert jb.local_share_map(conn) == {"600000.SH": 2000.0}
+    assert jb.local_pool_codes(conn) == ["000002.SZ", "600519.SH"]
+    assert jb.local_fund_n(conn) == 2
+    conn.close()

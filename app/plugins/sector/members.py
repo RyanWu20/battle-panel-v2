@@ -26,16 +26,29 @@ def _member_codes(ctx: Any, level: str, code: str, owner: Any = None) -> List[st
 
 def _stock_names(ctx: Any, ds: str, owner: Any = None) -> Dict[str, str]:
     out: Dict[str, str] = {}
+
+    def _put(code: Any, name: Any) -> None:
+        if not name:
+            return
+        key, val = str(code or "").strip(), str(name).strip()
+        if not key or not val:
+            return
+        out.setdefault(key, val)
+        # stock_names.json 多为 300308.SZ；成分股/主线角色是六位码
+        if (bare := key.split(".", 1)[0]) and bare != key:
+            out.setdefault(bare, val)
+
     if callable(getter := getattr(ctx, "json_read", None)):
         with contextlib.suppress(Exception):
             if isinstance((payload := getter(_store.NAMES_JSON)), dict) and isinstance(payload.get("names"), dict):
-                out.update({str(k): str(v) for k, v in payload["names"].items() if v})
+                for k, v in payload["names"].items():
+                    _put(k, v)
     with contextlib.suppress(Exception), _store._db_conn(ctx, "track_pool.db", owner=owner) as conn:
         for r in _store._fetch(conn, "SELECT ts_code, name FROM pool", owner=owner):
-            out.setdefault(r["ts_code"], r["name"]); out.setdefault(str(r["ts_code"]).split(".")[0], r["name"])
+            _put(r["ts_code"], r["name"])
     with contextlib.suppress(Exception), _store._db_conn(ctx, _store.AMV_DB, owner=owner) as conn:
         for r in _store._fetch(conn, "SELECT stock_code, stock_name FROM stock_top WHERE date=?", (ds,), owner=owner):
-            out.setdefault(r["stock_code"], r["stock_name"])
+            _put(r["stock_code"], r["stock_name"])
     return out
 
 def _signal_map(ctx: Any, owner: Any = None) -> Dict[str, Dict[str, Any]]:

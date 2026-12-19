@@ -51,7 +51,16 @@ def load_config(path: Path = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
 
 def load_stock_names(data_dir: Path) -> Dict[str, str]:
     raw = read_json(Path(data_dir) / "stock_names.json")
-    return dict(raw["names"]) if isinstance(raw, dict) and isinstance(raw.get("names"), dict) else (dict(raw) if isinstance(raw, dict) else {})
+    src = raw["names"] if isinstance(raw, dict) and isinstance(raw.get("names"), dict) else (raw if isinstance(raw, dict) else {})
+    out: Dict[str, str] = {}
+    for key, val in src.items():
+        name = val.strip() if isinstance(val, str) else (str(val.get("name") or "").strip() if isinstance(val, dict) else "")
+        if not name:
+            continue
+        out[str(key)] = name
+        if (bare := str(key).split(".", 1)[0]) and bare != str(key):
+            out.setdefault(bare, name)
+    return out
 
 def _fmt_date(ymd8: str) -> str:
     return fmt_d10(ymd8) or str(ymd8).strip()

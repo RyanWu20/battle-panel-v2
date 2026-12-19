@@ -57,6 +57,18 @@ def _load_ops_doc(ctx: Any, panel_ops: str, refresh: int) -> Tuple[Dict[str, Any
     try:
         return ctx.panel_json(panel_ops), refresh_info
     except FileNotFoundError:
+        # 独立部署没有 postclose_chain：缺快照时先就地重算，再读；仍缺才 404
+        if not refresh:
+            try:
+                out = ctx.ops_action("ops_snapshot")
+                if not (isinstance(out, dict) and out.get("ok")):
+                    refresh_info = {"ok": False, "detail": (out or {}).get("detail") or "重算未成功"}
+            except Exception as exc:  # noqa: BLE001
+                refresh_info = {"ok": False, "detail": f"{type(exc).__name__}: {exc}"}
+            try:
+                return ctx.panel_json(panel_ops), refresh_info
+            except FileNotFoundError:
+                pass
         raise HTTPException(status_code=404, detail="ops_status.json 缺失（聚合器尚未落盘；现由 postclose_chain 的 opssnap 步产出）")
     except PermissionError as exc:
         raise HTTPException(status_code=500, detail=f"ops 未在插件清单声明：{exc}")

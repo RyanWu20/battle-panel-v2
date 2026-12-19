@@ -52,7 +52,8 @@ SCRIPTS = {
     "score_v6": _T / "stock_score_engine.py", "perfect_chart": _T / "perfect_chart_engine.py",
 }
 STEPS: Tuple[str, ...] = tuple(s[0] for s in _STEP_SPECS)
-STEP_TITLE = {**{s[0]: s[2] for s in _STEP_SPECS}, "sector": "板块份额合成（THS 源专用）"}
+STEP_TITLE = {**{s[0]: s[2] for s in _STEP_SPECS}, "sector": "板块份额合成（THS 源专用）",
+              "amv": "AMV 引擎默认 amvstk-20260921（可改 amv_engine --engine v9）+ 三件套"}
 SKIP_ALIAS = {**{a: s[0] for s in _STEP_SPECS for a in (s[0], *s[3])}, **{a: "sector" for a in ("sector", "sectors", "share")}}
 OK, DEGRADED, SKIPPED, FAILED, DRY = "OK", "降级", "跳过", "失败", "DRY"
 REQUIRED = {s: (s in {"boards", "sector", "six"}) for s in (*STEPS, "sector")}

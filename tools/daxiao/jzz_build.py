@@ -1,13 +1,11 @@
 # -*- coding: utf-8 -*-
 """大霄观测 · 产物生成脚本（收盘链 `daxiao_obs` 步骤），落 `daxiao_<date>.json` + `daxiao_latest.json`。"""
 from __future__ import annotations
-
 import argparse, gzip, json, math, os, sqlite3, ssl, statistics, sys, time, urllib.parse, urllib.request
 from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
-
 PROJECT = Path(__file__).resolve().parents[2]
 for _p in (str(PROJECT), str(Path(__file__).resolve().parent)):
     if _p not in sys.path:
@@ -51,10 +49,11 @@ _pick_series = lambda rows, p, fb, rq: ed._series(rows, fb) if (s := ed._series(
 _em_kline_url = lambda secid, lmt: "http://push2his.eastmoney.com/api/qt/stock/kline/get?" + urllib.parse.urlencode(
     {"secid": secid, "ut": "fa5fd1943c7b386f172d6893dbfba10b", "fields1": "f1,f2,f3,f4,f5,f6", "fields2": "f51,f52,f53,f54,f55,f56,f57,f58", "klt": "101", "fqt": "1", "end": "20500101", "lmt": str(lmt)})
 
-def log(msg: str) -> None:
-    print(time.strftime("%H:%M:%S"), msg, flush=True)
-def is_st(name: str) -> bool:
-    return ("ST" in (name or "").upper()) or ("退" in (name or ""))
+def log(msg: str) -> None: print(time.strftime("%H:%M:%S"), msg, flush=True)
+def is_st(name: str) -> bool: return ("ST" in (name or "").upper()) or ("退" in (name or ""))
+def local_fund_n(conn: sqlite3.Connection) -> int: return int(conn.execute("select count(distinct ts_code) from fundamental").fetchone()[0] or 0) if conn.execute("select 1 from sqlite_master where type='table' and name='fundamental'").fetchone() else 0
+def local_share_map(conn: sqlite3.Connection) -> Dict[str, float]: return ({str(ts): float(sh) for ts, sh in conn.execute(f"select ts_code, {col} from float_anchor") if ts and sh is not None} if (col := next((c for c in ("total_shares", "float_shares") if c in {r[1] for r in conn.execute("pragma table_info(float_anchor)")}), "")) else {})
+def local_pool_codes(conn: sqlite3.Connection) -> List[str]: return [str(ts) for name, sql in (("pool", "select ts_code from pool where status='active'"), ("holdings", "select ts_code from holdings")) if conn.execute("select 1 from sqlite_master where type='table' and name=?", (name,)).fetchone() for (ts,) in conn.execute(sql) if ts]
 def _prefer_direct(url: str) -> bool:
     host = (urllib.parse.urlparse(url).hostname or "").lower()
     return any(host == d or host.endswith("." + d) for d in _DOMESTIC_DIRECT_HOSTS)
@@ -366,7 +365,7 @@ def _sync_eltdx(cache: ed.EltCache, client: ed.EltClient, args, base: List[str],
     todo, by_c6 = (candidates[:args.limit] if args.limit else candidates), {q["code6"]: ts for ts, q in universe.items() if q.get("code6")}
     pri_list = [by_c6[c6] for c6 in BENCHMARK_CODES if by_c6.get(c6) in universe]
     with ro_connect(DB_PATH) as conn:
-        pri_list.extend(ts for sql in ("select ts_code from pool where status='active'", "select ts_code from holdings") for (ts,) in conn.execute(sql) if ts in universe)
+        pri_list.extend(ts for ts in local_pool_codes(conn) if ts in universe)
     pool, pri = list(dict.fromkeys([ts for ts in todo if ts in universe] + pri_list)), set(pri_list)
     if len(pool) > MAX_SCORE_POOL:
         pool = [ts for ts in pool if ts in pri] + sorted([ts for ts in pool if ts not in pri], key=lambda ts: -(universe[ts].get("mcap") or 0))[:max(0, MAX_SCORE_POOL - len(pri))]
@@ -607,9 +606,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         raise RuntimeError(f"本地库不存在：{DB_PATH}")
     log("3/7 腾讯全市场行情 & 4/7 本地库")
     with ro_connect(DB_PATH) as conn:
-        latest_td, fund_n = conn.execute("select max(trade_date) from kline").fetchone()[0], conn.execute("select count(distinct ts_code) from fundamental").fetchone()[0]
+        latest_td, fund_n = conn.execute("select max(trade_date) from kline").fetchone()[0], local_fund_n(conn)
         all_codes = [r[0] for r in conn.execute("select ts_code from kline where trade_date=?", (latest_td,))]
-        first_date, shares = dict(conn.execute("select ts_code, min(trade_date) from kline group by ts_code")), dict(conn.execute("select ts_code, total_shares from float_anchor"))
+        first_date, shares = dict(conn.execute("select ts_code, min(trade_date) from kline group by ts_code")), local_share_map(conn)
     universe = fetch_tencent(all_codes)
     log(f"     行情 {len(universe)}/{len(all_codes)} 只，交易日 {latest_td} / 财报 {fund_n} 只")
     if not universe:

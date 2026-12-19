@@ -327,6 +327,16 @@ def test_ops_json_missing_404(env: Env) -> None:
     assert "ops_status.json" in res.json()["detail"]
 
 
+def test_ops_json_missing_rebuilds_when_snapshot_ok(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    def _rebuild(name: str) -> dict:
+        assert name == "ops_snapshot"
+        env.put_panel("ops", _OPS_SAMPLE)
+        return {"ok": True, "status": "ok"}
+
+    monkeypatch.setattr(env.ctx, "ops_action", _rebuild)
+    assert env.client.get("/api/ops.json").json() == _OPS_SAMPLE
+
+
 # ---------------------------------------------------------------- 4. /ops/run（core 门面，全程 mock）
 #
 # 铁律：测试**绝不**真跑 schtasks。这里把 core `ops_run` 模块的 `_load_legacy` 换成假模块，

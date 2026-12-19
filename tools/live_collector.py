@@ -83,6 +83,45 @@ def _load_amv_baseline(amv_db: Path) -> Tuple[str, Dict[str, Tuple[Optional[floa
         con.close()
 
 
+def _daily_total_close_yi(amv_db: Path) -> Tuple[str, float, float]:
+    """最近收盘全市场 AMV（亿元）与日涨跌%。返回 `(date, total_yi, dod_pct)`；缺数则空串/0。"""
+    if not amv_db.is_file():
+        return "", 0.0, 0.0
+    con = _ro_connect(amv_db)
+    try:
+        rows = con.execute(
+            "SELECT date, total FROM daily_total ORDER BY date DESC LIMIT 2"
+        ).fetchall()
+    except Exception:
+        rows = []
+    finally:
+        con.close()
+    if not rows or rows[0][1] is None:
+        return "", 0.0, 0.0
+    d0, t0 = str(rows[0][0]), float(rows[0][1])
+    yi = t0 / 1e8
+    if len(rows) < 2 or rows[1][1] in (None, 0, 0.0):
+        return d0, yi, 0.0
+    t1 = float(rows[1][1])
+    dod = ((t0 / t1) - 1.0) * 100.0 if t1 > 0.0 else 0.0
+    return d0, yi, dod
+
+
+def _read_engine_tag(amv_db: Path) -> str:
+    if not amv_db.is_file():
+        return ""
+    con = _ro_connect(amv_db)
+    try:
+        row = con.execute(
+            "SELECT value FROM store_meta WHERE key='engine' LIMIT 1"
+        ).fetchone()
+        return str(row[0]) if row and row[0] else ""
+    except Exception:
+        return ""
+    finally:
+        con.close()
+
+
 def _extract_records(raw: Any) -> List[Any]:
     if raw is None:
         return []
@@ -319,6 +358,21 @@ def collect_once(
 
     all_live_amv = l2_total_live if l2_boards else sum(live_contrib.values())
     all_amv_pct = round(((all_live_amv / prev_total - 1.0) * 100.0), 4) if (prev_total > 0.0 and all_live_amv > 0.0) else 0.0
+    # 休市/无报价，或 amvstk 库（stock_state.alive=AA，不能喂 v9 盘中递推）→ 回退 daily_total
+    engine_tag = _read_engine_tag(amv_db).lower()
+    need_close_fallback = (
+        valid_cnt == 0
+        or "amvstk" in engine_tag
+        or (prev_total > 0.0 and all_live_amv > 0.0 and all_live_amv < prev_total * 0.01)
+    )
+    if need_close_fallback:
+        close_date, close_yi, close_dod = _daily_total_close_yi(amv_db)
+        if close_yi > 0.0:
+            all_live_amv = close_yi
+            all_amv_pct = round(close_dod, 4)
+            if close_date:
+                state_date = close_date
+
     track_boards = {bc: {"name": r["name"], "amv_pct": r["amv_pct"], "amt_share": round((r["amt"] / l2_total_amt) * 100.0, 4) if l2_total_amt > 0.0 else 0.0, "change_pct": r["change_pct"], "chg_e": r["chg_e"], "chg_w": r["chg_w"]} for bc, r in l2_live_map.items()}
     by_amv_pct = sorted(board_rows, key=lambda x: (-x["amv_pct"], x["code"]))
     leaders = [{k: r[k] for k in ("code", "name", "amv_pct", "change_pct")} for r in by_amv_pct[:5]]

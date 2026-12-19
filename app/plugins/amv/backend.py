@@ -28,6 +28,7 @@ DB = "amv_board.db"
 PANEL_LIVE, PANEL_REGIME, PANEL_CAP = "amv_live", "amv_regime_latest", "position_cap_latest"
 PANEL_BREADTH, PANEL_ALL_A, HCL_JSON = "amv_breadth_latest", "all_a_latest", "hcl_latest"
 CALIBER_ENGINE_MARK = "v9"
+CALIBER_ENGINE_MARK_AMVSTK = "amvstk-"
 _CALIBER_TAIL = "六格与板块资金维度的阈值是按 AMV 校准的，这里只作参考。要用完整口径，需自行实现 AMV 计算（见 docs/DATA_SOURCES.md §3）。"
 CALIBER_MSG = "当前板块份额口径：{caliber}，不是 AMV 活跃市值。" + _CALIBER_TAIL
 CALIBER_MSG_NO_ENGINE = "当前板块份额口径：{caliber}（库内未写 engine 标记），无法确认是 AMV 活跃市值。" + _CALIBER_TAIL
@@ -76,12 +77,18 @@ def _db_read(ctx: Any):
         raise HTTPException(status_code=503, detail=f"{DB} 不可读: {exc}")
 
 
+def _engine_is_amv(engine: str) -> bool:
+    e = (engine or "").lower()
+    return CALIBER_ENGINE_MARK in e or CALIBER_ENGINE_MARK_AMVSTK in e
+
+
 def _caliber_unreadable(reason: str) -> Dict[str, Any]:
     return {"ok": False, "is_amv": False, "caliber": None, "engine": None, "latest_date": None,
             "message": f"口径状态不可读（{reason}），六格阈值是否可比无法确认。"}
 
 
 def build_caliber(ctx: Any) -> Dict[str, Any]:
+    """当前板块份额口径：`ok` = 读库成功；`is_amv` = engine 含 v9 或 amvstk-。"""
     try:
         conn = _db_read(ctx)
     except HTTPException as exc:
@@ -95,7 +102,7 @@ def build_caliber(ctx: Any) -> Dict[str, Any]:
             conn.close()
     meta = {str(k): ("" if v is None else str(v)) for k, v in rows}
     engine, caliber = meta.get("engine") or "", meta.get("caliber") or ""
-    is_amv = CALIBER_ENGINE_MARK in engine.lower()
+    is_amv = _engine_is_amv(engine)
     msg = None if is_amv else (CALIBER_MSG if engine else CALIBER_MSG_NO_ENGINE).format(caliber=caliber or "未知")
     return {"ok": True, "is_amv": is_amv, "caliber": caliber or None, "engine": engine or None, "latest_date": meta.get("latest_date") or None, "message": msg}
 

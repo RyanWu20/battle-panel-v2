@@ -1,5 +1,17 @@
 # -*- coding: utf-8 -*-
-"""AMV v9 活跃市值统一引擎 CLI（建库/续算 + 三件套 + 可选全 A 880008）。"""
+"""AMV 活跃市值统一引擎 CLI（工作台入口）。
+
+默认引擎：`amvstk-20260921`（明文套件，已与 One-AMV 对照）。
+可选：`--engine v9` 走死筹源有界递推。
+
+一键串行产出：
+  1. `{data_dir}/amv_board.db`
+  2. `{panel_dir}/sector_temp_latest.json`
+  3. `{panel_dir}/amv_regime_latest.json`
+  4. `{panel_dir}/amv_breadth_latest.json`
+  5. `{panel_dir}/position_cap_latest.json`
+  6. `{panel_dir}/all_a_latest.json`（可 `--no-all-a` 跳过）
+"""
 from __future__ import annotations
 
 import argparse
@@ -14,19 +26,38 @@ if str(Path(__file__).resolve().parents[1]) not in sys.path:
 from tools._common import default_data_dir, fmt_d10, resolve_path, utf8_stdout  # noqa: E402
 from tools.amv.exports import export_all_a_880008, export_amv_breadth, export_amv_regime, export_position_cap  # noqa: E402
 from tools.amv.store import build_amv_db  # noqa: E402
+from tools.amv.store_amvstk import build_amvstk_db  # noqa: E402
 
+DEFAULT_ENGINE = "amvstk"
 DATA_DIR_DEFAULT = default_data_dir()
 
 
 def run_amv_pipeline(
     data_dir: Path, panel_dir: Path | None = None, *,
-    asof: str | None = None, full: bool = False, force_full: bool = False,
+    engine: str = DEFAULT_ENGINE, asof: str | None = None, full: bool = False, force_full: bool = False,
     with_all_a: bool = True, total_asset: float = 0.0, dry_run: bool = False, log=print,
 ) -> dict[str, Any]:
-    """执行 AMV v9 全链路（建库/续算 + 三件套 + 可选 880008）。"""
+    """执行 AMV 全链路（建库 + 三件套 + 可选 880008）。默认 amvstk。"""
     t0, p_dir, amv_db = time.time(), panel_dir or (data_dir / "panel"), data_dir / "amv_board.db"
-    summary: dict[str, Any] = {"ok": True, "dry_run": dry_run, "steps": {}}
-    summary["steps"]["store"] = build_amv_db(data_dir, p_dir, full=full, force_full=force_full, asof=asof, dry_run=dry_run, log=log)
+    eng = (engine or DEFAULT_ENGINE).strip().lower()
+    if eng in ("amvstk", "amvstk-20260921", "stk"):
+        eng = "amvstk"
+    elif eng in ("v9", "dead", "deadchip"):
+        eng = "v9"
+    else:
+        raise ValueError(f"未知 --engine={engine!r}（支持 amvstk / v9）")
+
+    summary: dict[str, Any] = {"ok": True, "dry_run": dry_run, "engine": eng, "steps": {}}
+    log(f"[amv_engine] engine={eng}")
+
+    if eng == "amvstk":
+        # AMVSTK 递推依赖完整历史 AA，工作台侧目前恒全量重算
+        store_res = build_amvstk_db(
+            data_dir, p_dir, full=True, force_full=force_full or full, asof=asof, dry_run=dry_run, log=log,
+        )
+    else:
+        store_res = build_amv_db(data_dir, p_dir, full=full, force_full=force_full, asof=asof, dry_run=dry_run, log=log)
+    summary["steps"]["store"] = store_res
     if dry_run:
         summary["elapsed_sec"] = round(time.time() - t0, 2)
         return summary
@@ -59,9 +90,10 @@ def run_amv_pipeline(
 
 def main(argv: Sequence[str] | None = None) -> int:
     utf8_stdout()
-    ap = argparse.ArgumentParser(description="AMV v9 活跃市值统一引擎（开源版）")
+    ap = argparse.ArgumentParser(description="AMV 活跃市值统一引擎（默认 amvstk-20260921）")
     for opts, kw in (
         (("--data-dir",), {"default": str(DATA_DIR_DEFAULT)}), (("--panel-dir", "--out-dir"), {"dest": "panel_dir", "default": None}),
+        (("--engine",), {"default": DEFAULT_ENGINE, "help": "算法引擎：amvstk（默认）或 v9"}),
         (("--date",), {"default": None}), (("--full",), {"action": "store_true"}), (("--force-full",), {"action": "store_true"}),
         (("--no-all-a",), {"action": "store_true"}), (("--total-asset",), {"type": float, "default": 0.0}), (("--dry-run",), {"action": "store_true"}),
     ):
@@ -74,12 +106,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     data_dir = resolve_path(args.data_dir, DATA_DIR_DEFAULT)
     panel_dir = resolve_path(args.panel_dir, data_dir / "panel")
     try:
-        res = run_amv_pipeline(data_dir, panel_dir, asof=asof, full=args.full, force_full=args.force_full,
-                               with_all_a=not args.no_all_a, total_asset=args.total_asset, dry_run=args.dry_run)
+        res = run_amv_pipeline(
+            data_dir, panel_dir, engine=args.engine, asof=asof, full=args.full, force_full=args.force_full,
+            with_all_a=not args.no_all_a, total_asset=args.total_asset, dry_run=args.dry_run,
+        )
     except Exception as exc:  # noqa: BLE001
         print(f"[amv_engine] 失败：{type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
-    print(f"[amv_engine] 完成（{res['elapsed_sec']}s）")
+    print(f"[amv_engine] 完成 engine={res.get('engine')}（{res['elapsed_sec']}s）")
     return 0
 
 

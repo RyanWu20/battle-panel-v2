@@ -34,7 +34,7 @@ OPS_ACTIONS: dict[str, str] = {
 FALLBACK_COOLDOWN_S, FALLBACK_LOCK_TIMEOUT_S, AMV_REFRESH_TIMEOUT_S, SCRIPT_TIMEOUT_S = 20.0, 0.5, 20.0, 300
 _TASK_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 _REDLINE_NAME_RE = re.compile(r"(?:^qmt[_-]|autobuy|auto_buy|exit_executor|cond_?watch|kill_?switch|order_?exec|trade_?(?:bot|exec|auto)|manual_?buy|manual_?sell)", re.IGNORECASE)
-_MODULE_NAME, _CACHE, _NO_WIN = "_panel_v2_legacy_ops_status", {}, getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+_MODULE_NAME, _CACHE, _NO_WIN = "_panel_v2_legacy_ops_status", {}, (getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0)
 _ACTION_LOCKS: dict[str, threading.Lock] = {"amv_refresh": threading.Lock(), "sector_backfill": threading.Lock()}
 _ACTION_LOCKS_GUARD, _SCRIPT_GUARD, _SCRIPT_LOCKS = threading.Lock(), threading.Lock(), {}
 SCRIPT_LOG = (paths.WS / "OH-Works/定时日志/ops_script.log") if (paths.WS / "OH-Works/定时日志").is_dir() else (paths.OUT_DIR / "logs/ops_script.log")

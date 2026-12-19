@@ -67,6 +67,18 @@ def test_amv_caliber(tmp_path: Path) -> None:
     assert got["latest_date"] == "2026-11-20"
 
 
+def test_amvstk_caliber(tmp_path: Path) -> None:
+    db = _mk_db(tmp_path / "a_stk.db", {
+        "engine": "amvstk-20260921",
+        "caliber": "AMVSTK 明文套件 2026-09-21（自由市值×AA^1.15）",
+        "latest_date": "2026-12-11",
+    })
+    got = amv.build_caliber(_Ctx(db))
+    assert got["ok"] is True
+    assert got["is_amv"] is True
+    assert got["message"] is None
+
+
 def test_alt_caliber_message(tmp_path: Path) -> None:
     db = _mk_db(tmp_path / "b.db", {
         "engine": "turnover_share v1（非 AMV）",

@@ -45,16 +45,18 @@ def ensure_light_base_files(panel_dir: Path, *, now: Optional[dt.datetime] = Non
     focus_items = [{"code": str(it["code"]), "name": str(it.get("name") or it["code"]), "source": "watchlist"} for it in wl_items if isinstance(it, dict) and it.get("code")]
     if not (panel_dir / "focus_levels.json").is_file() or focus_items:
         write_json_atomic(panel_dir / "focus_levels.json", {"meta": meta("focus_levels", generated_at=asof, producer=PRODUCER), "date": date_s, "items": focus_items})
-    write_json_atomic(panel_dir / "dashboard.json", {
-        "meta": meta("dashboard", trade_date=date_s, generated_at=asof, producer=PRODUCER),
-        "engine": {"status": "running", "mode": "standalone"}, "account": {"total_asset": 0.0, "cash": 0.0, "market_value": 0.0},
-        "positions": [], "orders_today": [], "environment": {}, "alerts": [], "risk_locks": [],
-        "executor": {"status": "paper"}, "watchdog": {"ok": True},
-    })
-    write_json_atomic(panel_dir / "alert_todo.json", {
-        "meta": meta("alert_todo", trade_date=date_s, generated_at=asof, producer=PRODUCER),
-        "date": date_s, "updated_at": asof, "mode": "snapshot", "phase": "TRADING" if _is_trading(t) else "CLOSED", "alerts": [], "todos": [],
-    })
+    if not (panel_dir / "dashboard.json").is_file():
+        write_json_atomic(panel_dir / "dashboard.json", {
+            "meta": meta("dashboard", trade_date=date_s, generated_at=asof, producer=PRODUCER),
+            "engine": {"status": "running", "mode": "standalone"}, "account": {"total_asset": 0.0, "cash": 0.0, "market_value": 0.0},
+            "positions": [], "orders_today": [], "environment": {}, "alerts": [], "risk_locks": [],
+            "executor": {"status": "paper"}, "watchdog": {"ok": True},
+        })
+    if not (panel_dir / "alert_todo.json").is_file():
+        write_json_atomic(panel_dir / "alert_todo.json", {
+            "meta": meta("alert_todo", trade_date=date_s, generated_at=asof, producer=PRODUCER),
+            "date": date_s, "updated_at": asof, "mode": "snapshot", "phase": "TRADING" if _is_trading(t) else "CLOSED", "alerts": [], "todos": [],
+        })
 
 
 def build_ops_snapshot(

@@ -90,11 +90,16 @@ def load_kline_and_float(
         if not table_exists(con, "kline"):
             raise RuntimeError(f"track_pool.db 缺少 kline 表：{track_db}")
         has_amt = "amount" in table_cols(con, "kline")
-        float_shares = {
-            _c6(c): float(sh)
-            for c, sh in (con.execute("SELECT code, float_shares FROM float_anchor") if table_exists(con, "float_anchor") else ())
-            if sh is not None and float(sh) > 0.0
-        }
+        float_shares: dict[str, float] = {}
+        if table_exists(con, "float_anchor"):
+            fa_cols = table_cols(con, "float_anchor")
+            code_col = "ts_code" if "ts_code" in fa_cols else ("code" if "code" in fa_cols else None)
+            if code_col:
+                float_shares = {
+                    _c6(c): float(sh)
+                    for c, sh in con.execute(f"SELECT {code_col}, float_shares FROM float_anchor")
+                    if sh is not None and float(sh) > 0.0
+                }
         prev_closes, where, params = {}, [], []
         if after_date_iso:
             after_d8 = norm_d8(after_date_iso)
@@ -206,7 +211,11 @@ def write_sector_temp_from_db(amv_db: Path, panel_dir: Path, *, asof: str | None
         boards_out.append({"code": code, "name": name, "level": "L2", "date": latest, "state": st, "pct": round(float(pct), 4), "amv_yi": round(a_list[-1] / 1e8, 2)})
     if not boards_out:
         return None
-    return write_json_atomic(panel_dir / "sector_temp_latest.json", {"date": latest, "engine": ENGINE_TAG, "caliber": CALIBER_TAG, "generated_at": now_iso(), "boards": boards_out})
+    meta = _read_existing_meta(amv_db)
+    return write_json_atomic(panel_dir / "sector_temp_latest.json", {
+        "date": latest, "engine": meta.get("engine") or ENGINE_TAG, "caliber": meta.get("caliber") or CALIBER_TAG,
+        "generated_at": now_iso(), "boards": boards_out,
+    })
 
 
 def build_amv_db(

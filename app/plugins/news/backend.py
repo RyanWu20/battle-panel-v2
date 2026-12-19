@@ -130,9 +130,8 @@ def register(ctx):  # noqa: ANN001
     _dates = lambda: [r["trade_date"] for r in _query_rows("SELECT trade_date, COUNT(*) AS n FROM news_raw WHERE trade_date <> '' GROUP BY trade_date ORDER BY trade_date DESC LIMIT 7")]
 
     def _resolve_date8(date: str, dates: list[str] | None = None) -> str:
-        if not (d := (date or "").strip() or ((dates if dates is not None else _dates()) or [""])[0]):
-            raise HTTPException(503, "快讯库还没有数据（先跑一次采集）")
-        return d
+        # 库文件在、表空：返回空串，由端点给 200 空态；库文件缺失仍由 _conn_or_503 → 503
+        return (date or "").strip() or ((dates if dates is not None else _dates()) or [""])[0]
 
     def _enrich_raw_rows(rows: list[dict], focus: set | None, fnames: dict[str, str], kw: str = "", tc: str = "", tn: str = "") -> list[dict]:
         names, out = _load_names(), []
@@ -283,10 +282,29 @@ def register(ctx):  # noqa: ANN001
         warn = f"采集掉队：最后一次成功抓取在 {lag_c} 分钟前" if (lag_c is not None and lag_c > STALE_MINUTES) else (f"源站 {lag_d} 分钟无新条目（采集正常）" if (lag_d is not None and lag_d > STALE_MINUTES) else "")
         return {**base, "last_success_at": newest.strftime("%Y-%m-%d %H:%M") if newest else "", "lag_collect_min": lag_c, "lag_data_min": lag_d, "warn": warn, "schedule_mode": "on_demand"}
 
+    def _empty_health() -> Dict[str, Any]:
+        return {
+            "as_of_ts": None,
+            "as_of": "",
+            "as_of_hm": "",
+            "last_success_at": "",
+            "lag_collect_min": None,
+            "lag_data_min": None,
+            "warn": "快讯库为空：尚未跑过采集（本站可稍后接入 news-events）",
+            "schedule_mode": "on_demand",
+            "sources": [],
+        }
+
     @router.get("/meta")
     def meta(date: str = Query(""), q: str = Query("")) -> dict[str, Any]:
         dates = _dates()
         date8, (focus, fnames, focus_reason) = _resolve_date8(date, dates), _focus_info(ctx)
+        if not date8:
+            _conn_or_503().close()
+            return {"ok": True, "date": "", "dates": [], "latest_date": "", "counts": {v: 0 for v in VIEWS},
+                    "cleaning": {"raw_total": 0, "dedup_total": 0, "removed": 0, "noise_total": 0, "grade_counts": {g: 0 for g in ("S", "A", "B", "C")}},
+                    "health": _empty_health(), "focus": {"ok": focus is not None, "count": len(focus or ()), "reason": focus_reason},
+                    "cooldown": _ingest.cooldown_left(), "empty": True}
         clusters, raw_total = _load_day_clusters(date8, q, focus, fnames)
         gc = {g: sum(1 for r in clusters if str(r.get("grade") or "B") == g) for g in ("S", "A", "B", "C")}
         cleaning = {"raw_total": raw_total, "dedup_total": len(clusters), "removed": max(0, raw_total - len(clusters)), "noise_total": sum(1 for r in clusters if r.get("is_noise")), "grade_counts": gc}
@@ -297,6 +315,10 @@ def register(ctx):  # noqa: ANN001
         if view not in VIEWS:
             raise HTTPException(400, f"view 只支持 {'/'.join(VIEWS)}")
         date8, (focus, fnames, focus_reason), extra = _resolve_date8(date), _focus_info(ctx), {}
+        if not date8:
+            _conn_or_503().close()
+            return {"ok": True, "view": view, "date": "", "total": 0, "offset": offset, "limit": limit, "rows": [],
+                    "focus_ok": focus is not None, "focus_reason": focus_reason}
         if code_raw := (code or "").strip():
             code6, span = _normalize_code6(code_raw), (days if days > 0 else 30)
             extra, rows = {"code": code6, "days": span, "strict": strict, "filtered_out": 0}, []
@@ -364,6 +386,10 @@ def register(ctx):  # noqa: ANN001
     @router.get("/home")
     def home(date: str = Query(""), q: str = Query(""), limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT)) -> dict[str, Any]:
         date8, (focus, fnames, focus_reason) = _resolve_date8(date), _focus_info(ctx)
+        if not date8:
+            _conn_or_503().close()
+            sections = [{"id": "major", "title": "必看", "total": 0, "groups": []}, {"id": "mine", "title": "跟我有关", "total": 0, "rows": []}]
+            return {"ok": True, "date": "", "sections": sections, "empty": True, "focus_ok": focus is not None, "focus_reason": focus_reason, "q": q}
         clusters, _ = _load_day_clusters(date8, q, focus, fnames)
         major_rows, mine_rows = _slice_view(clusters, "major"), _slice_view(clusters, "mine")
         sections = [{"id": "major", "title": "必看", "total": len(major_rows), "groups": _grading.fold_by_subject(major_rows)}, {"id": "mine", "title": "跟我有关", "total": len(mine_rows), "rows": mine_rows[:limit]}]

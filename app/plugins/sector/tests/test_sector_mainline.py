@@ -493,3 +493,26 @@ def test_mainline_v3_live_overlay_on_macro_themes(tmp_path: Path, monkeypatch) -
     assert th["theme_pct"] == 4.56
     assert th["u40_leaders"][0]["pct"] == 7.89
     assert th["core_mids"][0]["pct"] == 3.21
+
+
+def test_stock_names_maps_dotted_ts_code_to_bare():
+    """stock_names.json 用 300308.SZ，成分股是六位码——两边都要能取到名。"""
+    import importlib.util
+
+    members_py = PLUGIN_DIR / "members.py"
+    spec = importlib.util.spec_from_file_location("sector_members_name_test", members_py)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+
+    ctx = _StubCtx({})
+    ctx.jsons = {
+        "stock_names": {
+            "date": "2026-12-17",
+            "names": {"300308.SZ": "中际旭创", "600519.SH": "贵州茅台"},
+        }
+    }
+    got = mod._stock_names(ctx, "2026-12-17")
+    assert got["300308.SZ"] == "中际旭创"
+    assert got["300308"] == "中际旭创"
+    assert got["600519"] == "贵州茅台"

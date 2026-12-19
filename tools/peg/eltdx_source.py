@@ -114,8 +114,15 @@ def _safe_call(eps, clients, fn, timeout: float, start_idx: int) -> Any:
     except Exception:
         return None
 
+def local_data_dir(ws_dir: Path) -> Path:
+    if env := os.environ.get("PANEL_V2_DATA_DIR"):
+        if (p := Path(env).expanduser()).is_dir():
+            return p.resolve()
+    ws = Path(ws_dir)
+    return (ws / "data") if (ws / "data").is_dir() else ws
+
 def load_local_industry_map(ws_dir: Path) -> dict[str, str]:
-    db_path, out = Path(ws_dir) / "data" / "ths_board.db", {}
+    db_path, out = local_data_dir(ws_dir) / "ths_board.db", {}
     if db_path.is_file():
         with contextlib.suppress(Exception), contextlib.closing(ro_connect(db_path)) as con:
             for stock, bname in con.execute("SELECT m.stock, b.name FROM board_member m JOIN board b ON m.board_code = b.code WHERE b.sw_level = 2"):
@@ -124,7 +131,7 @@ def load_local_industry_map(ws_dir: Path) -> dict[str, str]:
     return out
 
 def load_local_stock_names(ws_dir: Path) -> dict[str, str]:
-    if not isinstance(raw := read_json(Path(ws_dir) / "data" / "stock_names.json"), dict):
+    if not isinstance(raw := read_json(local_data_dir(ws_dir) / "stock_names.json"), dict):
         return {}
     src = raw.get("names") if isinstance(raw.get("names"), dict) else raw
     return {c6: name for k, v in src.items() if len(c6 := _to_code6(k)) == 6 and (name := (v.strip() if isinstance(v, str) else (str(v["name"]).strip() if isinstance(v, dict) and v.get("name") else "")))}
@@ -319,7 +326,7 @@ def fetch_eltdx_events_top(ok_pool: list[dict[str, Any]], ws_dir: Path, n: int =
             reports.extend(st_r)
             if st_nw:
                 news_by_code[st_nw["code"]] = st_nw
-    if (news_db := Path(ws_dir) / "data" / "news" / "news.db").is_file():
+    if (news_db := local_data_dir(ws_dir) / "news" / "news.db").is_file():
         cutoff_day = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
         with contextlib.suppress(Exception), contextlib.closing(ro_connect(news_db)) as con:
             for r in top:

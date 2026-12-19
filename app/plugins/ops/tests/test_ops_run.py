@@ -434,3 +434,19 @@ def test_redline_and_trade_tasks_always_blocked(
     non_safe = core_ops_run._run_whitelisted_schtask("PanelV2_KeepAlive")
     assert non_safe["ok"] is False
     assert non_safe["reason"] == "redline_forbidden"
+
+
+def test_run_script_spawns_without_windows_creationflags(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """macOS/Linux 上 creationflags 只能是 0，否则刷新按钮会在 Popen 处直接失败。"""
+    log_path = tmp_path / "ops_script.log"
+    monkeypatch.setattr(core_ops_run, "SCRIPT_LOG", log_path)
+    monkeypatch.setattr(
+        core_ops_run,
+        "check_script",
+        lambda _name: ([sys.executable, "-c", "print('peg-ok')"], str(tmp_path), 15),
+    )
+    out = core_ops_run.run_script("valuation_refresh", synchronous=True)
+    assert out["ok"] is True and out["returncode"] == 0
+    text = log_path.read_text(encoding="utf-8")
+    assert "peg-ok" in text
+    assert "creationflags" not in text
