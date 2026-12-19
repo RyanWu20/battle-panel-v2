@@ -58,7 +58,7 @@
 
 - **全链路开源 + 一键开箱前台启动**：
   - **一键体验与启动**：[`tools/start_panel.py`](tools/start_panel.py)（附 `start_panel.bat` / `start_panel.sh`）——单条命令即可 `--demo` 3 秒点亮全 19 插件零 503 演示，或在真实模式下前台统一托管 **Web 服务（内置 LiveQuoteHub）+ 盘中自动刷新 + 交易日 16:15 自动盘后更新链**，Ctrl+C 一键干净退出、零系统计划任务污染；
-  - **完整开源指标与引擎**：AMV v9 死筹源有界递推核心（[`tools/amv_engine.py`](tools/amv_engine.py)）、**0AMV 主线雷达 v3 完整版**（[`tools/mainline_v3.py`](tools/mainline_v3.py)，缺 `numpy/pandas` 时自动回退纯标准库 [`tools/mainline_engine.py`](tools/mainline_engine.py)）、全 A 日线与流通股本（[`tools/data_sources/build_kline.py`](tools/data_sources/build_kline.py)）、恐慌广度（[`tools/data_sources/build_panic_breadth.py`](tools/data_sources/build_panic_breadth.py)）、HCL 高切低（[`tools/data_sources/build_hcl.py`](tools/data_sources/build_hcl.py)）、开源六维打分（[`tools/score_engine.py`](tools/score_engine.py)）以及基于社区公开替代公式的选股引擎（[`tools/selection_engine.py`](tools/selection_engine.py)，自有核心选股公式不开源）。
+  - **完整开源指标与引擎**：AMV v9 死筹源有界递推核心（[`tools/amv_engine.py`](tools/amv_engine.py)）、**0AMV 主线雷达 v3 完整版**（[`tools/mainline_v3.py`](tools/mainline_v3.py)，缺 `numpy/pandas` 时自动回退纯标准库 [`tools/mainline_engine.py`](tools/mainline_engine.py)）、全 A 日线与流通股本（[`tools/data_sources/build_kline.py`](tools/data_sources/build_kline.py)）、恐慌广度（[`tools/data_sources/build_panic_breadth.py`](tools/data_sources/build_panic_breadth.py)）、HCL 高切低（[`tools/data_sources/build_hcl.py`](tools/data_sources/build_hcl.py)）、开源六维打分（[`tools/score_engine.py`](tools/score_engine.py)）以及公用版经典规则选股引擎与自定义公式插槽（[`tools/selection_engine.py`](tools/selection_engine.py) + [`tools/selection_public_core.py`](tools/selection_public_core.py)，同日互斥去重、0 绿砖，支持一键复制外部 Agent 提示词导入自定义策略，详见 [`docs/SELECTION_SLOT_GUIDE.md`](docs/SELECTION_SLOT_GUIDE.md)）。
 - **K 线 v2 复盘引擎**：全量原生 ES 模块 + M3 语义 CSS 变量，零打包即改即刷；内置右键区间筹码、划线持久化、分屏/并列对比、个股评分条与右侧信息抽屉。
 - **统一盘中实时叠加中枢**：[`app/core/live_quotes.py`](app/core/live_quotes.py)（`LiveQuoteHub` 单连接中枢）+ 五态交易时钟 + [`app/shared/live_overlay.py`](app/shared/live_overlay.py) 跨插件叠加，消除盘中及 15:00–16:40 盘后固化过渡期的 T-1 回退问题。
 - **数据口径唯一性与优雅降级**：
@@ -89,7 +89,7 @@ app/
   lib/           随包口径纯函数库（amv_contrib / amv_regime / amv_struct_tag / panel_scores / indicators / panic_breadth）
 config/          panel_artifacts.json（41 份数据产物契约清单）
 docs/            契约文档、架构图与 DEMO 截图（docs/images/）
-tools/           公开仓工具链（amv_engine.py / live_collector.py / daily_update.py / seed_demo.py / mainline_engine.py / score_engine.py / data_sources/*）
+tools/           公开仓工具链（amv_engine.py / mainline_v3.py / mainline_engine.py / live_collector.py / daily_update.py / seed_demo.py / score_engine.py / data_sources/*）
 ```
 
 ### 19 个业务插件一览
@@ -107,6 +107,16 @@ tools/           公开仓工具链（amv_engine.py / live_collector.py / daily_
 ---
 
 ## 快速开始
+
+### 方式 0：Windows 绿色桌面版开箱（推荐新手 · 零 Python 安装）
+
+不想折腾 Python 环境？前往仓库 **Releases** 下载 `BattlePanel-Portable-win64.zip`（内置便携 Python 3.12 + 独立暗色 WebView2 桌面窗口 + 托盘管家 + 1.5MB 一键热更新），解压到非系统盘目录后双击 `BattlePanel.exe` 即可按 `/setup` 引导 3 秒体验 DEMO 或接入真实数据。
+
+👉 详细图文步骤（SmartScreen 放行、同花顺扶摇 API Key 配置、90/128 口径防串味、离线补丁导入与脱敏排障卡）请见 **[`docs/PORTABLE_GUIDE.md`](docs/PORTABLE_GUIDE.md)**。
+
+---
+
+### 源码运行（开发者 / 自定义环境）
 
 需要 **Python 3.12+**（本地已验证 Python 3.14）。
 
@@ -155,9 +165,13 @@ python -m uvicorn app.core.main:app --host 127.0.0.1 --port 8810
 # Windows 也可直接运行 .\run.ps1
 ```
 
-若已具备符合 [`docs/DATA_SOURCES.md`](docs/DATA_SOURCES.md) 结构的本地 SQLite 基础库，可运行开源降级版主线引擎：
+若已具备符合 [`docs/DATA_SOURCES.md`](docs/DATA_SOURCES.md) 结构的本地 SQLite 基础库，可直接运行随仓开源的完整生产版主线引擎（需 `numpy` + `pandas`；极简纯标准库环境可改用兜底版 `tools/mainline_engine.py`）：
 
 ```bash
+# 完整生产口径（推荐，默认写入 <data_dir>/panel/amv_mainline_v3_latest.json，可用 --out 指定路径）
+python tools/mainline_v3.py --data-dir /path/to/your_data
+
+# 无 numpy/pandas 时的纯标准库轻量兜底版
 python tools/mainline_engine.py --data-dir /path/to/your_data --out /path/to/output_dir
 ```
 
@@ -207,6 +221,7 @@ python tools/sanitize_paths.py
 
 | 文档 | 说明 |
 |---|---|
+| [`docs/PORTABLE_GUIDE.md`](docs/PORTABLE_GUIDE.md) | Windows 绿色桌面版开箱指南（下载、SmartScreen、同花顺 Key、热更新与排障） |
 | [`docs/PROJECT_MAP.md`](docs/PROJECT_MAP.md) | 项目全景图与插件维护清单 |
 | [`docs/CONTRACT.md`](docs/CONTRACT.md) | 插件总线与 `PluginContext` 契约 |
 | [`docs/UNIFIED_LIVE_QUOTES_ARCH.md`](docs/UNIFIED_LIVE_QUOTES_ARCH.md) | 统一盘中实时行情中枢架构设计 |

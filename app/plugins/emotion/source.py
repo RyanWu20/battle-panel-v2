@@ -1,444 +1,535 @@
 # -*- coding: utf-8 -*-
-"""emotion 插件 · 取数层（只读；不联网、不写任何数据源）。
-
-## 两个数据源
-
-| 源 | 用途 | 访问方式 |
-|---|---|---|
-| `track_pool.db::sentiment`（`ts='close'`） | 六因子的原始值 + `stage`/`stage_note` | `ctx.db_read("track_pool.db")`（core 只读白名单） |
-| `夏天-activity/工具/xiaoshi_cache/hithink_{date}_limitup.json` / `_ladder.json` | 晋级率回填（历史涨停池 + 连板梯队） | 只读文件（本插件自己推导路径，同 valuation 先例） |
-
-`sector_ladder_{date}.json`（`data/panel/`）只做**交叉校验**，不参与打分主体：
-`limitup_total` 对 `sentiment.zt_total` 逐日比对，不一致记进 `payload.checks`（不改任何一边）。
-
-## 晋级率怎么算（口径）
-
-`sentiment.promotion_2b/3b/4b/5b` 原本由 `夏天-activity/工具/derive_sentiment_metrics.py` 用妙想 MCP
-查询写入（脚本 2026-09-13 停用，字段全 None）。本模块用**本地涨停池**复算同一含义：
-
-    晋级率_N = |昨日 N 板股票 ∩ 今日 (N+1) 板股票| / |昨日 N 板股票|
-
-- 「昨日 N 板」= 昨日涨停池里 `continue_day_cnt == N` 的股票（`hithink_{date}_limitup.json`）；
-- 「今日 N+1 板」= 今日涨停池里 `continue_day_cnt == N+1` 的股票；
-- 分母为 0 → 该板晋级率 None（不是 0：没有样本 ≠ 全员失败）。
-
-与旧 MCP 口径的差别：旧口径是「昨日连板 N 且今日涨停」（不校验今日板数），数据源是东财。
-本地复算在 2026-10-13 与库内旧值完全一致（35.71% = 5/14），2026-10-08 不同（66.67% vs 50.00%）。
-因此**库内已有值优先**（`source="db"`，原口径），缺失时才用复算值（`source="limitup"`），
-每个点带来源标记，前端可辨。**不写回 `track_pool.db`**：那是生产表，插件只读。
-
-`premium`（昨日涨停股今日平均涨幅）本地无源：需要昨日涨停股**今日**的全A行情快照，
-`xiaoshi_cache` 只有涨停股自身、`data/panel` 无全A收盘快照。因此明确标注不可用，不编。
-"""
+"""emotion 插件 · 取数层 v2.0（只读；沪深非 ST kline 现算 + 缓存 + 盘中叠加 + 旧库回退）。"""
 from __future__ import annotations
 
-import importlib.util as _ilu
+import contextlib
+import datetime as _dt
 import json
-import os
-import re
-import sys
-import time
+import threading
+import zlib
+from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from app.core import paths
 from app.core.contract import get_sim_context, is_replay
+from app.shared import live_overlay
+from app.shared.plugin_kit import load_sibling_module
 
-# 兄弟模块加载（与 concept / paper 插件同款三级兜底）：生产时 core 用
-# `spec_from_file_location("_panel_v2_plugin_emotion_backend", ...)` 加载 backend，本模块没有父包，
-# 相对导入不存在；pytest 里走 `app.plugins.emotion` 包导入。
-try:                                        # 1) 包导入（pytest / 其他模块 import）
-    from . import engine  # type: ignore
-except ImportError:                         # pragma: no cover - core 按文件加载时走这里
-    try:                                    # 2) 项目根在 sys.path 时的绝对导入
-        from app.plugins.emotion import engine  # type: ignore
-    except ImportError:                     # 3) 按路径加载同目录兄弟模块
-        _here = Path(__file__).resolve().parent
-        _spec = _ilu.spec_from_file_location("_panel_v2_emotion_engine", _here / "engine.py")
-        if _spec is None or _spec.loader is None:
-            raise ImportError("无法加载 emotion 插件的 engine 模块")
-        engine = _ilu.module_from_spec(_spec)  # type: ignore
-        sys.modules[_spec.name] = engine
-        _spec.loader.exec_module(engine)
+engine = load_sibling_module(__file__, __package__ or "", "emotion", "engine")
+calc = load_sibling_module(__file__, __package__ or "", "emotion", "calc")
+legacy = load_sibling_module(__file__, __package__ or "", "emotion", "legacy")
 
-#: 涨停池/梯队缓存目录（妙想抓取产物，只读）
-CACHE_DIRNAME = "xiaoshi_cache"
-#: 涨停池文件名模式
-LIMITUP_RE = re.compile(r"hithink_(\d{8})_limitup\.json$")
-LADDER_RE = re.compile(r"hithink_(\d{8})_ladder\.json$")
-#: 板块涨停梯队（data/panel，只读）
-SECTOR_LADDER_RE = re.compile(r"sector_ladder_(\d{8})\.json$")
-
-#: 参与打分的历史板块（2~5 板晋级率）
-PROMOTION_LEVELS = (2, 3, 4, 5)
-#: 晋级率小样本下限（与 engine 同值；分母 < 该值不给分）
+PROMOTION_LEVELS = legacy.PROMOTION_LEVELS
 MIN_PROMOTION_SAMPLE = engine.MIN_PROMOTION_SAMPLE
+DISK_CACHE_NAME, CACHE_SCHEMA_VERSION, PK_BATCH_SIZE = "daily_stats_v2", 3, 500
+_ANCHOR_CODES: Tuple[str, ...] = ("000001.SH", "000001.SZ", "600519.SH", "600000.SH", "300750.SZ")
+_POINT_DAY_FIELDS = ("stage", "stage_note", "zt_total", "zt_ever", "dt_total", "height", "lb2plus", "up_cnt", "down_cnt", "reseal_rate")
 
-#: 文件缓存存活秒数（日频数据；避免每次请求重读 50+ 个小 JSON）
-CACHE_TTL_S = 180.0
 _FILE_CACHE: Dict[str, Any] = {}
+_DAILY_MEM_CACHE: Dict[str, Any] = {}
+_NAMES_MEM_CACHE: Dict[str, Any] = {}
+_REPLAY_CACHE_LOCK = threading.RLock()
+_REPLAY_MEM_MAX = 16
+_REPLAY_MEM_CACHE: "OrderedDict[Tuple[Any, ...], Dict[str, Any]]" = OrderedDict()
+_REPLAY_FILE_CACHE: "OrderedDict[Tuple[Any, ...], Any]" = OrderedDict()
 
-
-def cache_dir() -> Path:
-    """涨停池缓存目录。调用时求值，便于测试 monkeypatch。"""
-    return Path(paths.SUMMER_TOOLS_DIR) / CACHE_DIRNAME
-
-
-def panel_dir() -> Path:
-    """`data/panel` 目录（板块梯队产物所在）。调用时求值。"""
-    return Path(paths.DATA_DIR) / "panel"
-
-
-def _dir_signature(base: Path, pattern: "re.Pattern[str]") -> Tuple[Any, ...]:
-    """目录签名：命中文件数 + 最大 mtime。文件增删或改写即视为过期。"""
-    if not base.is_dir():
-        return (0, 0.0)
-    count, newest = 0, 0.0
-    for name in os.listdir(base):
-        if not pattern.search(name):
-            continue
-        count += 1
-        try:
-            newest = max(newest, (base / name).stat().st_mtime)
-        except OSError:
-            continue
-    return (count, round(newest, 3))
-
-
-# ---------------------------------------------------------------- sentiment
-
-#: 打分与展示需要的 sentiment 列（只 SELECT 这些，不 select *：表有 41 列）
-_SENTIMENT_COLUMNS = (
-    "trade_date", "zt_total", "zt_ever", "dt_total", "height", "lb2plus",
-    "up_cnt", "down_cnt", "reseal_rate", "stage", "stage_note",
-    "promotion_2b", "promotion_3b", "promotion_4b", "promotion_5b", "premium",
-)
-
-
-def load_sentiment(conn) -> List[Dict[str, Any]]:
-    """收盘口径的 sentiment 行，按 trade_date 升序。
-
-    只取 `ts='close'`：同一天还有 `close_sc`（另一套收盘口径）与盘中时点行（`0954`/`1456`…），
-    混进来会让「一个交易日」出现多个分数。这是 `derive_sentiment_metrics.py` 的既有口径。
-    """
-    sql = "SELECT %s FROM sentiment WHERE ts='close' ORDER BY trade_date" % ", ".join(_SENTIMENT_COLUMNS)
-    return [dict(r) for r in conn.execute(sql)]
-
-
-# ---------------------------------------------------------------- 涨停池 / 梯队
-
-def _read_json(path: Path) -> Optional[Any]:
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-
-
-def _limitup_levels(payload: Any) -> Optional[Dict[int, set]]:
-    """从 `hithink_*_limitup.json` 取 {连板数: {代码}}。结构不符返回 None。"""
-    try:
-        items = payload["data"]["data"]["item"]
-    except (TypeError, KeyError):
-        return None
-    levels: Dict[int, set] = {}
-    for row in items or []:
-        code = row.get("thscode") or row.get("ticker")
-        cnt = row.get("continue_day_cnt")
-        if not code or not isinstance(cnt, (int, float)):
-            continue
-        levels.setdefault(int(cnt), set()).add(code)
-    return levels
-
-
-def _ladder_levels(payload: Any) -> Optional[Dict[int, set]]:
-    """从 `hithink_*_ladder.json` 取当日 {连板数: {代码}}（文件带 30 天窗口，只取 date_list[0] 那条）。"""
-    try:
-        inner = payload["data"]["data"]
-        date_list = inner["window"]["date_list"]
-        items = inner["item"]
-    except (TypeError, KeyError):
-        return None
-    today = date_list[0] if date_list else None
-    levels: Dict[int, set] = {}
-    for row in items or []:
-        if today and row.get("date") != today:
-            continue
-        for board in (row.get("boards") or {}).values():
-            if not isinstance(board, list):
-                continue
-            for stock in board:
-                code = stock.get("thscode") or stock.get("ticker")
-                num = stock.get("board_num")
-                if not code or not isinstance(num, (int, float)):
-                    continue
-                levels.setdefault(int(num), set()).add(code)
-    return levels
+cache_dir = legacy.cache_dir
+panel_dir = legacy.panel_dir
+derive_promotions = legacy.derive_promotions
 
 
 def _sim_watermark() -> Tuple[bool, str]:
-    """回放态返回 `(True, daily_watermark)`；实盘态返回 `(False, "")`。"""
     if not is_replay():
         return False, ""
-    sc = get_sim_context()
-    wm = str(getattr(sc, "daily_watermark", "") or "").replace("-", "")[:8]
+    wm = str(getattr(get_sim_context(), "daily_watermark", "") or "").replace("-", "")[:8]
     return True, (wm if len(wm) == 8 and wm.isdigit() else "")
 
 
-def load_pool() -> Tuple[Dict[str, Dict[int, set]], Dict[str, str]]:
-    """加载全部涨停池：{YYYYMMDD: {连板数: {代码}}} + 每日来源。
+def _lru_put(cache: "OrderedDict[Any, Any]", key: Any, val: Any) -> None:
+    with _REPLAY_CACHE_LOCK:
+        cache[key] = val
+        cache.move_to_end(key)
+        while len(cache) > _REPLAY_MEM_MAX:
+            cache.popitem(last=False)
 
-    优先 `limitup`（全池，35 个文件）；缺失日期用 `ladder`（30 天窗口，只有 2 板以上）补。
-    回放态严格隔离 `_FILE_CACHE` 并只收 `date <= W_daily` 的文件。
-    """
-    in_replay, wm8 = _sim_watermark()
-    base = cache_dir()
-    if in_replay:
-        if not wm8:
-            return {}, {}
-        pool_r: Dict[str, Dict[int, set]] = {}
-        source_r: Dict[str, str] = {}
-        if base.is_dir():
-            for name in sorted(os.listdir(base)):
-                m = LIMITUP_RE.search(name)
-                if not m or m.group(1) > wm8:
+
+def _file_sig(p: Path) -> Optional[Tuple[str, int, int]]:
+    try:
+        rp = p.resolve()
+        if rp.is_file():
+            st = rp.stat()
+            return (str(rp), int(st.st_mtime_ns), int(st.st_size))
+    except OSError:
+        pass
+    return None
+
+
+def _load_stock_names_bundle(ctx: Any = None) -> Tuple[Dict[str, str], str, Dict[str, str], List[str]]:
+    sn_path = paths.json_path("stock_names")
+    file_sig = _file_sig(Path(sn_path)) if sn_path is not None else None
+    jread_fn = getattr(ctx, "json_read", None) if ctx is not None else None
+    unpatched = ctx is None or (type(ctx).__name__ == "PluginContext" and getattr(jread_fn, "__func__", None) is getattr(type(ctx), "json_read", None))
+    use_cache = file_sig is not None and unpatched
+    if use_cache and (cached := _NAMES_MEM_CACHE.get("bundle")) is not None and cached[0] == file_sig:
+        return cached[1]
+    raw: Any = None
+    if callable(jread_fn):
+        with contextlib.suppress(Exception):
+            raw = jread_fn("stock_names")
+    elif ctx is None and sn_path is not None and Path(sn_path).is_file():
+        with contextlib.suppress(OSError, ValueError):
+            raw = json.loads(Path(sn_path).read_text(encoding="utf-8"))
+    names_map = calc.parse_stock_names(raw)
+    if not names_map:
+        res: Tuple[Dict[str, str], str, Dict[str, str], List[str]] = ({}, "empty", {}, [])
+    else:
+        crc = zlib.crc32("|".join(f"{k}:{names_map[k]}" for k in sorted(names_map)).encode("utf-8")) & 0xFFFFFFFF
+        eligible = calc.filter_eligible_names(names_map, exclude_nc=False)
+        res = (names_map, f"{len(names_map)}:{crc:08x}", eligible, sorted(eligible))
+    if use_cache:
+        _NAMES_MEM_CACHE["bundle"] = (file_sig, res)
+    return res
+
+
+def _existing_tables(conn) -> Set[str]:
+    try:
+        return {str(r[0]) for r in conn.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')").fetchall() if r and r[0]}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+def _table_columns_info(conn, table_name: str) -> Dict[str, str]:
+    try:
+        return {str(r[1]): str(r[2] or "").upper() for r in conn.execute(f'PRAGMA table_info("{table_name}")').fetchall()}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _db_file_sig(conn) -> Optional[Tuple[str, int, int]]:
+    try:
+        for _seq, name, db_file in conn.execute("PRAGMA database_list"):
+            if name == "main" and db_file:
+                return _file_sig(Path(db_file))
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def _wm_sql(base_sql: str, params: Sequence[Any], wm_val: Any = "", col: str = "trade_date", tail: str = "") -> Tuple[str, Tuple[Any, ...]]:
+    return (f"{base_sql} AND {col} <= ?{tail}", (*params, wm_val)) if (wm_val != "" and wm_val is not None) else (f"{base_sql}{tail}", tuple(params))
+
+
+def _batches_of(codes: Sequence[str]) -> List[Optional[Sequence[str]]]:
+    return [codes[i: i + PK_BATCH_SIZE] for i in range(0, len(codes), PK_BATCH_SIZE)] if codes else [None]
+
+
+def _probe_kline_calendar(conn, eligible_codes: Sequence[str], *, wm8: str = "") -> Tuple[List[str], Optional[str], Optional[str]]:
+    lim = len(eligible_codes) if len(eligible_codes) <= 80 else 8
+    cal_set: Set[str] = set()
+    hits, max_hits = 0, (80 if len(eligible_codes) <= 80 else 3)
+    for code in dict.fromkeys(c for c in (*_ANCHOR_CODES, *eligible_codes[:lim]) if c):
+        sql, params = _wm_sql("SELECT trade_date FROM kline WHERE ts_code = ?", (code,), wm8, tail=" ORDER BY trade_date ASC")
+        if (rows := conn.execute(sql, params).fetchall()):
+            cal_set.update(d8 for r in rows if (d8 := calc.normalize_date8(r[0])))
+            hits += 1
+            if hits >= max_hits:
+                break
+    if not cal_set:
+        cur_code = ""
+        for _ in range(6):
+            row = conn.execute("SELECT ts_code FROM kline WHERE ts_code > ? ORDER BY ts_code ASC LIMIT 1", (cur_code,)).fetchone()
+            if not row:
+                break
+            cur_code = str(row[0])
+            sql, params = _wm_sql("SELECT trade_date FROM kline WHERE ts_code = ?", (cur_code,), wm8, tail=" ORDER BY trade_date ASC")
+            cal_set.update(d8 for r in conn.execute(sql, params).fetchall() if (d8 := calc.normalize_date8(r[0])))
+    if not cal_set:
+        return [], None, None
+    dates = sorted(cal_set)
+    return dates, dates[0], dates[-1]
+
+
+def _probe_max_kline_date(conn, eligible_codes: Sequence[str], *, wm8: str = "") -> Optional[str]:
+    best, hits = None, 0
+    for code in dict.fromkeys((*_ANCHOR_CODES, *eligible_codes[:4])):
+        sql, params = _wm_sql("SELECT trade_date FROM kline WHERE ts_code = ?", (code,), wm8, tail=" ORDER BY trade_date DESC LIMIT 1")
+        row = conn.execute(sql, params).fetchone()
+        if row and row[0]:
+            if (d8 := calc.normalize_date8(row[0])) and (best is None or d8 > best):
+                best = d8
+            hits += 1
+            if hits >= 2:
+                break
+    return best
+
+
+def _load_kline_bars(conn, eligible_codes: Sequence[str], start_date: str, *, wm8: str = "") -> Dict[str, List[Tuple[str, Any, Any, Any, Any]]]:
+    bars: Dict[str, List[Tuple[str, Any, Any, Any, Any]]] = {}
+    old_rf = getattr(conn, "row_factory", None)
+    with contextlib.suppress(Exception):
+        conn.row_factory = None
+    try:
+        for batch in _batches_of(eligible_codes):
+            sql, params = (
+                _wm_sql(f"SELECT ts_code, trade_date, open, high, close FROM kline WHERE ts_code IN ({','.join('?' * len(batch))}) AND trade_date >= ?", (*batch, start_date), wm8)
+                if batch is not None else
+                _wm_sql("SELECT ts_code, trade_date, open, high, close FROM kline WHERE trade_date >= ?", (start_date,), wm8)
+            )
+            for ts_code, td, o, h, c in conn.execute(sql, params):
+                code = ts_code if batch is not None else str(ts_code)
+                if batch is None and not calc.is_hs_a_share(code):
                     continue
-                levels = _limitup_levels(_read_json(base / name))
-                if levels:
-                    pool_r[m.group(1)] = levels
-                    source_r[m.group(1)] = "limitup"
-            for name in sorted(os.listdir(base)):
-                m = LADDER_RE.search(name)
-                if not m or m.group(1) > wm8 or m.group(1) in pool_r:
+                if (d8 := td if (type(td) is str and len(td) == 8) else calc.normalize_date8(td)):
+                    bars.setdefault(code, []).append((d8, o, h, None, c))
+    finally:
+        if old_rf is not None:
+            with contextlib.suppress(Exception):
+                conn.row_factory = old_rf
+    for lst in bars.values():
+        if len(lst) > 1:
+            lst.sort(key=lambda x: x[0])
+    return bars
+
+
+def _probe_ipo_first_dates(conn, bars_by_code: Mapping[str, Sequence[Tuple[str, Any, Any, Any, Any]]], *, db_min_date: Optional[str], wm8: str = "") -> Tuple[Dict[str, str], Dict[str, int]]:
+    if not bars_by_code or not db_min_date:
+        return {}, {}
+    window_min = min(b[0][0] for b in bars_by_code.values() if b)
+    suspects = list(bars_by_code) if len(bars_by_code) <= 100 else [c for c, b in bars_by_code.items() if b and b[0][0] > window_min]
+    first_dates, prior_counts = {}, {}
+    for code in suspects:
+        first_in_win = bars_by_code[code][0][0]
+        sql, params = _wm_sql("SELECT trade_date FROM kline WHERE ts_code = ?", (code,), wm8, tail=" ORDER BY trade_date ASC LIMIT 5")
+        if (early := [d8 for r in conn.execute(sql, params).fetchall() if (d8 := calc.normalize_date8(r[0]))]):
+            first_dates[code], prior_counts[code] = early[0], sum(1 for d in early if d < first_in_win)
+    return first_dates, prior_counts
+
+
+def _load_ex_dividend_data(conn, tables: Set[str], eligible_codes: Sequence[str], start_date: str, *, wm8: str = "") -> Tuple[Optional[Dict[str, List[Tuple[str, float, float]]]], Optional[Dict[str, Dict[str, Tuple[float, float]]]], str]:
+    if "corp_action" in tables:
+        cols = _table_columns_info(conn, "corp_action")
+        dcol = "event_date" if "event_date" in cols else ("ex_date" if "ex_date" in cols else None)
+        if dcol and {"ts_code", "m", "c"}.issubset(cols):
+            is_int = "INT" in cols.get(dcol, "")
+            sql, params = _wm_sql(f'SELECT ts_code, "{dcol}", m, c FROM corp_action WHERE "{dcol}" >= ?', (int(start_date) if is_int else str(start_date),), (int(wm8) if is_int else str(wm8)) if wm8 else "", col=f'"{dcol}"', tail=f' ORDER BY ts_code, "{dcol}"')
+            ca_map: Dict[str, List[Tuple[str, float, float]]] = {}
+            for ts_code, ed, m, c in conn.execute(sql, params).fetchall():
+                code, d8, mv, cv = str(ts_code), calc.normalize_date8(ed), calc._as_float(m), calc._as_float(c)
+                if calc.is_hs_a_share(code) and d8 and mv is not None and mv > 0.0 and cv is not None:
+                    ca_map.setdefault(code, []).append((d8, mv, cv))
+            return ca_map, None, "corp_action"
+
+    if "factor" in tables and {"ts_code", "trade_date", "qfq_scale", "qfq_offset"}.issubset(_table_columns_info(conn, "factor")):
+        fac_map: Dict[str, Dict[str, Tuple[float, float]]] = {}
+        for batch in _batches_of(eligible_codes):
+            sql, params = (
+                _wm_sql(f"SELECT ts_code, trade_date, qfq_scale, qfq_offset FROM factor WHERE ts_code IN ({','.join('?' * len(batch))}) AND trade_date >= ?", (*batch, start_date), wm8)
+                if batch is not None else
+                _wm_sql("SELECT ts_code, trade_date, qfq_scale, qfq_offset FROM factor WHERE trade_date >= ?", (start_date,), wm8)
+            )
+            for ts_code, td, sc, off in conn.execute(sql, params):
+                code = str(ts_code)
+                if batch is None and not calc.is_hs_a_share(code):
                     continue
-                levels = _ladder_levels(_read_json(base / name))
-                if levels:
-                    pool_r[m.group(1)] = levels
-                    source_r[m.group(1)] = "ladder"
-        return pool_r, source_r
-
-    sig = _dir_signature(base, LIMITUP_RE) + _dir_signature(base, LADDER_RE)
-    cached = _FILE_CACHE.get("pool")
-    if cached and cached[0] == sig and (time.time() - cached[1]) < CACHE_TTL_S:
-        return cached[2]
-
-    pool: Dict[str, Dict[int, set]] = {}
-    source: Dict[str, str] = {}
-    if base.is_dir():
-        for name in sorted(os.listdir(base)):
-            m = LIMITUP_RE.search(name)
-            if not m:
-                continue
-            levels = _limitup_levels(_read_json(base / name))
-            if levels:
-                pool[m.group(1)] = levels
-                source[m.group(1)] = "limitup"
-        for name in sorted(os.listdir(base)):
-            m = LADDER_RE.search(name)
-            if not m or m.group(1) in pool:
-                continue
-            levels = _ladder_levels(_read_json(base / name))
-            if levels:
-                pool[m.group(1)] = levels
-                source[m.group(1)] = "ladder"
-    _FILE_CACHE["pool"] = (sig, time.time(), (pool, source))
-    return pool, source
+                d8, sv, ov = calc.normalize_date8(td), calc._as_float(sc), calc._as_float(off)
+                if d8 and sv is not None and sv > 0.0 and ov is not None:
+                    fac_map.setdefault(code, {})[d8] = (sv, ov)
+        return None, fac_map, "factor"
+    return None, None, "none"
 
 
-def derive_promotions(pool: Dict[str, Dict[int, set]]) -> Dict[str, Dict[str, Any]]:
-    """逐日推算 2~5 板晋级率。分母 0 或首日无「昨日」→ 该板 None。"""
-    dates = sorted(pool)
-    out: Dict[str, Dict[str, Any]] = {}
-    for i, date in enumerate(dates):
-        if i == 0:
-            continue                       # 第一天没有「昨日」，算不出晋级
-        prev = dates[i - 1]
-        row: Dict[str, Any] = {}
-        for n in PROMOTION_LEVELS:
-            base_set = pool[prev].get(n) or set()
-            up_set = pool[date].get(n + 1) or set()
-            hit = base_set & up_set
-            row["promotion_%db" % n] = (len(hit) / len(base_set)) if base_set else None
-            row["base_%db" % n] = len(base_set)
-            row["hit_%db" % n] = len(hit)
-        row["prev_date"] = prev
-        out[date] = row
-    return out
+def _load_sentiment_stages(conn, tables: Set[str], *, wm8: str = "") -> Dict[str, Tuple[Optional[str], Optional[str]]]:
+    if "sentiment" not in tables or not {"trade_date", "ts", "stage"}.issubset(cols := _table_columns_info(conn, "sentiment")):
+        return {}
+    sel = "trade_date, stage, stage_note" if "stage_note" in cols else "trade_date, stage, NULL"
+    try:
+        sql, params = _wm_sql(f"SELECT {sel} FROM sentiment WHERE ts='close'", (), wm8, tail=" ORDER BY trade_date")
+        return {d8: (str(st), None if note is None else str(note)) for td, st, note in conn.execute(sql, params).fetchall() if (d8 := calc.normalize_date8(td)) and st}
+    except Exception:  # noqa: BLE001
+        return {}
 
 
-def load_promotions(conn) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Any]]:
-    """合并晋级率：库内原值优先，缺失用本地复算。
+def _cache_matches(doc: Any, *, max_kline_date: str, names_sig: str, db_sig: Tuple[str, int, int], need_days: int) -> bool:
+    return (isinstance(doc, dict) and doc.get("schema") == CACHE_SCHEMA_VERSION
+            and doc.get("max_kline_date") == max_kline_date and doc.get("names_sig") == names_sig
+            and (doc.get("db_file"), doc.get("db_mtime_ns"), doc.get("db_size")) == db_sig
+            and int(doc.get("need_days") or 0) >= need_days and isinstance(doc.get("days"), list))
 
-    返回 ({date: {"rate": 比例, "base": 分母样本数|None, "source": str}}, meta)。
-    · `sentiment.promotion_*` 存的是**百分数**（40.0 = 40%），引擎用**比例**（0.40），此处换算；
-    · 库内原值没有分母样本数，此时优先取本地涨停池同日算出的分母（供小样本保护用），
-      两处都没有则 `base=None`（引擎按原口径参与，并在 note 里注明无样本数）。
-    """
-    pool, pool_source = load_pool()
-    derived = derive_promotions(pool)
 
-    db_rows = [dict(r) for r in conn.execute(
-        "SELECT trade_date, promotion_2b FROM sentiment WHERE ts='close'")]
-    db_rates = {str(r["trade_date"]): r["promotion_2b"] for r in db_rows if r["promotion_2b"] is not None}
+def _read_daily_cache(ctx: Any, *, max_kline_date: str, names_sig: str, db_sig: Optional[Tuple[str, int, int]], need_days: int) -> Optional[Dict[str, Any]]:
+    if db_sig is None:
+        return None
+    kw = dict(max_kline_date=max_kline_date, names_sig=names_sig, db_sig=db_sig, need_days=need_days)
+    if _cache_matches(mem := _DAILY_MEM_CACHE.get(DISK_CACHE_NAME), **kw):
+        return mem
+    if callable(cread := getattr(ctx, "cache_read", None) if ctx is not None else None):
+        with contextlib.suppress(Exception):
+            if _cache_matches(disk := cread(DISK_CACHE_NAME), **kw):
+                _DAILY_MEM_CACHE[DISK_CACHE_NAME] = disk
+                return disk
+    return None
 
-    samples: Dict[str, Dict[str, Any]] = {}
-    for date, row in derived.items():
-        rate = row.get("promotion_2b")
-        if rate is None:
-            continue
-        samples[date] = {
-            "rate": float(rate),
-            "base": row.get("base_2b"),
-            "source": pool_source.get(date, "limitup"),
-        }
-    for date, pct in db_rates.items():
-        try:
-            rate = float(pct) / 100.0
-        except (TypeError, ValueError):
-            continue
-        base = samples.get(date, {}).get("base")
-        samples[date] = {"rate": rate, "base": base, "source": "db"}
 
-    available = sorted(samples)
-    origin = {d: samples[d]["source"] for d in available}
-    meta = {
-        "factor_available": bool(available),
-        "n_dates": len(available),
-        "first_date": available[0] if available else None,
-        "last_date": available[-1] if available else None,
-        "origin": origin,
-        "min_sample": MIN_PROMOTION_SAMPLE,
-        "pool_dates": len(pool),
-        "pool_first": min(pool) if pool else None,
-        "pool_last": max(pool) if pool else None,
-        "premium_available": False,
-        "premium_reason": "本地无昨日涨停股今日涨幅的全A快照；premium 字段仍为 None，不参与打分",
-        "caliber": "晋级率_N = |昨日N板 ∩ 今日N+1板| / |昨日N板|（本地涨停池复算；库内已有值优先）；"
-                   "分母 < %d 只不给分" % MIN_PROMOTION_SAMPLE,
+def _compute_or_load_kline_history(
+    conn, *, history_days: int, ctx: Any, tables: Set[str], names_sig: str,
+    eligible_names: Dict[str, str], eligible_codes: List[str], in_replay: bool, wm8: str,
+) -> Optional[Dict[str, Any]]:
+    need_days = max((int(history_days) if history_days and history_days > 0 else 60) + 60, 260)
+    db_sig, eff_wm = _db_file_sig(conn), (wm8 if in_replay else "")
+
+    if in_replay and wm8 and db_sig is not None:
+        key = (wm8, names_sig, db_sig)
+        with _REPLAY_CACHE_LOCK:
+            doc_r = _REPLAY_MEM_CACHE.get(key)
+            if isinstance(doc_r, dict) and doc_r.get("schema") == CACHE_SCHEMA_VERSION and int(doc_r.get("need_days") or 0) >= need_days and isinstance(doc_r.get("days"), list):
+                _REPLAY_MEM_CACHE.move_to_end(key)
+                return doc_r
+    elif not in_replay and db_sig is not None:
+        if (fast_max := _probe_max_kline_date(conn, eligible_codes)) and (hit := _read_daily_cache(ctx, max_kline_date=fast_max, names_sig=names_sig, db_sig=db_sig, need_days=need_days)) is not None:
+            return hit
+
+    cal_dates, db_min_date, max_kline_date = _probe_kline_calendar(conn, eligible_codes, wm8=eff_wm)
+    if len(cal_dates) < 2 or not max_kline_date:
+        return None
+    if not in_replay and db_sig is not None and (hit := _read_daily_cache(ctx, max_kline_date=max_kline_date, names_sig=names_sig, db_sig=db_sig, need_days=need_days)) is not None:
+        return hit
+
+    start_date = cal_dates[-(need_days + 1)] if len(cal_dates) > need_days + 1 else cal_dates[0]
+    if not (bars_by_code := _load_kline_bars(conn, eligible_codes, start_date, wm8=eff_wm)):
+        return None
+    stock_first_dates, prior_counts = _probe_ipo_first_dates(conn, bars_by_code, db_min_date=db_min_date, wm8=eff_wm)
+    corp_actions, factors, ex_div_source = _load_ex_dividend_data(conn, tables, eligible_codes, start_date, wm8=eff_wm)
+    days, last_zt_streaks, recent_ipo_counts = calc.compute_daily_metrics(
+        bars_by_code, eligible_names=eligible_names or None, corp_actions=corp_actions, factors=factors,
+        stock_first_dates=stock_first_dates, db_min_date=db_min_date, prior_bar_counts=prior_counts,
+    )
+    if not days:
+        return None
+    sent_stages, prev_day = _load_sentiment_stages(conn, tables, wm8=eff_wm), None
+    for d in days:
+        d["stage"], d["stage_note"] = sent_stages[d["trade_date"]] if d["trade_date"] in sent_stages else calc.infer_stage(d, prev_day)
+        prev_day = d
+
+    doc: Dict[str, Any] = {
+        "schema": CACHE_SCHEMA_VERSION, "max_kline_date": max_kline_date, "names_sig": names_sig,
+        "db_file": db_sig[0] if db_sig else None, "db_mtime_ns": db_sig[1] if db_sig else None,
+        "db_size": db_sig[2] if db_sig else None, "need_days": need_days, "ex_div_source": ex_div_source,
+        "sentiment_present": bool(sent_stages), "eligible_count": len(eligible_codes),
+        "days": days, "last_zt_streaks": last_zt_streaks, "recent_ipo_counts": recent_ipo_counts,
     }
-    return samples, meta
+    if db_sig is not None:
+        if in_replay:
+            if wm8:
+                _lru_put(_REPLAY_MEM_CACHE, (wm8, names_sig, db_sig), doc)
+        else:
+            _DAILY_MEM_CACHE[DISK_CACHE_NAME] = doc
+            if callable(cwrite := getattr(ctx, "cache_write", None) if ctx is not None else None):
+                with contextlib.suppress(Exception):
+                    cwrite(DISK_CACHE_NAME, doc)
+    return doc
 
 
-# ---------------------------------------------------------------- 交叉校验
-
-def sector_ladder_totals() -> Dict[str, float]:
-    """{YYYYMMDD: limitup_total}（`sector_ladder_*.json`），供与 zt_total 逐日比对。"""
-    in_replay, wm8 = _sim_watermark()
-    base = panel_dir()
-    if in_replay:
-        if not wm8:
-            return {}
-        out_r: Dict[str, float] = {}
-        if base.is_dir():
-            for name in os.listdir(base):
-                m = SECTOR_LADDER_RE.search(name)
-                if not m or m.group(1) > wm8:
-                    continue
-                payload = _read_json(base / name)
-                if isinstance(payload, dict) and payload.get("limitup_total") is not None:
-                    try:
-                        out_r[m.group(1)] = float(payload["limitup_total"])
-                    except (TypeError, ValueError):
-                        continue
-        return out_r
-
-    sig = _dir_signature(base, SECTOR_LADDER_RE)
-    cached = _FILE_CACHE.get("ladder_totals")
-    if cached and cached[0] == sig and (time.time() - cached[1]) < CACHE_TTL_S:
-        return cached[2]
-
-    out: Dict[str, float] = {}
-    if base.is_dir():
-        for name in os.listdir(base):
-            m = SECTOR_LADDER_RE.search(name)
-            if not m:
-                continue
-            payload = _read_json(base / name)
-            if isinstance(payload, dict) and payload.get("limitup_total") is not None:
-                try:
-                    out[m.group(1)] = float(payload["limitup_total"])
-                except (TypeError, ValueError):
-                    continue
-    _FILE_CACHE["ladder_totals"] = (sig, time.time(), out)
-    return out
+def _extract_hm(raw: Any) -> Optional[str]:
+    s = str(raw or "").strip()
+    s = s[11:] if (len(s) >= 16 and s[10] in (" ", "T")) else s
+    if len(s) >= 5 and s[2] == ":" and s[:2].isdigit() and s[3:5].isdigit():
+        hh, mm = int(s[:2]), int(s[3:5])
+        if 0 <= hh < 24 and 0 <= mm < 60:
+            return f"{hh:02d}:{mm:02d}"
+    return None
 
 
-# ---------------------------------------------------------------- 组装
+def _resolve_live_state(
+    ctx: Any, *, latest_kline_date: str, last_zt_streaks: Mapping[str, int],
+    recent_ipo_counts: Mapping[str, int], names_map: Mapping[str, str], in_replay: bool,
+    now: Optional[_dt.datetime] = None,
+) -> Dict[str, Any]:
+    closed: Dict[str, Any] = {"live_phase": "CLOSE", "is_live": False, "live_time": None, "live_progress": None, "live_early": False, "live_row": None, "preopen_premium": None}
+    if in_replay or ctx is None:
+        return closed
+    should_live, _ = live_overlay.should_overlay(ctx, latest_kline_date, now=now)
+    if not should_live:
+        q_mod = getattr(ctx, "quotes", None)
+        if getattr(q_mod, "__name__", "") == "app.core.quotes" and getattr(getattr(q_mod, "live_snapshot", None), "__module__", "") == "app.core.live_quotes":
+            return closed
+    snap = live_overlay.get_live_snapshot(ctx, include_etf=False, allow_fetch=should_live, wait_s=1.0 if should_live else 0.0, now=now)
+    quotes = snap.get("quotes") if isinstance(snap, Mapping) else None
+    quote_date = calc.normalize_date8(snap.get("trade_date") if isinstance(snap, Mapping) else None)
+    if not quote_date or not isinstance(quotes, Mapping) or not quotes or (latest_kline_date and quote_date <= latest_kline_date):
+        return closed
 
-def build_payload(conn, history_days: int = 60) -> Dict[str, Any]:
-    """面板要的全部数据：今日明细 + 近 N 日序列 + 口径元信息。
+    hm = (_extract_hm(snap.get("asof")) or (now.strftime("%H:%M") if now is not None else None)
+          or max((c for rec in quotes.values() if isinstance(rec, Mapping) and (c := _extract_hm(rec.get("quote_time")))), default="")
+          or _dt.datetime.now().strftime("%H:%M"))
+    is_frozen = bool(snap.get("frozen_close")) or str(snap.get("phase") or "") == "post_close"
+    elig = calc.filter_eligible_names(names_map, exclude_nc=True) if names_map else None
+    if is_frozen or hm >= "15:00":
+        lr = calc.compute_live_day(quote_date, quotes, last_zt_streaks, eligible_names_live=elig, use_orderbook=False, recent_ipo_counts=recent_ipo_counts)
+        return closed if lr is None else {**closed, "live_phase": "POST_CLOSE_LIVE", "is_live": True, "live_time": "15:00", "live_progress": 1.0, "live_row": lr}
+    if hm >= "09:30":
+        lr = calc.compute_live_day(quote_date, quotes, last_zt_streaks, eligible_names_live=elig, use_orderbook=True, recent_ipo_counts=recent_ipo_counts)
+        return closed if lr is None else {**closed, "live_phase": "INTRADAY", "is_live": True, "live_time": hm, "live_progress": engine.intraday_zt_progress(hm), "live_early": hm < "09:45", "live_row": lr}
+    if hm >= "09:25":
+        return {**closed, "live_phase": "PREOPEN", "live_time": hm, "preopen_premium": calc.compute_preopen_premium(quotes, last_zt_streaks, eligible_names_live=elig)}
+    return closed
 
-    `build.py`（离线证据导出）与 `backend.py`（在线）共用本函数，保证「页面看到的」与
-    「落盘证据」是同一份计算，不是两套实现。
-    """
-    rows = load_sentiment(conn)
-    promotions, promo_meta = load_promotions(conn)
-    series = engine.score_series(rows, promotions)
 
-    by_date = {r["trade_date"]: r for r in rows}
-    for point in series:
-        row = by_date.get(point["date"]) or {}
-        point["stage"] = row.get("stage")
-        point["stage_note"] = row.get("stage_note")
-        point["zt_total"] = row.get("zt_total")
-        point["zt_ever"] = row.get("zt_ever")
-        point["dt_total"] = row.get("dt_total")
-        point["height"] = row.get("height")
-        point["lb2plus"] = row.get("lb2plus")
-        point["up_cnt"] = row.get("up_cnt")
-        point["down_cnt"] = row.get("down_cnt")
-        point["reseal_rate"] = row.get("reseal_rate")
-        sample = promotions.get(point["date"]) or {}
-        point["promotion_2b"] = sample.get("rate")
-        point["promotion_base"] = sample.get("base")
-        point["promotion_source"] = sample.get("source")
-
-    today = series[-1] if series else None
-
-    # 交叉校验：板块涨停梯队的 limitup_total vs sentiment.zt_total
-    totals = sector_ladder_totals()
-    diffs = []
-    for point in series:
-        ref = totals.get(point["date"])
-        if ref is None or point.get("zt_total") is None:
-            continue
-        if abs(ref - float(point["zt_total"])) > 0.5:
-            diffs.append({"date": point["date"], "sector_ladder": ref, "sentiment": point["zt_total"]})
-
-    window = series[-history_days:] if history_days and history_days > 0 else series
+def _base_payload(*, today: Optional[Dict[str, Any]], window: List[Dict[str, Any]], full_n: int, n_trade_dates: int,
+                  promotion: Dict[str, Any], checks: Dict[str, Any], caliber: Dict[str, Any], live: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    lv = live or {}
     return {
-        "ok": True,
-        "asof": series[-1]["date"] if series else None,
-        "today": today,
-        "history": window,
-        "history_full_n": len(series),
-        "n_trade_dates": len(rows),
-        "window": engine.WINDOW,
-        "base_score": engine.BASE_SCORE,
-        "bands": [{"lower": lo, "label": label} for lo, label in engine.BANDS],
-        "burst_sign": engine.BURST_SIGN,
-        "min_promotion_sample": engine.MIN_PROMOTION_SAMPLE,
-        "caliber_version": engine.CALIBER_VERSION,
-        "caliber_revised": engine.CALIBER_REVISED,
-        "caliber_revision_note": engine.CALIBER_REVISION_NOTE,
-        "promotion": {k: v for k, v in promo_meta.items() if k != "origin"},
-        "checks": {
-            "sector_ladder_files": len(totals),
-            "zt_total_mismatch": diffs[:10],
-            "zt_total_mismatch_n": len(diffs),
-        },
-        "caliber": {
-            "version": engine.CALIBER_VERSION,
-            "revised": engine.CALIBER_REVISED,
-            "revision_note": engine.CALIBER_REVISION_NOTE,
-            "source": "track_pool.db::sentiment (ts=close) + xiaoshi_cache 涨停池",
-            "stage": "stage/stage_note 是规则硬判，与打分并列展示、不合并",
-            "window_includes_today": True,
-            "burst_formula": "clamp(20 − 炸板率×100, ±20)",
-            "promotion_formula": "clamp((晋级率 − 0.15) × 100, ±15)；分母 < %d 只不给分" % engine.MIN_PROMOTION_SAMPLE,
-        },
+        "ok": True, "asof": today["date"] if today else None,
+        "is_live": bool(lv.get("is_live", False)), "live_phase": lv.get("live_phase", "CLOSE"),
+        "live_time": lv.get("live_time"), "live_progress": lv.get("live_progress"), "live_early": bool(lv.get("live_early", False)),
+        "premium": today.get("premium") if today else None, "preopen_premium": lv.get("preopen_premium"),
+        "today": today, "history": window, "history_full_n": full_n, "n_trade_dates": n_trade_dates,
+        "window": engine.WINDOW, "base_score": engine.BASE_SCORE,
+        "bands": [{"lower": lo, "label": lbl} for lo, lbl in engine.BANDS],
+        "burst_sign": engine.BURST_SIGN, "min_promotion_sample": engine.MIN_PROMOTION_SAMPLE,
+        "caliber_version": engine.CALIBER_VERSION, "caliber_revised": engine.CALIBER_REVISED, "caliber_revision_note": engine.CALIBER_REVISION_NOTE,
+        "promotion": promotion, "checks": checks, "caliber": caliber,
     }
+
+
+def _enrich_point(point: Dict[str, Any], row: Dict[str, Any], *, rate: Any, base: Any, src: Any,
+                  promo_detail: Any = None, premium: Any = None, is_live: bool = False,
+                  live_phase: str = "CLOSE", live_time: Optional[str] = None, live_progress: Optional[float] = None,
+                  live_early: bool = False, preopen_premium: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    point.update({k: row.get(k) for k in _POINT_DAY_FIELDS})
+    point.update({
+        "promotion_2b": rate, "promotion_base": base, "promotion_source": src, "promotion_label": engine.PROMOTION_LABEL,
+        "promotions_detail": promo_detail, "premium": premium, "is_live": bool(is_live), "live_phase": live_phase,
+        "live_time": live_time, "live_progress": live_progress, "live_early": bool(live_early), "preopen_premium": preopen_premium,
+    })
+    return point
+
+
+def _cross_checks(series: Sequence[Dict[str, Any]], in_replay: bool, wm8: str) -> Dict[str, Any]:
+    totals = legacy.sector_ladder_totals(in_replay, wm8, _FILE_CACHE, _REPLAY_FILE_CACHE, _REPLAY_CACHE_LOCK, _lru_put, base=panel_dir())
+    return legacy.attach_cross_checks(series, totals)
+
+
+def build_payload(conn, history_days: int = 60, ctx: Any = None, *, now: Optional[_dt.datetime] = None) -> Dict[str, Any]:
+    tables = _existing_tables(conn)
+    in_replay, wm8 = _sim_watermark()
+    if "kline" in tables:
+        names_map, names_sig, eligible_names, eligible_codes = _load_stock_names_bundle(ctx)
+        hist_pkg = _compute_or_load_kline_history(
+            conn, history_days=history_days, ctx=ctx, tables=tables, names_sig=names_sig,
+            eligible_names=eligible_names, eligible_codes=eligible_codes, in_replay=in_replay, wm8=wm8,
+        )
+        if hist_pkg and hist_pkg.get("days"):
+            days: List[Dict[str, Any]] = hist_pkg["days"]
+            promotions = {d["trade_date"]: {"rate": az["rate"], "base": az.get("base"), "source": "kline_calc"}
+                          for d in days if (az := (d.get("promotions_detail") or {}).get("all_zt") or {}).get("rate") is not None}
+            series = engine.score_series(days, promotions)
+            for pt, dr in zip(series, days):
+                az = (dr.get("promotions_detail") or {}).get("all_zt") or {}
+                _enrich_point(pt, dr, rate=az.get("rate"), base=az.get("base"), src="kline_calc", promo_detail=dr.get("promotions_detail"), premium=dr.get("premium"))
+            live = _resolve_live_state(
+                ctx, latest_kline_date=str(hist_pkg.get("max_kline_date") or days[-1]["trade_date"]),
+                last_zt_streaks=hist_pkg.get("last_zt_streaks") or {}, recent_ipo_counts=hist_pkg.get("recent_ipo_counts") or {},
+                names_map=names_map, in_replay=in_replay, now=now,
+            )
+            if live["is_live"] and live.get("live_row") is not None:
+                lr = dict(live["live_row"])
+                lr["stage"], lr["stage_note"] = calc.infer_stage(lr, days[-1])
+                az_l = (lr.get("promotions_detail") or {}).get("all_zt") or {}
+                lpt = engine.score_live_point(lr, days, promotion_rate=az_l.get("rate"), promotion_base=az_l.get("base"), live_progress=live["live_progress"])
+                _enrich_point(lpt, lr, rate=az_l.get("rate"), base=az_l.get("base"), src="live_quotes", promo_detail=lr.get("promotions_detail"),
+                              premium=lr.get("premium"), is_live=True, live_phase=live["live_phase"], live_time=live["live_time"], live_progress=live["live_progress"], live_early=live["live_early"])
+                series.append(lpt)
+            elif live["live_phase"] == "PREOPEN" and series:
+                series[-1].update({"live_phase": "PREOPEN", "live_time": live["live_time"], "preopen_premium": live["preopen_premium"]})
+            promo_dates = [p["date"] for p in series if p.get("promotion_2b") is not None]
+            has_prem, ex_src = any(p.get("premium") is not None for p in series), hist_pkg.get("ex_div_source") or "none"
+            promo_meta = {
+                "factor_available": bool(promo_dates), "n_dates": len(promo_dates),
+                "first_date": promo_dates[0] if promo_dates else None, "last_date": promo_dates[-1] if promo_dates else None,
+                "min_sample": engine.MIN_PROMOTION_SAMPLE, "base_threshold": engine.PROMOTION_BASE, "label": engine.PROMOTION_LABEL,
+                "pool_dates": len(series), "pool_first": series[0]["date"], "pool_last": series[-1]["date"], "premium_available": has_prem,
+                "premium_reason": "基于沪深非 ST 日线与除权昨收现算昨日全涨停股今日涨幅（含 09:25 竞价溢价），暂不入 6 因子总分" if has_prem else "当前样本不足 2 个相邻交易日，暂无法计算昨日涨停溢价",
+                "caliber": f"3C 涨停连板率 = |昨日全涨停 ∩ 今日涨停| / |昨日全涨停|（中性基准 20%，分母 < {engine.MIN_PROMOTION_SAMPLE} 只不给分）；副栏并列展示 1进2 与 ≥2板综合",
+            }
+            caliber = {
+                "version": engine.CALIBER_VERSION, "revised": engine.CALIBER_REVISED, "revision_note": engine.CALIBER_REVISION_NOTE,
+                "source": f"track_pool.db::kline 现算（除权源={ex_src}）+ stock_names.json" + (" + LiveQuoteHub 盘中实时" if live["is_live"] else ""),
+                "universe": "仅沪深非 ST A 股（60/68.SH、00/30.SZ，剔北交所/ST/退/上市前5日新股；盘中叠加剔 N/C）" if names_map else "仅沪深 A 股（60/68.SH、00/30.SZ，未提供 stock_names.json 时跳过 ST 名称过滤）",
+                "ex_dividend_source": ex_src, "st_lookahead_note": "历史回溯按当日 stock_names.json 剔除 ST/退，67 日实测摘戴帽前视偏差约 0.27%",
+                "stage": "sentiment.stage 优先，缺失时由现算轻规则兜底；与连续分并列展示、不合并", "window_includes_today": True, "live_window_isolated": True,
+                "burst_formula": "clamp(20 − 炸板率×100, ±20)；盘中曾涨停 <10 只暂不给分",
+                "promotion_formula": f"clamp((涨停连板率 − 0.20) × 100, ±15)；分母 < {engine.MIN_PROMOTION_SAMPLE} 只不给分",
+            }
+            return _base_payload(today=series[-1], window=series[-history_days:] if history_days and history_days > 0 else series,
+                                 full_n=len(series), n_trade_dates=len(series), promotion=promo_meta, checks=_cross_checks(series, in_replay, wm8), caliber=caliber, live=live)
+
+    if "sentiment" in tables:
+        rows = legacy.load_sentiment(conn, wm8 if in_replay else "")
+        promotions, promo_meta = legacy.load_promotions(conn, in_replay, wm8, _FILE_CACHE, base=cache_dir())
+        series = engine.score_series(rows, promotions)
+        by_date = {r["trade_date"]: r for r in rows}
+        for pt in series:
+            s = promotions.get(pt["date"]) or {}
+            _enrich_point(pt, by_date.get(pt["date"]) or {}, rate=s.get("rate"), base=s.get("base"), src=s.get("source"))
+        caliber = {
+            "version": engine.CALIBER_VERSION, "revised": engine.CALIBER_REVISED, "revision_note": engine.CALIBER_REVISION_NOTE,
+            "source": "track_pool.db::sentiment (ts=close) + xiaoshi_cache 涨停池（无 kline 回退）",
+            "stage": "stage/stage_note 是规则硬判，与打分并列展示、不合并", "window_includes_today": True,
+            "burst_formula": "clamp(20 − 炸板率×100, ±20)",
+            "promotion_formula": f"clamp((涨停连板率 − 0.20) × 100, ±15)；分母 < {engine.MIN_PROMOTION_SAMPLE} 只不给分",
+        }
+        return _base_payload(
+            today=series[-1] if series else None, window=series[-history_days:] if history_days and history_days > 0 else series,
+            full_n=len(series), n_trade_dates=len(rows), promotion={k: v for k, v in promo_meta.items() if k != "origin"},
+            checks=_cross_checks(series, in_replay, wm8), caliber=caliber,
+        )
+
+    return _base_payload(
+        today=None, window=[], full_n=0, n_trade_dates=0,
+        promotion={"factor_available": False, "n_dates": 0, "min_sample": engine.MIN_PROMOTION_SAMPLE},
+        checks={"sector_ladder_files": 0, "zt_total_mismatch": [], "zt_total_mismatch_n": 0},
+        caliber={"version": engine.CALIBER_VERSION, "revised": engine.CALIBER_REVISED, "revision_note": engine.CALIBER_REVISION_NOTE},
+    )
+
+
+def load_daily_history(conn, *, min_days: int = 260, ctx: Any = None) -> Tuple[List[Dict[str, Any]], str]:
+    tables = _existing_tables(conn)
+    if "kline" not in tables:
+        return [], "none"
+    in_replay, wm8 = _sim_watermark()
+    _, names_sig, eligible_names, eligible_codes = _load_stock_names_bundle(ctx)
+    hist_pkg = _compute_or_load_kline_history(
+        conn, history_days=max(int(min_days) - 60, 200), ctx=ctx, tables=tables,
+        names_sig=names_sig, eligible_names=eligible_names, eligible_codes=eligible_codes, in_replay=in_replay, wm8=wm8,
+    )
+    if not (days := (hist_pkg or {}).get("days") or []):
+        return [], "none"
+    return [{
+        "trade_date": str(d.get("trade_date") or ""),
+        **{k: d.get(k) for k in ("up_cnt", "down_cnt", "zt_total", "dt_total", "zt_ever", "height", "lb2plus")},
+        "promotion_2b": None if (pr := ((d.get("promotions_detail") or {}).get("all_zt") or {}).get("rate")) is None else round(float(pr) * 100.0, 4),
+        "promotion_base": ((d.get("promotions_detail") or {}).get("all_zt") or {}).get("base"),
+    } for d in days], "emotion_v2"
+
+
+def prewarm_replay(conn, *, wm8: str, history_days: int = 200, ctx: Any = None) -> Dict[str, Any]:
+    if not (w8 := calc.normalize_date8(wm8)):
+        return {"ok": False, "reason": "invalid_wm8"}
+    if "kline" not in (tables := _existing_tables(conn)):
+        return {"ok": False, "reason": "no_kline_table"}
+    _, names_sig, eligible_names, eligible_codes = _load_stock_names_bundle(ctx)
+    hist_pkg = _compute_or_load_kline_history(
+        conn, history_days=max(int(history_days or 200), 200), ctx=ctx, tables=tables,
+        names_sig=names_sig, eligible_names=eligible_names, eligible_codes=eligible_codes, in_replay=True, wm8=w8,
+    )
+    return {"ok": bool(hist_pkg and hist_pkg.get("days")), "wm8": w8, "days": len((hist_pkg or {}).get("days") or [])}
 
 
 def clear_cache() -> None:
-    """测试与离线脚本用：丢掉进程内文件缓存。"""
     _FILE_CACHE.clear()
+    _DAILY_MEM_CACHE.clear()
+    _NAMES_MEM_CACHE.clear()
+    with _REPLAY_CACHE_LOCK:
+        _REPLAY_MEM_CACHE.clear()
+        _REPLAY_FILE_CACHE.clear()

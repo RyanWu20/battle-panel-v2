@@ -32,6 +32,7 @@ jobs:
       PANEL_V2_PAPER_DIR: ${{ github.workspace }}/data/panel_v2/paper
       PANEL_V2_NOTIFY_DISABLE: "1"
       PANEL_V2_PREWARM: "0"
+      PANEL_V2_NEWS_SCHEDULER: "0"
 
     steps:
       - uses: actions/checkout@v4
@@ -46,6 +47,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+          pip install pyarrow
 
       - name: 跑测试
         run: python -m pytest app tools -q

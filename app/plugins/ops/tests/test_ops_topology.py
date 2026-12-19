@@ -2,7 +2,7 @@
 """ops 插件动态拓扑聚合接口契约测试（GET /api/ops/topology）。
 
 覆盖点：
-1. `create_app()` 全量 20 插件端到端请求与 41 份产物 100% 归属 7 大数据域；
+1. 全量 20+ 插件端到端请求与 44 份产物 100% 归属 7 大数据域；
 2. 故障传播与降级：critical 产物陈旧 → hub error → 下游消费插件 degraded + stale_upstream；
 3. 根因聚类与前向 BFS：`OH_PostCloseChain` 失败归并下游 hub，无上游任务解释的 critical 陈旧 hub 独立报 incident，error 优先排序；
 4. 插件加载失败（ok=False）与禁用（enabled=False）状态及跨插件依赖降级；
@@ -205,14 +205,9 @@ def _mount_ops_app(
 # ---------------------------------------------------------------- 1. 全量 20 插件 + 41 产物
 
 
-def test_create_app_full_20_plugins_and_41_artifacts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_full_plugins_and_44_artifacts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ops_doc = _sample_ops_doc()
-    ops_file = tmp_path / "ops_status.json"
-    ops_file.write_text(json.dumps(ops_doc, ensure_ascii=False), encoding="utf-8")
-    monkeypatch.setitem(core_paths.READABLE_PANEL, "ops", ops_file)
-
-    app = core_main.create_app()
-    client = TestClient(app)
+    _, client, _ = _mount_ops_app(tmp_path, monkeypatch, ops_doc)
     res = client.get("/api/ops/topology")
     assert res.status_code == 200
     body = res.json()
@@ -224,10 +219,11 @@ def test_create_app_full_20_plugins_and_41_artifacts(tmp_path: Path, monkeypatch
     # 四泳道完整有序
     assert [ln["id"] for ln in body["lanes"]] == ["entry", "runtime", "data", "plugins"]
 
-    # 20 个插件全部出现且元信息准确
+    # 全量现役插件全部出现且元信息准确（含 provider 插件）
+    expected_plugins = len(core_main.discover_plugin_dirs(core_paths.PLUGINS_DIR))
     plugin_nodes = {n["name"]: n for n in body["nodes"] if n["lane"] == "plugins"}
-    assert len(plugin_nodes) == 20
-    assert body["summary"]["plugins_total"] == 20
+    assert len(plugin_nodes) == expected_plugins and expected_plugins >= 21
+    assert body["summary"]["plugins_total"] == expected_plugins
     assert plugin_nodes["sector"]["card_key"] == "sector::sector.board"
     assert plugin_nodes["dashboard"]["card_key"] == "dashboard::dashboard.main"
     assert plugin_nodes["sim"]["card_key"] == "sim::sim.main"
@@ -245,9 +241,9 @@ def test_create_app_full_20_plugins_and_41_artifacts(tmp_path: Path, monkeypatch
     assert expected_hubs.issubset(data_nodes.keys())
     assert {"core:quotes", "core:notify", "core:prewarm"}.issubset(data_nodes.keys())
 
-    # 41 份契约产物 100% 归入 7 个 hub 的 metrics.children
+    # 44 份契约产物 100% 归入 7 个 hub 的 metrics.children
     contract_keys = set(core_paths.load_artifacts_contract().keys())
-    assert len(contract_keys) == 41
+    assert len(contract_keys) == 44
     mapped_keys: set[str] = set()
     for hid in expected_hubs:
         for ch in data_nodes[hid]["metrics"]["children"]:

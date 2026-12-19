@@ -44,37 +44,20 @@ NODE_BIN = shutil.which("node")
 TZ_CN = dt.timezone(dt.timedelta(hours=8))
 
 ORIGINAL_13_NAV_KEYS = [
-    "dashboard::dashboard.main",
-    "alert::alert.main",
     "intraday::intraday.main",
-    "event::event.main",
+    "thermometer::thermometer.main",
     "sector::sector.board",
-    "concept::concept.main",
-    "review::review.main",
+    "daxiao::daxiao.main",
     "watchlist::watchlist.main",
     "selection::selection.main",
-    "thermometer::thermometer.main",
-    "valuation::valuation.main",
-    "daxiao::daxiao.main",
+    "review::review.main",
+    "dashboard::dashboard.main",
+    "agent_arena::agent_arena.main",
+    "alert::alert.main",
     "ops::ops.main",
 ]
 
-FULL_14_NAV_KEYS = [
-    "dashboard::dashboard.main",
-    "alert::alert.main",
-    "intraday::intraday.main",
-    "event::event.main",
-    "sim::sim.main",
-    "sector::sector.board",
-    "concept::concept.main",
-    "review::review.main",
-    "watchlist::watchlist.main",
-    "selection::selection.main",
-    "thermometer::thermometer.main",
-    "valuation::valuation.main",
-    "daxiao::daxiao.main",
-    "ops::ops.main",
-]
+FULL_14_NAV_KEYS = list(ORIGINAL_13_NAV_KEYS)
 
 
 @pytest.fixture(autouse=True)
@@ -113,7 +96,7 @@ def _isolate_output_dirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pat
     return out_dir
 
 
-def _run_node_nav_keys(plugins_payload: list[dict[str, Any]]) -> list[str]:
+def _run_node_nav_items(plugins_payload: list[dict[str, Any]]) -> list[dict[str, Any]]:
     assert NODE_BIN, "需要 node 来实跑 shell_nav.js navItems/flattenCards"
     src = SHELL_NAV_JS.read_text(encoding="utf-8")
     m_nav = re.search(r"const NAV = \[[\s\S]*?\n\];", src)
@@ -132,7 +115,7 @@ def _run_node_nav_keys(plugins_payload: list[dict[str, Any]]) -> list[str]:
         f"{rt}\n"
         f"const plugins = {json.dumps(plugins_payload, ensure_ascii=False)};\n"
         "const items = navItems(flattenCards(plugins));\n"
-        "process.stdout.write(JSON.stringify(items.map(it => it.key)));\n"
+        "process.stdout.write(JSON.stringify(items));\n"
     )
     proc = subprocess.run(
         [NODE_BIN, "-e", script],
@@ -142,6 +125,10 @@ def _run_node_nav_keys(plugins_payload: list[dict[str, Any]]) -> list[str]:
         check=True,
     )
     return json.loads(proc.stdout)
+
+
+def _run_node_nav_keys(plugins_payload: list[dict[str, Any]]) -> list[str]:
+    return [it["key"] for it in _run_node_nav_items(plugins_payload)]
 
 
 def _copy_plugins_without_sim(dst_root: Path, *, include_disabled_sim: bool = False) -> Path:
@@ -231,21 +218,22 @@ def test_sim_enabled_full_20_plugins_and_routes(
     app = core_main.create_app()
     client = TestClient(app)
 
-    # 1. /api/health & /_plugins/health 全绿，20 插件全部 ok=True
+    # 1. /api/health & /_plugins/health 全绿，全量现役插件全部 ok=True
+    expected_total = len(core_main.discover_plugin_dirs(paths.PLUGINS_DIR))
     r_health = client.get("/api/health")
     assert r_health.status_code == 200
     health_body = r_health.json()
     assert health_body["ok"] is True
-    assert health_body["version"] == CORE_VERSION == "0.4.0"
-    assert len(health_body["plugins"]) == 20
+    assert health_body["version"] == CORE_VERSION
+    assert len(health_body["plugins"]) == expected_total and expected_total >= 21
     assert "sim" in health_body["plugins"]
 
     r_phealth = client.get("/_plugins/health")
     assert r_phealth.status_code == 200
     phealth = r_phealth.json()
     assert phealth["ok"] is True
-    assert phealth["core_version"] == "0.4.0"
-    assert len(phealth["plugins"]) == 20
+    assert phealth["core_version"] == CORE_VERSION
+    assert len(phealth["plugins"]) == expected_total
     bad = [(p["id"], p["error"]) for p in phealth["plugins"] if not p["ok"]]
     assert not bad, f"存在加载失败插件: {bad}"
 
@@ -261,7 +249,14 @@ def test_sim_enabled_full_20_plugins_and_routes(
     assert by_id["sim"]["nav"]["label"] == "模拟道场"
     assert by_id["sim"]["nav"]["order"] == 42
     if NODE_BIN:
-        assert _run_node_nav_keys(plugins) == FULL_14_NAV_KEYS
+        nav_items = _run_node_nav_items(plugins)
+        assert [it["key"] for it in nav_items] == FULL_14_NAV_KEYS
+        dash_nav = next(it for it in nav_items if it["key"] == "dashboard::dashboard.main")
+        assert dash_nav["label"] == "模拟道场"
+        assert [st["key"] for st in (dash_nav.get("subTabs") or [])] == [
+            "dashboard::dashboard.main",
+            "sim::sim.main",
+        ]
 
     # 3. 核心只读入口全部 200
     for ep in ("/api/p/sim/bootstrap", "/api/p/sim/dojo/scenarios", "/api/p/sim/replay/windows"):
@@ -295,20 +290,21 @@ def test_sim_unplugged_or_disabled_zero_impact(
     assert contract.get_hook("sim.panel_json") is None
     assert contract.get_hook("sim.quotes") is None
 
-    # 2. /api/health 与 /_plugins/health 全绿，其余 19 插件全部 ok=True
+    # 2. /api/health 与 /_plugins/health 全绿，其余全部插件 ok=True
+    expected_without_sim = len(core_main.discover_plugin_dirs(paths.PLUGINS_DIR)) - 1
     r_health = client.get("/api/health")
     assert r_health.status_code == 200
     hbody = r_health.json()
     assert hbody["ok"] is True
     assert "sim" not in hbody["plugins"]
-    assert len(hbody["plugins"]) == 19
+    assert len(hbody["plugins"]) == expected_without_sim
 
     r_phealth = client.get("/_plugins/health")
     assert r_phealth.status_code == 200
     ph = r_phealth.json()
     assert ph["ok"] is True
     enabled_recs = [p for p in ph["plugins"] if p["enabled"]]
-    assert len(enabled_recs) == 19
+    assert len(enabled_recs) == expected_without_sim
     assert all(p["ok"] is True for p in ph["plugins"])
     if mode == "disabled":
         sim_rec = next(p for p in ph["plugins"] if p["id"] == "sim")
@@ -385,10 +381,14 @@ def test_sim_unplugged_or_disabled_zero_impact(
     # 原 sim 路由自然 404（已拔出/禁用）
     assert client.get("/api/p/sim/bootstrap").status_code == 404
 
-    # 5. shell_nav 侧栏精确退回原始 13 个页签顺序
+    # 5. shell_nav 侧栏保持 10 项结构，dashboard 回退为「仪表盘」且 subTabs 不再含 sim::sim.main
     plugins = client.get("/_plugins").json()["plugins"]
     if NODE_BIN:
-        assert _run_node_nav_keys(plugins) == ORIGINAL_13_NAV_KEYS
+        nav_items = _run_node_nav_items(plugins)
+        assert [it["key"] for it in nav_items] == ORIGINAL_13_NAV_KEYS
+        dash_nav = next(it for it in nav_items if it["key"] == "dashboard::dashboard.main")
+        assert dash_nav["label"] == "仪表盘"
+        assert "sim::sim.main" not in [st["key"] for st in (dash_nav.get("subTabs") or [])]
 
 
 # ---------------------------------------------------------------- 测试 C：端到端时光机防剧透集成
@@ -507,11 +507,25 @@ def test_e2e_replay_time_veil_and_anti_spoiler(
         assert r_th_dims.status_code == 200, r_th_dims.text[:300]
         _assert_no_future_dates_in_tree(r_th_dims.json(), watermark_d8, _path="thermometer.dims")
 
-        # 6. /api/panic：200 且无 > W_daily 日期泄露
+        # 6. /api/panic：200 且遵循 V3 实时恐慌度防未来口径（无 > target_date 日期、盘中 2 维 limit_down=None、分时 <= 10:30）
         r_panic = client.get("/api/panic", headers=replay_headers)
         assert r_panic.status_code == 200, r_panic.text[:300]
         panic_body = r_panic.json()
-        _assert_no_future_dates_in_tree(panic_body, watermark_d8, _path="panic")
+        _assert_no_future_dates_in_tree(panic_body, target_date, _path="panic")
+        assert panic_body.get("ok") is True
+        assert panic_body.get("mode") == "live", f"盘中回放 /api/panic 应为 live，实际 {panic_body.get('mode')}"
+        assert panic_body.get("trade_date") == target_date
+        p_intra = panic_body.get("intraday_series") or []
+        assert len(p_intra) > 0, "盘中回放 /api/panic intraday_series 不应为空"
+        assert all(str(pt.get("t") or "") <= "10:30" for pt in p_intra), f"panic 分时泄露未来分钟: {p_intra[-1]}"
+        assert str(p_intra[-1].get("t") or "") <= "10:30"
+        assert all(pt.get("limit_down") is None and pt.get("limit_down_pct") is None for pt in p_intra), (
+            "盘中 panic intraday_series 不得假填 limit_down=0"
+        )
+        ld_item = next((it for it in (panic_body.get("items") or []) if isinstance(it, dict) and it.get("key") == "limit_down"), None)
+        assert ld_item is not None and ld_item.get("value") is None and ld_item.get("count") is None, (
+            f"盘中 panic 头部 limit_down 必须为 None，绝不假填 0: {ld_item}"
+        )
 
         # 7. /api/p/kline/bars/600519.SH：200 且所有 bar 日期 <= 20261203（含盘中合成日K，零未来日）
         r_kline = client.get("/api/p/kline/bars/600519.SH", headers=replay_headers)

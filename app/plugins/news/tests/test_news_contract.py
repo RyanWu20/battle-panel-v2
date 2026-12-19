@@ -67,9 +67,9 @@ ROWS = [
     # ★★★：命中重大事件词（胡塞）且多源同报
     ("cls:9", "cls", T0 - 2400, "也门胡塞武装称袭击了沙特港口", "也门胡塞武装称袭击了沙特港口", "", "U2"),
     ("em:9", "em", T0 - 2500, "也门胡塞武装称袭击了沙特港口", "也门胡塞武装称袭击了沙特港口（东财）", "", "U2"),
-    # major：主体白名单 + 事件类型词（usability 是 U4，分类把它藏起来了）
+    # major：主体白名单 + 事件类型词（usability 是 U0，分类未覆盖但必看不能漏）
     ("cls:10", "cls", T0 - 2700, "李强同澳大利亚总理共同出席第九届中澳工商界CEO圆桌会",
-     "李强同澳大利亚总理共同出席第九届中澳工商界CEO圆桌会", "", "U4"),
+     "李强同澳大利亚总理共同出席第九届中澳工商界CEO圆桌会", "", "U0"),
     # major：标题是日汇总（usability 是 U0）
     ("cls:11", "cls", T0 - 2760, "11月21日周六《新闻联播》要闻18条",
      "11月21日周六《新闻联播》要闻18条：一、…", "", "U0"),
@@ -195,11 +195,13 @@ def test_meta_counts_after_fold(tmp_path):
     c = _client(tmp_path)
     d = c.get("/api/p/news/meta").json()
     assert d["date"] == "20261121"
-    # 10 条原始行折成 8 行：必看 3（cls:1 持仓 + g1 持仓 + g2 事件多源）、重要 4（再+em:8）、未分类 1
+    # 16 条原始行折成 14 行；必看 7（cls:10/cls:11/4条美联储 + g2 多源地缘突发）；未分类 3（em:4/cls:10/cls:11）
     c = d["counts"]
-    # 16 条原始行折成 14 行；必看 6（2 + 4 条美联储同族）
-    assert (c["major"], c["mine"], c["all"], c["unclassified"]) == (6, 2, 14, 2)
-    assert (c["must"], c["important"], c["tradeable"]) == (3, 8, 5)
+    assert (c["major"], c["mine"], c["all"], c["unclassified"]) == (7, 2, 14, 3)
+    # 统一分级：所有 major=1 + 持仓 U1/U2 均为 S(3星) -> must=9；A级 em:8 -> important=10；tradeable=5
+    assert (c["must"], c["important"], c["tradeable"]) == (9, 10, 5)
+    assert d["cleaning"]["raw_total"] == 16 and d["cleaning"]["dedup_total"] == 14
+    assert d["cleaning"]["removed"] == 2
     assert d["focus"]["ok"] is True and d["focus"]["count"] == 2
 
 
@@ -260,22 +262,22 @@ def test_names_missing_degrades_to_literal(tmp_path):
 
 def test_list_views(tmp_path):
     c = _client(tmp_path)
-    assert c.get("/api/p/news/list?view=must").json()["total"] == 3
-    assert c.get("/api/p/news/list?view=important").json()["total"] == 8
+    assert c.get("/api/p/news/list?view=must").json()["total"] == 9
+    assert c.get("/api/p/news/list?view=important").json()["total"] == 10
     assert c.get("/api/p/news/list?view=mine").json()["total"] == 2
     assert c.get("/api/p/news/list?view=tradeable").json()["total"] == 5
     assert c.get("/api/p/news/list?view=all").json()["total"] == 14
     unc = c.get("/api/p/news/list?view=unclassified").json()
-    assert unc["total"] == 2   # em:4（成立智算）+ cls:11（新闻联播汇总，U0 但 major=1）
+    assert unc["total"] == 3   # em:4 + cls:10 + cls:11
 
 
 def test_list_order_star_then_time_and_paging(tmp_path):
-    """排序：星级倒序 → 同级内时间倒序（任务书 §7.3）；分页在折叠后的行上切。"""
+    """排序：星级倒序 → 同级内时间倒序；分页在折叠后的行上切。"""
     c = _client(tmp_path)
     d = c.get("/api/p/news/list?view=all&limit=2&offset=0").json()
     assert [r["uid"] for r in d["rows"]] == ["cls:1", "em:9"]
     d2 = c.get("/api/p/news/list?view=all&limit=2&offset=2").json()
-    assert [r["uid"] for r in d2["rows"]] == ["em:6", "em:8"]
+    assert [r["uid"] for r in d2["rows"]] == ["cls:10", "cls:11"]
     stars = [r["importance"] for r in d["rows"] + d2["rows"]]
     assert stars == sorted(stars, reverse=True), "星级必须递减"
 
@@ -296,8 +298,9 @@ def test_empty_title_falls_back_to_first_sentence(tmp_path):
     d = _client(tmp_path).get("/api/p/news/list?view=all&q=比特币").json()
     row = d["rows"][0]
     assert row["title"] == ""
-    assert row["title_show"].startswith("财联社11月21日电，比特币跌破57000美元")
-    assert len(row["title_show"]) <= 61
+    # 重构后自动剥离「财联社11月21日电，」电头
+    assert row["title_show"].startswith("比特币跌破57000美元")
+    assert len(row["title_show"]) <= 69
 
 
 # ---------------------------------------------------------------- /item
@@ -344,12 +347,13 @@ def test_db_missing_returns_503(tmp_path):
 # ---------------------------------------------------------------- 静态禁令
 
 def test_plugin_has_no_direct_sqlite(tmp_path):
-    src = (PLUGIN_DIR / "backend.py").read_text(encoding="utf-8")
-    assert "sqlite3.connect" not in src
-    assert "subprocess" not in src
+    for name in ("backend.py", "cleaning.py", "grading.py", "stock_filter.py"):
+        src = (PLUGIN_DIR / name).read_text(encoding="utf-8")
+        assert "sqlite3.connect" not in src
+        assert "subprocess" not in src
 
 
-# ---------------------------------------------------------------- 星级（importance）
+# ---------------------------------------------------------------- 星级（importance）与统一分级（S/A/B/C）
 
 def _rows(c, view="all"):
     return {r["uid"]: r for r in c.get("/api/p/news/list?view=%s&limit=99" % view).json()["rows"]}
@@ -358,7 +362,8 @@ def _rows(c, view="all"):
 def test_importance_focus_hit_is_three(tmp_path):
     rows = _rows(_client(tmp_path))
     assert rows["cls:1"]["importance"] == 3
-    assert rows["cls:1"]["importance_why"] == "focus_hit"
+    assert rows["cls:1"]["grade"] == "S"
+    assert rows["cls:1"]["importance_why"] == "focus_catalyst:U1"
 
 
 def test_importance_event_multi_source_is_three(tmp_path):
@@ -391,7 +396,7 @@ def test_home_has_two_sections(tmp_path):
     d = _client(tmp_path).get("/api/p/news/home").json()
     secs = {s["id"]: s for s in d["sections"]}
     assert set(secs) == {"major", "mine"}
-    assert secs["major"]["title"] == "必看" and secs["major"]["total"] == 6
+    assert secs["major"]["title"] == "必看" and secs["major"]["total"] == 7
     assert secs["mine"]["title"] == "跟我有关" and secs["mine"]["total"] == 2
     assert d["empty"] is False
 
@@ -408,15 +413,15 @@ def test_major_folded_by_subject(tmp_path):
     assert sum(g["total"] for g in major["groups"]) == major["total"]
 
 
-def test_major_hit_even_when_usability_noise(tmp_path):
-    """major=1 的条目即使 usability=U4/U0 也必须在必看里（两者不许联动）。"""
+def test_major_hit_even_when_usability_u0(tmp_path):
+    """major=1 的 U0 外交/要闻汇总条目仍进必看且必为 S(3星)，杜绝 1星+必看 矛盾。"""
     rows = {r["uid"]: r for r in _client(tmp_path).get(
         "/api/p/news/list?view=major&limit=99").json()["rows"]}
-    assert rows["cls:10"]["usability"] == "U4"
-    assert rows["cls:10"]["major"] == 1
+    assert rows["cls:10"]["usability"] == "U0"
+    assert rows["cls:10"]["major"] == 1 and rows["cls:10"]["grade"] == "S" and rows["cls:10"]["importance"] == 3
     assert rows["cls:10"]["major_why"].startswith("subject_and_event")
     assert rows["cls:11"]["usability"] == "U0"
-    assert rows["cls:11"]["major"] == 1
+    assert rows["cls:11"]["major"] == 1 and rows["cls:11"]["grade"] == "S" and rows["cls:11"]["importance"] == 3
     assert rows["cls:11"]["major_why"].startswith("digest_title")
 
 
@@ -424,7 +429,7 @@ def test_home_empty_when_no_major_and_no_mine(tmp_path, monkeypatch):
     """两段都空 → empty=true（页面显示空态，不拿全量填）。"""
     fake = {"meta": {}, "items": [{"code": "600000.SH", "name": "浦发银行"}]}
     d = _client(tmp_path, focus=fake).get("/api/p/news/home").json()
-    assert d["sections"][0]["total"] == 6      # major 仍在
+    assert d["sections"][0]["total"] == 7      # major 仍在
     assert d["sections"][1]["total"] == 0      # mine 空
     assert d["empty"] is False                 # 有一段不空就不是空态
 
@@ -618,3 +623,279 @@ def test_health_backfill_run_log_fallback(tmp_path):
     assert h["schedule_mode"] == "on_demand"
     assert h["lag_collect_min"] is not None and h["lag_collect_min"] <= 10
     assert "采集掉队" not in h["warn"]
+
+
+# ---------------------------------------------------------------- v2 清洗去重 + 统一 S/A/B/C 分级专项
+
+def test_semantic_dedup_ruixinwei_and_guardrails_and_hide_noise(tmp_path):
+    """瑞芯微 3 条跨源+3小时改写聚成 1 条（A级+U4+mine），*ST瑞茂/*ST东珠不误合，玩转ETF不进必看且可 hide_noise 过滤。"""
+    db = tmp_path / "news_v2.db"
+    conn = sqlite3.connect(db)
+    conn.executescript(SCHEMA)
+    t0 = T0
+    sample = [
+        ("em:rx1", "em", t0, "瑞芯微：股东励民拟向浙江大学教育基金会无偿捐赠85-90万股公司股份",
+         "瑞芯微(603893.SH)公告称，公司股东励民为支持浙江大学教育事业，拟向浙江大学教育基金会无偿捐赠其直接持有的85-90万股无限售条件流通股，占公司总股本的0.20%-0.21%。",
+         "603893", "", "U4"),
+        ("cls:rx1", "cls", t0, "瑞芯微：实控人励民拟向浙江大学教育基金会无偿捐赠85-90万股公司股份 按收盘价计对应市值约1.8亿元-1.9亿元",
+         "财联社12月14日电，瑞芯微(603893.SH)公告称，公司股东励民为支持浙江大学教育事业，拟向浙江大学教育基金会无偿捐赠其直接持有的85-90万股无限售条件流通股，占公司总股本的0.20%-0.21%。小财注：对应市值约1.8亿元-1.9亿元。",
+         "603893", "B", "U4"),
+        ("em:rx2", "em", t0 + 10478, "瑞芯微：实控人励民拟向母校浙江大学捐赠股份 总价值或超1.8亿元",
+         "瑞芯微12月14日公告，公司实际控制人励民为支持母校浙江大学教育事业，拟向浙江大学教育基金会无偿捐赠其直接持有的85万-90万股无限售条件流通股，占公司总股本的0.20%-0.21%。以瑞芯微今日收盘价计算，市值约1.8亿元-1.9亿元。",
+         "603893", "", "U4"),
+        # 不同退市股：不得误合
+        ("em:rm", "em", t0 + 60, "*ST瑞茂：股票触及交易类强制退市 12月15日起停牌",
+         "*ST瑞茂：股票触及交易类强制退市 12月15日起停牌", "600180", "", "U1"),
+        ("em:dz", "em", t0 + 120, "*ST东珠：股票触及交易类强制退市 12月15日起停牌",
+         "*ST东珠：股票触及交易类强制退市 12月15日起停牌", "603359", "", "U1"),
+        # 营销软文：不得进必看，标 C 级噪音
+        ("cls:ad", "cls", t0 + 180, "【玩转ETF】海内外大厂进展不断，美联储降息催化可期",
+         "【玩转ETF】海内外大厂进展不断，美联储降息催化可期", "", "C", "U4"),
+        # 投行预测 U4：不得进必看
+        ("cls:u4", "cls", t0 + 240, "大摩：预计美联储将在明年1月、3月和4月加息",
+         "大摩：预计美联储将在明年1月、3月和4月加息", "", "C", "U4"),
+        # 纯 U5 噪音
+        ("cls:u5", "cls", t0 + 300, "中央气象台继续发布暴雪蓝色预警",
+         "中央气象台继续发布暴雪蓝色预警", "", "C", "U5"),
+    ]
+    for uid, src, ts, title, content, codes, lvl, use in sample:
+        conn.execute(
+            "INSERT INTO news_raw(uid,source,source_id,source_ts,trade_date,time_text,fetched_at,"
+            "title,content,url,source_level,stock_codes,stock_names) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (uid, src, uid.split(":")[1], ts, "20261214", "", "2026-12-14T22:30:00+08:00",
+             title, content, ("https://cls.cn/" + uid if src == "cls" else ""), lvl, codes, ""),
+        )
+        conn.execute("INSERT INTO news_tag(uid,usability,rule_version) VALUES(?,?,?)", (uid, use, "u3.0"))
+    conn.execute("INSERT INTO source_state(source,status,last_success_at,last_nonempty_at) "
+                 "VALUES('cls','ok','2026-12-14 22:30:00','2026-12-14 22:30:00')")
+    conn.commit()
+    conn.close()
+
+    focus = {"meta": {}, "items": [{"code": "603893.SH", "name": "瑞芯微"}]}
+    names = {"names": {"603893": "瑞芯微", "600180": "*ST瑞茂", "603359": "*ST东珠"}}
+    app = FastAPI()
+    app.include_router(backend.register(FakeCtx(db, focus, names)), prefix="/api/p/news")
+    c = TestClient(app)
+
+    meta = c.get("/api/p/news/meta?date=20261214").json()
+    assert meta["cleaning"]["raw_total"] == 8
+    assert meta["cleaning"]["dedup_total"] == 6
+    assert meta["cleaning"]["removed"] == 2
+    assert meta["cleaning"]["noise_total"] == 2  # cls:ad + cls:u5
+    assert meta["counts"]["major"] == 0, "玩转ETF 与 U4 投行预测绝不进必看"
+    assert meta["counts"]["mine"] == 1
+
+    mine_rows = c.get("/api/p/news/list?view=mine&date=20261214").json()["rows"]
+    assert len(mine_rows) == 1
+    rx = mine_rows[0]
+    assert rx["uid"] == "cls:rx1"
+    assert rx["group_n"] == 3 and rx["group_sources"] == 2 and rx["merged_count"] == 2
+    assert rx["usability"] == "U4" and rx["grade"] == "A" and rx["importance"] == 2
+
+    # /item 应返回全部 3 条语义簇成员
+    item_res = c.get("/api/p/news/item?uid=cls:rx1").json()
+    assert len(item_res["members"]) == 3
+    assert {m["uid"] for m in item_res["members"]} == {"em:rx1", "cls:rx1", "em:rx2"}
+
+    # *ST瑞茂 与 *ST东珠 必须分列 2 条
+    all_rows = c.get("/api/p/news/list?view=all&date=20261214").json()["rows"]
+    assert {"em:rm", "em:dz"} <= {r["uid"] for r in all_rows}
+
+    # hide_noise=1 过滤掉 cls:ad 与 cls:u5，保留其余 4 条
+    clean_rows = c.get("/api/p/news/list?view=all&date=20261214&hide_noise=true").json()["rows"]
+    assert len(clean_rows) == 4
+    assert "cls:ad" not in {r["uid"] for r in clean_rows}
+    assert "cls:u5" not in {r["uid"] for r in clean_rows}
+
+
+# ---------------------------------------------------------------- /latest 增量横幅端点
+
+def test_latest_default_sa_cursor_short_circuit_and_filters(tmp_path):
+    """/latest 默认只返回 S/A、支持 cursor 零开销短路、新增入库后游标失效、支持 grades/mine_only 与空库/缺库边界。"""
+    db = tmp_path / "news_latest.db"
+    _mk_db(db)
+    app = FastAPI()
+    app.include_router(backend.register(FakeCtx(db, FOCUS, STOCK_NAMES)), prefix="/api/p/news")
+    c = TestClient(app)
+
+    # 1. 默认 grades=S,A：只含 S/A（排除 B/C），返回 cursor / server_ts / cluster_uids / snippet
+    r1 = c.get("/api/p/news/latest").json()
+    assert r1["ok"] is True and r1["changed"] is True
+    assert r1["date"] == "20261121"
+    assert r1["cursor"].startswith("20261121:")
+    assert isinstance(r1["server_ts"], int) and r1["server_ts"] > 0
+    assert r1["total"] == 10  # 9 S + 1 A (em:8)
+    assert all(row["grade"] in ("S", "A") for row in r1["rows"])
+    assert all("cluster_uids" in row and "snippet" in row and "content" not in row for row in r1["rows"])
+
+    # 2. 原样带回 cursor：零开销短路返回 changed=False & rows=[]
+    r2 = c.get("/api/p/news/latest", params={"cursor": r1["cursor"]}).json()
+    assert r2["ok"] is True and r2["changed"] is False
+    assert r2["cursor"] == r1["cursor"]
+    assert r2["rows"] == []
+
+    # 3. grades=S 仅返回 S；mine_only=true 仅返回 mine=True
+    rs = c.get("/api/p/news/latest", params={"grades": "S"}).json()
+    assert rs["total"] == 9 and all(row["grade"] == "S" for row in rs["rows"])
+    rm = c.get("/api/p/news/latest", params={"mine_only": "true"}).json()
+    assert rm["total"] == 2 and all(row["mine"] is True for row in rm["rows"])
+
+    # 4. 库内新增一条 S 级快讯后，旧 cursor 立即失效并返回新条目
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "INSERT INTO news_raw(uid,source,source_id,source_ts,trade_date,time_text,fetched_at,"
+        "title,content,url,source_level,stock_codes,stock_names) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("cls:999", "cls", "999", T0 + 120, "20261121", "", "2026-11-21T12:02:00+08:00",
+         "央行宣布全面降准0.5个百分点", "央行宣布全面降准0.5个百分点，释放长期流动性",
+         "https://cls.cn/999", "A", "", ""),
+    )
+    conn.execute("INSERT INTO news_tag(uid,usability,rule_version) VALUES('cls:999','U2','u3.0')")
+    conn.commit()
+    conn.close()
+
+    r3 = c.get("/api/p/news/latest", params={"cursor": r1["cursor"]}).json()
+    assert r3["ok"] is True and r3["changed"] is True
+    assert r3["cursor"] != r1["cursor"]
+    assert r3["rows"][0]["uid"] == "cls:999" and r3["rows"][0]["grade"] == "S"
+
+    # 5. 空表返回 changed=False & rows=[]
+    empty_db = tmp_path / "news_empty.db"
+    conn = sqlite3.connect(empty_db)
+    conn.executescript(SCHEMA)
+    conn.commit()
+    conn.close()
+    app_empty = FastAPI()
+    app_empty.include_router(backend.register(FakeCtx(empty_db, FOCUS, STOCK_NAMES)), prefix="/api/p/news")
+    re_res = TestClient(app_empty).get("/api/p/news/latest").json()
+    assert re_res["ok"] is True and re_res["changed"] is False and re_res["rows"] == []
+
+    # 6. 缺库返回 503
+    class NoDbCtx:
+        def db_read(self, name):
+            raise FileNotFoundError(name)
+
+    app_missing = FastAPI()
+    app_missing.include_router(backend.register(NoDbCtx()), prefix="/api/p/news")
+    assert TestClient(app_missing).get("/api/p/news/latest").status_code == 503
+
+
+# ---------------------------------------------------------------- 个股 K 线强清洗（strict）
+
+def test_list_by_code_strict_stock_cleaning(tmp_path):
+    """按 code 查询默认 strict=true：剔除板块拉升/涨停播报/复盘汇总/ETF软文/付费专栏/券商研报/子串误撞/被动客户陪衬/U5，保留个股重要实质信息。"""
+    db = tmp_path / "news_stock_clean.db"
+    conn = sqlite3.connect(db)
+    conn.executescript(SCHEMA)
+    t0 = T0
+    sample = [
+        # --- 必须剔除 ---
+        ("em:sec1", "em", t0, "半导体板块短线拉升 上海贝岭涨停",
+         "半导体板块短线拉升，上海贝岭涨停，大港股份等跟涨。", "002077 600171", "", "U1"),
+        ("cls:lim1", "cls", t0 - 60, "北方华创触及涨停",
+         "北方华创触及涨停，成交额超30亿元。", "002371", "", "U1"),
+        ("cls:rec1", "cls", t0 - 120, "午评：科创50指数半日涨0.63% 人形机器人概念股集体走强",
+         "午评：科创50涨0.63%，大港股份、恒玄科技等走强。", "002077", "", "U1"),
+        ("cls:rec2", "cls", t0 - 180, "12月15日连板股分析：高位股退潮 市场连板高度降至3板",
+         "12月15日连板股分析，北方华创、大港股份表现活跃。", "002371 002077", "", "U1"),
+        ("cls:dig1", "cls", t0 - 240, "财联社12月15日早间新闻精选",
+         "1、央行开展逆回购；2、大港股份拟投资6.7亿元。", "002077", "", "U2"),
+        ("cls:dig2", "cls", t0 - 300, "12月16日股市避雷针",
+         "今日避雷针：大港股份等提示风险。", "002077", "", "U0"),
+        ("em:etf1", "em", t0 - 360, "端侧AI终端密集落地！科创芯片设计ETF永赢（589420）盘中涨超2.7%",
+         "科创芯片设计ETF永赢盘中涨超2.7%，成分股恒玄科技涨超6%。", "688608 589420", "", "U3"),
+        ("cls:ad1", "cls", t0 - 420, "【公告全知道】华为昇腾+算力租赁！这家公司累计签订大单",
+         "①这家公司业务推进；②存储芯片+恒玄科技！", "688608", "", "U2"),
+        ("cls:ad2", "cls", t0 - 480, "【点金互动易】半导体设备+液冷，这家公司深度配套北方华创",
+         "【点金互动易】这家公司深度配套北方华创等头部客户。", "002371", "", "U2"),
+        ("cls:ad3", "cls", t0 - 540, "【大佬持仓跟踪】半导体+陶瓷载板，这家公司客户包括北方华创",
+         "【大佬持仓跟踪】这家公司客户包括北方华创。", "002371", "", "U2"),
+        ("em:sub1", "em", t0 - 600, "AI眼镜热度升温 深圳华强北商户尝甜头",
+         "AI眼镜热度升温，深圳华强北商户出货量增长。", "000062", "", "U0"),
+        ("em:sub2", "em", t0 - 660, "雅创电子：并购重组事项拟近期上会审核",
+         "雅创电子公告称，拟购买深圳市怡海能达45%股权。", "002583 301099", "", "U1"),
+        ("cls:brk1", "cls", t0 - 720, "中信建投：看好明年黄金珠宝板块机遇",
+         "中信建投研报称，金价回调短空长多，看好黄金珠宝板块。", "601066", "", "U1"),
+        ("cls:brk2", "cls", t0 - 780, "中信建投：国产白蛋白批签发占比提升 多家企业布局重组白蛋白研发",
+         "中信建投指出，多家药企布局重组白蛋白研发。", "601066", "", "U1"),
+        ("em:pas1", "em", t0 - 840, "星源材质旗下邦瓷电子MFC业务单季净利2000万，订单终端客户包括北方华创、新凯来等",
+         "星源材质旗下邦瓷电子订单终端客户包括北方华创等。", "002371", "", "U2"),
+        ("cls:u5", "cls", t0 - 900, "深圳华强：刘慧军辞任公司副总裁职务",
+         "深圳华强公告称，刘慧军辞任公司副总裁职务。", "000062", "", "U5"),
+        # --- 必须保留且 stock_important=True ---
+        ("cls:ok_dg", "cls", t0 - 1000, "大港股份：子公司拟投资6.7亿元实施集成电路先进测试产能建设项目",
+         "大港股份(002077.SZ)公告称，子公司拟投资6.7亿元实施先进测试产能建设项目。", "002077", "", "U1"),
+        ("cls:ok_vk", "cls", t0 - 1060, "万科A：召开中期票据持有人会议审议展期事项",
+         "万科A公告称，召开中期票据持有人会议审议展期事项。", "", "", "U0"),
+        ("cls:ok_xs", "cls", t0 - 1120, "4天3板兴森科技：股票交易异常波动 公司经营未发生重大变化",
+         "兴森科技(002436.SZ)公告称，股票交易异常波动，公司经营未发生重大变化。", "002436", "", "U1"),
+        ("cls:ok_hq", "cls", t0 - 1180, "股价7个交易日5板 深圳华强提示风险",
+         "深圳华强公告称，股价短期涨幅较大，敬请广大投资者注意二级市场交易风险。", "000062", "", "U0"),
+        ("cls:ok_df", "cls", t0 - 1240, "东方证券：收购上海证券100%股权完成过户",
+         "东方证券公告称，收购上海证券100%股权已完成过户登记。", "600958", "", "U4"),
+        ("cls:ok_zy", "cls", t0 - 1300, "中银证券：公开发行不超20亿元短期公司债券获证监会同意注册批复",
+         "中银证券公告称，公开发行不超20亿元短期公司债券获证监会同意注册批复。", "601696", "", "U2"),
+    ]
+    for uid, src, ts, title, content, codes, lvl, use in sample:
+        conn.execute(
+            "INSERT INTO news_raw(uid,source,source_id,source_ts,trade_date,time_text,fetched_at,"
+            "title,content,url,source_level,stock_codes,stock_names) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (uid, src, uid.split(":")[1], ts, "20261215", "", "2026-12-15T15:00:00+08:00",
+             title, content, "https://example.test/" + uid, lvl, codes, ""),
+        )
+        conn.execute("INSERT INTO news_tag(uid,usability,rule_version) VALUES(?,?,?)", (uid, use, "u3.0"))
+    conn.execute("INSERT INTO source_state(source,status,last_success_at,last_nonempty_at) "
+                 "VALUES('cls','ok','2026-12-15 15:00:00','2026-12-15 15:00:00')")
+    conn.commit()
+    conn.close()
+
+    names_doc = {
+        "names": {
+            "002077": "大港股份", "002371": "北方华创", "688608": "恒玄科技",
+            "000062": "深圳华强", "002583": "海能达", "601066": "中信建投",
+            "000002": "万 科Ａ", "002436": "兴森科技", "600958": "东方证券", "601696": "中银证券",
+        },
+        "etfs": {"589420": "科创芯片设计ETF永赢"},
+    }
+    app = FastAPI()
+    app.include_router(backend.register(FakeCtx(db, {"meta": {}, "items": []}, names_doc)), prefix="/api/p/news")
+    c = TestClient(app)
+
+    # 1. 大港股份：只留 6.7 亿投资公告，剔除板块拉升/午评/连板/精选/避雷针
+    dg = c.get("/api/p/news/list?code=002077.SZ&days=30&view=all&hide_noise=true").json()
+    assert [r["uid"] for r in dg["rows"]] == ["cls:ok_dg"]
+    assert dg["rows"][0]["stock_important"] is True
+    assert dg["strict"] is True and dg["filtered_out"] >= 4
+
+    # 2. 北方华创：触及涨停/连板/付费专栏/被动客户陪衬全部剔除 -> 0 条
+    bh = c.get("/api/p/news/list?code=002371.SZ&days=30&view=all&hide_noise=true").json()
+    assert bh["rows"] == []
+
+    # 3. 恒玄科技：ETF软文 + 公告全知道全部剔除 -> 0 条
+    assert c.get("/api/p/news/list?code=688608.SH&days=30&view=all&hide_noise=true").json()["rows"] == []
+
+    # 4. 深圳华强：挡掉「深圳华强北」与 U5 辞任，保留「提示风险」且 stock_important=True
+    hq = c.get("/api/p/news/list?code=000062.SZ&days=30&view=all&hide_noise=true").json()
+    assert [r["uid"] for r in hq["rows"]] == ["cls:ok_hq"]
+    assert hq["rows"][0]["stock_important"] is True
+
+    # 5. 海能达：挡掉「深圳市怡海能达」子串误撞 -> 0 条
+    assert c.get("/api/p/news/list?code=002583.SZ&days=30&view=all&hide_noise=true").json()["rows"] == []
+
+    # 6. 中信建投：挡掉券商卖方研报（含「重组白蛋白研发」）-> 0 条
+    assert c.get("/api/p/news/list?code=601066.SH&days=30&view=all&hide_noise=true").json()["rows"] == []
+
+    # 7. 万科A（表内「万 科Ａ」全角+空格）：NFKC+去空格归一命中展期公告且 stock_important=True
+    vk = c.get("/api/p/news/list?code=000002.SZ&days=30&view=all&hide_noise=true").json()
+    assert [r["uid"] for r in vk["rows"]] == ["cls:ok_vk"]
+    assert vk["rows"][0]["stock_important"] is True
+
+    # 8. 兴森科技异常波动、东方证券收购过户、中银证券公司债批复均保留且 stock_important=True
+    for code, expected_uid in (("002436.SZ", "cls:ok_xs"), ("600958.SH", "cls:ok_df"), ("601696.SH", "cls:ok_zy")):
+        res = c.get(f"/api/p/news/list?code={code}&days=30&view=all&hide_noise=true").json()
+        assert [r["uid"] for r in res["rows"]] == [expected_uid]
+        assert res["rows"][0]["stock_important"] is True
+
+    # 9. strict=false 回退：大港股份返回未过滤的板块拉升/午评等条目
+    dg_raw = c.get("/api/p/news/list?code=002077.SZ&days=30&view=all&strict=false").json()
+    assert dg_raw["strict"] is False
+    assert dg_raw["total"] >= 5 and "em:sec1" in {r["uid"] for r in dg_raw["rows"]}

@@ -67,7 +67,11 @@ MODIFIED_JS_FILES = [
     PLUGINS / "daxiao" / "frontend" / "sphere.js",
     PLUGINS / "thermometer" / "frontend.js",
     PLUGINS / "valuation" / "frontend.js",
-    PLUGINS / "valuation" / "frontend" / "skin.js",
+    PLUGINS / "valuation" / "frontend" / "css.js",
+    PLUGINS / "valuation" / "frontend" / "helpers.js",
+    PLUGINS / "valuation" / "frontend" / "view_pool.js",
+    PLUGINS / "valuation" / "frontend" / "view_industry.js",
+    PLUGINS / "valuation" / "frontend" / "view_rev_news.js",
 ]
 
 
@@ -161,7 +165,7 @@ def test_shell_js_concurrency_and_l0_poll_isolation() -> None:
     assert "doKill" not in js
     assert "旧 8800" not in js
     # 后台轮询期间不得触发顶栏请求胶囊
-    assert "if (bgRefreshDepth > 0) return false;" in js
+    assert ("if (bgRefreshDepth > 0) return false;" in js) or ("bgRefreshDepth > 0 ? false" in js)
     assert "bgRefreshDepth += 1;" in js and "bgRefreshDepth = Math.max(0, bgRefreshDepth - 1);" in js
     # 异步 mount 前后校验 seq，防止快速连续切换串台
     assert "if (seq !== state.selectSeq) return;" in js

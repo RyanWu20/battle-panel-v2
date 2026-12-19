@@ -161,34 +161,48 @@ def _check_no_write_code(rows: list[dict]) -> None:
         p for p in list(plugins_root.glob("*/**/*.py")) + list(plugins_root.glob("*/**/*.js"))
         if "tests" not in p.parts and "__pycache__" not in p.parts
     )
+    plugin_meta: dict[str, tuple[str, set[str]]] = {}
+    if plugins_root.is_dir():
+        for pdir in plugins_root.iterdir():
+            mf = pdir / "plugin.json"
+            if pdir.is_dir() and mf.is_file():
+                try:
+                    mdoc = json.loads(mf.read_text(encoding="utf-8"))
+                    plugin_meta[pdir.name] = (
+                        str(mdoc.get("kind", "domain")),
+                        set(mdoc.get("provides") or []),
+                    )
+                except Exception:  # noqa: BLE001
+                    plugin_meta[pdir.name] = ("domain", set())
     for path in files:
+        pid = path.relative_to(plugins_root).parts[0]
+        p_kind, p_provides = plugin_meta.get(pid, ("domain", set()))
+        allow_urlopen = p_kind == "provider" and "quotes_f10" in p_provides
         text = path.read_text(encoding="utf-8", errors="replace")
         for token in banned:
+            if allow_urlopen and token == "urllib.request.urlopen":
+                continue
             if token in text:
-                hits.append(f"{path.parent.name}/{path.name}:{token.strip()}")
+                hits.append(f"{pid}/{path.name}:{token.strip()}")
         if open_write_re.search(text) or open_kw_write_re.search(text):
             m = (open_write_re.search(text) or open_kw_write_re.search(text))
-            hits.append(f"{path.parent.name}/{path.name}:open-write:{m.group(0)[:40]}")
+            hits.append(f"{pid}/{path.name}:open-write:{m.group(0)[:40]}")
     rows.append({"item": "插件无写代码", "ok": not hits,
                  "detail": "clean (%d files)" % len(files) if not hits else "; ".join(hits[:6])})
 
 
-def _check_pytest(rows: list[dict]) -> None:
-    # 2026-10-24 嗅嗅审 P1-1：补 compat / core 两个目录——批次 0 起壳层端点与 shell 路由都在
-    # 这两处，漏掉会让门禁对自家改动的测试盲区（当时门禁 pytest 只跑 244 项，全量 721）。
-    # 2026-10-24 S2 补：compat_kline 68 例此前不在门禁清单。
-    # 2026-10-24 收尾（01）：**改成扫整个 app/**。手工枚举目录的毛病是“新插件一开张就漏”
-    # —— 此前 compat_kline(68) / selection(81) / intraday / core/paper(111) 四个目录
-    # 全都在清单外，门禁一直打印「pytest 全套=OK」却少跑 260+ 例。与其每周补一个名字，
-    # 不如让覆盖范围自然跟随目录结构；将来加插件不需要再改这里。
-    code, out = _run([PY, "-m", "pytest", "app", "tools", "-q"],
-                     timeout=420)
+def _check_pytest(rows: list[dict], *, serial: bool = False) -> None:
+    # 2026-10-24 收尾（01）：扫整个 app/ + tools/；2026-12-16：默认走 8 路并行分片（tools/run_pytest_parallel.py），
+    # 保留 --serial-pytest 串行回退，覆盖范围完全一致。
+    cmd = [PY, "-m", "pytest", "app", "tools", "-q"] if serial else [PY, "tools/run_pytest_parallel.py"]
+    code, out = _run(cmd, timeout=900 if serial else 360)
     rows.append({"item": "pytest 全套", "ok": code == 0, "detail": f"exit={code} {out[-300:]}"})
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--skip-pytest", action="store_true")
+    ap.add_argument("--serial-pytest", action="store_true", help="强制单进程串行跑 pytest（默认 8 路并行分片）")
     ap.add_argument("--skip-shadow", action="store_true")
     ap.add_argument("--report", default="", help="覆盖输出报告路径（默认 docs/cutover_gate_latest.md）")
     args = ap.parse_args()
@@ -203,7 +217,7 @@ def main() -> int:
     _check_no_write_code(rows)
     _check_kline(rows)
     if not args.skip_pytest:
-        _check_pytest(rows)
+        _check_pytest(rows, serial=args.serial_pytest)
 
     ok = all(r["ok"] for r in rows if not r.get("warn_only"))
     elapsed = round(time.perf_counter() - started, 1)

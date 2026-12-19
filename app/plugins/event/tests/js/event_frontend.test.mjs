@@ -36,6 +36,12 @@ import {
   newsTopBarHtml,
 } from '../../frontend/news_view.js';
 import {
+  SCHEDULE_LIMITS,
+  clampScheduleDraft,
+  formatIntervalShort,
+  schedulePopoverHtml,
+} from '../../frontend/schedule_view.js';
+import {
   QUIET_HINT,
   TIMELINE_STATUSES,
   timelineDetailHtml,
@@ -64,6 +70,7 @@ function sampleNewsFixtures() {
     dates: ['20261211', '20261210'],
     latest_date: '20261211',
     counts: { major: 2, mine: 1, tradeable: 2, all: 3, unclassified: 0, must: 1, important: 2 },
+    cleaning: { raw_total: 5, dedup_total: 3, removed: 2, noise_total: 1, grade_counts: { S: 1, A: 1, B: 0, C: 1 } },
     health: {
       as_of_ts: 1797057000,
       as_of: '12-11 14:30',
@@ -293,8 +300,10 @@ test('纯函数：代码归一化、路径拼接、月精度约 N 天与状态�
 
 test('Tab 1 与 Tab 2 纯渲染函数输出完整语义节点', () => {
   const { meta, rowsAll } = sampleNewsFixtures();
-  const chips = newsChipsHtml({ view: 'major', meta, rows: rowsAll.slice(0, 2), total: 2 });
+  const chips = newsChipsHtml({ view: 'all', meta, rows: rowsAll.slice(0, 2), total: 3, hideNoise: false });
   assert.ok(chips.includes('必看') && chips.includes('跟我有关') && chips.includes('可交易') && chips.includes('全部'));
+  assert.ok(chips.includes('已合 2 条重复'));
+  assert.ok(chips.includes('过滤噪音'));
 
   const noFocusChips = newsChipsHtml({
     view: 'major',
@@ -305,15 +314,19 @@ test('Tab 1 与 Tab 2 纯渲染函数输出完整语义节点', () => {
   assert.ok(noFocusChips.includes('关注池不可用'));
   assert.ok(noFocusChips.includes('disabled'));
 
-  const cardHtml = newsCardHtml(rowsAll[0], 'cls:101');
-  assert.ok(cardHtml.includes('★★★ 重要'));
-  assert.ok(cardHtml.includes('2 家同报'));
+  const cardHtml = newsCardHtml({ ...rowsAll[0], grade: 'S', group_n: 3 }, 'cls:101');
+  assert.ok(cardHtml.includes('S 必看'));
+  assert.ok(cardHtml.includes('2 家同报 · 合 3 条'));
   assert.ok(cardHtml.includes('data-open-kline="300308.SZ"'));
   assert.ok(cardHtml.includes('data-open-name="中际旭创"'));
 
-  const modalHtml = newsModalHtml(rowsAll[0]);
+  const modalHtml = newsModalHtml(rowsAll[0], [
+    { uid: 'cls:101', source: 'cls', time: '12-11 14:30', title_show: '算力基建迎政策加码', url: 'https://example.test/news/101', is_current: true },
+    { uid: 'em:101', source: 'em', time: '12-11 14:31', title_show: '算力基建获政策加码', url: '', is_current: false },
+  ]);
   assert.ok(modalHtml.includes('ev-modal-scrim'));
   assert.ok(modalHtml.includes('ev-modal-card'));
+  assert.ok(modalHtml.includes('已合并 2 条同事件快讯'));
   assert.ok(modalHtml.includes('查看原文'));
   assert.ok(modalHtml.includes('data-open-kline="300308.SZ"'));
 
@@ -321,8 +334,31 @@ test('Tab 1 与 Tab 2 纯渲染函数输出完整语义节点', () => {
   assert.equal(badUrlModal.includes('javascript:alert'), false);
 
   const topHtml = newsTopBarHtml({ meta, autoRefresh: true });
+  assert.ok(topHtml.includes('自动刷新：开'));
   assert.ok(topHtml.includes('仅读本地库'));
   assert.ok(topHtml.includes('抓取最新'));
+
+  const pausedTopHtml = newsTopBarHtml({ meta, autoRefresh: false });
+  assert.ok(pausedTopHtml.includes('自动刷新：关'));
+
+  assert.equal(formatIntervalShort(0), '关闭');
+  assert.equal(formatIntervalShort(60), '1分');
+  assert.equal(formatIntervalShort(120), '2分');
+  assert.equal(formatIntervalShort(600), '10分');
+  assert.equal(SCHEDULE_LIMITS.minTrading, 60);
+  assert.equal(SCHEDULE_LIMITS.minOffHours, 180);
+
+  const clamped = clampScheduleDraft({ enabled: true, trading_interval_s: 30, off_hours_interval_s: 90 });
+  assert.equal(clamped.payload.trading_interval_s, 60);
+  assert.equal(clamped.payload.off_hours_interval_s, 180);
+  assert.equal(clamped.warnings.length, 2);
+
+  const popHtml = schedulePopoverHtml({
+    open: true,
+    data: { ok: true, enabled: true, trading_interval_s: 120, off_hours_interval_s: 600, runtime: { phase_label: '盘中时段 (09:00-15:15)', active_interval_s: 120, next_run_in_s: 95 } },
+    draft: { enabled: true, trading_interval_s: 120, off_hours_interval_s: 600 },
+  });
+  assert.ok(popHtml.includes('快讯自动抓取设置') && popHtml.includes('防限流下限'));
 
   const errFeed = newsFeedHtml({ error: new Error('503 快讯库不可用'), rows: [] });
   assert.ok(errFeed.includes('今日快讯暂不可用') && errFeed.includes('切到事件时间轴'));
@@ -379,6 +415,16 @@ test('JSDOM 全生命周期：默认今日快讯 /api/p/news/*、双 Tab 切换�
           else if (view === 'mine') rows = rows.filter((r) => r.mine);
           else if (view === 'tradeable') rows = rows.filter((r) => ['U1', 'U2'].includes(r.usability));
           return Promise.resolve({ ok: true, view, date: '20261211', total: rows.length, offset: 0, limit: 50, rows });
+        }
+        if (path.startsWith('/api/p/news/item')) {
+          return Promise.resolve({
+            ok: true,
+            item: rowsAll[0],
+            members: [
+              { uid: 'cls:101', source: 'cls', time: '12-11 14:30', title_show: '算力基建迎政策加码', url: 'https://example.test/news/101', is_current: true },
+              { uid: 'em:101', source: 'em', time: '12-11 14:31', title_show: '算力基建再迎政策加码', url: '', is_current: false },
+            ],
+          });
         }
         if (path === '/data') return Promise.resolve(tl);
         return Promise.reject(new Error('unexpected GET ' + path));
@@ -556,6 +602,16 @@ test('JSDOM 容错：快讯 503 不可用优雅降级切时间轴 + 前一日切
           if (path.startsWith('/api/p/news/meta')) return Promise.resolve({ ...meta, date });
           return Promise.resolve({ ok: true, view: 'major', date, total: 1, offset: 0, limit: 50, rows: [rowsAll[0]] });
         }
+        if (path.startsWith('/api/p/news/item')) {
+          return Promise.resolve({
+            ok: true,
+            item: rowsAll[0],
+            members: [
+              { uid: 'cls:101', source: 'cls', time: '12-11 14:30', title_show: '算力基建迎政策加码', url: 'https://example.test/news/101', is_current: true },
+              { uid: 'em:101', source: 'em', time: '12-11 14:31', title_show: '算力基建再迎政策加码', url: '', is_current: false },
+            ],
+          });
+        }
         if (path === '/data') return Promise.resolve(tl);
         return Promise.reject(new Error('unexpected ' + path));
       },
@@ -619,6 +675,16 @@ test('JSDOM 自动按需抓取：lag_collect_min > 75 时本会话仅温和触�
         if (path.startsWith('/api/p/news/list')) {
           return Promise.resolve({ ok: true, view: 'major', date: '20261211', total: 1, offset: 0, limit: 50, rows: [rowsAll[0]] });
         }
+        if (path.startsWith('/api/p/news/item')) {
+          return Promise.resolve({
+            ok: true,
+            item: rowsAll[0],
+            members: [
+              { uid: 'cls:101', source: 'cls', time: '12-11 14:30', title_show: '算力基建迎政策加码', url: 'https://example.test/news/101', is_current: true },
+              { uid: 'em:101', source: 'em', time: '12-11 14:31', title_show: '算力基建再迎政策加码', url: '', is_current: false },
+            ],
+          });
+        }
         if (path === '/data') return Promise.resolve(tl);
         return Promise.reject(new Error('unexpected GET ' + path));
       },
@@ -670,7 +736,17 @@ test('event 时间轴支持 args.eventId 预选与 data-open-concept 跳回概�
       card: { id: 'event.main', args: { tab: 'timeline', eventId: tl.events[0].id } },
       api: {
         get(path) {
-          if (path === '/data') return Promise.resolve(tl);
+          if (path.startsWith('/api/p/news/item')) {
+          return Promise.resolve({
+            ok: true,
+            item: rowsAll[0],
+            members: [
+              { uid: 'cls:101', source: 'cls', time: '12-11 14:30', title_show: '算力基建迎政策加码', url: 'https://example.test/news/101', is_current: true },
+              { uid: 'em:101', source: 'em', time: '12-11 14:31', title_show: '算力基建再迎政策加码', url: '', is_current: false },
+            ],
+          });
+        }
+        if (path === '/data') return Promise.resolve(tl);
           if (path.startsWith('/api/p/news/meta')) return Promise.resolve({ ok: true, counts: { all: 0 }, dates: [], health: {} });
           if (path.startsWith('/api/p/news/list')) return Promise.resolve({ ok: true, rows: [], total: 0 });
           return Promise.reject(new Error('unexpected ' + path));
@@ -683,6 +759,177 @@ test('event 时间轴支持 args.eventId 预选与 data-open-concept 跳回概�
     btn.click();
     assert.equal(opened.length, 1);
     assert.deepEqual(opened[0], { cardId: 'concept.main', args: { slug: '物理AI' } });
+    await card.unmount();
+  } finally {
+    delete globalThis.window;
+    delete globalThis.document;
+    delete globalThis.localStorage;
+    delete globalThis.CustomEvent;
+  }
+});
+
+test('JSDOM 最右上方自动抓取设置浮层：回显、预设/钳位保存、toast 通知与 Esc 关闭', async () => {
+  const { JSDOM } = loadJsdom();
+  const dom = new JSDOM('<!doctype html><html><head></head><body><div id="host"></div></body></html>', {
+    url: 'http://127.0.0.1:8810/',
+  });
+  globalThis.window = dom.window;
+  globalThis.document = dom.window.document;
+  globalThis.localStorage = dom.window.localStorage;
+  globalThis.CustomEvent = dom.window.CustomEvent;
+
+  try {
+    const { meta, rowsAll } = sampleNewsFixtures();
+    const tl = sampleTimelineFixture();
+    let schedState = {
+      ok: true,
+      enabled: true,
+      trading_interval_s: 120,
+      off_hours_interval_s: 600,
+      limits: { min_trading_s: 60, max_trading_s: 3600, min_off_hours_s: 180, max_off_hours_s: 7200 },
+      runtime: { phase: 'trading', phase_label: '盘中时段 (09:00-15:15)', active_interval_s: 120, next_run_in_s: 90 },
+    };
+    const posted = [];
+    const toasts = [];
+    document.addEventListener('panel:toast', (e) => toasts.push(e.detail && e.detail.text));
+
+    const api = {
+      get(path) {
+        if (path === '/api/news/schedule') return Promise.resolve(schedState);
+        if (path.startsWith('/api/p/news/meta')) return Promise.resolve(meta);
+        if (path.startsWith('/api/p/news/list')) return Promise.resolve({ ok: true, view: 'major', date: '20261211', total: 1, offset: 0, limit: 50, rows: [rowsAll[0]] });
+        if (path === '/data') return Promise.resolve(tl);
+        return Promise.reject(new Error('unexpected GET ' + path));
+      },
+      post(path, body) {
+        posted.push({ path, body });
+        if (path === '/api/news/schedule') {
+          schedState = {
+            ...schedState,
+            enabled: body.enabled,
+            trading_interval_s: body.trading_interval_s,
+            off_hours_interval_s: body.off_hours_interval_s,
+            runtime: { ...schedState.runtime, active_interval_s: body.enabled ? body.trading_interval_s : 0 },
+          };
+          return Promise.resolve({ ...schedState, clamped: false, warnings: [] });
+        }
+        return Promise.reject(new Error('unexpected POST ' + path));
+      },
+    };
+
+    const card = eventMod.cards[0];
+    const host = document.getElementById('host');
+    await card.mount(host, { api });
+    await new Promise((r) => setTimeout(r, 20));
+
+    const schedBtn = host.querySelector('[data-sched-act="toggle-pop"]');
+    assert.ok(schedBtn && schedBtn.textContent.includes('盘中 2分'));
+
+    // 打开设置浮层（不带 pv-card/card 类，避免被 shell_fx .is-hover-fx 覆写 position:relative 导致悬停左右闪跳）
+    schedBtn.click();
+    const schedPop = host.querySelector('.ev-sched-pop');
+    assert.ok(schedPop);
+    assert.equal(schedPop.classList.contains('pv-card'), false);
+    assert.equal(schedPop.classList.contains('card'), false);
+
+    // 输入低于盘中下限的 30s，点击保存自动钳位到 60s
+    const tInp = host.querySelector('[data-sched-input="trading"]');
+    tInp.value = '30';
+    tInp.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    host.querySelector('[data-sched-preset-off="0"]').click();
+    host.querySelector('[data-sched-act="save"]').click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal(posted.length, 1);
+    assert.deepEqual(posted[0], {
+      path: '/api/news/schedule',
+      body: { enabled: true, trading_interval_s: 60, off_hours_interval_s: 0 },
+    });
+    assert.equal(host.querySelector('.ev-sched-pop'), null, '保存成功后关闭浮层');
+    assert.ok(toasts.length === 1 && toasts[0].includes('盘中 1分'));
+
+    // 再次打开并按 Esc 关闭
+    host.querySelector('[data-sched-act="toggle-pop"]').click();
+    assert.ok(host.querySelector('.ev-sched-pop'));
+    document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.equal(host.querySelector('.ev-sched-pop'), null);
+
+    await card.unmount();
+  } finally {
+    delete globalThis.window;
+    delete globalThis.document;
+    delete globalThis.localStorage;
+    delete globalThis.CustomEvent;
+  }
+});
+
+
+test('Tab 1 今日快讯：内置快讯横幅设置浮层（范围/预览/静音/全局提示入口/状态同步）', async () => {
+  const { JSDOM } = loadJsdom();
+  const dom = new JSDOM('<!doctype html><html><body><div id="host"></div></body></html>', { url: 'http://localhost/' });
+  globalThis.window = dom.window;
+  globalThis.document = dom.window.document;
+  globalThis.localStorage = dom.window.localStorage;
+  globalThis.CustomEvent = dom.window.CustomEvent;
+
+  try {
+    const { meta, rowsAll, tl } = sampleNewsFixtures();
+    const api = {
+      get(path) {
+        if (path.startsWith('/api/p/news/meta')) return Promise.resolve(meta);
+        if (path.startsWith('/api/p/news/list')) return Promise.resolve({ ok: true, view: 'major', date: '20261211', total: 1, offset: 0, limit: 50, rows: [rowsAll[0]] });
+        if (path === '/data') return Promise.resolve(tl);
+        if (path === '/api/news/schedule') return Promise.resolve({ ok: true, enabled: true, trading_interval_s: 120, off_hours_interval_s: 600, runtime: { phase: 'trading', active_interval_s: 120 } });
+        return Promise.reject(new Error('unexpected GET ' + path));
+      },
+      post: () => Promise.resolve({ ok: true }),
+    };
+
+    const configEvents = [];
+    let openGlobalCount = 0;
+    document.addEventListener('panel:news-banner-config', (ev) => configEvents.push(ev.detail));
+    document.addEventListener('panel:open-global-alert-settings', () => { openGlobalCount += 1; });
+
+    const card = eventMod.cards[0];
+    const host = document.getElementById('host');
+    await card.mount(host, { api, card: { id: 'event.main', args: { tab: 'news', openBannerPop: true } } });
+    await new Promise((r) => setTimeout(r, 20));
+
+    // 1. args.openBannerPop=true 自动展开快讯横幅设置浮层
+    const btn = host.querySelector('[data-nb-ev="toggle-pop"]');
+    assert.ok(btn && btn.textContent.includes('横幅：S+A'));
+    assert.ok(host.querySelector('.ev-nb-pop'), 'openBannerPop 应自动打开浮层');
+
+    // 2. 切换范围为「仅 S 必看」
+    host.querySelector('[data-nb-ev-scope="s"]').click();
+    assert.deepEqual(configEvents[configEvents.length - 1], { scope: 's' });
+    assert.ok(host.querySelector('[data-nb-ev="toggle-pop"]').textContent.includes('横幅：仅 S'));
+    assert.equal(JSON.parse(localStorage.getItem('panel_news_banner_prefs_v1')).scope, 's');
+
+    // 3. 点击预览横幅 & 静音 30 分钟
+    host.querySelector('[data-nb-ev="preview"]').click();
+    assert.deepEqual(configEvents[configEvents.length - 1], { action: 'preview' });
+    host.querySelector('[data-nb-ev="mute"]').click();
+    assert.deepEqual(configEvents[configEvents.length - 1], { action: 'mute' });
+    assert.ok(host.querySelector('[data-nb-ev="toggle-pop"]').textContent.includes('静音中'));
+
+    // 4. 接收壳层 panel:news-banner-state 同步全局通道摘要
+    document.dispatchEvent(new dom.window.CustomEvent('panel:news-banner-state', {
+      detail: {
+        scope: 'sa',
+        muted: false,
+        mutedUntil: 0,
+        global: { foregroundOnly: true, sound: true, desktopNotify: false, desktopPermission: 'default' },
+      },
+    }));
+    const popTxt = host.querySelector('.ev-nb-pop').textContent;
+    assert.ok(popTxt.includes('仅前台 开') && popTxt.includes('提示音 开'));
+
+    // 5. 点击「全局提示设置 ⚙」关闭浮层并派发全局事件
+    host.querySelector('[data-nb-ev="open-global"]').click();
+    assert.equal(openGlobalCount, 1);
+    assert.equal(host.querySelector('.ev-nb-pop'), null);
+
     await card.unmount();
   } finally {
     delete globalThis.window;

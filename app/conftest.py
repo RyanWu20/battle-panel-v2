@@ -6,6 +6,7 @@
 
 - `PANEL_V2_NOTIFY_DISABLE=1`：禁真实外部推送（同 app/tests/conftest.py）。
 - `PANEL_V2_PREWARM=0`：禁盘后预热线程，避免测试用真 OUT_DIR 的清单请求真插件。
+- `PANEL_V2_NEWS_SCHEDULER=0`：禁快讯后台分时段抓取线程，避免插件测试触发外网子进程。
 
 无数据环境（GitHub Actions / 别人 clone 下来）：
 有一批测试是**对着本机生产数据或旧引擎文件**做断言的（复盘 MD、恐慌广度、
@@ -29,6 +30,7 @@ import pytest
 
 os.environ.setdefault("PANEL_V2_NOTIFY_DISABLE", "1")
 os.environ.setdefault("PANEL_V2_PREWARM", "0")
+os.environ.setdefault("PANEL_V2_NEWS_SCHEDULER", "0")
 
 _ROOT = Path(__file__).resolve().parents[1]                 # panel-v2
 _WS = Path(os.environ.get("PANEL_V2_WS") or _ROOT.parents[1])
@@ -53,11 +55,12 @@ os.environ["PANEL_V2_OUT_DIR"] = str(_TEST_OUT_DIR)
 os.environ["PANEL_V2_PAPER_DIR"] = str(_TEST_PAPER_DIR)
 
 if _HAS_PROD_DATA:
-    _src_880008 = _ORIG_OUT_DIR / "thermometer" / "index_880008_series.json"
-    if _src_880008.is_file():
-        _dst_880008 = _TEST_OUT_DIR / "thermometer" / "index_880008_series.json"
-        _dst_880008.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(_src_880008, _dst_880008)
+    for _thm_fn in ("index_880008_series.json", "margin_market_series.json", "dragon_market_series.json"):
+        _src_thm = _ORIG_OUT_DIR / "thermometer" / _thm_fn
+        if _src_thm.is_file():
+            _dst_thm = _TEST_OUT_DIR / "thermometer" / _thm_fn
+            _dst_thm.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(_src_thm, _dst_thm)
 
 if "app.core.paths" in sys.modules:
     _paths_mod = sys.modules["app.core.paths"]

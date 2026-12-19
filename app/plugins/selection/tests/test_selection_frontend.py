@@ -39,6 +39,8 @@ OPEN_WRITE_RE = re.compile(r"""open\s*\([^)]{0,240}?,\s*["'](?:w|a|wb|ab|x|xb)["
 # 2026-10-29 加 `/api/p/score/map`：唯一个跨插件**只读**依赖（score 插件的打分投影）。
 READ_ENDPOINTS = [
     "/api/selection",
+    "/api/selection?slot=",      # 2026-12-15 选股公式插槽切换读取
+    "/api/selection_slots",      # 2026-12-15 选股公式插槽清单与外部 Agent 提示词
     "/api/selection_live",       # 2026-11-04 盘中刷新：轮询产物 generated_at（只读）
     "/api/selection_prefs",
     "/api/selection_pool",
@@ -49,9 +51,12 @@ READ_ENDPOINTS = [
     "/api/p/score/map",
     "/api/p/score/strategy_map?strat=",  # 2026-12-09 v5：只读按战法拉取分策略分与波段速览标
     "/api/p/score/hints_map",            # 2026-12-09 v5：只读大白话要点提示投影
+    "/api/p/perfect_chart/map",          # 2026-12-15 Phase1：只读纯量价完美图稀缺印章投影（404 静默降级）
 ]
 WRITE_ENDPOINTS = [
     "/api/selection_prefs",
+    "/api/selection_slots",
+    "/api/selection_slots/delete",
     # 2026-11-13：选股池 = 自选池的 MMDD 组 → 写口走 watchlist 插件（2026-12-07 迁至 /api/p/watchlist/...）
     #   （watchlist.json 的唯一写入者；本插件不写，避免双写锁）
     "/api/p/watchlist/add",
@@ -174,6 +179,7 @@ def test_no_cross_plugin_dependency() -> None:
         "/api/p/score/map",
         "/api/p/score/strategy_map",
         "/api/p/score/hints_map",
+        "/api/p/perfect_chart/map",
         "/api/p/watchlist/add",
         "/api/p/watchlist/remove",
     }
@@ -600,7 +606,7 @@ def test_load_guarded_against_reentry() -> None:
     assert m, "找不到 load"
     body = m.group(1)
     assert "if (!S.alive || S.loading) return;" in body
-    assert body.count("api.get(") == 6, "load() 应拉 6 个读端点（4 个自有 + score 打分与要点提示投影）"
+    assert body.count("api.get(") == 9, "load() 应含 9 处 api.get（含默认/插槽双分支、slots 清单、score 与 perfect_chart）"
     assert "api.post" not in body, "刷新路径里不得出现写请求"
 
 
@@ -729,7 +735,8 @@ def test_card_first_default_and_kline_pool_contract() -> None:
     assert "@media (prefers-reduced-motion: reduce)" in cards_css
     assert "buildKlinePool" in cards_src and "syncKlinePools(S)" in cards_src
     assert "syncKlinePools(S);" in FRONTEND_JS.read_text(encoding="utf-8")
-    assert "_klineList" in cards_src and "panel:open-kline" in src
+    assert "_klineList" in cards_src
+    assert "open-kline-pool" not in src and "sel-kline-pool" not in src
     assert 'data-grade="' in toolbar_src and "sel-score-fill" in cards_src and "sel-grade-pill" in cards_src
 
 
@@ -766,4 +773,101 @@ def test_selection_ui_offline_jsdom_suite() -> None:
         timeout=30,
     )
     assert proc.returncode == 0, f"test_selection_ui.mjs failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
-    assert "PASS 22/22" in proc.stdout
+    assert "PASS 24/24" in proc.stdout
+
+
+def test_selection_cards_no_duplicate_why_and_suppress_hover() -> None:
+    """选股卡片不渲染重复 .sel-bc-why 描述行，且声明 data-no-hover-card 禁用壳层悬浮卡。"""
+    cards_src = (PLUGIN_DIR / "frontend" / "cards.js").read_text(encoding="utf-8")
+    css_src = (PLUGIN_DIR / "frontend" / "cards_css.js").read_text(encoding="utf-8")
+    assert "sel-bc-why" not in cards_src
+    assert "sel-bc-why" not in css_src
+    assert 'data-no-hover-card="1"' in cards_src
+    hover_src = (PLUGIN_DIR.parents[1] / "web" / "shell_hover_card.js").read_text(encoding="utf-8")
+    assert "data-no-hover-card" in hover_src
+    assert len(hover_src.splitlines()) <= 600
+    m = re.search(r"export const STOCK_CARD_H\s*=\s*(\d+);", cards_src)
+    assert m and int(m.group(1)) >= 214, "股票卡高度须 >= 214px 以避免双行板块+要点标签被裁切"
+    assert "height:216px" in css_src, "卡片样式 height 须与 STOCK_CARD_H 同步"
+
+
+def test_norm_mcap_sanitizes_zero_yi_defaults() -> None:
+    """历史快照或脏偏好带 {min:0, max:0} 时自动归一为不限，避免新用户选不出股。"""
+    prefs_src = (PLUGIN_DIR / "frontend" / "prefs.js").read_text(encoding="utf-8")
+    frontend_src = FRONTEND_JS.read_text(encoding="utf-8")
+    panels_src = (PLUGIN_DIR / "frontend" / "panels.js").read_text(encoding="utf-8")
+    assert "export function normMcap(" in prefs_src
+    assert "normMcap(" in frontend_src and "normMcap(" in panels_src
+    node_bin = shutil.which("node")
+    if not node_bin:
+        pytest.skip("node unavailable")
+    prefs_url = (PLUGIN_DIR / "frontend" / "prefs.js").resolve().as_uri()
+    app_dir = PLUGIN_DIR.parents[1].resolve().as_posix()
+    script = (
+        "import assert from 'node:assert/strict';\n"
+        "import { registerHooks } from 'node:module';\n"
+        "import { join } from 'node:path';\n"
+        "import { pathToFileURL } from 'node:url';\n"
+        f"const APP_DIR = {json.dumps(app_dir)};\n"
+        "registerHooks({ resolve(spec, ctx, next) {\n"
+        "  const c = spec.split('?', 1)[0];\n"
+        "  if (c.startsWith('/web/')) return { url: pathToFileURL(join(APP_DIR, c.slice(1))).href, shortCircuit: true };\n"
+        "  return next(spec, ctx);\n"
+        "} });\n"
+        f"const {{ normMcap, mcapLabel }} = await import({json.dumps(prefs_url)});\n"
+        "assert.deepEqual(normMcap({ min: 0, max: 0 }), { min: '', max: '' });\n"
+        "assert.deepEqual(normMcap({ min: 0, max: 300 }), { min: '', max: 300 });\n"
+        "assert.deepEqual(normMcap({ min: 40, max: 0 }), { min: 40, max: '' });\n"
+        "assert.deepEqual(normMcap({ min: 40, max: 300 }), { min: 40, max: 300 });\n"
+        "assert.equal(mcapLabel(normMcap({ min: 0, max: 0 })), '不限');\n"
+    )
+    proc = subprocess.run([node_bin, "--input-type=module", "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=15)
+    assert proc.returncode == 0, f"normMcap check failed:\n{proc.stdout}\n{proc.stderr}"
+
+
+def test_perfect_chart_stamp_and_v7_shadow_tip_contract() -> None:
+    """Phase1 联动契约：同战法隔离印章（>=85 ✦完美图 / 75-84.9 ◇准完美 / <75 隐藏）+ dsTip 附 v7 影子。"""
+    node_bin = shutil.which("node")
+    if not node_bin:
+        pytest.skip("node unavailable")
+    pc_url = (PLUGIN_DIR / "frontend" / "perfect_chart.js").resolve().as_uri()
+    cells_url = (PLUGIN_DIR / "frontend" / "cells.js").resolve().as_uri()
+    app_dir = PLUGIN_DIR.parents[1].resolve().as_posix()
+    script = (
+        "import assert from 'node:assert/strict';\n"
+        "import { registerHooks } from 'node:module';\n"
+        "import { join } from 'node:path';\n"
+        "import { pathToFileURL } from 'node:url';\n"
+        f"const APP_DIR = {json.dumps(app_dir)};\n"
+        "registerHooks({ resolve(spec, ctx, next) {\n"
+        "  const c = spec.split('?', 1)[0];\n"
+        "  if (c.startsWith('/web/')) return { url: pathToFileURL(join(APP_DIR, c.slice(1))).href, shortCircuit: true };\n"
+        "  return next(spec, ctx);\n"
+        "} });\n"
+        f"const {{ readPerfectChart, pcStampHtml }} = await import({json.dumps(pc_url)});\n"
+        f"const {{ readHints, dsTip }} = await import({json.dumps(cells_url)});\n"
+        "const pc = readPerfectChart({ ok: true, asof: '2026-12-14',\n"
+        "  map: { '600366': ['B1', 88.2, 'S', 88.2, 21.0, 0, 85.4, 18.0, 1, 0.62],\n"
+        "         '688799': ['B2', 81.5, 'A', 20.0, 81.5, 0, 30.0, 15.0, 0, 1.85],\n"
+        "         '000001': ['B1', 72.0, 'B', 72.0, 10.0, 0, 10.0, 10.0, 0, 0.90] },\n"
+        "  protos: { '600366': { B1: '白线缩量回踩B1' }, '688799': { B2: '标准放量确认B2' } },\n"
+        "  res: { '600366': ['B1×砖型图共振'] } });\n"
+        "const S = { group: 'B1', pc, score: { state: 'ok', asof: '2026-12-14', map: { '600366': [74.5, 'A', 120] } },\n"
+        "  hints: readHints({ available: true, map: {}, v7_shadow: { '600366': [81.2, 'S'] } }) };\n"
+        "const s1 = pcStampHtml({ code6: '600366' }, S);\n"
+        "assert.ok(s1.includes('✦ 完美图') && s1.includes('形态匹配度 88.2%') && s1.includes('白线缩量回踩B1'));\n"
+        "assert.equal(pcStampHtml({ code6: '688799' }, S), '', 'B1 tab must not cross-apply B2 ruler');\n"
+        "assert.equal(pcStampHtml({ code6: '000001' }, S), '', '<75 must be hidden');\n"
+        "const s2 = pcStampHtml({ code6: '688799' }, Object.assign({}, S, { group: 'B2' }));\n"
+        "assert.ok(s2.includes('◇ 准完美') && s2.includes('81.5%'));\n"
+        "assert.ok(dsTip(S, '600366').includes('v7分市值影子 81.2 (S)'));\n"
+    )
+    proc = subprocess.run([node_bin, "--input-type=module", "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=15)
+    assert proc.returncode == 0, f"perfect_chart selection contract failed:\n{proc.stdout}\n{proc.stderr}"
+
+
+def test_no_ai_review_button_on_selection_page() -> None:
+    """选股页顶栏不挂载 AI 复盘按钮，也不派发 panel:open-ai-review。"""
+    src = _src()
+    for forbidden in ("open-ai-review", "sel-ai-btn", "panel:open-ai-review"):
+        assert forbidden not in src, f"选股页不应包含 {forbidden}"

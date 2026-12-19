@@ -84,14 +84,14 @@ def test_indexgrid_3x3_matrix_and_kline(pure: dict) -> None:
     assert m["promoted"] == ["880008.SH", "399303.SZ"]
     assert m["count"] == 9
     assert m["excludesAllA"] is True and m["excludesGz2000"] is True
-    assert m["includesSzComp"] is True
+    assert m["includesMicroCap"] is True
     assert m["klineTrimmed55"] is True
     assert m["klineHasPaths"] is True
 
 
 def test_workbench_summary_strip_and_turnover(pure: dict) -> None:
     wb = pure["workbench"]
-    assert wb["tabs"] == ["index", "evo", "sector"]
+    assert wb["tabs"] == ["index", "sector", "evo", "penetration"]
     assert wb["stripHasPanic"] is True
     assert wb["stripHasBreadth"] is True
     assert wb["stripHasTurnoverDiff"] is True
@@ -146,12 +146,69 @@ def test_hero_dom_dual_stage_and_bidirectional_sync(dom_out: dict) -> None:
     assert us["seriesCodes"] == ["^IXIC", "^GSPC", "^DJI"]
     assert us["linesDrawn"] == 3
 
+    lc = dom_out["leftCtx"]
+    assert lc["allPillsHaveCtx"] is True
+    assert lc["noPillHasOpenKline"] is True
+    assert lc["allLinesHaveCtx"] is True
+    assert lc["focusBefore"] == {"stageCode": "880008.SH", "paneCode": "880008.SH"}
+    assert lc["focusSolo"] == {
+        "stageCtx": "stock",
+        "stageCode": "000300.SH",
+        "stageName": "沪深300",
+        "paneCode": "000300.SH",
+    }
+
+    rc = dom_out["rightCtx"]
+    assert rc["allUsPillsHaveCtx"] is True
+    assert rc["noUsPillHasOpenKline"] is True
+    assert rc["allUsLinesHaveCtx"] is True
+    assert rc["usFocusDefault"] == {
+        "stageCtx": "stock",
+        "stageCode": "^IXIC",
+        "stageName": "纳斯达克",
+        "paneCode": "^IXIC",
+    }
+    assert rc["usFocusSolo"] == {
+        "stageCtx": "stock",
+        "stageCode": "^DJI",
+        "stageName": "道琼斯",
+        "paneCode": "^DJI",
+    }
+    assert rc["allAsianPillsHaveCtx"] is True
+    assert rc["noAsianPillHasOpenKline"] is True
+    assert rc["allAsianLinesHaveCtx"] is True
+    assert rc["asianFocusDefault"] == {
+        "stageCtx": "stock",
+        "stageCode": "^N225",
+        "stageName": "日本",
+        "paneCode": "^N225",
+    }
+    assert rc["asianFocusFirstVisible"] == {
+        "stageCode": "^KS11",
+        "stageName": "韩国",
+        "paneCode": "^KS11",
+    }
+    assert rc["asianFocusSolo"] == {
+        "stageCode": "NQ=F",
+        "stageName": "纳指期货",
+        "paneCode": "NQ=F",
+    }
+    assert rc["bubbledToShell"] is True
+    assert rc["noCustomCtxDom"] is True
+
+    hero_js = (PLUGIN / "frontend" / "hero.js").read_text(encoding="utf-8")
+    hero_css = (PLUGIN / "frontend" / "hero.css.js").read_text(encoding="utf-8")
+    assert "it-hero-ctx" not in hero_js and "it-hero-ctx" not in hero_css
+    assert "openRightCtx" not in hero_js and "openGlobalCtx" not in hero_js
+
+    assert dom_out["loadSeqGuard"]["finalAsof"] == "2026-12-11 14:00:00"
+
 
 def test_workbench_dom_lazy_tabs(dom_out: dict) -> None:
     wb = dom_out["workbench"]
     b = wb["beforeTabs"]
     assert b["indexVisible"] is True
-    assert b["evoHidden"] is True and b["sectorHidden"] is True
+    assert b["evoHidden"] is True and b["sectorHidden"] is True and b["penetrationHidden"] is True
     assert b["selectedCount"] == 1
     assert wb["activeAfter"] == "evo"
     assert wb["activations"] == [
@@ -167,8 +224,12 @@ def test_workbench_dom_lazy_tabs(dom_out: dict) -> None:
 def test_full_card_mount_and_no_audit(mount_out: dict) -> None:
     m = mount_out["mount"]
     assert m["hasAuditDom"] is False
-    assert m["tabs"] == ["index", "evo", "sector"]
+    assert m["tabs"] == ["index", "sector", "evo", "penetration"]
     assert m["researchCallsBeforeOpen"] == 0
+    assert m["penetrationCallsBeforeOpen"] == 0
+    assert m["penetrationCallsAfterOpen"] == 1
+    assert m["penetrationIdxPills"] == 7
+    assert m["penetrationStyleInjected"] is True
     assert m["turnoverKV"] >= 2
     assert "intraday-turnover-css" in m["styles"]
     assert "intraday-evo-css" in m["styles"]

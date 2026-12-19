@@ -53,7 +53,7 @@ function mkGlobalPayload() {
     ok: true,
     asian_beijing: {
       series: {
-        '^N225': { code: '^N225', name: '日经225', status: 'ok', last_pct: 0.90, points: mkAsianPts(0.20) },
+        '^N225': { code: '^N225', name: '日经225', status: 'ok', last_price: 39250.5, last_pct: 0.90, points: mkAsianPts(0.20) },
         '^KS11': { code: '^KS11', name: '韩国KOSPI', status: 'stale', last_pct: 0.45, points: mkAsianPts(-0.25) },
         'NQ=F': { code: 'NQ=F', name: '纳指期货', status: 'ok', last_pct: 1.10, points: mkAsianPts(0.40) },
       },
@@ -77,6 +77,7 @@ export async function run() {
   globalThis.document = doc;
   globalThis.window = dom.window;
   globalThis.localStorage = dom.window.localStorage;
+  globalThis.CustomEvent = dom.window.CustomEvent;
   globalThis.AbortController = dom.window.AbortController || AbortController;
 
   const calls = [];
@@ -180,6 +181,128 @@ export async function run() {
     linesDrawn: st.dom.rSvg.querySelectorAll('.it-hero-line').length,
   };
 
+  // Left pane context-menu attributes (pills + lines + dynamic stage/pane focus, zero data-open-kline)
+  const aPills = Array.from(heroHost.querySelectorAll('[data-hero-a]'));
+  const lLines = Array.from(st.dom.lSvg.querySelectorAll('.it-hero-line'));
+  const lStage = heroHost.querySelector('[data-hero-pane="L"] .it-hero-stage');
+  const lPane = heroHost.querySelector('[data-hero-pane="L"]');
+  const focusBefore = { stageCode: lStage.getAttribute('data-code'), paneCode: lPane.getAttribute('data-code') };
+  // Turn off 全A & 科创板 -> only 沪深300 stays selected -> focus switches to 000300.SH
+  heroHost.querySelector('[data-hero-a="880008.SH"]').click();
+  heroHost.querySelector('[data-hero-a="000688.SH"]').click();
+  const focusSolo = {
+    stageCtx: lStage.getAttribute('data-ctx'),
+    stageCode: lStage.getAttribute('data-code'),
+    stageName: lStage.getAttribute('data-name'),
+    paneCode: lPane.getAttribute('data-code'),
+  };
+  out.leftCtx = {
+    allPillsHaveCtx: aPills.length === 6 && aPills.every((b) => b.getAttribute('data-ctx') === 'stock' && b.getAttribute('data-code') && b.getAttribute('data-name')),
+    noPillHasOpenKline: aPills.every((b) => !b.hasAttribute('data-open-kline')),
+    allLinesHaveCtx: lLines.length >= 2 && lLines.every((p) => p.getAttribute('data-ctx') === 'stock' && p.getAttribute('data-code') && p.getAttribute('data-name')),
+    focusBefore,
+    focusSolo,
+  };
+
+  // Right pane native shell context-menu attributes (US mode + intraday mode, zero custom .it-hero-ctx)
+  const rStage = heroHost.querySelector('[data-hero-pane="R"] .it-hero-stage');
+  const rPane = heroHost.querySelector('[data-hero-pane="R"]');
+  const usPills = Array.from(heroHost.querySelectorAll('[data-hero-series]'));
+  const usLines = Array.from(st.dom.rSvg.querySelectorAll('.it-hero-line'));
+  const usFocusDefault = {
+    stageCtx: rStage.getAttribute('data-ctx'),
+    stageCode: rStage.getAttribute('data-code'),
+    stageName: rStage.getAttribute('data-name'),
+    paneCode: rPane.getAttribute('data-code'),
+  };
+  // Hide ^IXIC & ^GSPC -> solo ^DJI stays visible -> focus switches to ^DJI
+  heroHost.querySelector('[data-hero-series="^IXIC"]').click();
+  heroHost.querySelector('[data-hero-series="^GSPC"]').click();
+  const usFocusSolo = {
+    stageCtx: rStage.getAttribute('data-ctx'),
+    stageCode: rStage.getAttribute('data-code'),
+    stageName: rStage.getAttribute('data-name'),
+    paneCode: rPane.getAttribute('data-code'),
+  };
+
+  // Switch back to intraday & restore ^N225 (was hidden in hideOneCurve)
+  heroHost.querySelector('[data-hero-mode="intraday"]').click();
+  heroHost.querySelector('[data-hero-series="^N225"]').click();
+  const asianPills = Array.from(heroHost.querySelectorAll('[data-hero-series]'));
+  const asianLines = Array.from(st.dom.rSvg.querySelectorAll('.it-hero-line'));
+  const asianFocusDefault = {
+    stageCtx: rStage.getAttribute('data-ctx'),
+    stageCode: rStage.getAttribute('data-code'),
+    stageName: rStage.getAttribute('data-name'),
+    paneCode: rPane.getAttribute('data-code'),
+  };
+  // Hide ^N225 -> ^KS11 & NQ=F remain -> focus switches to first visible (^KS11)
+  heroHost.querySelector('[data-hero-series="^N225"]').click();
+  const asianFocusFirstVisible = {
+    stageCode: rStage.getAttribute('data-code'),
+    stageName: rStage.getAttribute('data-name'),
+    paneCode: rPane.getAttribute('data-code'),
+  };
+  // Hide ^KS11 too -> solo NQ=F -> focus switches to NQ=F
+  heroHost.querySelector('[data-hero-series="^KS11"]').click();
+  const asianFocusSolo = {
+    stageCode: rStage.getAttribute('data-code'),
+    stageName: rStage.getAttribute('data-name'),
+    paneCode: rPane.getAttribute('data-code'),
+  };
+
+  // Right-click must bubble to document for native shell #ctx-menu (no preventDefault, no .it-hero-ctx)
+  let docCtxBubbled = 0;
+  doc.addEventListener('contextmenu', () => { docCtxBubbled += 1; });
+  const rN225Pill = heroHost.querySelector('[data-hero-series="^N225"]');
+  const cmPillEv = new dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 160 });
+  rN225Pill.dispatchEvent(cmPillEv);
+  const cmStageEv = new dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 140, clientY: 180 });
+  rStage.dispatchEvent(cmStageEv);
+  const hasCtxAttrs = (el) => el.getAttribute('data-ctx') === 'stock' && !!el.getAttribute('data-code') && !!el.getAttribute('data-name');
+  out.rightCtx = {
+    allUsPillsHaveCtx: usPills.length === 3 && usPills.every(hasCtxAttrs),
+    noUsPillHasOpenKline: usPills.every((b) => !b.hasAttribute('data-open-kline')),
+    allUsLinesHaveCtx: usLines.length === 3 && usLines.every(hasCtxAttrs),
+    usFocusDefault,
+    usFocusSolo,
+    allAsianPillsHaveCtx: asianPills.length === 3 && asianPills.every(hasCtxAttrs),
+    noAsianPillHasOpenKline: asianPills.every((b) => !b.hasAttribute('data-open-kline')),
+    allAsianLinesHaveCtx: asianLines.length === 3 && asianLines.every(hasCtxAttrs),
+    asianFocusDefault,
+    asianFocusFirstVisible,
+    asianFocusSolo,
+    bubbledToShell: docCtxBubbled === 2 && !cmPillEv.defaultPrevented && !cmStageEv.defaultPrevented,
+    noCustomCtxDom: !doc.querySelector('.it-hero-ctx'),
+  };
+
+  // Monotonic loadSeq guard: stale slow load must not overwrite newer load
+  let resolveSlow;
+  const slowPromise = new Promise((r) => { resolveSlow = r; });
+  let slowCall = true;
+  const raceHost = doc.createElement('div');
+  doc.body.appendChild(raceHost);
+  const raceSt = hero.createState(raceHost, {
+    api: {
+      async get(p) {
+        if (p.startsWith('/global-indices')) {
+          if (slowCall) { slowCall = false; return slowPromise; }
+          return { ok: true, asof: '2026-12-11 14:00:00', asian_beijing: { series: {} } };
+        }
+        return null;
+      },
+    },
+  });
+  hero.bind(raceSt);
+  const pSlow = hero.load(raceSt, { force: true });
+  const pFast = hero.load(raceSt, { force: true });
+  await pFast;
+  resolveSlow({ ok: true, asof: '2026-12-10 09:31:00', asian_beijing: { series: {} } });
+  await pSlow;
+  out.loadSeqGuard = { finalAsof: raceSt.global && raceSt.global.asof };
+  hero.unbind(raceSt);
+  raceHost.remove();
+
   // Sticky 3-group workbench lazy tabs test
   const wbHost = doc.getElementById('wb');
   workbench.injectWorkbenchCss(doc);
@@ -187,9 +310,10 @@ export async function run() {
   const pIndex = doc.createElement('div');
   const pEvo = doc.createElement('div');
   const pSector = doc.createElement('div');
+  const pPen = doc.createElement('div');
   const wb = workbench.createState(wbHost, {
     defaultTab: 'index',
-    panels: { index: pIndex, evo: pEvo, sector: pSector },
+    panels: { index: pIndex, evo: pEvo, sector: pSector, penetration: pPen },
     onActivate: (id, info) => activations.push({ id, firstMount: info.firstMount }),
   });
   workbench.bind(wb);
@@ -203,6 +327,7 @@ export async function run() {
     indexVisible: !wb.panelEls.get('index').hidden,
     evoHidden: wb.panelEls.get('evo').hidden,
     sectorHidden: wb.panelEls.get('sector').hidden,
+    penetrationHidden: wb.panelEls.get('penetration').hidden,
     selectedCount: wbHost.querySelectorAll('[role="tab"][aria-selected="true"]').length,
   };
   wbHost.querySelector('[data-wb-tab="evo"]').click();

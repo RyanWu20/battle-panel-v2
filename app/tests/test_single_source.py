@@ -19,9 +19,10 @@
 from __future__ import annotations
 
 import ast
-import copy
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import os
+import re
 import warnings
 from pathlib import Path
 
@@ -39,12 +40,19 @@ TOMBSTONES = [
     WS / "engine" / "common" / "review_source.py",
 ]
 
-# 目录名（小写精确匹配）整棵跳过：环境/备份/归档/缓存/临时，不是现行代码
+# 目录名（小写精确匹配）整棵跳过：环境/备份/归档/缓存/临时/运行态数据/工具链，不是现行代码
 SKIP_DIR_NAMES = {
-    ".git", "__pycache__", ".pytest_cache", ".venv", "envs", "backup", "backups",
-    "_vendor_src", "node_modules", "dist", "build", "downloads", "资料库",
-    "oh-媒体库", "归档", "_归档", "attic", "_tmp", "tmp", "临时",
+    ".git", "__pycache__", ".pytest_cache", ".venv", ".hana", "venv",
+    "envs", "site-packages", "worktrees", "_libs", "msys64",
+    "fingerprint-chromium", "_work_apk", "dartsdk", "third_party",
+    "vendor_py", "xiaoshi_cache", "p3-batch-backups",
+    "backup", "backups", "_vendor_src", "node_modules", "dist", "build",
+    "downloads", "资料库", "oh-媒体库", "归档", "_归档", "attic",
+    "_tmp", "tmp", "临时", "临时文件", "battlepanel_本地测试",
+    "data", "logs", "cache", "panel_history", "outputs", "results",
 }
+
+_CANON_NORM = frozenset(os.path.normcase(str(p)) for p in CANON.values())
 
 # 只有对应解析器才会同时定义的函数名组
 MARKER_GROUPS = {
@@ -67,10 +75,19 @@ PREFILTER_TOKENS = (
 # 精确白名单：路径 → 理由（禁止整类豁免；当前为空）
 WHITELIST: dict[str, str] = {}
 
+_MARKER_BYTES: tuple[tuple[str, tuple[str, ...], tuple[bytes, ...]], ...] = tuple(
+    (group, names, tuple(f"def {n}(".encode("utf-8") for n in names))
+    for group, names in MARKER_GROUPS.items()
+)
+_PREFILTER_BYTES: tuple[bytes, ...] = tuple(tok.encode("utf-8") for tok in PREFILTER_TOKENS)
+
 
 def _norm_func(node: ast.AST) -> str:
-    """函数节点规范化：去 docstring、去参数/返回值注解，再 ast.dump。"""
-    node = copy.deepcopy(node)
+    """函数节点规范化：原地去 docstring、去参数/返回值注解，再 ast.dump。
+
+    调用方传入的 AST 均由本模块临时 ast.parse 创建并立即丢弃，原地剥离无副作用，
+    省去 copy.deepcopy 的 O(N^2) 开销。
+    """
     for n in ast.walk(node):
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
             n.returns = None
@@ -101,37 +118,91 @@ def _canon_hashes() -> dict[str, tuple[str, str, int]]:
     return out
 
 
+def _should_skip_dir(name: str) -> bool:
+    low = name.lower()
+    return low in SKIP_DIR_NAMES or low.startswith((".", "_backup", "_tmp")) or low.endswith(("-venv", "_venv"))
+
+
+def _walk_dir_py(start_dir: str) -> list[Path]:
+    out, stack, canon_norm = [], [start_dir], _CANON_NORM
+    while stack:
+        try:
+            with os.scandir(stack.pop()) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if not _should_skip_dir(entry.name): stack.append(entry.path)
+                        elif entry.name.endswith(".py") and os.path.normcase(entry.path) not in canon_norm and entry.stat(follow_symlinks=False).st_size <= 300_000:
+                            out.append(Path(entry.path))
+                    except OSError: continue
+        except OSError: continue
+    return out
+
+
 def _iter_py_files():
-    for root, dirs, files in os.walk(WS):
-        dirs[:] = [d for d in dirs if d.lower() not in SKIP_DIR_NAMES]
-        for name in files:
-            if not name.endswith(".py"):
-                continue
-            p = Path(root) / name
-            if p in CANON.values():
-                continue
-            try:
-                if p.stat().st_size > 300_000:
-                    continue
-            except OSError:
-                continue
-            yield p
-
-
-def _scan_file(path: Path, canon: dict[str, tuple[str, str, int]]) -> dict | None:
-    """单文件扫描 → 命中描述或 None。"""
+    top_dirs: list[str] = []
+    canon_norm = _CANON_NORM
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        with os.scandir(str(WS)) as it:
+            for entry in it:
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        if not _should_skip_dir(entry.name):
+                            top_dirs.append(entry.path)
+                    elif entry.name.endswith(".py"):
+                        if os.path.normcase(entry.path) not in canon_norm:
+                            if entry.stat(follow_symlinks=False).st_size <= 300_000:
+                                yield Path(entry.path)
+                except OSError:
+                    continue
+    except OSError:
+        return
+    if len(top_dirs) <= 1:
+        for d in top_dirs:
+            yield from _walk_dir_py(d)
+        return
+    with ThreadPoolExecutor(max_workers=min(8, len(top_dirs))) as pool:
+        for batch in pool.map(_walk_dir_py, top_dirs):
+            yield from batch
+
+
+def _build_def_regex(canon_name_bytes: tuple[bytes, ...]) -> re.Pattern[bytes]:
+    all_names = sorted({n.encode("utf-8") for names in MARKER_GROUPS.values() for n in names} | set(canon_name_bytes))
+    return re.compile(rb"def\s+(?:" + b"|".join(re.escape(x) for x in all_names) + rb")\s*\(")
+
+
+def _scan_raw(
+    path_str: str,
+    canon: dict[str, tuple[str, str, int]],
+    canon_names: frozenset[str],
+    canon_name_bytes: tuple[bytes, ...],
+    def_re: re.Pattern[bytes] | None = None,
+) -> dict | None:
+    try:
+        with open(path_str, "rb") as f:
+            raw = f.read()
     except OSError:
         return None
-    # a. 标记函数组
-    for group, names in MARKER_GROUPS.items():
-        if all(("def %s(" % n) in text for n in names):
-            return {"path": path, "kind": "marker", "group": group,
-                    "detail": "、".join(names)}
-    # b. AST 指纹（先过快速预筛，避免解析全仓 4800+ 文件）
-    if not any(tok in text for tok in PREFILTER_TOKENS):
+    if def_re is not None and def_re.search(raw) is None:
         return None
+    # a. 标记函数组（bytes 级零解码快筛）
+    for group, names, pat_bytes in _MARKER_BYTES:
+        if all(b in raw for b in pat_bytes):
+            return {"path": Path(path_str), "kind": "marker", "group": group,
+                    "detail": "、".join(names)}
+    # b. AST 指纹（数学等价剪枝：函数名含在 _norm_func 哈希内，
+    #    未命中至少 MIN_HITS 个规范函数名或未命中任何预筛词则不可能命中）
+    name_hits = 0
+    for nb in canon_name_bytes:
+        if nb in raw:
+            name_hits += 1
+            if name_hits >= MIN_HITS:
+                break
+    if name_hits < MIN_HITS:
+        return None
+    if not any(tok in raw for tok in _PREFILTER_BYTES):
+        return None
+    text = raw.decode("utf-8", errors="replace")
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -142,6 +213,8 @@ def _scan_file(path: Path, canon: dict[str, tuple[str, str, int]]) -> dict | Non
     for node in ast.walk(tree):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
+        if node.name not in canon_names:
+            continue
         lines = (getattr(node, "end_lineno", node.lineno) or node.lineno) - node.lineno + 1
         if lines < MIN_LINES:
             continue
@@ -149,20 +222,105 @@ def _scan_file(path: Path, canon: dict[str, tuple[str, str, int]]) -> dict | Non
         if hit:
             matched.append("%s.%s" % (hit[0], node.name))
     if len(matched) >= MIN_HITS:
-        return {"path": path, "kind": "ast", "detail": "、".join(sorted(set(matched)))}
+        return {"path": Path(path_str), "kind": "ast", "detail": "、".join(sorted(set(matched)))}
     return None
+
+
+def _scan_file(
+    path: Path,
+    canon: dict[str, tuple[str, str, int]],
+    _canon_names: frozenset[str] | None = None,
+    _canon_name_bytes: tuple[bytes, ...] | None = None,
+) -> dict | None:
+    """单文件扫描 → 命中描述或 None。"""
+    if _canon_names is None or _canon_name_bytes is None:
+        _canon_names = frozenset(v[1] for v in canon.values())
+        _canon_name_bytes = tuple(n.encode("utf-8") for n in _canon_names)
+    return _scan_raw(str(path), canon, _canon_names, _canon_name_bytes)
 
 
 def scan() -> list[dict]:
     """全仓扫描，返回命中列表（已剔除精确白名单）。"""
     canon = _canon_hashes()
-    hits = []
-    for path in _iter_py_files():
-        if str(path) in WHITELIST:
-            continue
-        hit = _scan_file(path, canon)
-        if hit:
-            hits.append(hit)
+    canon_names = frozenset(v[1] for v in canon.values())
+    canon_name_bytes = tuple(n.encode("utf-8") for n in canon_names)
+    def_re = _build_def_regex(canon_name_bytes)
+    canon_norm = _CANON_NORM
+    wl = WHITELIST
+
+    # 展开 3 层目录作为并行任务，先并行 scandir 收集，再均衡分片并行扫描
+    seed_dirs: list[str] = []
+    py_files: list[str] = []
+
+    def _expand(cur_dir: str, depth: int) -> None:
+        try:
+            with os.scandir(cur_dir) as it:
+                for e in it:
+                    try:
+                        if e.is_dir(follow_symlinks=False):
+                            if _should_skip_dir(e.name):
+                                continue
+                            if depth > 1:
+                                _expand(e.path, depth - 1)
+                            else:
+                                seed_dirs.append(e.path)
+                        elif e.name.endswith(".py"):
+                            ep = e.path
+                            if (os.path.normcase(ep) not in canon_norm
+                                    and ep not in wl
+                                    and e.stat(follow_symlinks=False).st_size <= 300_000):
+                                py_files.append(ep)
+                    except OSError:
+                        continue
+        except OSError:
+            return
+
+    _expand(str(WS), 3)
+
+    def _walk_only(start_dir: str) -> list[str]:
+        out: list[str] = []
+        stack = [start_dir]
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if not _should_skip_dir(name):
+                                    stack.append(entry.path)
+                                continue
+                            if not name.endswith(".py"):
+                                continue
+                            ep = entry.path
+                            if os.path.normcase(ep) in canon_norm or ep in wl:
+                                continue
+                            if entry.stat(follow_symlinks=False).st_size > 300_000:
+                                continue
+                            out.append(ep)
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+        return out
+
+    def _scan_batch(paths: list[str]) -> list[dict]:
+        out: list[dict] = []
+        for p in paths:
+            if (hit := _scan_raw(p, canon, canon_names, canon_name_bytes, def_re)) is not None:
+                out.append(hit)
+        return out
+
+    hits: list[dict] = []
+    workers = min(16, max(1, (os.cpu_count() or 8)))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        if seed_dirs:
+            for batch in pool.map(_walk_only, seed_dirs):
+                py_files.extend(batch)
+        chunks = [py_files[i:i + 32] for i in range(0, len(py_files), 32)]
+        for part in pool.map(_scan_batch, chunks):
+            hits.extend(part)
     return hits
 
 

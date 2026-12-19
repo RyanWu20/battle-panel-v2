@@ -521,3 +521,217 @@ def test_v2_replay_selection_stocks_dedup_and_real_mcap_from_db(tmp_path: Path) 
     assert wly[0]["mcap_yi"] == pytest.approx(3.88e9 * 130.35 / 1e8, abs=1.0)
 
 
+def test_v3_auction_anti_lookahead_index_minutes_amount_and_breadth_fixes(tmp_path: Path) -> None:
+    """验证 V3：09:15–09:25 集合竞价防未来截断、尾盘竞价剔除、负缓存、指数 minutes.history 金额与 880005/06/09 修复。"""
+    import datetime as _dt
+    import types as _types
+
+    rpc_calls: list[tuple[str, Any]] = []
+
+    def _fake_hist(fn_name: str, *args: Any, **kwargs: Any) -> Any:
+        rpc_calls.append((fn_name, args))
+        if fn_name == "auctions.series":
+            glb, iso = args[0], args[1]
+            if glb == "sz300059" and iso == "2026-12-11":
+                return _types.SimpleNamespace(points=[
+                    _types.SimpleNamespace(time_label="09:15:00", price=18.27, matched_volume=676.0, unmatched_volume=243.0, unmatched_direction_raw=-1),
+                    _types.SimpleNamespace(time_label="09:20:00", price=18.30, matched_volume=1200.0, unmatched_volume=80.0, unmatched_direction_raw=1),
+                    _types.SimpleNamespace(time_label="09:20:03", price=18.35, matched_volume=1300.0, unmatched_volume=50.0, unmatched_direction_raw=1),
+                    _types.SimpleNamespace(time_label="09:24:57", price=18.40, matched_volume=2500.0, unmatched_volume=10.0, unmatched_direction_raw=0),
+                    # 尾盘竞价（绝不允许进入早盘竞价返回！）
+                    _types.SimpleNamespace(time_label="14:57:00", price=19.99, matched_volume=9999.0, unmatched_volume=0.0, unmatched_direction_raw=0),
+                    _types.SimpleNamespace(time_label="14:59:57", price=20.00, matched_volume=8888.0, unmatched_volume=0.0, unmatched_direction_raw=0),
+                    # 非法 0 价点
+                    _types.SimpleNamespace(time_label="09:16:00", price=0.0, matched_volume=10.0, unmatched_volume=0.0, unmatched_direction_raw=0),
+                ])
+            return _types.SimpleNamespace(points=[])
+        if fn_name == "bars.get":
+            codes = args[0] if isinstance(args[0], list) else [args[0]]
+            period = kwargs.get("period", "1d")
+            out: dict[str, Any] = {}
+            for g in codes:
+                if period == "1m":
+                    if g == "sh880005":
+                        out[g] = _types.SimpleNamespace(bars=[
+                            _types.SimpleNamespace(time=_dt.datetime(2026, 12, 11, 9, 31), open=2100.0, high=5583.0, low=180.0, close=3000.0, volume_lots=0.0, amount=1e11),
+                            _types.SimpleNamespace(time=_dt.datetime(2026, 12, 11, 14, 57), open=2920.0, high=2930.0, low=176.0, close=2924.0, volume_lots=0.0, amount=2e11),
+                            # 14:58–14:59 尾盘竞价冻结：o=h=l=c=2924（旧逻辑错当 flat=2924 致 down 错成 0/3！）
+                            _types.SimpleNamespace(time=_dt.datetime(2026, 12, 11, 14, 58), open=2924.0, high=2924.0, low=2924.0, close=2924.0, volume_lots=0.0, amount=5e10),
+                            _types.SimpleNamespace(time=_dt.datetime(2026, 12, 11, 14, 59), open=2924.0, high=2924.0, low=2924.0, close=2924.0, volume_lots=0.0, amount=5e10),
+                        ])
+                    elif g == "sh880006":
+                        out[g] = _types.SimpleNamespace(bars=[
+                            _types.SimpleNamespace(time=_dt.datetime(2026, 12, 11, 9, 31), open=5.0, high=40.0, low=20.0, close=35.0, volume_lots=0.0, amount=0.0),
+                            _types.SimpleNamespace(time=_dt.datetime(2026, 12, 11, 14, 59), open=60.0, high=62.0, low=59.0, close=61.0, volume_lots=0.0, amount=0.0),
+                        ])
+                else:
+                    out[g] = _types.SimpleNamespace(bars=[])
+            return out if isinstance(args[0], list) else out.get(codes[0])
+        if fn_name == "minutes.history":
+            codes = args[0] if isinstance(args[0], list) else [args[0]]
+            iso = args[1]
+            out = {}
+            for g in codes:
+                if g == "sh880009":
+                    pc = 1000.0 if iso >= "2026-11-30" else 698.91
+                    out[g] = _types.SimpleNamespace(prev_close=pc, points=[
+                        _types.SimpleNamespace(time_label="09:31", price=1001.72 if iso >= "2026-11-30" else 663.45, volume=100.0),
+                    ])
+                elif g == "sh880005":
+                    # 指数 minutes.history volume 单位为万元 -> amt 必须 = vl * 10000（而非 px*vl*100）
+                    out[g] = _types.SimpleNamespace(prev_close=2790.0, points=[
+                        _types.SimpleNamespace(time_label="09:31", price=2800.0, volume=50000.0),
+                    ])
+            return out if isinstance(args[0], list) else out.get(codes[0])
+        return None
+
+    fake_ctx = _types.SimpleNamespace(quotes=_types.SimpleNamespace(hist_call=_fake_hist))
+    md = SimMarketData(ctx=fake_ctx)
+    md.mem_cache.trading_days_gap = lambda d8: 2 if str(d8) >= "20260101" else 400  # type: ignore[method-assign]
+
+    # 1. < 09:15:00 -> 返回 [] 且 0 RPC
+    assert md.get_auction_series("300059.SZ", "20261211", "09:14:59", "s_auc") == []
+    assert len(rpc_calls) == 0
+
+    # 2. 09:20:00 -> 精确截断 tl <= 09:20:00，不含 09:20:03 及 14:57+
+    a_mid = md.get_auction_series("300059.SZ", "20261211", "09:20:00", "s_auc")
+    assert [x["t"] for x in a_mid] == ["20261211 09:15:00", "20261211 09:20:00"]
+    assert a_mid[0] == {
+        "t": "20261211 09:15:00",
+        "price": 18.27,
+        "matched": 676.0,
+        "volume": 676.0,
+        "amount": round(18.27 * 676.0, 2),
+        "unmatched": 243.0,
+        "un_dir": -1,
+    }
+
+    # 3. >= 09:26:00 -> 完整 09:15–09:25，绝不包含 14:57–15:00 尾盘竞价，且命中内存缓存不重复 RPC
+    rpc_before = len(rpc_calls)
+    a_full = md.get_auction_series("300059.SZ", "20261211", "15:00:00", "s_auc")
+    assert len(rpc_calls) == rpc_before
+    assert len(a_full) == 4
+    assert all("09:15:00" <= x["t"][-8:] <= "09:25:59" for x in a_full)
+
+    # 4. 历史指数（gap > 0）与 >340 交易日跳过 RPC；空结果写负缓存不重复 RPC
+    assert md.get_auction_series("000300.SH", "20261211", "09:30:00", "s_auc") == []
+    assert md.get_auction_series("300059.SZ", "20240105", "09:30:00", "s_auc") == []
+    assert len(rpc_calls) == rpc_before
+    assert md.get_auction_series("600519.SH", "20261211", "09:30:00", "s_auc") == []
+    cnt_after_miss = len(rpc_calls)
+    assert md.get_auction_series("600519.SH", "20261211", "09:30:00", "s_auc") == []
+    assert len(rpc_calls) == cnt_after_miss
+
+    # 5. clear() 同步清空 auction 缓存
+    assert md.mem_cache.stats("s_auc")["auction"] >= 3
+    md.clear_mem_cache("s_auc")
+    assert md.mem_cache.stats("s_auc")["auction"] == 0
+
+    # 6. 指数 minutes.history 金额修复（50000 万元 = 5e8 元，绝非 2800*50000*100 = 1.4e10）
+    md.mem_cache.trading_days_gap = lambda _d8: 120  # type: ignore[method-assign]
+    m5_old = md.get_intraday_1m("880005.SH", "20260401", as_of_time="09:35:00", session_id="s_br")
+    assert m5_old["bars"][0]["amount"] == pytest.approx(5e8, abs=1.0)
+    assert md.mem_cache.get_880009_prev_close("s_br", "20261120") == pytest.approx(698.91, abs=1e-4)
+    assert md.mem_cache.get_880009_prev_close("s_br", "20261211") == pytest.approx(1000.0, abs=1e-4)
+
+    # 7. get_breadth_880_replay 修复 14:58–14:59 冻结 flat bug 且盘中 limit_down 保持 None（绝不假填 0）
+    md.mem_cache.trading_days_gap = lambda _d8: 2  # type: ignore[method-assign]
+    br = md.get_breadth_880_replay("20261211", "14:59:00", session_id="s_br2")
+    assert br["today"]["up"] == 2924
+    assert br["today"]["flat"] == 176  # 延续 14:57 有效 flat，不被 14:58/59 冻结的 2924 污染！
+    assert br["today"]["down"] == 5583 - 2924 - 176
+    assert br["today"]["limit_up"] == 61
+    assert br["today"]["limit_down"] is None  # 绝不假填 0！
+
+
+def test_replay_selection_sector_concept_board_map_and_causal_regime(tmp_path: Path) -> None:
+    """验证回放态选股输出结构化 sector/concept/board_map/badges，严格因果 <= w_iso 防未来泄露。"""
+    import types as _types
+
+    dbs, pdirs, rdir = _build_fixtures(tmp_path)
+
+    # 补充 ths_board.db（含泛概念 融资融券 + 真实概念 固态电池）
+    ths_path = tmp_path / "ths_board.db"
+    con_t = sqlite3.connect(str(ths_path))
+    con_t.execute("CREATE TABLE board (code TEXT, name TEXT, sw_level INTEGER)")
+    con_t.execute("CREATE TABLE board_member (board_code TEXT, stock TEXT)")
+    con_t.execute("CREATE TABLE concept (code TEXT, name TEXT, n_members INTEGER)")
+    con_t.execute("CREATE TABLE concept_member (concept_code TEXT, stock TEXT)")
+    con_t.execute("INSERT INTO board VALUES ('881173.TI', '白酒', 2)")
+    con_t.execute("INSERT INTO board VALUES ('884073.TI', '高端白酒', 3)")
+    con_t.execute("INSERT INTO board_member VALUES ('881173.TI', '000858')")
+    con_t.execute("INSERT INTO board_member VALUES ('884073.TI', '000858')")
+    con_t.execute("INSERT INTO concept VALUES ('885338.TI', '融资融券', 3500)")
+    con_t.execute("INSERT INTO concept VALUES ('885901.TI', '消费复苏', 80)")
+    con_t.execute("INSERT INTO concept_member VALUES ('885338.TI', '000858')")
+    con_t.execute("INSERT INTO concept_member VALUES ('885901.TI', '000858')")
+    con_t.commit()
+    con_t.close()
+    dbs["ths_board.db"] = ths_path
+
+    # 补充 amv_board.db：写入 <= 2025-01-22 因果 L2 多头序列 + 2025-01-25 未来脏数据（绝不能被读取）
+    con_a = sqlite3.connect(dbs["amv_board.db"])
+    for idx_d, d_iso in enumerate(("2025-01-16", "2025-01-17", "2025-01-20", "2025-01-21", "2025-01-22")):
+        con_a.execute(
+            "INSERT OR IGNORE INTO daily_total (date, total) VALUES (?, ?)",
+            (d_iso, 1e12 + idx_d * 1e10),
+        )
+        con_a.execute(
+            "INSERT OR REPLACE INTO sector_daily (date, level, code, name, amv, share, rank, d1, d5, d20) "
+            "VALUES (?, 'L2', '881173.TI', '白酒', ?, 0.05, 1, 0.01, 0.02, 0.03)",
+            (d_iso, 100.0 + idx_d * 10.0),
+        )
+    con_a.execute(
+        "INSERT OR REPLACE INTO sector_daily (date, level, code, name, amv, share, rank, d1, d5, d20) "
+        "VALUES ('2025-01-22', 'CONCEPT', '885901.TI', '消费复苏', 50.0, 0.02, 5, 0.004, 0.0125, 0.02)"
+    )
+    # 未来日期 2025-01-25 注入崩盘脏数据
+    con_a.execute("INSERT OR IGNORE INTO daily_total (date, total) VALUES ('2025-01-25', 1e10)")
+    con_a.execute(
+        "INSERT OR REPLACE INTO sector_daily (date, level, code, name, amv, share, rank, d1, d5, d20) "
+        "VALUES ('2025-01-25', 'L2', '881173.TI', '白酒', 1.0, 0.001, 99, -0.5, -0.5, -0.5)"
+    )
+    con_a.commit()
+    con_a.close()
+
+    def _fake_compute_regime(dates: list[str], values: list[float]) -> dict[str, Any]:
+        # 严格断言未泄露 2025-01-25 未来数据
+        assert max(dates) <= "2025-01-22"
+        state = "多" if values[-1] > values[0] else "空"
+        return {"state": [state for _ in values]}
+
+    ctx = _FakeCtx(dbs=dbs, parquet_dirs=pdirs, text_dirs={"daily_review": rdir})
+    ctx.lib = lambda name: _types.SimpleNamespace(compute_regime=_fake_compute_regime) if name == "amv_regime" else None  # type: ignore[method-assign]
+    md = SimMarketData(ctx)
+    doc = md.build_replay_selection_stocks("20250123", "10:30:00", session_id="s_sec")
+    rows = doc["groups"][0]["rows"]
+    wly = next(r for r in rows if r["code"] == "000858.SZ")
+    assert isinstance(wly["sector"], dict)
+    assert wly["sector"]["code"] == "881173.TI"
+    assert wly["sector"]["name"] == "白酒"
+    assert wly["sector"]["regime"] == "多"
+    assert isinstance(wly["concept"], dict)
+    assert wly["concept"]["n"] == "消费复苏"
+    assert wly["concept"]["d5"] == pytest.approx(1.25, abs=0.01)
+    assert "000858" in doc["board_map"]
+    assert "白酒" in doc["board_map"]["000858"]["ind"]
+    assert "高端白酒" in doc["board_map"]["000858"]["ind3"]
+    assert "白酒" in doc["filter_options"]["sectors"]
+    assert all(isinstance(b, dict) and "label" in b and "cls" in b for b in (wly.get("badges") or []))
+    assert all(isinstance(s, dict) and "code" in s and "label" in s for s in doc["group_sigs"]["active"])
+
+    # 纯在线字符串兜底也应自动归一为 dict（不再返回纯 str）
+    row_fb = md._compute_stock_selection_row(
+        "600519.SH",
+        "贵州茅台",
+        "食品饮料",
+        [{"close": 100.0, "high": 101.0, "low": 99.0, "volume": 1000.0},
+         {"close": 106.0, "high": 107.0, "low": 100.0, "volume": 2500.0}],
+    )
+    assert row_fb is not None
+    assert row_fb["sector"] == {"code": "", "name": "食品饮料", "regime": ""}
+    assert any(b["label"] == "强势" for b in row_fb["badges"])
+
+
+
+

@@ -152,6 +152,109 @@ def test_live_collector_outputs_and_plugin_readers(tmp_path: Path) -> None:
     assert len(summary["leaders"]) > 0
 
 
+def test_live_collector_eltdx_model_pagination_and_fields(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """回归：eltdx 分页拉取 >80 只沪深A股、保留 exchange 避免沪指误判、解析 pre_close_price/total_hand 与 880006 涨跌停。"""
+    import types
+    from tools import live_collector as lc
+
+    class _FakeRec:
+        def __init__(self, exchange: str, code: str, last_price: float, pre_close_price: float,
+                     open_price: float, total_hand: float, amount: float) -> None:
+            self.exchange = exchange
+            self.code = code
+            self.last_price = last_price
+            self.pre_close_price = pre_close_price
+            self.open_price = open_price
+            self.total_hand = total_hand
+            self.amount = amount
+
+    class _FakePage:
+        def __init__(self, records) -> None:
+            self.records = records
+
+    all_recs = [
+        _FakeRec("sz", f"{i:06d}", 10.2, 10.0, 10.1, 1234.0, 1.25e7)
+        for i in range(1, 96)  # 95 > 80，强制跨两页
+    ]
+    snap_recs = [
+        _FakeRec("sh", "000001", 3633.75, 3629.10, 3630.06, 4.0e8, 5.2e11),
+        _FakeRec("sh", "880008", 1258.53, 1252.20, 1260.36, 8.2e8, 1.1e12),
+        _FakeRec("sz", "399106", 2047.00, 2037.67, 2050.63, 4.5e8, 5.8e11),
+        _FakeRec("sh", "880006", 48.0, 61.0, 16.0, 0.0, 0.0),
+    ]
+    page_calls: list[tuple[int, int]] = []
+
+    class _FakeQuotes:
+        def list_by_category(self, category: str, *, sort_by: str = "代码", start: int = 0,
+                             count: int = 80, ascending: bool = True):
+            page_calls.append((start, count))
+            return _FakePage(all_recs[start:start + count])
+
+        def get_snapshots(self, codes, on_missing: str = "skip"):
+            return snap_recs
+
+    class _FakeClient:
+        def __init__(self, timeout: int = 15) -> None:
+            self.quotes = _FakeQuotes()
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setitem(sys.modules, "eltdx", types.SimpleNamespace(Client=_FakeClient))
+
+    stocks, idx_map = lc.fetch_eltdx_snapshots()
+    assert page_calls == [(0, 80), (80, 80)]
+    assert len(stocks) == 95
+    assert stocks["000001"]["ts_code"] == "000001.SZ"
+    assert stocks["000001"]["change_pct"] == pytest.approx(2.0, abs=1e-4)
+    assert stocks["000001"]["vol_shares"] == pytest.approx(123400.0)
+    # 沪市指数保留 .SH，不被误判为 000001.SZ / 880008.BJ
+    assert "000001.SH" in idx_map and idx_map["000001.SH"]["change_pct"] == pytest.approx(0.1281, abs=1e-3)
+    assert "880008.SH" in idx_map and idx_map["880008.SH"]["change_pct"] == pytest.approx(0.5055, abs=1e-3)
+    assert idx_map["__breadth_880006__"] == {"limit_up": 48, "limit_down": 16}
+    assert idx_map["__sz_turnover__"] == pytest.approx(5.8e11)
+
+    # collect_once 透传涨跌停数与沪深两市总成交额
+    data_dir = tmp_path / "data"
+    panel_dir = data_dir / "panel"
+    t_now = dt.datetime(2026, 12, 14, 13, 30, 0, tzinfo=dt.timezone(dt.timedelta(hours=8)))
+    res = lc.collect_once(data_dir, panel_dir, now=t_now, snapshot_provider=lambda _wl: (stocks, idx_map), log=lambda _m: None)
+    assert res["ok"] is True
+    intra = json.loads((panel_dir / "intraday.json").read_text(encoding="utf-8"))
+    assert intra["market_breadth"]["limit_up"] == 48
+    assert intra["market_breadth"]["limit_down"] == 16
+    assert intra["market_turnover"]["total_amount"] == pytest.approx(1.1e12)
+    amv_live = json.loads((panel_dir / "amv_live.json").read_text(encoding="utf-8"))
+    assert amv_live["breadth"]["limit_up"] == 48 and amv_live["breadth"]["limit_down"] == 16
+
+    # 验证 panic_intraday.json 与 5m 成交额对比回填及脏点清理
+    idx_with_extras = dict(idx_map)
+    idx_with_extras["__panic_points__"] = [
+        {"t": "09:31", "up": 4100, "down": 900, "limit_down": 8, "limit_up": 18, "median_pct": 0.75},
+        {"t": "10:00", "up": 3800, "down": 1200, "limit_down": 10, "limit_up": 32, "median_pct": 0.45},
+    ]
+    idx_with_extras["__turnover_5m__"] = {
+        "series_today": [{"t": "09:35", "a": 2.0e11}, {"t": "13:30", "a": 1.1e12}],
+        "series_prev": [{"t": "09:35", "a": 1.8e11}, {"t": "13:30", "a": 1.0e12}, {"t": "15:00", "a": 1.5e12}],
+    }
+    # 写入一条异常脏点（all=-97.8）验证会被自动清理
+    (panel_dir / "amv_live_sector_track.json").write_text(
+        json.dumps({"dates": {"20261214": [{"ts": "2026-12-14 09:31:00", "all": -97.8, "boards": {}}]}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    lc.collect_once(data_dir, panel_dir, now=t_now, snapshot_provider=lambda _wl: (stocks, idx_with_extras), log=lambda _m: None)
+    panic_doc = json.loads((panel_dir / "panic_intraday.json").read_text(encoding="utf-8"))
+    assert panic_doc["date"] == "20261214"
+    assert [p["t"] for p in panic_doc["points"]] == ["09:31", "10:00"]
+    intra2 = json.loads((panel_dir / "intraday.json").read_text(encoding="utf-8"))
+    mt2 = intra2["market_turnover"]
+    assert mt2["prev_same_time_amount"] == pytest.approx(1.0e12)
+    assert mt2["prev_same_time_diff_pct"] == pytest.approx(10.0, abs=1e-3)
+    assert mt2["forecast_full_day_amount"] == pytest.approx(1.65e12)
+    track2 = json.loads((panel_dir / "amv_live_sector_track.json").read_text(encoding="utf-8"))
+    assert all(abs(float(s.get("all") or 0.0)) <= 35.0 for s in track2["dates"]["20261214"])
+
+
 # ---------------------------------------------------------------- 3. seed_demo 零 500 / 零 503 烟雾审计
 def test_seed_demo_zero_500_zero_503(tmp_path: Path) -> None:
     demo_ws = tmp_path / "demo_ws"
@@ -169,6 +272,16 @@ from fastapi.testclient import TestClient
 
 root = Path(sys.argv[1])
 sys.path.insert(0, str(root))
+from app.core import quotes as _core_quotes
+_core_quotes._client = lambda: None
+_core_quotes._hist_client = lambda: None
+# quotes_tdx was extracted into a provider plugin with its own client: stub it too so the offline DEMO probe never dials eltdx in CI (5s plugin timeout => 504)
+try:
+    from app.plugins.quotes_tdx import client as _qtdx_client
+    _qtdx_client._client = lambda: None
+    _qtdx_client._hist_client = lambda: None
+except Exception:
+    pass
 from app.core.main import create_app
 
 app = create_app(plugins_dir=root / "app" / "plugins", web_dir=root / "app" / "web")
@@ -211,6 +324,8 @@ print(json.dumps({"ok_count": ok_count, "bad": bad}, ensure_ascii=False))
         "PANEL_V2_PAPER_DIR": str(demo_ws / "data" / "panel_v2" / "paper"),
         "PANEL_V2_NOTIFY_DISABLE": "1",
         "PANEL_V2_PREWARM": "0",
+        "PANEL_V2_NEWS_SCHEDULER": "0",
+        "PANEL_V2_LIVE_QUOTES": "0",
     })
     p = subprocess.run(
         [sys.executable, "-c", probe_code, str(ROOT)],
@@ -241,3 +356,37 @@ def test_phase3_pure_stdlib_imports() -> None:
                     assert alias.name.split(".")[0] not in forbidden, f"{path.name} 顶层导入了 {alias.name}"
             elif isinstance(node, ast.ImportFrom) and node.module:
                 assert node.module.split(".")[0] not in forbidden, f"{path.name} 顶层导入了 {node.module}"
+
+
+def test_selection_engine_demo_filters_default_unlimited() -> None:
+    from tools import selection_engine
+
+    recs = [{"code": "881001", "name": "示例板块", "state": "主升"}]
+    book = {"881001": [{"ticker": f"60000{i}", "name": f"示例股{i}"} for i in range(6)]}
+    doc = selection_engine.build_demo_selection_payload("2026-12-14", recs, book)
+    assert doc["filters"] == {"mcap_min": None, "mcap_max": None}
+
+
+def test_live_collector_clamps_postclose_track_ts_to_1500(tmp_path: Path) -> None:
+    import datetime as dt
+    from tools import live_collector
+
+    data_dir = tmp_path / "data"
+    panel_dir = data_dir / "panel"
+    panel_dir.mkdir(parents=True)
+
+    def _fake_provider(_extra):
+        return (
+            {"000001": {"code": "000001", "price": 10.5, "pre_close": 10.0, "amount": 1e8, "vol_shares": 1e7}},
+            {},
+        )
+
+    live_collector.collect_once(
+        data_dir, panel_dir,
+        now=dt.datetime(2026, 12, 14, 16, 15, 0),
+        snapshot_provider=_fake_provider,
+        log=lambda _m: None,
+    )
+    track = json.loads((panel_dir / "amv_live_sector_track.json").read_text(encoding="utf-8"))
+    snaps = track["dates"]["20261214"]
+    assert snaps and snaps[-1]["ts"] == "2026-12-14 15:00:00"
