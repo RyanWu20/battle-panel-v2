@@ -112,8 +112,8 @@ class FakeCtx:
         self.wl_path = self.panel_dir / "watchlist.json"
         self.backup_dir = tmp_path / "backups" / "watchlist"
         self.panel_write_calls: List[Dict[str, Any]] = []
-        # 2026-11-07 富化磁盘缓存：同 REAL 路径形状（xiaoshi_cache/），但不碰真文件
-        self.enrich_cache_path = tmp_path / "xiaoshi_cache" / "watchlist_enrich_cache.json"
+        # 2026-11-07 富化磁盘缓存：同 REAL 路径形状（cache/），但不碰真文件
+        self.enrich_cache_path = tmp_path / "cache" / "watchlist_enrich_cache.json"
         self.misc_writes: List[Dict[str, Any]] = []
         self._quotes = quotes if quotes is not None else _FakeQuotes()
         self._dbs = {"amv_board.db": amv_db, "ths_board.db": ths_db, "buy_signal.db": sig_db}

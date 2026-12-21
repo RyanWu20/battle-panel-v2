@@ -12,7 +12,7 @@
   · renderer 抛 SystemExit（fupan_chart 无赛道）不穿透
 
 **红线条**：全程 monkeypatch REVIEW_DIR / MAINLINE_DIR 到 tmp，
-绝不读写生产 `夏天-activity/每日复盘`。
+绝不读写生产 `knowledge/每日复盘`。
 迁移补充的两条新断言：目录由调用方显式传入（`pick_latest(date, review_dir)`）；
 无目录且无常量 → ValueError（不猜生产路径）。
 """

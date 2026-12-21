@@ -9,8 +9,8 @@
 面板 v2 侧栏「估值」= **现有 PEG 估值选股仪表盘原样**。不重做、不裁剪、不重排信息架构。
 
 ```
-夏天-activity/工具/peg/peg_dashboard.py
-        └─ 生成 → 夏天-activity/工具/peg/output/peg_dashboard.html   （自包含单文件，232KB）
+data/peg/peg_dashboard.py
+        └─ 生成 → data/peg/output/peg_dashboard.html   （自包含单文件，232KB）
                          │
         valuation 插件 GET /api/p/valuation/view → FileResponse（原样字节，不复制、不加工）
                          │
@@ -45,7 +45,7 @@ iframe 切断右键菜单与 K 线弹窗，是当前形态的已知取舍。
 - `meta.url` 是前端 iframe 地址的**唯一来源**；前端不拼路由、不认产物文件名。
 - 目录穿越防护：`resolve_product()` 用 `Path.resolve()` 归一后判断「是否仍在产物目录内」，
   不做字符串前缀比较；`..`、绝对路径、符号链接跳出一律 404。
-- 产物路径在插件内推导：`paths.SUMMER_TOOLS_DIR / "peg" / "output"`（调用时求值，测试可 patch）。
+- 产物路径在插件内推导：`paths.DATA_DIR / "peg" / "output"`（调用时求值，测试可 patch）。
 
 ## 4. 前端
 
@@ -58,8 +58,8 @@ iframe 切断右键菜单与 K 线弹窗，是当前形态的已知取舍。
 
 ## 5. 刷新产物（唯一更新方式）
 
-```powershell
-OH-WorkSpace\夏天-activity\工具\peg\refresh_dashboard.ps1
+```bash
+python tools/build_valuation_peg.py --ws <WS> --data-dir <DATA_DIR>
 ```
 
 约 140 秒、会联网。跑完**不用重启 8810**：面板点顶栏「重新载入」（`?v=<mtime>` 变即重下）。

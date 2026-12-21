@@ -18,7 +18,7 @@ def _seed_ai_ws(tmp_path: Path, monkeypatch) -> tuple[Path, Path, Path]:
     out = data / "panel_v2"
     (out / "score").mkdir(parents=True)
     panel.mkdir(parents=True)
-    (ws / "夏天-activity" / "每日复盘").mkdir(parents=True)
+    (ws / "knowledge" / "每日复盘").mkdir(parents=True)
 
     monkeypatch.setenv("PANEL_V2_WS", str(ws))
     monkeypatch.setenv("PANEL_V2_DATA_DIR", str(data))
@@ -124,7 +124,7 @@ def test_ai_review_prompt_only_checks_user_pools_and_generate_writes_md(tmp_path
     )
     gen = ai_review.generate_review_via_api(date="2026-12-14", extra_note="重点看超颖电子", overwrite=True)
     assert gen["ok"] is True
-    out_md = ws / "夏天-activity" / "每日复盘" / "日复盘 2026-12-14.md"
+    out_md = ws / "knowledge" / "每日复盘" / "日复盘 2026-12-14.md"
     assert out_md.is_file()
     txt = out_md.read_text(encoding="utf-8")
     assert txt.startswith("# 日复盘 2026-12-14")
@@ -189,7 +189,7 @@ def test_canonical_review_contract_single_source_and_thin_onboarding(tmp_path: P
         encoding="utf-8",
     )
     assert seed_starter_docs.seed_review_doc(ws, data_dir, panel_dir, log=lambda *_: None) is True
-    starter_md = (ws / "夏天-activity" / "每日复盘" / "日复盘 2026-12-14.md").read_text(encoding="utf-8")
+    starter_md = (ws / "knowledge" / "每日复盘" / "日复盘 2026-12-14.md").read_text(encoding="utf-8")
     assert "选股精选速览" not in starter_md
     assert "平安银行" not in starter_md
     assert "✨ AI 复盘 / 提示词" in starter_md
@@ -208,7 +208,7 @@ def test_canonical_review_contract_single_source_and_thin_onboarding(tmp_path: P
 def test_generate_review_overwrite_guard_dedup_prompt_and_strip_think(tmp_path: Path, monkeypatch) -> None:
     """校验正式复盘防覆盖（409）、starter/demo 允许直接替换、user 不重复契约、剥离 <think>。"""
     ws, _data, _out = _seed_ai_ws(tmp_path, monkeypatch)
-    review_dir = ws / "夏天-activity" / "每日复盘"
+    review_dir = ws / "knowledge" / "每日复盘"
     target_md = review_dir / "日复盘 2026-12-14.md"
 
     # 1) _clean_generated_md 自动剥离 <think>...</think>

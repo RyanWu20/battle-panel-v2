@@ -90,7 +90,7 @@ export function initShellAi({ openSettings, closeSettings, selectCard, findCardB
     const dt = esc(bundle.date), isPlaceholder = kind === 'starter' || kind === 'demo';
     const statusBlock = kind === 'formal' ? `<div class="air-ok-bar">✓ 今日正式复盘已生成（<code>日复盘 ${dt}.md</code>），为防误触覆盖默认锁定重生成。</div>`
       : isPlaceholder ? `<div class="air-hint">当前 <code>日复盘 ${dt}.md</code> 为${kind === 'demo' ? ' DEMO 演示样例' : '首日自动引导占位稿'}，可直接一键替换为今日正式复盘。</div>`
-        : `<div class="air-hint">今日尚未生成复盘，生成后自动写入 <code>夏天-activity/每日复盘/日复盘 ${dt}.md</code> 并即时点亮复盘页。</div>`;
+        : `<div class="air-hint">今日尚未生成复盘，生成后自动写入 <code>knowledge/每日复盘/日复盘 ${dt}.md</code> 并即时点亮复盘页。</div>`;
     const opsBlock = kind === 'formal'
       ? `<div class="air-ops"><button type="button" class="btn primary" data-air="open-review">📖 直接查看今日复盘</button></div><div class="air-regen-box"><label class="air-chk"><input type="checkbox" id="air-overwrite"${confirmOverwrite ? ' checked' : ''} /> 确认覆盖今日已有正式复盘（<code>日复盘 ${dt}.md</code>）</label><div class="air-ops"><button type="button" class="btn danger" data-air="generate"${busyGen || !cfg.configured || !confirmOverwrite ? ' disabled' : ''}>${busyGen ? '⏳ 正在重新生成并覆盖…' : '↻ 重新生成并覆盖'}</button></div></div>`
       : `<div class="air-ops"><button type="button" class="btn primary" data-air="generate"${busyGen || !cfg.configured ? ' disabled' : ''}>${busyGen ? '⏳ 正在调用模型生成复盘…' : (isPlaceholder ? '✨ 一键生成今日正式复盘' : '✨ 立即生成今日复盘并写入面板')}</button><button type="button" class="btn" data-air="open-review">📖 打开复盘页</button></div>`;

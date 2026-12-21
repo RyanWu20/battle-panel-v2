@@ -15,7 +15,7 @@ from tools._common import default_ws, fmt_d10, now_str, read_json, ro_connect, w
 
 WS = default_ws()
 PANEL_DIR, DB_DIR = WS / "data" / "panel", WS / "data"
-POOL_DIR = WS / "夏天-activity" / "工具" / "xiaoshi_cache"
+POOL_DIR = DB_DIR / "cache"
 THS_DB, AMV_DB, TRACK_DB, INDEX_DB = (DB_DIR / n for n in ("ths_board.db", "amv_board.db", "track_pool.db", "ths_index.db"))
 SCHEMA_VERSION, TOP_N, PCT_COLD_MAX, PCT_LEV_MIN, D1_LEV_MIN, HHI_MA_N = "1.0.0", 5, 1.0, 1.0, 0.02, 5
 VERDICT_SLOTS = ("temperature", "cell_1", "cell_2", "cell_3", "cell_4", "cell_5", "cell_6")

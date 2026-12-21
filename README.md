@@ -197,7 +197,7 @@ python tools/mainline_engine.py --data-dir /path/to/your_data --out /path/to/out
 |---|---|---|
 | 契约快照 JSON | `<WS>/data/panel/*.json` | 主线雷达 v3、复盘六格、自选池、选股快照、预警待办、运维状态等（共 41 份契约定义于 `config/panel_artifacts.json`） |
 | 基础 SQLite 库 | `<WS>/data/*.db` | `amv_board.db`、`ths_board.db`、`ths_index.db`、`track_pool.db`、`buy_signal.db` |
-| 知识库 Markdown | `<WS>/夏天-activity/`（可自定义） | 每日复盘与概念追踪目录，复盘/概念页按需只读渲染 |
+| 知识库 Markdown | `<WS>/knowledge/`（可自定义） | 每日复盘与概念追踪目录，复盘/概念页按需只读渲染 |
 | 面板自产与模拟盘 | `<WS>/data/panel_v2/` | 温度计、大霄、F10/实时缓存、`paper/` 模拟账本 |
 
 ---

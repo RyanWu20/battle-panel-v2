@@ -102,7 +102,7 @@ export default {
       };
       const renderMissingMaster = (title, detailText) => {
         el.toolbar.hidden = true;
-        const html = guideHtml(title, detailText, '概念页只读 夏天-activity/概念追踪/，不写文件；补好后点右上「刷新」。');
+        const html = guideHtml(title, detailText, '概念页只读 knowledge/概念追踪/，不写文件；补好后点右上「刷新」。');
         if (S.html.err !== html) { S.html.err = html; el.body.innerHTML = html; }
       };
       const load = async ({ resetDetail = false } = {}) => {

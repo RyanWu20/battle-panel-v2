@@ -140,7 +140,7 @@ def test_endpoints_when_missing(fake_out):
     mb = r_meta.json()
     assert mb["available"] is False
     assert mb["refresh_script"] == "perfect_chart_refresh"
-    assert "夏天-activity" not in str(mb.get("reason", ""))
+    assert "legacy_tools" not in str(mb.get("reason", ""))
     assert client.get("/api/p/perfect_chart/rows").status_code == 503
     assert client.get("/api/p/perfect_chart/map").status_code == 503
 

@@ -40,8 +40,8 @@
 | 个股名称表 | `data/stock_names.json` | 名称反查、搜索 | ✅ 通达信全量清单，`tools/common/build_stock_names.py` |
 | 两融余额 | `sentiment.rz_bal` 等 | 资金主体三层 | 🔧 交易所公开数据，自接 |
 | ETF 份额与申赎 | 复盘用，不落库 | 资金主体三层 | 🔧 公开接口，自接 |
-| 概念知识库 | `夏天-activity/概念追踪/` | 概念页 | ✍️ 自己写，格式见 `docs/CONTENT_SPEC.md` |
-| 每日复盘正文 | `夏天-activity/每日复盘/` | 复盘页 | ✍️ 自己写，模板在 `examples/templates/` |
+| 概念知识库 | `knowledge/概念追踪/` | 概念页 | ✍️ 自己写，格式见 `docs/CONTENT_SPEC.md` |
+| 每日复盘正文 | `knowledge/每日复盘/` | 复盘页 | ✍️ 自己写，模板在 `examples/templates/` |
 | 自选池 / 作战表 / 持仓 | `data/panel/watchlist.json` 等 | 自选页、纪律页 | ✍️ 你自己的账户与计划 |
 | **私有策略边界（私有主力模型 / 第三方 L2 主力动向）** | `index_flow_series_880008.json` 等 | 私有主力策略与第三方闭源公式 | 🧠 不公开；公开规则选股由 `tools/selection_engine.py`（经典徽标去重版 + 自定义公式插槽）提供，L2 主力动向待独立自研替代 |
 | **个股筹码（L2 逐笔）** | 由 `.cah` 解析 | K 线筹码峰 | 🔧 取数客户端已给（§4），解析与聚合由 K 线插件完成 |
@@ -109,7 +109,7 @@ python tools/start_panel.py --init     # 首次拉数并启动；日常直接 py
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `PANEL_V2_WS` | 项目上溯两级 | 工作区根，面板从这里找 `data/` 和 `夏天-activity/` |
+| `PANEL_V2_WS` | 项目上溯两级 | 工作区根，面板从这里找 `data/` 和 `knowledge/` |
 | `PANEL_V2_DATA_DIR` | `<WS>/data` | 数据目录 |
 | `PANEL_V2_OUT_DIR` | `<项目>/data/panel_v2` | 面板自己的产物 |
 

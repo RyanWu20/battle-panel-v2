@@ -180,7 +180,7 @@ def bootstrap_offline(ws_dir: Path, data_dir: Path, panel_dir: Optional[Path] = 
             actions.append("news_db_init_offline")
     _safe("news", _heal_news)
 
-    if not _nonempty(ws / "夏天-activity/工具/peg/output/peg_dashboard.html"):
+    if not _nonempty(ddir / "peg/output/peg_dashboard.html"):
         def _heal_peg() -> None:
             from tools import build_valuation_peg
             build_valuation_peg.build_valuation_html(ws, ddir, offline=True, log=log)

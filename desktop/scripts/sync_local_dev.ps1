@@ -7,7 +7,7 @@
       1. 在 desktop/ 目录重新生成图标清单 .syso 并编译零黑框 BattlePanel.exe；
       2. 将干净的 app/ 代码层与 PORTABLE_GUIDE.md 镜像同步至目标目录（自动剔除
          tests/、__pycache__/、data/ 等），保留目标目录的
-         runtime/、data/、state/、夏天-activity/、projects/ 不被覆盖；
+         runtime/、data/、state/、knowledge/、projects/ 不被覆盖；
       3. 可选传入 -InitRuntime 时，自动下载官方便携 Python（默认 3.12.9）并安装
          requirements-full.txt 至 <TargetDir>\runtime\，与 GitHub Release 绿色整合包保持一致。
 
@@ -166,7 +166,7 @@ if (Test-Path $exeDstPath) {
 }
 Move-Item -Path $exeTmpPath -Destination $exeDstPath -Force
 
-# 2. 镜像同步干净的 app/ 代码层（保留 runtime/、data/、state/、夏天-activity/、projects/）
+# 2. 镜像同步干净的 app/ 代码层（保留 runtime/、data/、state/、knowledge/、projects/）
 Write-Host "[sync_local_dev] [2/3] 镜像同步 app/ 代码层..."
 $appDstDir = Join-Path $TargetDir "app"
 $appStageDir = Join-Path $TargetDir "app._sync_stage"

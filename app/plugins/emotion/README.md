@@ -43,7 +43,7 @@
 
 - `data/track_pool.db::sentiment`，**只取 `ts='close'`**（同一天还有 `close_sc` 与盘中时点行，
   混进来会让一个交易日出现多个分数）。当前 58 个交易日有收盘行。
-- `夏天-activity/工具/xiaoshi_cache/hithink_{date}_limitup.json` / `_ladder.json`：晋级率复算。
+- `data/cache/hithink_{date}_limitup.json` / `_ladder.json`：晋级率复算。
 - `data/panel/sector_ladder_{date}.json`：**只做交叉校验**（`limitup_total` vs `zt_total`，
   当前 17 个文件里 5 天差 1–3 家，差异记在 `payload.checks`，两边都不改）。
 

@@ -78,7 +78,7 @@ def test_ensure_legacy_path_adds_four_roots() -> None:
     """旧仓工具的延迟 import 要靠这四个根（engine/executor 缺失就是 M1 实测的那个 bug）。"""
     added = ops_run._ensure_legacy_path()
     try:
-        for rel in ("engine", "engine/executor", "夏天-activity/工具",
+        for rel in ("engine", "engine/executor", "legacy_tools",
                     "envs/qmt312/Lib/site-packages"):
             assert str(core_paths.WS / rel) in sys.path, rel
         assert ops_run._ensure_legacy_path() == [], "幂等：重复调用不重复插"

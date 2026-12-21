@@ -88,7 +88,7 @@ def _sector_names(ctx: Any) -> dict[str, str]:
     return names
 
 def _concept_guide(why: str | None = None) -> str:
-    base = core_paths.text_dir(TEXT_DIR_NAME) or (core_paths.SUMMER_DIR / "概念追踪")
+    base = core_paths.text_dir(TEXT_DIR_NAME) or (core_paths.KNOWLEDGE_DIR / "概念追踪")
     return "\n".join(([f"原因：{why}"] if why else []) + [
         f"缺文件：{source.MASTER_NAME} —— 概念页的唯一数据源（活跃/观察池/链位/已归档都从这里读）",
         f"放这里：{base / source.MASTER_NAME}",

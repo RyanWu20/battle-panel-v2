@@ -20,10 +20,10 @@ LIB_DIR = ROOT / "app" / "lib"
 MANIFEST = LIB_DIR / "VENDOR.json"
 
 LIBS = {
-    "amv_contrib": WS / "夏天-activity" / "工具" / "amv_contrib.py",
-    "amv_regime": WS / "夏天-activity" / "工具" / "amv_regime.py",
-    "amv_struct_tag": WS / "夏天-activity" / "工具" / "amv_struct_tag.py",
-    "panel_scores": WS / "夏天-activity" / "工具" / "panel_scores.py",
+    "amv_contrib": WS / "legacy_tools" / "amv_contrib.py",
+    "amv_regime": WS / "legacy_tools" / "amv_regime.py",
+    "amv_struct_tag": WS / "legacy_tools" / "amv_struct_tag.py",
+    "panel_scores": WS / "legacy_tools" / "panel_scores.py",
     "indicators": WS / "engine" / "common" / "indicators.py",
     "panic_breadth": WS / "engine" / "collectors" / "panic_breadth.py",
 }

@@ -55,7 +55,7 @@ def _env_path(key: str, default: Path) -> Path:
 def _ws_dir() -> Path: return _env_path("PANEL_V2_WS", paths.WS)
 def _data_dir() -> Path: return _env_path("PANEL_V2_DATA_DIR", paths.DATA_DIR)
 def _out_dir() -> Path: return _env_path("PANEL_V2_OUT_DIR", paths.OUT_DIR)
-def _review_dir() -> Path: return _ws_dir() / "夏天-activity" / "每日复盘"
+def _review_dir() -> Path: return _ws_dir() / "knowledge" / "每日复盘"
 def _is_demo_workspace() -> bool: return (_ws_dir() / ".panel_demo_marker.json").is_file() or (_data_dir() / ".panel_demo_marker.json").is_file()
 def _code6(raw: Any) -> str: return m.group(1) if (m := re.search(r"(\d{6})", str(raw or ""))) else ""
 def _is_repo(c6: str) -> bool: return bool(c6) and (c6 == "888880" or c6.startswith(_REPO_PREFIXES))

@@ -29,7 +29,7 @@ _REPLAY_CACHE_LOCK, _REPLAY_CACHE_MAX = threading.RLock(), 8
 _REPLAY_META_CACHE: OrderedDict[tuple[Any, ...], dict[str, Any]] = OrderedDict()
 _REPLAY_DIMS_SRC_CACHE: OrderedDict[tuple[Any, ...], dict[str, Any]] = OrderedDict()
 INDEX_FILE, MARGIN_FILE, DRAGON_FILE = "index_880008_series.json", "margin_market_series.json", "dragon_market_series.json"
-REFRESH_SCRIPT_KEY, FLOW_SERIES_NAME, DRAGON_CACHE_DIRNAME = "thermometer_refresh", "index_flow_series_880008", "xiaoshi_cache"
+REFRESH_SCRIPT_KEY, FLOW_SERIES_NAME = "thermometer_refresh", "index_flow_series_880008"
 SNAPSHOT_FILES = (("index_880008", INDEX_FILE, "880008 日线"), ("margin_market", MARGIN_FILE, "两融净买"), ("dragon_market", DRAGON_FILE, "龙虎榜汇总"))
 THREE_ITEM_NOTE, FOUR_ITEM_NOTE, FOUR_ITEM_FIELDS = "三项口径：跌停占比 / 上涨占比 / 全A中位", "四项口径：前三项 + 量能（当日全天额 ÷ 昨日全天额）", ("amount", "amount_ratio")
 
@@ -180,7 +180,7 @@ def _load_meta(ctx: Any, in_replay: bool, wm8: str, *, allow_degraded: bool = Tr
     return out
 
 def _load_dims_src(ctx: Any, in_replay: bool, wm8: str, target_asof: str = "") -> dict[str, Any]:
-    src_key = (id(ctx), str(getattr(ctx, "data_dir", "") or ""), str(paths.SUMMER_TOOLS_DIR), wm8) if (in_replay and wm8) else None
+    src_key = (id(ctx), str(getattr(ctx, "data_dir", "") or ""), str(paths.CACHE_DIR), wm8) if (in_replay and wm8) else None
     if (cached := _replay_get(_REPLAY_DIMS_SRC_CACHE, src_key)) is not None:
         return cached
     kw, data_dir = ({"max_date8": wm8} if in_replay else {}), Path(ctx.data_dir)
@@ -196,7 +196,7 @@ def _load_dims_src(ctx: Any, in_replay: bool, wm8: str, target_asof: str = "") -
     except (FileNotFoundError, PermissionError, ValueError) as exc:
         flow_series = {"rows": [], "meta": {}, "latest": {}, "reason": f"主力资金序列不可读（{type(exc).__name__}: {exc}）"}
     bundle = {
-        "dragon": _dims.load_dragon_series(Path(paths.SUMMER_TOOLS_DIR) / DRAGON_CACHE_DIRNAME, **kw),
+        "dragon": _dims.load_dragon_series(Path(paths.CACHE_DIR), **kw),
         "dragon_series": _dims.load_dragon_series_file(data_dir / DRAGON_FILE, **kw),
         "index": index, "margin_series": _dims.load_margin_series(data_dir / MARGIN_FILE, **kw),
         "panic_series": panic_series, "flow_series": flow_series,

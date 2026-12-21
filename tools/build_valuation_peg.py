@@ -41,7 +41,7 @@ def _build_offline_html(ws: Path, ddir: Path, cache_dir: Path, score_path: Path)
 
 def build_valuation_html(ws_dir: Path, data_dir: Path, *, out_path: Optional[Path] = None, offline: bool = False, dry_run: bool = False, candidates: int = 120, log=print) -> Path:
     t0, ws, ddir = time.time(), Path(ws_dir).expanduser().resolve(), Path(data_dir).expanduser().resolve()
-    peg_base = ws / "夏天-activity" / "工具" / "peg"
+    peg_base = ddir / "peg"
     target = Path(out_path).expanduser().resolve() if out_path else (peg_base / "output" / "peg_dashboard.html")
     cache_dir, score_path = peg_base / "cache", ddir / "panel_v2" / "score" / "latest.json"
     if not offline and not dry_run and PEG_SCRIPT.is_file():

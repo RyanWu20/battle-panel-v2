@@ -237,7 +237,7 @@ def test_v6_missing_md_card() -> None:
     """旧 7904：MD 缺失时给「复盘 MD 缺失」卡 + 管线说明，不白屏。"""
     src = _src()
     assert "复盘 MD 缺失" in src
-    assert "夏天-activity/每日复盘/" in src
+    assert "knowledge/每日复盘/" in src
 
 
 def test_topline_fields_match_old() -> None:

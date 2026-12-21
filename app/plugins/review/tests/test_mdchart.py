@@ -24,7 +24,7 @@ if str(ROOT) not in sys.path:
 from app.plugins.review import mdchart  # noqa: E402
 
 WS = Path(__file__).resolve().parents[6]
-REAL_MD = WS / "夏天-activity" / "每日复盘" / "日复盘 2026-11-20.md"
+REAL_MD = WS / "knowledge" / "每日复盘" / "日复盘 2026-11-20.md"
 
 LINE_BLOCK = """<!-- rvchart line -->
 | 指数 | 14:15 | 14:20 | 15:00 |

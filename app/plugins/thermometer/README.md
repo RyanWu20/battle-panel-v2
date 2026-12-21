@@ -75,7 +75,7 @@
   相关代码 / 常量 / 页面提示 / 盘后链步骤已清掉；`tools/margin_balance_daily.py` 保留文件但标「已退役、不得再挂」。
 - **北向 = 官方停披露**：日频金额自 2024-08 全 null，只剩季度持仓 → 资金维度显式列一项「缺」，不做日频。
 - **主力资金（880008 占成交）= L2 历史序列 + 250 日分位（2026-11-06 加）**：
-  数据层 `data/panel/index_flow_series_880008.json`（生产脚本 `夏天-activity\工具\build_index_flow_series.py`，
+  数据层 `data/panel/index_flow_series_880008.json`（生产脚本 `legacy_tools\build_index_flow_series.py`，
   L2 `.cah` 88B × `l2_mf` 公式：`0.3×主力买入 + 0.7×主动买入`，507 条、2024-09-30~2026-11-05，约 100KB）。
   插件侧走 core panel 白名单（`ctx.panel_json("index_flow_series_880008")` → `dims.parse_index_flow_series`），
   **占成交 `zc_pct` 取 250 日分位**（复用本模块 `pct_rank`，严格小于 + 0.5×等于、样本 <5 → 缺）。
@@ -84,7 +84,7 @@
   L2 序列是 L2_AMO 复刻，eltdx 是它自己的分档。
   插件不 import eltdx/L2 客户端（降级路径才在请求里发**一次** 880008）、不在请求里跑全市场循环。
 - **这份 json 是缓存，不是权威源——刷新责任与时机（写在这里，不允许它惄惄过期）**：
-  - **生产者**：`夏天-activity\工具\build_index_flow_series.py`（读 `Hubagent\01\_tmp\l2_mf_cache\sh880008.cah`
+  - **生产者**：`legacy_tools\build_index_flow_series.py`（读 `Hubagent\01\_tmp\l2_mf_cache\sh880008.cah`
     → `l2_mf` 公式 → **覆盖写**上面那个 json，不累积、不建新文件）。责任方 = 该脚本维护人（取数侧，非面板插件）。
   - **时机**：每交易日**盘后**跑一次（与位置序列 `tools/index_880008_daily.py` 同一批）；
     当前**未挂计划任务**，需人工或盘后链触发；若要挂，先进 `OH-Works/自动化治理/登记册`。
@@ -94,7 +94,7 @@
 - ~~主力资金（旧口径：全市场 L2 逐票现拉 + 横截面中位）~~ **已退役（2026-10-30）**：入口 `Hubagent\01\_tools\tdx_l2_fetch.py`
   + `l2_mf.build_mf`，沪深 5,225 只实测 **27.7 分钟**；产物 `data/panel_v2/thermometer/l2_main_flow_series.json`、
   脚本 `tools/l2_main_flow_daily.py` 均已退役（文件保留仅供追溯，不得再挂）；`dims.load_l2_flow_series`（读横截面分位的死函数）已删。
-- **龙虎榜**：`夏天-activity/工具/xiaoshi_cache/hithink_{date}_dragon.json`（35 个交易日），日值 = 全部股票 `net_value` 求和。
+- **龙虎榜**：`data/cache/hithink_{date}_dragon.json`（35 个交易日），日值 = 全部股票 `net_value` 求和。
 - **位置维度 = 880008（全A，2026-10-30 改）**：vipdoc `sh880008.day` 3,643 根（2011-10-19~2026-10-22）
   ＋ eltdx `bars.get('sh880008')` 补尾部（重叠 393 日收盘最大差 **0.0**）→ 合并 3,650 根、到 10-29。
   三个子项：距 MA20 / 距 MA60 / 距 **250 日最高价（`high`，非收盘价）** 回撤，各取 250 日分位。

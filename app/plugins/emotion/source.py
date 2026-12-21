@@ -474,7 +474,7 @@ def build_payload(conn, history_days: int = 60, ctx: Any = None, *, now: Optiona
             _enrich_point(pt, by_date.get(pt["date"]) or {}, rate=s.get("rate"), base=s.get("base"), src=s.get("source"))
         caliber = {
             "version": engine.CALIBER_VERSION, "revised": engine.CALIBER_REVISED, "revision_note": engine.CALIBER_REVISION_NOTE,
-            "source": "track_pool.db::sentiment (ts=close) + xiaoshi_cache 涨停池（无 kline 回退）",
+            "source": "track_pool.db::sentiment (ts=close) + cache 涨停池（无 kline 回退）",
             "stage": "stage/stage_note 是规则硬判，与打分并列展示、不合并", "window_includes_today": True,
             "burst_formula": "clamp(20 − 炸板率×100, ±20)",
             "promotion_formula": f"clamp((涨停连板率 − 0.20) × 100, ±15)；分母 < {engine.MIN_PROMOTION_SAMPLE} 只不给分",

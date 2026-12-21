@@ -23,7 +23,7 @@ def test_public_score_v6_files_have_zero_private_paths() -> None:
     assert SCORE_CFG.is_file()
     for p in (SCORE_V6, DNA_CORE, SCORE_CFG):
         txt = p.read_text(encoding="utf-8")
-        for bad in ("65442", "夏天-activity", "new_tdx"):
+        for bad in ("65442", "knowledge", "new_tdx"):
             assert bad not in txt, f"{p.name} 不得包含私有路径字样: {bad}"
 
 

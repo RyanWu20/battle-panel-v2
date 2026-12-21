@@ -82,7 +82,7 @@ def _is_custom_board(code: Any) -> bool:
         cached_fn = _CUSTOM_CODE_FN[0] if _CUSTOM_CODE_FN else ...
     if cached_fn is ...:
         import importlib.util  # noqa: PLC0415
-        p, fn = str(core_paths.SUMMER_TOOLS_DIR / "ths_board_pool.py"), None
+        p, fn = str(core_paths.LEGACY_TOOLS_DIR / "ths_board_pool.py"), None
         if os.path.exists(p):
             spec = importlib.util.spec_from_file_location("_pv_ths_board_pool", p)
             m = importlib.util.module_from_spec(spec)

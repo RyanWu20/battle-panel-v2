@@ -22,7 +22,7 @@ _F10_CLIENT: dict[str, Any] = {"cli": None}
 _F10_HOSTS = ("static.tdx.com.cn", "hot.icfqs.com")
 _F10_ENDPOINT: dict[str, Any] = {}
 THS_INDEX_MCP_URL, THS_INDEX_MCP_HOST, THS_HTTP_TIMEOUT = "https://fuyao.aicubes.cn/mcp/a-share-index", "fuyao.aicubes.cn", 20.0
-THS_CFG_FILE = WS / "夏天-activity" / "工具" / "hithink_config.json"
+THS_CFG_FILE = WS / "legacy_tools" / "hithink_config.json"
 
 
 @contextlib.contextmanager

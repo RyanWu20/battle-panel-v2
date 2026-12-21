@@ -25,7 +25,7 @@
      - **SQLite 热备保护**：若旧库同目录存在非空的 `.db-wal` 文件（说明旧进程可能仍在占用或未 checkpoint），优先用 Python `sqlite3` 的 `src_con.backup(dst_con)` 安全拷贝 `.db` 文件，不要直接生拷 `.db-wal`/`.db-shm` 碎片；若无 `.db-wal` 则直接复制 `*.db`；
      - 同步复制 `stock_names.json`、`panel/`、`panel_v2/`、`news/`（目标不存在或更新时覆盖）。
   3. 迁移历史复盘与概念文档（若存在）：
-     - 检查旧工作区 `<OldWs>\夏天-activity\每日复盘\` 与 `<OldWs>\夏天-activity\概念追踪\`，将用户写过的 Markdown 按「目标不存在才复制」原则拷入 `<PortableRoot>\夏天-activity\`，绝不覆盖新版中用户已写的文件。
+     - 检查旧工作区 `<OldWs>\knowledge\每日复盘\` 与 `<OldWs>\knowledge\概念追踪\`，将用户写过的 Markdown 按「目标不存在才复制」原则拷入 `<PortableRoot>\knowledge\`，绝不覆盖新版中用户已写的文件。
   4. 合并写入 `<PortableRoot>\state\launcher.json`（先读旧 JSON 保留偏好开关，再更新字段，UTF-8 无 BOM）：
      - `"mode": "REAL"`
      - `"data_dir": ""`（留空即默认指向 `<PortableRoot>\data`，日后整包移动仍可用）

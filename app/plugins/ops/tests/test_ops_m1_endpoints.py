@@ -52,7 +52,7 @@ class Env:
         self.root = tmp_path
         state_dir = tmp_path / "engine_state"
         panel_dir = tmp_path / "panel"
-        misc_dir = tmp_path / "xiaoshi_cache"
+        misc_dir = tmp_path / "cache"
         state_dir.mkdir(parents=True)
         panel_dir.mkdir(parents=True)
         misc_dir.mkdir(parents=True)

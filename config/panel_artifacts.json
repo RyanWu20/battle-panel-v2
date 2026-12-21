@@ -28,7 +28,7 @@
     },
     "exclusions": [
       "按交易日期命名的文件族（etf_snapshot_<date>.json / review_six_cells_<date>.json / daxiao/hist/*）——单文件白名单表达不了，只有 _latest 进契约。",
-      "Markdown 知识库（夏天-activity/概念追踪、每日复盘、事件台账）——走 core 的只读文本目录白名单 READABLE_TEXT_DIR，不在本契约。",
+      "Markdown 知识库（knowledge/概念追踪、每日复盘、事件台账）——走 core 的只读文本目录白名单 READABLE_TEXT_DIR，不在本契约。",
       "sqlite 库只有 5 条进本契约（用于体检），其余库读权限仍由 paths.READABLE_DB 管。",
       "纯缓存/设置文件（kline_indicator_settings、watchlist_enrich_cache）登记归属但 mode=exists_only，不参与按交易日体检。"
     ]
@@ -477,7 +477,7 @@
       "freshness_rule": {
         "mode": "field",
         "date_field": "date",
-        "check_by": "夏天-activity/工具/hcl_calc.py 触发",
+        "check_by": "legacy_tools/hcl_calc.py 触发",
         "deadline_hhmm": "17:00",
         "max_lag_trading_days": 0
       },
@@ -536,7 +536,7 @@
     "kline_indicator_settings": {
       "key": "kline_indicator_settings",
       "label": "K 线指标设置",
-      "path": "夏天-activity/工具/xiaoshi_cache/kline_indicator_settings.json",
+      "path": "data/cache/kline_indicator_settings.json",
       "whitelist_group": "json",
       "tier": "normal",
       "owner": "ops",
@@ -1058,7 +1058,7 @@
     "watchlist_enrich_cache": {
       "key": "watchlist_enrich_cache",
       "label": "自选池富化缓存",
-      "path": "夏天-activity/工具/xiaoshi_cache/watchlist_enrich_cache.json",
+      "path": "data/cache/watchlist_enrich_cache.json",
       "whitelist_group": "json",
       "tier": "normal",
       "owner": "watchlist",

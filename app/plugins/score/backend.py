@@ -16,7 +16,7 @@ from app.shared.values import as_float as _fnum
 PRODUCT_DIRNAME, LATEST_FILE = "score", "latest.json"
 MAINLINE_PANEL_V3, MAINLINE_PANEL_V2 = "amv_mainline_v3_latest", "amv_mainline_latest"
 STALE_AFTER_S = 20 * 3600
-REFRESH_HINT = "先跑 夏天-activity\\工具\\stock_score_engine.py（约 15 秒，纯本地前复权+AMV口径）"
+REFRESH_HINT = "先跑 legacy_tools\\stock_score_engine.py（约 15 秒，纯本地前复权+AMV口径）"
 PARSE_ERR_HINT = "产物存在但解析失败，重跑 stock_score_engine.py"
 
 MAP_FIELDS = ("score", "grade", "rank")

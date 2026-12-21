@@ -22,7 +22,7 @@
    （`paper.py`），口径照搬旧端 `engine/tests/test_paper_sector_merge.py` 与
    `test_review_api.py` 的 PaperScopeCssTest。
 
-> 真实数据断言只读 `夏天-activity/每日复盘/`（生产只读，不写）；临时用例全部落 `tmp_path`。
+> 真实数据断言只读 `knowledge/每日复盘/`（生产只读，不写）；临时用例全部落 `tmp_path`。
 """
 from __future__ import annotations
 
@@ -95,10 +95,10 @@ def test_manifest_root_mount_readonly() -> None:
 
 
 def test_daily_review_dir_registered() -> None:
-    """4.5 白名单登记：`daily_review` → 夏天-activity/每日复盘（路径推导自 WS，不写死盘符）。"""
+    """4.5 白名单登记：`daily_review` → knowledge/每日复盘（路径推导自 WS，不写死盘符）。"""
     d = core_paths.text_dir("daily_review")
     assert d is not None
-    assert d == core_paths.WS / "夏天-activity" / "每日复盘"
+    assert d == core_paths.WS / "knowledge" / "每日复盘"
 
 
 # ---------------------------------------------------------------- 2. 路由
@@ -911,7 +911,7 @@ def test_prose_wall_transforms_q3_fund_and_news() -> None:
 
 def test_paper_v2_editorial_layout_real_1210() -> None:
     """2026-12-10 纸面版视觉重构全链回归：首屏英雄区提升、三问台账卡片、做/不做/验剥离、消息面卡片、缺口分组、附录 A 零孤儿。"""
-    md_path = core_paths.WS / "夏天-activity" / "每日复盘" / "日复盘 2026-12-10.md"
+    md_path = core_paths.WS / "knowledge" / "每日复盘" / "日复盘 2026-12-10.md"
     if not md_path.exists() or not REPORT_CSS.exists():
         pytest.skip("2026-12-10 复盘 MD 或 report.css 不可用")
     st = md_path.stat()

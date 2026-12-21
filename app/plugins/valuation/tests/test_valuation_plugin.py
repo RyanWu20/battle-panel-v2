@@ -69,7 +69,7 @@ def _read(p: Path) -> str:
 
 
 def _fake_output(tmp_path: Path) -> Path:
-    peg = tmp_path / "夏天-activity" / "工具" / "peg" / "output"
+    peg = tmp_path / "peg" / "output"
     peg.mkdir(parents=True)
     html_body = (
         "<!DOCTYPE html><html><head>" + TITLE + "</head><body>"
@@ -86,7 +86,7 @@ def _fake_output(tmp_path: Path) -> Path:
 @pytest.fixture()
 def fake_ws(tmp_path, monkeypatch):
     _fake_output(tmp_path)
-    monkeypatch.setattr(paths, "SUMMER_TOOLS_DIR", tmp_path / "夏天-activity" / "工具")
+    monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
     return tmp_path
 
 
@@ -139,17 +139,17 @@ def test_core_mount_route_is_gone(fake_ws):
 
 
 def test_meta_missing_artifact_is_not_an_error(tmp_path, monkeypatch):
-    monkeypatch.setattr(paths, "SUMMER_TOOLS_DIR", tmp_path / "nope")
+    monkeypatch.setattr(paths, "DATA_DIR", tmp_path / "nope")
     meta = valuation.build_meta()
     assert meta["ok"] is True
     assert meta["available"] is False
-    assert "refresh_dashboard.ps1" in meta["reason"]
+    assert "build_valuation_peg.py" in meta["reason"]
     assert meta["url"] == "/api/p/valuation/view"
     assert meta["data_url"] == "/api/p/valuation/data"
 
 
 def test_meta_reports_stat_facts_only(fake_ws):
-    html = fake_ws / "夏天-activity" / "工具" / "peg" / "output" / valuation.DASHBOARD_FILE
+    html = fake_ws / "peg" / "output" / valuation.DASHBOARD_FILE
     os.utime(html, (1_700_000_000, 1_700_000_000))
     meta = valuation.build_meta()
     assert meta["available"] is True
@@ -164,9 +164,9 @@ def test_meta_reports_stat_facts_only(fake_ws):
 
 
 def test_data_endpoint_priority_and_fallbacks(tmp_path, monkeypatch):
-    monkeypatch.setattr(paths, "SUMMER_TOOLS_DIR", tmp_path / "夏天-activity" / "工具")
-    out_dir = tmp_path / "夏天-activity" / "工具" / "peg" / "output"
-    cache_dir = tmp_path / "夏天-activity" / "工具" / "peg" / "cache"
+    monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
+    out_dir = tmp_path / "peg" / "output"
+    cache_dir = tmp_path / "peg" / "cache"
     out_dir.mkdir(parents=True)
     cache_dir.mkdir(parents=True)
 
@@ -203,7 +203,7 @@ def test_view_serves_artifact_verbatim(fake_ws):
     app = _valuation_app()
     with TestClient(app) as client:
         res = client.get("/api/p/valuation/view")
-    html = fake_ws / "夏天-activity" / "工具" / "peg" / "output" / "peg_dashboard.html"
+    html = fake_ws / "peg" / "output" / "peg_dashboard.html"
     assert res.status_code == 200
     assert "text/html" in res.headers["content-type"]
     assert res.headers["cache-control"] == "no-cache, must-revalidate"
@@ -211,12 +211,12 @@ def test_view_serves_artifact_verbatim(fake_ws):
 
 
 def test_view_missing_returns_503_with_hint(tmp_path, monkeypatch):
-    monkeypatch.setattr(paths, "SUMMER_TOOLS_DIR", tmp_path / "missing")
+    monkeypatch.setattr(paths, "DATA_DIR", tmp_path / "missing")
     app = _valuation_app()
     with TestClient(app) as client:
         res = client.get("/api/p/valuation/view")
     assert res.status_code == 503
-    assert "refresh_dashboard.ps1" in res.json()["hint"]
+    assert "build_valuation_peg.py" in res.json()["hint"]
 
 
 def test_files_serves_sibling_html_and_blocks_traversal(fake_ws):

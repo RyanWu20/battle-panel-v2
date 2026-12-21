@@ -76,7 +76,7 @@ def _action_lock(name: str) -> threading.Lock:
     with _ACTION_LOCKS_GUARD:
         return _ACTION_LOCKS.setdefault(name, threading.Lock())
 def _ensure_legacy_path() -> list[str]:
-    roots = (str(paths.WS / "engine/executor"), str(paths.WS / "engine"), str(paths.WS / "夏天-activity/工具"), str(paths.WS / "envs/qmt312/Lib/site-packages"))
+    roots = (str(paths.WS / "engine/executor"), str(paths.WS / "engine"), str(paths.LEGACY_TOOLS_DIR), str(paths.WS / "envs/qmt312/Lib/site-packages"))
     added = [d for d in roots if d not in sys.path]
     sys.path.extend(added)
     return added

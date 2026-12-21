@@ -339,7 +339,7 @@ def test_selection_board_options(tmp_path: Path) -> None:
     # 就把断言删了（删掉等于放行「候选里混进已下线概念」）。
     assert backend._is_custom_board("885311.TI") is False, (
         "自建板块判据未生效（ths_board_pool.is_custom_code 未加载）→ 概念过滤形同虚设；"
-        "请确认 夏天-activity/工具/ths_board_pool.py 可读")
+        "请确认 legacy_tools/ths_board_pool.py 可读")
     body = _client(_ctx(tmp_path)).get("/api/selection_board_options").json()
     assert set(body) == {"favorites", "catalog", "counts"}
     assert set(body["counts"]) == {"favorites", "catalog"}
@@ -374,7 +374,7 @@ def test_selection_board_options(tmp_path: Path) -> None:
 def test_is_custom_board_999_segment() -> None:
     """自建板块判据：999 段为自建；885/886（THS 概念）与 881/884（行业）不是。
 
-    判据唯一源 = `夏天-activity/工具/ths_board_pool.py::is_custom_code`（999 前缀，
+    判据唯一源 = `legacy_tools/ths_board_pool.py::is_custom_code`（999 前缀，
     兼容裸码 999001 与带后缀 999001.TI）。本用例同时是环境门禁：工具目录读不到时
     `_is_custom_board` 会保守返回 True（不过滤），那 885 那条断言就会失败 —— 这是故意的，
     静默放行等于把「候选里混进死板块」重新放回生产。

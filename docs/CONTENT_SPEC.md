@@ -28,7 +28,7 @@
 ### 1.1 目录与文件名
 
 ```
-<WS>/夏天-activity/每日复盘/日复盘 2026-01-05.md
+<WS>/knowledge/每日复盘/日复盘 2026-01-05.md
    └─ 目录固定（core/paths.py: READABLE_TEXT_DIR["daily_review"]）
 ```
 
@@ -224,7 +224,7 @@ re.compile(r"^日复盘 (\d{4})-(\d{2})-(\d{2})\.md$")
 
 唯一源 `review/render.py: _inline_svg`、`source.py: charts_version`。
 
-- 图放在**复盘 MD 同目录**的 `charts/` 子目录：`夏天-activity/每日复盘/charts/`；
+- 图放在**复盘 MD 同目录**的 `charts/` 子目录：`knowledge/每日复盘/charts/`；
 - 文件名随便取，惯例是 `swimlane_YYYY-MM-DD.svg` / `track_YYYY-MM-DD.svg`；
 - MD 里照常写图片：`![泳道图](charts/swimlane_2026-01-05.svg)`（相对路径按 MD 所在目录解析，写绝对路径也行）；
 - 满足这三个条件才会被**内联成真 `<svg>`**：文件存在、≤ 2MB、内容里含 `<svg`；
@@ -263,7 +263,7 @@ re.compile(r"^日复盘 (\d{4})-(\d{2})-(\d{2})\.md$")
 ### 2.1 目录与文件
 
 ```
-<WS>/夏天-activity/概念追踪/
+<WS>/knowledge/概念追踪/
 ├── 概念与催化总表.md        ← 唯一被结构化解析的文件
 └── {slug}/
     └── 概况.md             ← 单概念详情，原文渲染

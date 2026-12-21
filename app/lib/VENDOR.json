@@ -1,25 +1,25 @@
 {
   "libs": {
     "amv_contrib": {
-      "source": "夏天-activity/工具/amv_contrib.py",
+      "source": "legacy_tools/amv_contrib.py",
       "source_sha256": "d6ba9c22f736f6e7388ebd18447c8db27402bc4006f43e962d360f845a183343",
       "bytes": 9192,
       "local_sha256": "c80d1febd37e8c463ff63c487daac460957856e72792633f07bbf6937a9af828"
     },
     "amv_regime": {
-      "source": "夏天-activity/工具/amv_regime.py",
+      "source": "legacy_tools/amv_regime.py",
       "source_sha256": "1f51a2c965e4d1419f131b02362510d399a659af7418220f7e62d185f4568f2f",
       "bytes": 17388,
       "local_sha256": "751c3ca4d7bb1e36507da696c3e411fe1947f58132747de6e9ae42f786378d39"
     },
     "amv_struct_tag": {
-      "source": "夏天-activity/工具/amv_struct_tag.py",
+      "source": "legacy_tools/amv_struct_tag.py",
       "source_sha256": "1ac88bfd0526996aa5907b05f1db565e916c61cb1898006bb3dd2ced3bccaeab",
       "bytes": 6688,
       "local_sha256": "1ac88bfd0526996aa5907b05f1db565e916c61cb1898006bb3dd2ced3bccaeab"
     },
     "panel_scores": {
-      "source": "夏天-activity/工具/panel_scores.py",
+      "source": "legacy_tools/panel_scores.py",
       "source_sha256": "bcbc218f1405cafdc7e241934356062ae22e1af7985d7e8c6fe322bea66f5526",
       "bytes": 8866,
       "local_sha256": "2e99cf930d19069b73de5186b277cbb3b7731afb0d4df314bf8d6871b06c384c"

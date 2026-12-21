@@ -105,7 +105,7 @@ def install_news_ingest_shim(ws_dir: Path, log=print) -> None:
     main_p.write_text("from pathlib import Path\nimport runpy\nrunpy.run_path(str(Path(__file__).resolve().parents[1]/'run_ingest.py'), run_name='__main__')\n", encoding="utf-8")
     log(f"[news] 已安装便携版快讯拉取垫片：{proj}")
 def ensure_event_ledger_dir(ws_dir: Path) -> None:
-    (Path(ws_dir) / "夏天-activity" / "事件台账").mkdir(parents=True, exist_ok=True)
+    (Path(ws_dir) / "knowledge" / "事件台账").mkdir(parents=True, exist_ok=True)
 def build_news_db(ws_dir: Path, data_dir: Path, panel_dir: Optional[Path] = None, *, offline: bool = False, install_shim: bool = False, dry_run: bool = False, log=print) -> Dict[str, Any]:
     t0 = time.time()
     ws, ddir = Path(ws_dir).expanduser().resolve(), Path(data_dir).expanduser().resolve()

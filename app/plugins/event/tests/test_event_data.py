@@ -90,7 +90,7 @@ def test_manifest_read_only():
 def test_text_dir_whitelisted_in_core():
     p = paths.text_dir("event_ledger")
     assert p is not None
-    assert p.parent.name == "夏天-activity" and p.name == "事件台账"
+    assert p.parent.name == "knowledge" and p.name == "事件台账"
 
 
 # ---------------------------------------------------------------- 间隔 / 月精度

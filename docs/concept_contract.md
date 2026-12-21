@@ -3,7 +3,7 @@
 **插件**：`app/plugins/concept/`（id=`concept`，v0.2.0）
 **挂载**：`backend.mount = "root"` → 完整路径 `/api/concept.json`（与旧端同名；前端用绝对 `/api/` 前缀，shell 不拼插件前缀）
 **安全边界**：只有 GET；不写任何文件、不连 QMT、不写 `data/panel`（`tools/cutover_gate.py` 静态扫描守着）。
-**数据源**：唯一事实源 = Markdown 知识库（`夏天-activity/概念追踪/`，`ctx.text_dir("concept_tracking")`）
+**数据源**：唯一事实源 = Markdown 知识库（`knowledge/概念追踪/`，`ctx.text_dir("concept_tracking")`）
 ＋ `ths_board.db`（板块反查）＋ `stock_names`（名称→代码反查）。
 
 ## 1. 端点

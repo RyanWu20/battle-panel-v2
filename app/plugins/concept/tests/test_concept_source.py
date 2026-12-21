@@ -12,7 +12,7 @@
   · 核心标的 名→码（targets_detail + unresolved_targets）
 
 迁移适配（任务书 docs/task_concept_4_2.md §4.1）：
-  · 概念目录一律用 `tmp_path` 合成样本，**绝不读真实** 夏天-activity/概念追踪；
+  · 概念目录一律用 `tmp_path` 合成样本，**绝不读真实** knowledge/概念追踪；
   · `sector_names` 直接传 dict（不再 monkeypatch sqlite / 不建临时库）；
   · `name_to_code` 传固定映射（不再 mock `common.names.code_of`）；
   · 中文注释保留；本文件不产生任何真实 IO 之外的写入（只写 tmp_path）。

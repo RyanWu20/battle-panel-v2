@@ -48,7 +48,7 @@ def _is_custom_board(code: Any) -> bool:
         import importlib.util  # noqa: PLC0415
         from pathlib import Path as _Path  # noqa: PLC0415
         from app.core import paths as _core_paths  # noqa: PLC0415
-        p, fn = str(_core_paths.SUMMER_TOOLS_DIR / "ths_board_pool.py"), None
+        p, fn = str(_core_paths.LEGACY_TOOLS_DIR / "ths_board_pool.py"), None
         if _Path(p).is_file():
             spec = importlib.util.spec_from_file_location("_cm_ths_board_pool", p)
             m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); fn = m.is_custom_code

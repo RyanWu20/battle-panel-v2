@@ -67,7 +67,7 @@ def _extract_top_sectors(panel_dir: Path, names_map: Dict[str, str]) -> Tuple[st
 
 
 def seed_concept_docs(ws_dir: Path, data_dir: Path, panel_dir: Path, *, dry_run: bool = False, log=print) -> bool:
-    cdir = ws_dir / "夏天-activity" / "概念追踪"
+    cdir = ws_dir / "knowledge" / "概念追踪"
     master = cdir / "概念与催化总表.md"
     if master.is_file():
         return False
@@ -116,7 +116,7 @@ def seed_concept_docs(ws_dir: Path, data_dir: Path, panel_dir: Path, *, dry_run:
 
 
 def seed_review_doc(ws_dir: Path, data_dir: Path, panel_dir: Path, *, dry_run: bool = False, log=print) -> bool:
-    rdir = ws_dir / "夏天-activity" / "每日复盘"
+    rdir = ws_dir / "knowledge" / "每日复盘"
     if rdir.is_dir() and any(REVIEW_FNAME_RE.match(fn) for fn in os.listdir(rdir)):
         return False
     names_raw = _read_dict(data_dir / "stock_names.json")

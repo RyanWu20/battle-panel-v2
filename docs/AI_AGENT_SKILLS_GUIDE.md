@@ -52,9 +52,9 @@ AI 执行自动安装时，会按自身环境自动落盘并生成 `workspace.js
 
 ## 三、不变路径红线（其余内容细则一律以 `references/` 为准）
 
-1. **每日复盘落盘位置**：`<WorkspaceDir>\夏天-activity\每日复盘\日复盘 YYYY-MM-DD.md`
+1. **每日复盘落盘位置**：`<WorkspaceDir>\knowledge\每日复盘\日复盘 YYYY-MM-DD.md`
    - `日复盘` 与日期之间**必须恰好一个半角空格**（`\x20`），后缀小写 `.md`，UTF-8 无 BOM，不可放进子文件夹。
    - 面板 API 直出后 `0ms` 即时刷新；外部 Agent 或手工新建文件最多等 `30 秒` 扫描刷新（改已有文件内容保存即生效）。
    - 完整报头、报纸视觉卡片、反文字墙规范、自有复盘 30 秒无损接入与预警草案联动（`data/panel_v2/review/alert_drafts_latest.json`）均以 [`references/daily-review.md`](../examples/agent_skills/battle-panel/references/daily-review.md) 为唯一准绳。
-2. **概念总表落盘位置**：`<WorkspaceDir>\夏天-activity\概念追踪\概念与催化总表.md`（单概念概况位于 `{概念名}\概况.md`）
+2. **概念总表落盘位置**：`<WorkspaceDir>\knowledge\概念追踪\概念与催化总表.md`（单概念概况位于 `{概念名}\概况.md`）
    - 四分区关键字与观察池表头规则以 [`references/concept-tracker.md`](../examples/agent_skills/battle-panel/references/concept-tracker.md) 为唯一准绳。

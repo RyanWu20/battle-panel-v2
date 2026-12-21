@@ -16,7 +16,6 @@ from app.shared.plugin_kit import load_sibling_module
 
 engine = load_sibling_module(__file__, __package__ or "", "emotion", "engine")
 
-CACHE_DIRNAME = "xiaoshi_cache"
 LIMITUP_RE = re.compile(r"hithink_(\d{8})_limitup\.json$")
 LADDER_RE = re.compile(r"hithink_(\d{8})_ladder\.json$")
 SECTOR_LADDER_RE = re.compile(r"sector_ladder_(\d{8})\.json$")
@@ -26,7 +25,7 @@ _SENTIMENT_COLUMNS = (
     "reseal_rate", "stage", "stage_note", "promotion_2b", "promotion_3b", "promotion_4b", "promotion_5b", "premium",
 )
 
-cache_dir = lambda: Path(paths.SUMMER_TOOLS_DIR) / CACHE_DIRNAME
+cache_dir = lambda: Path(paths.CACHE_DIR)
 panel_dir = lambda: Path(paths.DATA_DIR) / "panel"
 
 
@@ -144,7 +143,7 @@ def load_promotions(conn, in_replay: bool, wm8: str, file_cache: Dict[str, Any],
         "origin": {d: samples[d]["source"] for d in avail}, "min_sample": MIN_PROMOTION_SAMPLE, "base_threshold": engine.PROMOTION_BASE,
         "label": engine.PROMOTION_LABEL, "pool_dates": len(pool), "pool_first": min(pool) if pool else None, "pool_last": max(pool) if pool else None,
         "premium_available": False, "premium_reason": "旧 sentiment 回退模式（库内无 kline 表），无法现算昨日涨停股今日涨幅",
-        "caliber": f"回退口径：sentiment + xiaoshi_cache 涨停池；分母 < {MIN_PROMOTION_SAMPLE} 只不给分",
+        "caliber": f"回退口径：sentiment + 缓存目录涨停池；分母 < {MIN_PROMOTION_SAMPLE} 只不给分",
     }
     return samples, meta
 

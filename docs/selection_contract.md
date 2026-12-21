@@ -109,7 +109,7 @@ ETF 行现在带**与个股同一套**的买点徽标（B1 四形态 / B2/B3/B4 
 
 | 项 | 值 |
 |---|---|
-| 生产者 | `夏天-activity/工具/buy_signal/run_etf.py`（盘后链 `etfsignal` 步，紧随 etf_minute） |
+| 生产者 | `legacy_tools/buy_signal/run_etf.py`（盘后链 `etfsignal` 步，紧随 etf_minute） |
 | 产物 | `data/buy_signal.db::etf_signal(etf, daily_date, daily_sigs)`（整体替换 daily 组） |
 | 公式 | **逐字复用** `buy_signal/core.py`（唯一口径源，不重写、不改阈值） |
 | 取数 | eltdx `bars.get(period="day", count=500)`（ETF 不进 track_pool，无前复权库） |

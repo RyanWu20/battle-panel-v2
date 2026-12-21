@@ -12,7 +12,7 @@ except ImportError:
     import _util as _u
 
 ROOT, WS, DATA_DIR = _u.ROOT, _u.default_ws(), _u.default_data_dir()
-PANEL_DIR, POOL_DIR = DATA_DIR / "panel", WS / "夏天-activity" / "工具" / "xiaoshi_cache"
+PANEL_DIR, POOL_DIR = DATA_DIR / "panel", DATA_DIR / "cache"
 INDEX_CODES: Tuple[Tuple[str, str], ...] = (("000001.SH", "sh000001"), ("399001.SZ", "sz399001"))
 DEFAULT_DAYS, MAX_DAYS = 60, 800
 SENTIMENT_DDL = (

@@ -104,16 +104,16 @@ def test_bootstrap_standalone_offline_heals_legacy_data_pack_and_is_idempotent(t
     assert "PYTHONPATH" in shim_py.read_text(encoding="utf-8")
 
     # 验证估值页、ops 快照、概念总表、首日复盘全部就位
-    assert (ws / "夏天-activity" / "工具" / "peg" / "output" / "peg_dashboard.html").is_file()
+    assert (data_dir / "peg" / "output" / "peg_dashboard.html").is_file()
     ops_path = panel_dir / "ops_status.json"
     assert ops_path.is_file()
     ops_doc = json.loads(ops_path.read_text(encoding="utf-8"))
     assert isinstance(ops_doc.get("freshness"), list) and len(ops_doc["freshness"]) >= 40
     assert ops_doc["daemons"][0]["status"] == "活"
     assert ops_doc["tasks"][0]["status"] == "成功"
-    concept_master = ws / "夏天-activity" / "概念追踪" / "概念与催化总表.md"
+    concept_master = ws / "knowledge" / "概念追踪" / "概念与催化总表.md"
     assert concept_master.is_file()
-    review_files = list((ws / "夏天-activity" / "每日复盘").glob("日复盘 *.md"))
+    review_files = list((ws / "knowledge" / "每日复盘").glob("日复盘 *.md"))
     assert len(review_files) == 1
 
     # 4. 模拟用户手工修改概念表和复盘，二次运行自愈绝不覆盖

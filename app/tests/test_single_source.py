@@ -45,7 +45,7 @@ SKIP_DIR_NAMES = {
     ".git", "__pycache__", ".pytest_cache", ".venv", ".hana", "venv",
     "envs", "site-packages", "worktrees", "_libs", "msys64",
     "fingerprint-chromium", "_work_apk", "dartsdk", "third_party",
-    "vendor_py", "xiaoshi_cache", "p3-batch-backups",
+    "vendor_py", "p3-batch-backups",
     "backup", "backups", "_vendor_src", "node_modules", "dist", "build",
     "downloads", "资料库", "oh-媒体库", "归档", "_归档", "attic",
     "_tmp", "tmp", "临时", "临时文件", "battlepanel_本地测试",

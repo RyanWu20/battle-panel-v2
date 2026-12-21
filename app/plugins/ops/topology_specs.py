@@ -35,7 +35,7 @@ _HUB_ROWS: Tuple[Tuple[str, str, str, str, str, str], ...] = (
     ("hub:portfolio", "portfolio", "持仓·自选与预警", "仪表盘汇总、持仓快照、作战表、自选池及行情、关注池关键位、预警待办",
      "仪表盘、自选池、预警页或持仓状态刷新延迟", "检查 dashboard_builder / alert_todo_builder / tick_feed 常驻进程"),
     ("hub:knowledge", "knowledge", "知识库与快讯", "概念追踪知识库、每日复盘 MD、事件台账 JSON 与快讯事件库 news.db",
-     "概念追踪、每日复盘、事件时间轴或快讯消息页无法读取最新内容", "检查夏天-activity 知识库目录或手动触发快讯抓取"),
+     "概念追踪、每日复盘、事件时间轴或快讯消息页无法读取最新内容", "检查knowledge 知识库目录或手动触发快讯抓取"),
     ("hub:ops", "ops", "运维与监控快照", "后台监控聚合快照 ops_status.json 及运维观测状态",
      "后台看板停留在历史快照，无法及时反映最新任务与常驻状态", "点击顶部「刷新重算」或检查盘后主链 opssnap 步"),
 )

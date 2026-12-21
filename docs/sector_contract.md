@@ -4,7 +4,7 @@
 **挂载前缀**：`/api/p/sector`（核心负责，插件内只写相对路径）
 **数据源**：`data/amv_board.db`（AMV 日级底座）+ `data/ths_board.db`（THS 分类池成分数）+ `data/track_pool.db`（成分股名称；可选）
 **访问方式**：仅 `ctx.db_read(name)`；`data.write = []`；不写 `data/panel`。
-**旧实现参考**：`夏天-activity/工具/dashboard/server.py`（8002）
+**旧实现参考**：`legacy_tools/dashboard/server.py`（8002）
 
 ---
 

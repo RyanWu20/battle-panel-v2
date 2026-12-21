@@ -13,12 +13,12 @@ from app.core import paths
 DASHBOARD_FILE, DATA_FILE, ALLOWED_SUFFIXES = "peg_dashboard.html", "peg_latest.json", (".html",)
 VIEW_URL, DATA_URL, STALE_AFTER_S = "/api/p/valuation/view", "/api/p/valuation/data", 20 * 3600
 NO_CACHE = {"Cache-Control": "no-cache, must-revalidate"}
-REFRESH_HINT = "点页面顶部「刷新数据」重新生成，或跑 夏天-activity/工具/peg/refresh_dashboard.ps1"
+REFRESH_HINT = "点页面顶部「刷新数据」重新生成，或跑 tools/build_valuation_peg.py"
 REFRESH_SCRIPT_KEY = "valuation_refresh"
 _HTML_DATA_RE = re.compile(r"window\.__DATA__\s*=\s*(\{.*?\});\s*\r?\n", re.S)
 
-def product_dir() -> Path: return Path(paths.SUMMER_TOOLS_DIR) / "peg" / "output"
-def cache_dir() -> Path: return Path(paths.SUMMER_TOOLS_DIR) / "peg" / "cache"
+def product_dir() -> Path: return Path(paths.DATA_DIR) / "peg" / "output"
+def cache_dir() -> Path: return Path(paths.DATA_DIR) / "peg" / "cache"
 
 def resolve_product(name: str) -> Optional[Path]:
     base = product_dir().resolve()

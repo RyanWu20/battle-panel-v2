@@ -180,7 +180,7 @@ export default {
           const st = e && e.status, payload = (e && e.payload) || {};
           setNote('');
           setHtml(S.el.body, guideHtml(st === 404 ? '复盘 MD 缺失' : '复盘暂不可用', payload.detail || errText(e),
-            `面板只读夏天-activity/每日复盘/，不会自己造文件；补齐后点右上「刷新」即可。${st ? `（HTTP ${st}）` : ''}`,
+            `面板只读knowledge/每日复盘/，不会自己造文件；补齐后点右上「刷新」即可。${st ? `（HTTP ${st}）` : ''}`,
             st === 404 ? '<button type="button" class="rv-btn" data-rv-open-ai="1">✨ 打开 AI 复盘与契约提示词工坊</button>' : ''), 'doc-miss');
           return { ok: true };
         }

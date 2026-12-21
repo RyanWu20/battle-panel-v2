@@ -134,7 +134,7 @@ def build_dims(
     fb_rows = [r for r in ((dragon_series or {}).get("rows") or []) if r.get("net_sum") is not None]
     ht_d, fb_d = (str(ht_rows[-1]["date"]) if ht_rows else None), (str(fb_rows[-1]["date"]) if fb_rows else None)
     use_ht = (len(ht_rows) >= _df.MIN_SAMPLE and ((asof and ht_d == str(asof)) or not fb_rows or (ht_d and fb_d and ht_d >= fb_d))) or (bool(ht_rows) and not fb_rows)
-    dg_rows, dg_src, dg_why = (ht_rows, "xiaoshi_cache hithink_*_dragon.json（net_value 汇总）", (dragon or {}).get("reason") or "缓存无当日文件") if use_ht else (fb_rows, "东财龙虎榜日汇总 → data/panel_v2/thermometer/dragon_market_series.json", (dragon_series or {}).get("reason") or (dragon or {}).get("reason") or "缺龙虎榜日汇总序列")
+    dg_rows, dg_src, dg_why = (ht_rows, "cache hithink_*_dragon.json（net_value 汇总）", (dragon or {}).get("reason") or "缓存无当日文件") if use_ht else (fb_rows, "东财龙虎榜日汇总 → data/panel_v2/thermometer/dragon_market_series.json", (dragon_series or {}).get("reason") or (dragon or {}).get("reason") or "缺龙虎榜日汇总序列")
     dg_vals = [r["net_sum"] for r in dg_rows if r.get("net_sum") is not None]
     dg_today = dg_vals[-1] if dg_vals else None
     dg_item = _item("dragon", "龙虎榜净买额（全市场合计）", None if dg_today is None else dg_today / 1e8, direction="high_hot", pct=None if dg_today is None else pct_rank(dg_vals, dg_today, TW), base=_sample_n(dg_vals, TW) or None, source=dg_src, unit="亿", used=None if dg_today is not None else False, why=dg_why)
@@ -192,7 +192,7 @@ def build_dims(
             "score": "子项 0–100 分位，方向统一为越高越热；维内等权平均，缺失跳过并按有效项归一",
             "window": f"目标 250 日；情绪侧来源 {row_source}（{n} 行 → {window} 日基）；全A中位/量能用 panic_breadth 全交易日 250 日分位；位置用 880008 的 250 日分位；主力资金用 L2 历史序列的 250 日分位；两融净买用 eltdx 全市场汇总 250 日分位",
             "capital": f"资金四项：量能（panic_breadth 全交易日 250 日基）/ 主力资金（880008 占成交，L2 历史序列 250 日分位；序列读不到才退回 eltdx 一次请求并标缺分位）/ 龙虎榜净买额（hithink 缓存 {len(dg_vals)} 日基）/ 两融净买（eltdx 全市场汇总，占成交%取 250 日分位，T-1 披露，替代停披露北向）",
-            "main_flow": f"来源优先级 ① data/panel/{_df.FLOW_SERIES_FILE}（生产脚本 夏天-activity/工具/build_index_flow_series.py；L2 .cah × l2_mf 公式，{len(fs_rows)} 条）→ 主值 zc_pct（占成交 %）取 250 日分位（严格小于 + 0.5×等于，样本 <5 → 缺）；② 序列不可读 → eltdx money_flow.daily('sh880008')（一次请求 5 条，只展示读数、标缺分位）。两套口径不可比、不互相校验、不混算分位；序列最新日早于情绪侧 asof → 分位只标「仅供参考」、不参与打分",
+            "main_flow": f"来源优先级 ① data/panel/{_df.FLOW_SERIES_FILE}（生产脚本 legacy_tools/build_index_flow_series.py；L2 .cah × l2_mf 公式，{len(fs_rows)} 条）→ 主值 zc_pct（占成交 %）取 250 日分位（严格小于 + 0.5×等于，样本 <5 → 缺）；② 序列不可读 → eltdx money_flow.daily('sh880008')（一次请求 5 条，只展示读数、标缺分位）。两套口径不可比、不互相校验、不混算分位；序列最新日早于情绪侧 asof → 分位只标「仅供参考」、不参与打分",
             "relay_burst": "炸板率与 emotion v2.0 沪深非 ST 同源现算（绝对值与 250 日分位口径一致）" if is_v2 else "炸板率只用分位、不展示绝对值（旧 sentiment 自算偏高约 7.5pp）",
             "no_composite": "四维之间不加权合成，各自独立展示；情绪总分仍由 emotion 提供",
             "position_gate": "位置用 880008 全A（vipdoc 历史 + eltdx 尾部补齐）；序列最新日须覆盖至（≥）情绪侧 asof 才参与，否则整维标缺（不拿旧点位冒充今日）",

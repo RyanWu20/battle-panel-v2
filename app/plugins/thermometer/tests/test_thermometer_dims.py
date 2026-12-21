@@ -35,7 +35,7 @@ PLUGIN_DIR = Path(__file__).resolve().parents[1]
 DIMS = PLUGIN_DIR / "dims.py"
 DB_PRESENT = (paths.db_path("track_pool.db") or Path("")).is_file()
 needs_db = pytest.mark.skipif(not DB_PRESENT, reason="track_pool.db 不在本机")
-#: 主力资金历史序列（data/panel，生产脚本 夏天-activity/工具/build_index_flow_series.py 写入）
+#: 主力资金历史序列（data/panel，生产脚本 legacy_tools/build_index_flow_series.py 写入）
 FLOW_SERIES = Path(paths.DATA_DIR) / "panel" / "index_flow_series_880008.json"
 HAS_FLOW_SERIES = FLOW_SERIES.is_file()
 
@@ -447,7 +447,7 @@ def test_index_flow_missing_marks_item_missing_not_zero():
 def test_dragon_series_sums_net_value(tmp_path):
     """龙虎榜日值 = 当日全部股票 net_value 求和；缺 net_value 的股不计入但留计数。"""
     mod = _dims()
-    cache = tmp_path / "xiaoshi_cache"
+    cache = tmp_path / "cache"
     cache.mkdir()
     day = {"data": {"data": {"stock_items": [
         {"net_value": 1.5e8}, {"net_value": -0.5e8}, {"net_value": None}, {"name": "无净额"},

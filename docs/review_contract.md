@@ -3,7 +3,7 @@
 **插件**：`app/plugins/review/`（id=`review`，v0.5.0）
 **挂载**：`backend.mount = "root"` → 完整路径 `/api/review.md`、`/api/review_six.json`、`/api/review_ledger.json`（前端用绝对 `/api/` 前缀）
 **安全边界**：只有 GET；不写任何文件、不连 QMT、不写 `data/panel`（`tools/cutover_gate.py` 静态扫描守着）。AI 复盘落盘由 `app/core/ai_review.py` 承担，并通过 `review.invalidate_scan` 钩子通知本插件即时清扫扫描缓存。
-**数据源**：`夏天-activity/每日复盘/`（`ctx.text_dir("daily_review")`）、只读 `data/panel/review_six_cells_*.json` 与只读 `data/panel/hyp_ledger.json`（含回放态防前视掩码）。
+**数据源**：`knowledge/每日复盘/`（`ctx.text_dir("daily_review")`）、只读 `data/panel/review_six_cells_*.json` 与只读 `data/panel/hyp_ledger.json`（含回放态防前视掩码）。
 
 ## 1. 端点与 Core 钩子
 

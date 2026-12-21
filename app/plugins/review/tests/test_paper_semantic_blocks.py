@@ -27,7 +27,7 @@ from app.plugins.review import render as review_render  # noqa: E402
 SCOPE = "#panel-review .rv-paper"
 # 工作区根（OH-WorkSpace）：panel-v2 → projects → 工作区
 WS = ROOT.parent.parent
-REAL_MD = WS / "夏天-activity" / "每日复盘" / "日复盘 2026-11-06.md"
+REAL_MD = WS / "knowledge" / "每日复盘" / "日复盘 2026-11-06.md"
 
 
 def _md():

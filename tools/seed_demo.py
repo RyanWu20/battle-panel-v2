@@ -339,7 +339,7 @@ def write_full_demo_extras(out: Path, data_dir: Path, panel_dir: Path, date: str
             "rank_spread": 0, "peg_consistent": True, "ind_pct": round(18.0 + i * 15.0, 1), "pe3y_pct": round(25.0 + i * 12.0, 1),
             "score_total": round(82.0 - i * 4.0, 1), "score_grade": "A" if i == 0 else "B",
         })
-    peg_html = out / "夏天-activity" / "工具" / "peg" / "output" / "peg_dashboard.html"
+    peg_html = out / "data" / "peg" / "output" / "peg_dashboard.html"
     demo_peg = {
         "generated": {"date": date, "time": "15:00:00", "weekday": "DEMO"},
         "meta": {"report_period": f"DEMO 演示数据（{date}）", "report_period_short": "DEMO", "report_basis": "3秒体验合成样本；切换到真实模式点击「刷新数据」即可拉取全市场 PEG 雷达",
@@ -371,7 +371,7 @@ def write_full_demo_extras(out: Path, data_dir: Path, panel_dir: Path, date: str
         data_dir / "panel_v2" / "daxiao" / "daxiao_latest.json": {"schema": 1, "run_date": date, "generated_at": asof, "demo": True, "note": DEMO_TAG, "branch1": {"as_of": date, "rows": [], "summary": {"note": DEMO_TAG}}, "branch2": {"as_of": date, "rows": []}, "branch3": {"as_of": date, "rows": []}, "branch4": {"as_of": date, "rows": []}},
         data_dir / "panel_v2" / "paper" / "paper_account.json": {"demo": True, "initial_cash": 500000.0, "cash": 500000.0, "positions": {}, "updated_at": asof},
         data_dir / "panel_v2" / "paper" / "paper_trades.json": {"demo": True, "trades": [], "updated_at": asof},
-        out / "夏天-activity" / "事件台账" / "demo_event.json": {"id": "demo_event_01", "名称": "示例产业催化事件（DEMO）", "主题": "示例行业 01", "状态": "发酵中", "起始日": dates[0], "最近进展日": date, "一句话结论": "DEMO 演示事件节点，用于验证事件时间轴渲染。", "关联标的": [{"code": sample_stocks[0]["ticker"], "name": sample_stocks[0]["name"], "角色": "示例龙头"}], "节点": [{"date": dates[0], "类型": "产业", "事实": "示例事件首次出现", "影响": "中性偏多", "来源": "DEMO"}, {"date": date, "类型": "盘面", "事实": "示例板块热度升温", "影响": "持续跟踪", "来源": "DEMO"}]},
+        out / "knowledge" / "事件台账" / "demo_event.json": {"id": "demo_event_01", "名称": "示例产业催化事件（DEMO）", "主题": "示例行业 01", "状态": "发酵中", "起始日": dates[0], "最近进展日": date, "一句话结论": "DEMO 演示事件节点，用于验证事件时间轴渲染。", "关联标的": [{"code": sample_stocks[0]["ticker"], "name": sample_stocks[0]["name"], "角色": "示例龙头"}], "节点": [{"date": dates[0], "类型": "产业", "事实": "示例事件首次出现", "影响": "中性偏多", "来源": "DEMO"}, {"date": date, "类型": "盘面", "事实": "示例板块热度升温", "影响": "持续跟踪", "来源": "DEMO"}]},
         peg_html.parent / "peg_latest.json": demo_peg,
     }
     for path, doc in batch.items():
@@ -442,9 +442,9 @@ def write_review_and_concept_md(ws: Path, date: str, items: List[Dict[str, Any]]
     height = max((int(it["continue_day_cnt"]) for it in items), default=0)
     lines = "\n".join(f"- {r['name']}：{r['state']}，当日 {r['pct']:+.2f}%，涨停 {r['limitup']} 家" for r in recs[:6])
     for p, txt in (
-        (ws / "夏天-activity" / "每日复盘" / f"日复盘 {date}.md",
+        (ws / "knowledge" / "每日复盘" / f"日复盘 {date}.md",
          f"# 日复盘 {date}（DEMO 演示样例）\n\n> **{DEMO_TAG}**。数字来自 `tools/seed_demo.py`。\n\n## 一、温度区（演示读数）\n- AMV 总量 {TOTAL_AMV:,.0f} 亿，state=空；仓位闸门 30%\n- 涨停 {len(items)} 家 / 跌停 {DT_TOTAL} 家；两板以上 {lb2} 家，最高 {height} 板\n\n## 二、板块份额（演示读数）\n{lines}\n"),
-        (ws / "夏天-activity" / "概念追踪" / "概念与催化总表.md",
+        (ws / "knowledge" / "概念追踪" / "概念与催化总表.md",
          f"# 概念与催化总表\n\n> 最后更新：{date}\n> **{DEMO_TAG}**。\n\n## 活跃概念（有明确催化 + 盘面响应）\n\n| 概念 | 当前阶段 | 逻辑类型 | 持续性 | 最近更新 | 下一个验证节点 | 核心标的 |\n|------|---------|---------|-------|---------|--------------|---------|\n| 示例概念甲 | 发酵·待验证 | 产业事实确认（占位） | 结构性（占位） | {date} | 看份额能否连正 | 示例个股 001/示例个股 002 |\n| 示例概念乙 | 高位分化 | 事件驱动（占位） | 脉冲（占位） | {date} | 看涨停能否延续 | 示例个股 010/示例个股 011 |\n\n## 观察池（AMV 口径）\n\n| 方向 | AMV 参照板块（THS） | 多空 | 待验证问题 |\n|------|--------------------|------|-----------|\n| 示例概念丙 | 示例行业 19 88D019.TI | 多·但份额流出 | 价格新高但钱在走，怎么看？ |\n"),
     ):
         p.parent.mkdir(parents=True, exist_ok=True)

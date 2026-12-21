@@ -88,8 +88,8 @@ def _check_amv(rows: list[dict]) -> None:
 
     改前：`tools/diff_amv.py` 比对 8800 与 8810。但 8800 本身也只是读
     `data/panel/amv_live.json` / `amv_regime_latest.json` / `position_cap_latest.json`
-    再原样返回（生产者分别是 `executor/amv_live.py`、`夏天-activity/工具/amv_regime_export.py`、
-    `夏天-activity/工具/position_cap_amv.py`），所以那个比对实质是「文件 == 端点」。
+    再原样返回（生产者分别是 `executor/amv_live.py`、`legacy_tools/amv_regime_export.py`、
+    `legacy_tools/position_cap_amv.py`），所以那个比对实质是「文件 == 端点」。
     旧端退役后直接比文件与端点，反而更直接、且不再依赖任何旧进程。
     """
     code, out = _run([PY, "tools/check_amv_parity.py"], timeout=60)

@@ -64,7 +64,7 @@ def _sealed_response(detail: str, *, as_of_date: str = "", reveal: bool = False)
 
 
 def _review_md_guide(date: Optional[str] = None, why: Optional[str] = None) -> str:
-    target = (core_paths.text_dir(TEXT_DIR_NAME) or (core_paths.SUMMER_DIR / "每日复盘")) / f"日复盘 {date or 'YYYY-MM-DD'}.md"
+    target = (core_paths.text_dir(TEXT_DIR_NAME) or (core_paths.KNOWLEDGE_DIR / "每日复盘")) / f"日复盘 {date or 'YYYY-MM-DD'}.md"
     return "\n".join(([f"原因：{why}"] if why else []) + [
         "缺文件：复盘 MD —— 文件名严格是「日复盘 YYYY-MM-DD.md」，日期就是复盘那天", f"放这里：{target}",
         "怎么生成：点击本卡「✨ AI 复盘 / 提示词」按钮（配置侧边栏 AI 接口可一键直出，无 API 可一键复制最新提示词与 battle-panel 契约给 Workbuddy 等 Agent 生成）；演示兜底可跑 python tools/seed_demo.py",

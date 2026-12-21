@@ -7,7 +7,7 @@
 边界（夏天）：不动 `stock_top` 表与 TOP_N（被 detail 默认路径 / _top_of_sector /
 api_leaders 三处读）；`RS_MEMBER_CAP=100`（2026-10-26 主人定）对 999 段不构成风险；超过 100 的板块按当前排序只下发前 100，`n_members` 仍为真值。
 
-真实库模式：999 段今天由 `夏天-activity/工具/concept_to_custom.py` 同步（26 个概念，
+真实库模式：999 段今天由 `legacy_tools/concept_to_custom.py` 同步（26 个概念，
 999001~999026）。数据不存在则 skip（换机/重置后本测试自动退场）。
 """
 from __future__ import annotations

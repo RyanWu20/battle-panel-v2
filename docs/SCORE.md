@@ -3,7 +3,7 @@
 `tools/score_engine.py` 算出全 A 每只票的六维加权分，产物喂给面板打分页
 （`app/plugins/score`，只读 `<out>/latest.json`，不参与计算）。
 
-这份引擎与生产版 `夏天-activity/工具/stock_score_engine.py` **同一套打分口径**，
+这份引擎与生产版 `legacy_tools/stock_score_engine.py` **同一套打分口径**，
 差别只在**取数层**：生产版绑着 AMV 活跃市值库和 track_pool 取数面板，这份把每个因子
 拆成「原生 / 替代 / 缺」三档，在只有通达信日线的机器上也能跑，并把降级写进产物。
 

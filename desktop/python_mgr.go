@@ -977,7 +977,7 @@ func (r *AppRuntime) RunDailyUpdate(isInit, unattended, allowSkipBoards, allowEL
 			"-X", "utf8", dailyPy,
 			"--data-dir", paths.DataDir,
 			"--panel-dir", filepath.Join(paths.DataDir, "panel"),
-			"--pool-dir", filepath.Join(paths.WorkspaceDir, "夏天-activity", "工具", "xiaoshi_cache"),
+			"--pool-dir", filepath.Join(paths.DataDir, "cache"),
 		}
 		args = append(args, dec.ExtraArgs...)
 
@@ -1207,7 +1207,7 @@ func (r *AppRuntime) ensureStandaloneSnapshotsAsync() {
 			!fileExistsNonEmpty(filepath.Join(panelDir, "panic_intraday.json"))) {
 		runOne(filepath.Join("tools", "live_collector.py"), "--data-dir", paths.DataDir, "--panel-dir", panelDir, "--once")
 	}
-	if !fileExistsNonEmpty(filepath.Join(paths.WorkspaceDir, "夏天-activity", "概念追踪", "概念与催化总表.md")) {
+	if !fileExistsNonEmpty(filepath.Join(paths.WorkspaceDir, "knowledge", "概念追踪", "概念与催化总表.md")) {
 		runOne(filepath.Join("tools", "seed_starter_docs.py"), "--ws", paths.WorkspaceDir, "--data-dir", paths.DataDir, "--panel-dir", panelDir)
 	}
 }

@@ -19,15 +19,16 @@ def _env_path(name: str, default: Path) -> Path:
 _default_ws = PANEL_V2_DIR.parents[1] if len(PANEL_V2_DIR.parents) >= 2 else PANEL_V2_DIR.parent
 WS: Path = _env_path("PANEL_V2_WS", _default_ws)
 DATA_DIR: Path = _env_path("PANEL_V2_DATA_DIR", WS / "data")
-SUMMER_DIR: Path = WS / "夏天-activity"
-SUMMER_TOOLS_DIR: Path = SUMMER_DIR / "工具"
+KNOWLEDGE_DIR: Path = _env_path("PANEL_V2_KNOWLEDGE_DIR", WS / "knowledge")  # 手写 Markdown 知识库（概念追踪/每日复盘/事件台账）
+CACHE_DIR: Path = DATA_DIR / "cache"  # 运行时缓存（随 DATA_DIR，不进 git）
+LEGACY_TOOLS_DIR: Path = WS / "legacy_tools"  # 旧版外部脚本（ths_board_pool.py 等）；本机可不存在
 PLUGINS_DIR: Path = _env_path("PANEL_V2_PLUGINS", APP_DIR / "plugins")
 OUT_DIR: Path = _env_path("PANEL_V2_OUT_DIR", DATA_DIR / "panel_v2")
 PAPER_STATE_DIR: Path = _env_path("PANEL_V2_PAPER_DIR", OUT_DIR / "paper")
 PANEL_HISTORY_DIR: Path = OUT_DIR / "panel_history"
 PANEL_DIR: Path = DATA_DIR / "panel"
 STATE_DIR: Path = WS / "engine" / "state"
-_TOOLS = SUMMER_TOOLS_DIR
+_TOOLS = LEGACY_TOOLS_DIR
 
 READABLE_DB: dict[str, Path] = {
     **{k: DATA_DIR / k for k in ("amv_board.db", "ths_board.db", "ths_index.db", "track_pool.db", "buy_signal.db", "amv_minute.db")},
@@ -49,8 +50,8 @@ _LEGACY_READABLE_JSON: dict[str, Path] = {
     "stock_names": WS / "data" / "stock_names.json",
     "pinyin_index": WS / "engine" / "state" / "pinyin_index.json",
     "hcl_latest": WS / "data" / "hcl_latest.json",
-    "kline_indicator_settings": SUMMER_TOOLS_DIR / "xiaoshi_cache" / "kline_indicator_settings.json",
-    "watchlist_enrich_cache": SUMMER_TOOLS_DIR / "xiaoshi_cache" / "watchlist_enrich_cache.json",
+    "kline_indicator_settings": CACHE_DIR / "kline_indicator_settings.json",
+    "watchlist_enrich_cache": CACHE_DIR / "watchlist_enrich_cache.json",
 }
 
 ARTIFACTS_CONTRACT_PATH: Path = _env_path("PANEL_ARTIFACTS_PATH", PANEL_V2_DIR / "config" / "panel_artifacts.json")
@@ -116,9 +117,9 @@ READABLE_JSON: dict[str, Path]
 READABLE_PANEL, READABLE_JSON, ARTIFACTS_MODE = _derive_whitelists()
 
 READABLE_TEXT_DIR: dict[str, Path] = {
-    "concept_tracking": SUMMER_DIR / "概念追踪",
-    "daily_review": SUMMER_DIR / "每日复盘",
-    "event_ledger": SUMMER_DIR / "事件台账",
+    "concept_tracking": KNOWLEDGE_DIR / "概念追踪",
+    "daily_review": KNOWLEDGE_DIR / "每日复盘",
+    "event_ledger": KNOWLEDGE_DIR / "事件台账",
 }
 READABLE_PARQUET_DIR: dict[str, Path] = {"tdx_5m": DATA_DIR / "cache" / "tdx_5m", "tdx_1m": DATA_DIR / "cache" / "tdx_1m"}
 WRITABLE_PANEL: dict[str, Path] = {
@@ -134,8 +135,8 @@ WRITABLE_STATE: dict[str, Path] = {
     "wake_switch": STATE_DIR / "wake_switch.json",
 }
 WRITABLE_MISC: dict[str, Path] = {
-    "kline_indicator_settings": SUMMER_TOOLS_DIR / "xiaoshi_cache" / "kline_indicator_settings.json",
-    "watchlist_enrich_cache": SUMMER_TOOLS_DIR / "xiaoshi_cache" / "watchlist_enrich_cache.json",
+    "kline_indicator_settings": CACHE_DIR / "kline_indicator_settings.json",
+    "watchlist_enrich_cache": CACHE_DIR / "watchlist_enrich_cache.json",
 }
 WRITABLE_JSONL: dict[str, Path] = {
     "alert_flow": PANEL_DIR / "alert_flow.jsonl",

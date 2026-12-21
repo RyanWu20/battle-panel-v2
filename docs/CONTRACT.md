@@ -225,7 +225,7 @@ discover → validate → import backend → register(ctx) → mount router → 
 
 ### 4.5 文本目录白名单（v2.1 新增，2026-10-23）
 
-**背景**：`/api/concept.json` 的数据源是 `夏天-activity/概念追踪/` 的 Markdown 知识库
+**背景**：`/api/concept.json` 的数据源是 `knowledge/概念追踪/` 的 Markdown 知识库
 （总表 + 每个概念的 `概况.md`），不是 JSON 文件。
 
 **规则**：
@@ -469,7 +469,7 @@ export default {
 
 ### 8.1 口径库白名单（v1.2 新增，2026-10-22）
 
-**问题**：部分指标的口径唯一源在 `夏天-activity/工具/` 下的独立纯函数模块（如 `amv_contrib.py`）。
+**问题**：部分指标的口径唯一源在 `legacy_tools/` 下的独立纯函数模块（如 `amv_contrib.py`）。
 若插件重写一份就是口径双源（违反“一个指标一个 owner”）；若一律禁 import，这些指标就永远搬不过来。
 
 **规则**：
@@ -488,9 +488,9 @@ export default {
 
 | 名 | 模块 | 算的是什么 | 用它的插件 |
 |---|---|---|---|
-| `amv_contrib` | `夏天-activity/工具/amv_contrib.py` | AMV 变化五档分解（涨跌/流通股/活跃度/新股/停牌）+ 大盘基准，逐股恒等于 ΔAMV | `sector`（`/contrib`） |
-| `amv_regime` | `夏天-activity/工具/amv_regime.py` | AMV 双轨多空状态机（MA10 + pct±4%/−2%；共振当天/单轨第二个） | `sector`（`/board_flow` 的 `bull`） |
-| `panel_scores` | `夏天-activity/工具/panel_scores.py` | 个股评分的五窗口横截面百分位加权（0–100）与板块内名次轨迹；**2026-10-23 从旧 `dashboard/server.py` 抽出**（`stock_score_map` / `sector_rank_trail` 已改为调它，口径单源） | `sector`（`/score_trail`、`/members?full=1` 的 `score/mkt_rank/sec_rank/trail`） |
+| `amv_contrib` | `legacy_tools/amv_contrib.py` | AMV 变化五档分解（涨跌/流通股/活跃度/新股/停牌）+ 大盘基准，逐股恒等于 ΔAMV | `sector`（`/contrib`） |
+| `amv_regime` | `legacy_tools/amv_regime.py` | AMV 双轨多空状态机（MA10 + pct±4%/−2%；共振当天/单轨第二个） | `sector`（`/board_flow` 的 `bull`） |
+| `panel_scores` | `legacy_tools/panel_scores.py` | 个股评分的五窗口横截面百分位加权（0–100）与板块内名次轨迹；**2026-10-23 从旧 `dashboard/server.py` 抽出**（`stock_score_map` / `sector_rank_trail` 已改为调它，口径单源） | `sector`（`/score_trail`、`/members?full=1` 的 `score/mkt_rank/sec_rank/trail`） |
 
 ## 9. 验收（每个插件）
 

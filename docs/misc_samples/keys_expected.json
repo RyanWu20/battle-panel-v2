@@ -93,7 +93,7 @@
       "note": "旧端不可读时返回 {}（空键集）；骨架也是 {} → 结构比对恒过"
     },
     "/api/stock_amv/{ts_code}": {
-      "src": "夏天-activity/工具/tdx_sector_api.py::stock_amv（365-369）",
+      "src": "legacy_tools/tdx_sector_api.py::stock_amv（365-369）",
       "top": ["code", "ts_code", "dates", "alive", "sh", "note"]
     },
     "/api/sector_amv/{code}": {

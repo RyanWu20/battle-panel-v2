@@ -24,7 +24,7 @@
   ├ data/panel/sector_temp_latest.json          L2 板块池 + pct + state
   ├ data/amv_board.db::sector_daily             份额 share / d1 / d5
   ├ data/panel/sector_ladder_{date}.json        当日涨停家数（交叉校验）
-  ├ 夏天-activity/工具/xiaoshi_cache/hithink_{date}_limitup.json
+  ├ data/cache/hithink_{date}_limitup.json
   │                                             全市场逐股涨停池（ladder 的原始源）
   ├ data/ths_board.db::board(sw_level=2)        涨停股 → L2 互斥归属
   ├ data/panel/amv_regime_latest.json           AMV / MA10 / state / 触发类型 / 第几天

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """因子健康门禁 + 状态灯（2026-12-07）。
 
-背景：盘后对账（夏天-activity/工具/track_factor_reconcile.py）把每票「本地 vs eltdx
+背景：盘后对账（legacy_tools/track_factor_reconcile.py）把每票「本地 vs eltdx
 前复权价」的比对结果写进 track_pool.db::factor_health。面板据此做两件事：
 
   1. **门禁**：状态不是 ok/auto_healed 的票，本地日线一律不用 → 回退 eltdx。

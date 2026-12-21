@@ -13,7 +13,7 @@ from app.shared.plugin_kit import load_sibling_module as _load_sibling_module
 _THIS = Path(__file__).resolve()
 _PANEL_V2_DIR = _THIS.parents[3] if len(_THIS.parents) >= 4 else _THIS.parent
 _WS = _PANEL_V2_DIR.parents[1] if len(_PANEL_V2_DIR.parents) >= 2 else _PANEL_V2_DIR.parent
-CONCEPT_DIR: Path = _WS / "夏天-activity" / "概念追踪"
+CONCEPT_DIR: Path = _WS / "knowledge" / "概念追踪"
 MASTER_NAME, DETAIL_NAME, SCAN_TTL_S = "概念与催化总表.md", "概况.md", 30.0
 _lock, _cache = threading.Lock(), {"at": 0.0, "sig": None, "data": None}
 NameResolver = Callable[[str], str | None]

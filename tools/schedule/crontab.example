@@ -11,7 +11,7 @@
 #      要么改机器时区，要么自己换算成 UTC 写（crontab 里可以写 CRON_TZ=Asia/Shanghai，
 #      但那是 Debian/Ubuntu 的 cron 才支持，macOS 不认）。
 #   3. daily_update.py 只往 --data-dir/--panel-dir/--pool-dir 写，不传就用脚本自己的缺省
-#      （工作区根 data/ 与 夏天-activity/工具/xiaoshi_cache）。跨机器部署务必显式传三个目录。
+#      （工作区根 data/ 与 data/cache）。跨机器部署务必显式传三个目录。
 
 SHELL=/bin/bash
 PATH=/usr/local/bin:/usr/bin:/bin

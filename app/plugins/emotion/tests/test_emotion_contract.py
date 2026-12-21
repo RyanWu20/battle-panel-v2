@@ -164,7 +164,7 @@ def _make_portable_kline_db(
     with_corp_action: bool = False,
     with_factor: bool = False,
 ) -> Dict[str, Any]:
-    """构造便携最小库：仅有 kline（可选 corp_action / factor），绝无 sentiment / xiaoshi_cache。"""
+    """构造便携最小库：仅有 kline（可选 corp_action / factor），绝无 sentiment / cache。"""
     conn = sqlite3.connect(str(db_path))
     conn.execute(
         "CREATE TABLE kline ("
@@ -281,7 +281,7 @@ def _make_portable_kline_db(
 # ---------------------------------------------------------------- 便携最小库 & 除权验收
 
 def test_portable_minimal_60d_kline_db_returns_200_and_keeps_first_5_days(tmp_path: Path):
-    """便携零依赖验收：仅 60 天 kline + stock_names，无 sentiment/corp_action/xiaoshi_cache → 200 且前 5 天零误清空。"""
+    """便携零依赖验收：仅 60 天 kline + stock_names，无 sentiment/corp_action/cache → 200 且前 5 天零误清空。"""
     source.clear_cache()
     dates = _trading_dates(60)
     db_path = tmp_path / "portable.db"

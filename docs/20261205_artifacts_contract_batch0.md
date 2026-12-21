@@ -42,7 +42,7 @@
   "path": "data/panel/amv_regime_latest.json",
   "tier": "critical",
   "owner": "amv",
-  "producer": {"chain_step": "amv_regime", "script": "夏天-activity/工具/amv_regime_export.py", "cadence": "daily"},
+  "producer": {"chain_step": "amv_regime", "script": "legacy_tools/amv_regime_export.py", "cadence": "daily"},
   "depends_on": ["amv_board"],
   "freshness_rule": {"date_field": "date", "check_by": "链 panel 段", "deadline_hhmm": "17:00", "max_lag_trading_days": 0},
   "required_keys": ["date", "state"],

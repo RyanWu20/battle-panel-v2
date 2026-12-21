@@ -74,7 +74,7 @@ kline 插件定位是**历史已完成日线子集**，不是旧 8800 的等价�
 
 ## 因子健康与本地日线门禁（2026-12-07）
 
-盘后对账（`夏天-activity/工具/track_factor_reconcile.py`）把每票「本地 vs eltdx 前复权价」
+盘后对账（`legacy_tools/track_factor_reconcile.py`）把每票「本地 vs eltdx 前复权价」
 的比对结果写进 `track_pool.db::factor_health`。面板据此做两件事：
 
 **① 取数门禁**（`_local_daily_bars` 前置判断，任一命中就走 eltdx）：
