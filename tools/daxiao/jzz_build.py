@@ -11,7 +11,7 @@ for _p in (str(PROJECT), str(Path(__file__).resolve().parent)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 from app.plugins.daxiao import calc  # noqa: E402
-from tools._common import default_ws, fmt_d10, now_str, read_json, resolve_path, ro_connect, safe_float, today_d8, write_json_atomic  # noqa: E402
+from tools._common import default_ws, fmt_d10, now_str, read_json, resolve_path, ro_connect, safe_float, ssl_context, today_d8, write_json_atomic  # noqa: E402
 import eltdx_data as ed  # noqa: E402
 import jzz_macro  # noqa: E402
 
@@ -22,7 +22,7 @@ _UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like
 UA_EM = {"User-Agent": _UA, "Referer": "https://quote.eastmoney.com/", "Accept": "*/*"}
 UA_CS, _UA_QQ = {"User-Agent": _UA, "Referer": "https://www.csindex.com.cn/"}, {"User-Agent": _UA, "Referer": "https://gu.qq.com/"}
 UA_DJ = {"User-Agent": _UA, "Referer": "https://danjuanfunds.com/", "Accept": "application/json, text/plain, */*"}
-_SSL_CTX = ssl._create_unverified_context()
+_SSL_CTX = ssl_context()
 _DIRECT_OP = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=_SSL_CTX))
 _SYS_OP = urllib.request.build_opener(urllib.request.HTTPSHandler(context=_SSL_CTX))
 INDEX_DEFS: Tuple[Tuple[str, str, str, str, Optional[str]], ...] = (

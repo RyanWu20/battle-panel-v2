@@ -5,7 +5,7 @@ from __future__ import annotations
 import json, ssl, time, urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
-from tools._common import now_str, read_json, safe_float, today_d8, write_json_atomic
+from tools._common import now_str, read_json, safe_float, ssl_context, today_d8, write_json_atomic
 
 UA_MACRO = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
             "Referer": "https://jzzglod.site/", "Accept": "application/json, text/plain, */*"}
@@ -50,7 +50,7 @@ def _normalize_macro(doc: Dict[str, Any], stale_cache: bool = False) -> Dict[str
     }
 
 def _fetch_remote(timeout: float = 15.0, retries: int = 2) -> Dict[str, Any]:
-    ctx, last_err = ssl._create_unverified_context(), None
+    ctx, last_err = ssl_context(), None
     for attempt in range(retries + 1):
         try:
             with urllib.request.urlopen(urllib.request.Request(MACRO_URL, headers=UA_MACRO), timeout=timeout, context=ctx) as resp:

@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sqlite3
+import ssl
 import sys
 import urllib.request
 from pathlib import Path
@@ -133,6 +134,13 @@ def delete_in(con: sqlite3.Connection, table: str, key_col: str, codes: Sequence
     for i in range(0, len(items), 500):
         ch = items[i:i + 500]
         con.execute(f"DELETE FROM {table} WHERE {key_col} IN ({','.join('?' * len(ch))})", ch)
+
+
+def ssl_context() -> ssl.SSLContext:
+    """默认校验证书；仅当 PANEL_V2_INSECURE_TLS=1 时临时关闭校验（排查代理/抓包环境用）。"""
+    if os.environ.get("PANEL_V2_INSECURE_TLS", "").strip() == "1":
+        return ssl._create_unverified_context()
+    return ssl.create_default_context()
 
 
 def http_fetch(url: str, *, timeout: float = 15.0, headers: Optional[Dict[str, str]] = None, data: Optional[bytes] = None) -> Tuple[int, bytes]:

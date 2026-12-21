@@ -10,6 +10,7 @@ try:
     from . import _util as _u
 except ImportError:
     import _util as _u
+from tools._common import ssl_context
 
 ROOT, TZ_SH = _u.ROOT, _u.TZ_SH
 WS_DEFAULT, DATA_DIR_DEFAULT = _u.default_ws(), _u.default_data_dir()
@@ -46,7 +47,7 @@ def _classify_usability(title: str, content: str, level: str, has_stocks: bool) 
     return ("U2", "sector_or_stock") if (has_stocks or any(k in txt for k in _U2_KW)) else ("U3", "general")
 def _http_json(url: str, referer: str, timeout: float = 10.0) -> Any:
     req = urllib.request.Request(url, headers={"User-Agent": _UA, "Referer": referer})
-    with urllib.request.urlopen(req, timeout=timeout, context=ssl._create_unverified_context()) as resp:
+    with urllib.request.urlopen(req, timeout=timeout, context=ssl_context()) as resp:
         return json.loads(resp.read().decode("utf-8", errors="replace"))
 def _fetch_cls_telegraph(limit: int = 50) -> List[Dict[str, Any]]:
     doc = _http_json(f"https://www.cls.cn/nodeapi/updateTelegraphList?app=CailianpressWeb&os=web&rn={limit}&sv=8.4.6", "https://www.cls.cn/telegraph")

@@ -8,7 +8,7 @@ from typing import Any, Callable
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools._common import ROOT as PANEL_V2, default_ws, log, now_iso, now_str, read_json, resolve_path, safe_float, write_json_atomic
+from tools._common import ROOT as PANEL_V2, default_ws, log, now_iso, now_str, read_json, resolve_path, safe_float, ssl_context, write_json_atomic
 
 REGISTRY_PATH = PANEL_V2 / "config/dragon_etf_registry.json"
 
@@ -40,8 +40,7 @@ SZSE_HIST_XLSX_URL = f"{_SZSE_API}?SHOWTYPE=xlsx&CATALOGID=scsj_fund_jjgm&TABKEY
 SZSE_HDR, SZSE_MIN_COUNT, SZSE_HIST_MIN_COUNT = _hdr("https://www.szse.cn/market/product/list/etfList/index.html"), 500, 100
 EM_HDR, EM_DATA_HDR = _hdr("https://fundf10.eastmoney.com/"), _hdr("https://data.eastmoney.com/rzrq/")
 _EM_FUND_URL, _DATE_ISO_RE = "https://fundf10.eastmoney.com/FundArchivesDatas.aspx?type=%s&code=%s", re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_CTX = ssl.create_default_context()
-_CTX.check_hostname, _CTX.verify_mode = False, ssl.CERT_NONE
+_CTX = ssl_context()
 _NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=_CTX))
 Q3_2023_ANCHOR_DATE, DEFAULT_START_DATE, ALL_A_FF_RATIO = "2023-09-28", "2023-12-01", 0.495
 STYLE_LABELS = (("large", "大盘蓝筹"), ("mid", "中盘平衡"), ("small", "小盘流动性"), ("tech", "双创硬科技"))
