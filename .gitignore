@@ -58,3 +58,6 @@ tools/data_sources/_out/
 
 # ---- 工作区本地便携测试目录（不进公开仓）----
 /BattlePanel_本地测试/
+
+# 面板运行时下载的通达信板块/证券列表缓存
+/downloads/
