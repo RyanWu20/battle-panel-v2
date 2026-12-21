@@ -354,3 +354,11 @@ def test_kline_extent_excludes_ma_and_clips_overflow() -> None:
     assert "* 0.18" in body and "* 0.24" not in body, "顶部角标预留余量应收紧至 0.18"
     main_css = re.search(r"\.wl-main\{([^}]+)\}", css_src)
     assert main_css and "overflow:hidden" in main_css.group(1), ".wl-main 必须设置 overflow:hidden 裁切溢出均线"
+
+
+def test_group_add_uses_inline_input_not_prompt() -> None:
+    """＋新建分组必须用页内输入框：window.prompt 在内嵌浏览器 / Electron 壳里被静默吞掉，点击会无反应。"""
+    actions = (PLUGIN_DIR / "frontend" / "actions.js").read_text(encoding="utf-8")
+    assert "prompt(" not in actions
+    body = actions.split("const addGroup", 1)[1].split("const deleteGroup", 1)[0]
+    assert "wl-ginput" in body and "/api/p/watchlist/group/add" in actions

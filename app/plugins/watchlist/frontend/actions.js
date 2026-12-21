@@ -32,11 +32,26 @@ export function bindWatchlistActions({ S, api, wrap, input, drop, search, groups
   };
   const moveCard = (code, gid) => { const fromGid = S.group || ''; return postAct('/api/p/watchlist/move', { code, group: gid, from_group: fromGid }, '移动失败', () => { S.group = gid; S.filter = ''; emit('panel:watchlist-changed', { action: 'move', group: gid, from_group: fromGid, code }); }, { reloadOnErr: true }); };
   const reorderGroup = (codes, gid) => (codes.length ? postAct('/api/p/watchlist/reorder', { codes, group: gid }, '排序失败', null, { reloadOnErr: true }) : Promise.resolve());
-  const addGroup = async () => {
-    let raw = '';
-    try { raw = window.prompt('新建个股分组名称：', '') || ''; } catch (e) {}
-    const name = String(raw).trim();
-    if (name) await postAct('/api/p/watchlist/group/add', { name, kind: 'stock' }, '新建分组失败', (j) => { if (j && j.group && j.group.id) { S.group = j.group.id; S.filter = ''; } return '已新建分组：' + name; });
+  const createGroup = (name) => postAct('/api/p/watchlist/group/add', { name, kind: 'stock' }, '新建分组失败', (j) => { if (j && j.group && j.group.id) { S.group = j.group.id; S.filter = ''; } return '已新建分组：' + name; });
+  // 页内输入框代替 window.prompt（内嵌浏览器 / Electron 壳里 prompt 会被静默吞掉，点 ＋ 无反应）
+  const addGroup = () => {
+    const btn = groups.querySelector('.wl-gadd');
+    if (S.editing || !btn) return;
+    S.editing = true;
+    const box = Object.assign(document.createElement('input'), { className: 'wl-ginput', type: 'text', placeholder: '新分组名称，回车确认' });
+    box.setAttribute('aria-label', '新建个股分组名称');
+    btn.replaceWith(box); box.focus();
+    let done = false;
+    const finish = (commit) => {
+      if (done) return;
+      done = true; S.editing = false;
+      const name = String(box.value || '').trim();
+      renderGroupsOnly();
+      if (commit && name) createGroup(name);
+    };
+    box.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === 'Escape') { ev.preventDefault(); finish(ev.key === 'Enter'); } });
+    box.addEventListener('blur', () => finish(true));
+    for (const e of ['mousedown', 'click', 'dblclick']) box.addEventListener(e, (ev) => ev.stopPropagation());
   };
   const deleteGroup = async (gid) => {
     const g = findGroup(gid);
