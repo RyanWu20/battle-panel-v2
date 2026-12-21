@@ -9,6 +9,7 @@ import {
   buildAgentContextMarkdown, copyPlainText, getNeighbors,
   renderCommandBar, renderIncidentStrip, renderInspector,
 } from './frontend/inspector.js';
+import { createDataCalendar } from './frontend/data_calendar.js';
 import { buildLogPlainText, createLogDrawerController } from './frontend/log_drawer.js';
 import { createPulseController, dash, esc, formatAge } from './frontend/pulse.js';
 import { renderAlerts, renderClassicTables } from './frontend/tables.js';
@@ -27,7 +28,8 @@ export default {
       const tablesSection = mkDiv('ops-card');
       incStrip.hidden = true;
       graphSection.append(graphHost, inspectorEl);
-      body.append(incStrip, graphSection, tablesSection);
+      const calHost = mkDiv();
+      body.append(incStrip, calHost, graphSection, tablesSection);
       card.append(cmd, body);
       root.append(card);
 
@@ -91,6 +93,8 @@ export default {
         if ((el = hit('tr[data-focus-node]'))) { const id = el.getAttribute('data-focus-node'); if (id) this._focusNode(id); }
       });
 
+      this._cal = createDataCalendar(calHost, { api: ctx.api, isDead: () => this._dead, onMsg: (t, c) => this._setMsg(t, c) });
+      this._cal.load().catch(() => {});
       await this._load(false);
       if (!this._dead) this._pulse?.pollOnce({ autoStartIfSession: true }).catch(() => {});
     },
@@ -100,8 +104,8 @@ export default {
       if (this._liveTimer) { clearInterval(this._liveTimer); this._liveTimer = null; }
       for (const tid of this._runTimers || []) clearTimeout(tid);
       this._runTimers?.clear();
-      this._pulse?.destroy(); this._log?.reset(); this._graph?.destroy();
-      this._pulse = this._log = this._graph = this._ctx = this._el = this._topo = this._lastExpanded = null;
+      this._pulse?.destroy(); this._log?.reset(); this._graph?.destroy(); this._cal?.destroy();
+      this._cal = this._pulse = this._log = this._graph = this._ctx = this._el = this._topo = this._lastExpanded = null;
     },
 
     async refresh() { if (!this._dead && this._ctx) await this._load(true); },

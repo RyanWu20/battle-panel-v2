@@ -13,7 +13,7 @@ from app.shared.plugin_kit import load_sibling_module
 
 
 def _load_sibling_module(name: str) -> Any: return load_sibling_module(__file__, __package__ or "", "ops", name)
-_panic_calc, _ops_run, _notes, _status_view = (_load_sibling_module(n) for n in ("panic_calc", "ops_run", "notes", "status_view"))
+_panic_calc, _ops_run, _notes, _status_view, _data_calendar = (_load_sibling_module(n) for n in ("panic_calc", "ops_run", "notes", "status_view", "data_calendar"))
 
 STATE_UI_NOTES, STATE_ENGINE = "ui_notes", "engine_state"
 PANEL_OPS, PANEL_PANIC, PANEL_ALERT, WRITE_ALERT = "ops", "panic_breadth", "alert_plan_persistent", "alert_plan"
@@ -202,6 +202,7 @@ def register(ctx: Any) -> APIRouter:
             _save_alert(ctx, doc)
         return {"ok": True, "dp_id": body.dp_id, "remaining": len(kept)}
 
+    _data_calendar.register_routes(router, ctx, _ops_run)
     _status_view.register_status_routes(
         router, ctx, panic_calc_mod=_panic_calc, panel_ops=PANEL_OPS, panel_panic=PANEL_PANIC,
         json_kline_settings=JSON_KLINE_SETTINGS, misc_kline_settings=MISC_KLINE_SETTINGS,

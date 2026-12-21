@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib.util, json, os, re, subprocess, sys, threading, time
 from collections import deque
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Iterator, Sequence
 
@@ -276,6 +276,20 @@ def run_action(name: str) -> dict[str, Any]:
         raise ValueError(f"未登记的 ops 动作：{key}（可选 {'/'.join(sorted(_ACTION_IMPL))}）")
     return _ACTION_IMPL[key]()
 
+def _data_sync_cmd(d8: str) -> tuple[list[str], str, int]:
+    """后台日历「补数」：优先用工作区的按日补数脚本（Tushare），否则退回 daily_update.py --date（eltdx）。"""
+    try:
+        day = datetime.strptime(d8, "%Y%m%d").date()
+    except ValueError:
+        raise ValueError(f"非法补数日期：{d8!r}（要 YYYYMMDD）") from None
+    latest = datetime.now().date()
+    while latest.weekday() >= 5:
+        latest -= timedelta(days=1)
+    if (plat := paths.WS / "platform/scripts/update_panel_trade_dates.py").is_file():
+        # 情绪/六格/主线/盘中只对最新交易日有意义；补历史日只补行情、快讯、AMV、恐慌广度
+        steps = "market,news,amv,panic" + (",sentiment,six,mainline,live" if day == latest else "")
+        return [sys.executable, str(plat), "--dates", d8, "--data-dir", str(paths.DATA_DIR), "--steps", steps], str(paths.WS), 1800
+    return [sys.executable, str(_require_file(ROOT / "tools/daily_update.py")), "--date", d8, "--data-dir", str(paths.DATA_DIR), "--panel-dir", str(paths.PANEL_DIR), "--quiet"], str(ROOT), 1800
 def check_script(name: str) -> tuple[list[str], str, int]:
     key = _nonempty(name, "脚本名")
     if key.startswith("selection_slot:"):
@@ -286,6 +300,8 @@ def check_script(name: str) -> tuple[list[str], str, int]:
         if slot_id != "public_classic":
             _require_file(paths.OUT_DIR / f"selection/formulas/{slot_id}.py", "自定义公式脚本不存在")
         return [sys.executable, str(engine_py), "--data-dir", str(paths.DATA_DIR), "--panel-dir", str(paths.PANEL_DIR), "--out-dir", str(paths.OUT_DIR), "--slot", slot_id], str(ROOT), 240
+    if key.startswith("data_sync:"):
+        return _data_sync_cmd(key.split(":", 1)[1].strip())
     if key == "perfect_chart_refresh":
         return [sys.executable, str(_require_file(ROOT / "tools/perfect_chart_engine.py")), "--data-dir", str(paths.DATA_DIR), "--out-dir", str(paths.OUT_DIR / "perfect_chart")], str(ROOT), 180
     scripts = _standalone_manual_scripts() if (_is_standalone_ws() and not Path(LEGACY_OPS_STATUS).is_file()) else (getattr(_load_legacy(), "MANUAL_SCRIPTS", None) or {})

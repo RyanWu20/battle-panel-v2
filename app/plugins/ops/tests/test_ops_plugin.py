@@ -58,6 +58,8 @@ EXPECTED_PATHS = {
     # 2026-10-24 M1 补缺（A1~A4 + B1/B2 的 HTTP 壳）；A4 `/sector/restart` 2026-10-30 随 8002 下线摘除
     "/panic", "/amv_refresh", "/sector_track_backfill",
     "/kline-indicator-settings", "/kline/{ts_code}/xdxr",
+    # 2026-12-21 数据完整度日历 + 手动补数
+    "/ops/data_calendar", "/ops/data_sync",
 }
 
 

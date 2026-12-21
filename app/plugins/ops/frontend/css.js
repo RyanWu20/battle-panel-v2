@@ -190,6 +190,37 @@ html[data-userfx="off"] .ops-edge-flow,html[data-userfx="off"] .ops-node-pulse,h
 .ops-attn-title:hover{color:var(--accent-ink);text-decoration:underline}.ops-foot{color:var(--dim);font-size:0.6875rem;line-height:1.7;margin-top:2px}
 .ops-retired{margin-top:6px;border-top:1px dashed var(--line);padding-top:8px}
 .ops-retired summary{cursor:pointer;font-size:0.78rem;color:var(--dim);outline:none;padding:2px 0}.ops-retired summary:hover{color:var(--fg)}.ops-retired[open] summary{color:var(--fg-strong)}
+.ops-cal{padding:10px 12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--card)}
+.ops-cal-nav{display:inline-flex;align-items:center;gap:6px}.ops-cal-month{font-size:0.8rem;min-width:4.6rem;text-align:center;font-variant-numeric:tabular-nums}
+.ops-cal-legend{display:flex;gap:12px;flex-wrap:wrap;font-size:0.68rem;color:var(--dim)}.ops-cal-lg{display:inline-flex;align-items:center;gap:4px}
+.ops-cal-dot{width:9px;height:9px;border-radius:2px;display:inline-block}
+.ops-cal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,2.6rem));gap:4px}
+.ops-cal-wd{font-size:0.66rem;color:var(--dim);text-align:center}
+.ops-cal-cell{height:2rem;border:1px solid var(--line-soft);border-radius:var(--radius-sm);background:var(--card);color:var(--fg);font-size:0.74rem;font-family:inherit;cursor:pointer;font-variant-numeric:tabular-nums}
+.ops-cal-cell.is-blank{border:0;background:transparent;cursor:default}
+.ops-cal-cell.is-sel{outline:2px solid var(--accent);outline-offset:1px;font-weight:700}
+.ops-cal-cell.is-complete,.ops-cal-dot.is-complete{background:var(--down-bg);border-color:var(--down-solid)}
+.ops-cal-cell.is-partial,.ops-cal-dot.is-partial{background:var(--warn-bg);border-color:var(--warn)}
+.ops-cal-cell.is-missing,.ops-cal-dot.is-missing{background:var(--danger-bg);border-color:var(--danger)}
+.ops-cal-cell.is-rest,.ops-cal-cell.is-future,.ops-cal-cell.is-none,.ops-cal-dot.is-rest{color:var(--dim);background:transparent}
+.ops-cal-cell.is-pending,.ops-cal-dot.is-pending{border-style:dashed;border-color:var(--accent)}
+.ops-cal-cell{position:relative}.ops-cal-cell.is-picked{box-shadow:inset 0 0 0 2px var(--accent);font-weight:700}
+.ops-cal-tick{position:absolute;top:1px;right:3px;font-style:normal;font-size:0.6rem;color:var(--accent-ink)}
+.ops-cal-cell.is-queued{opacity:.7}.ops-cal-cell.is-syncing{animation:opsPulseDot 1.2s ease-in-out infinite}
+.ops-cal-recent{display:flex;gap:8px;flex-wrap:wrap}
+.ops-cal-chip{display:flex;flex-direction:column;align-items:center;gap:2px;min-width:4.6rem;padding:5px 9px;border:1px solid var(--line-soft);border-radius:var(--radius-sm);background:var(--card);color:var(--fg);font-family:inherit;font-size:0.72rem;cursor:pointer}
+.ops-cal-chip b{font-variant-numeric:tabular-nums}.ops-cal-chip:hover{border-color:var(--accent)}
+.ops-cal-chip.is-complete{background:var(--down-bg);border-color:var(--down-solid)}.ops-cal-chip.is-partial{background:var(--warn-bg);border-color:var(--warn)}
+.ops-cal-chip.is-missing{background:var(--danger-bg);border-color:var(--danger)}.ops-cal-chip.is-pending{border-style:dashed;border-color:var(--accent)}
+.ops-cal-chip.is-picked{box-shadow:inset 0 0 0 2px var(--accent)}
+.ops-cal-minis{display:inline-flex;gap:3px}.ops-cal-mini{width:7px;height:7px;border-radius:50%;background:var(--dim);opacity:.4}
+.ops-cal-mini.is-ok{background:var(--down-solid);opacity:1}.ops-cal-mini.is-bad{background:var(--danger);opacity:1}
+.ops-cal-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ops-cal-detail{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:0.76rem;margin-top:4px}
+.ops-cal-layer{font-size:0.72rem;padding:1px 7px;border-radius:999px;border:1px solid var(--line)}.ops-cal-layer i{font-style:normal;color:var(--dim)}
+.ops-cal-layer.is-ok{color:var(--down-ink);border-color:var(--down-solid)}.ops-cal-layer.is-bad{color:var(--danger-ink);border-color:var(--danger);background:var(--danger-bg)}.ops-cal-layer.is-na{color:var(--dim)}
+.ops-cal-st.is-partial{color:var(--warn-ink)}.ops-cal-st.is-missing{color:var(--danger-ink)}.ops-cal-st.is-complete{color:var(--down-ink)}
+.ops-cal-hint,.ops-cal-busy{font-size:0.72rem;color:var(--dim)}.ops-cal-busy{color:var(--warn-ink)}
 @media(max-width:760px){.ops-table th:nth-child(4),.ops-table td:nth-child(4){display:none}}
 `;
 

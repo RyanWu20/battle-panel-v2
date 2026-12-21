@@ -83,6 +83,9 @@ def run_action(name: str, ctx: Any = None) -> dict[str, Any]:
         return r if isinstance(r := env.get("result"), dict) else {"ok": False, "status": "error", "http": 500, "detail": "动作返回格式错误"}
     finally: lock.release()
 
+def script_busy(name: str) -> bool:
+    with _SCRIPT_GUARD: return bool((lk := _SCRIPT_LOCKS.get(name)) and lk.locked())
+
 def run_script(name: str, ctx: Any = None) -> dict[str, Any]:
     if not isinstance(name, str) or not (key := name.strip()): raise ValueError("脚本名必须是非空字符串")
     active_ctx = _active_ctx(ctx)
@@ -95,3 +98,30 @@ def run_script(name: str, ctx: Any = None) -> dict[str, Any]:
         finally: lock.release()
     threading.Thread(target=_worker, daemon=True).start()
     return {"ok": True, "name": key, "started": True}
+
+DATA_SYNC_LOCK_KEY, DATA_SYNC_TIMEOUT_S = "data_sync", 1805.0
+_SYNC_STATE: dict[str, Any] = {"queue": [], "current": None, "done": [], "failed": []}
+
+def data_sync_progress() -> dict[str, Any]:
+    with _SCRIPT_GUARD: return {k: (list(v) if isinstance(v, list) else v) for k, v in _SYNC_STATE.items()}
+
+def run_data_sync(dates: Sequence[str], ctx: Any = None) -> dict[str, Any]:
+    """多日补数：先逐日校验命令，再在一个后台线程里按日期顺序逐个跑（同一份库不能并发写）。"""
+    if not (queue := list(dict.fromkeys(str(d).strip() for d in dates))): raise ValueError("补数日期不能为空")
+    active_ctx = _active_ctx(ctx)
+    for d in queue: _invoke_runner(["script-check", f"data_sync:{d}"], timeout_s=15.0, ctx=active_ctx)
+    with _SCRIPT_GUARD: lock = _SCRIPT_LOCKS.setdefault(DATA_SYNC_LOCK_KEY, threading.Lock())
+    if not lock.acquire(blocking=False): return {"ok": False, "reason": "busy", "detail": "上一次补数还没跑完"}
+    with _SCRIPT_GUARD: _SYNC_STATE.update(queue=list(queue), current=None, done=[], failed=[])
+    def _worker() -> None:
+        try:
+            for d in queue:
+                with _SCRIPT_GUARD: _SYNC_STATE.update(current=d, queue=[x for x in queue if x not in _SYNC_STATE["done"] and x not in _SYNC_STATE["failed"]])
+                try: ok = bool(_invoke_runner(["script", f"data_sync:{d}"], timeout_s=DATA_SYNC_TIMEOUT_S, ctx=active_ctx).get("result", {}).get("ok"))
+                except Exception: ok = False
+                with _SCRIPT_GUARD: _SYNC_STATE["done" if ok else "failed"].append(d)
+        finally:
+            with _SCRIPT_GUARD: _SYNC_STATE.update(current=None, queue=[])
+            lock.release()
+    threading.Thread(target=_worker, daemon=True).start()
+    return {"ok": True, "started": True, "dates": queue}

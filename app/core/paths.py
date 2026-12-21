@@ -244,7 +244,7 @@ ALLOWED_SUBPROCESSES: dict[str, SubprocessSpec] = {
     "build_stock_names": _tool_spec("common/build_stock_names.py"),
     "check_panel_consistency": _tool_spec("check_panel_consistency.py", timeout_s=60.0),
     "news_ingest": SubprocessSpec(cmd=(sys.executable, "-X", "utf8", "-m", "news_events", "ingest"), timeout_s=90.0, cwd=WS / "projects" / "news-events"),
-    "ops_runner": _tool_spec("ops_runner.py", timeout_s=310.0),
+    "ops_runner": _tool_spec("ops_runner.py", timeout_s=1810.0),  # 数据补数 data_sync 单次最长 30 分钟
 }
 
 

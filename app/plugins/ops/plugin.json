@@ -32,7 +32,9 @@
   },
   "data": {
     "read": [
-      "track_pool.db"
+      "track_pool.db",
+      "amv_board.db",
+      "news.db"
     ],
     "panel": [
       "ops",
