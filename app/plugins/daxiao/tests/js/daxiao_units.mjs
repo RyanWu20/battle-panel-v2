@@ -1,7 +1,7 @@
 // 大霄观测 · 前端纯函数单测（node，无浏览器、无网络）
 //   node app/plugins/daxiao/tests/js/daxiao_units.mjs
 // 守的是「前端重算」与 calc.py 的取整/分档完全一致——两处口径只此一份对照表。
-import { tempOf, zoneOf } from '../../frontend.js';
+import daxiao, { tempOf, zoneOf } from '../../frontend.js';
 
 let failed = 0;
 function eq(name, got, want) {
@@ -33,6 +33,23 @@ eq('65.1 → 地球顶', zoneOf(65.1)[0], '地球顶区');
 eq('缺失 → 缺失档', zoneOf(null)[0], '缺失');
 eq('动作：钻石底', zoneOf(10)[1], '买入·重仓播种');
 eq('动作：地球顶', zoneOf(90)[1], '卖出·摘熟苹果止盈');
+
+// 收藏 ★ 与自选池联动：收藏 → /add（默认组），取消 → /remove 且只带默认组
+{
+  const card = daxiao.cards[0], calls = [], events = [];
+  globalThis.document = { dispatchEvent: (e) => events.push(e.type) };
+  globalThis.CustomEvent = class { constructor(type, init) { this.type = type; this.detail = init?.detail; } };
+  const self = { _favs: new Set(), _ctx: { api: { post: async (url, body) => { calls.push([url, body]); return { ok: true }; } } },
+    _scoreMap: () => new Map([['601899', { name: '紫金矿业' }]]), _syncWatchlist: card._syncWatchlist };
+  await card._toggleFav.call(self, '601899');
+  eq('收藏 → 加入自选', calls[0], ['/api/p/watchlist/add', { kind: 'stock', code: '601899', name: '紫金矿业' }]);
+  await card._toggleFav.call(self, '601899');
+  eq('取消 → 仅移出默认自选组', calls[1], ['/api/p/watchlist/remove', { code: '601899', group: 'stock_default' }]);
+  eq('通知自选面板刷新', events.filter((t) => t === 'panel:watchlist-updated').length, 2);
+  self._ctx.api.post = async () => { throw new Error('boom'); };
+  await card._toggleFav.call(self, '601899');
+  eq('同步失败不抛出且本地收藏保留', self._favs.has('601899'), true);
+}
 
 if (failed) {
   console.log('\n' + failed + ' 项失败');

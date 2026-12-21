@@ -67,7 +67,16 @@ export default {
       if (!c) return;
       const added = !this._favs.has(c);
       added ? this._favs.add(c) : this._favs.delete(c);
-      writeFavs(this._favs); toast(added ? `★ 已收藏观测标的 ${c}` : `已取消收藏 ${c}`);
+      writeFavs(this._favs); toast(added ? `★ 已收藏并加入自选 ${c}` : `已取消收藏并移出自选 ${c}`);
+      return this._syncWatchlist(c, added);
+    },
+    // 收藏与自选池联动：加入默认「自选」组；取消时只移出该默认组，不动其它分组
+    async _syncWatchlist(code, added) {
+      try {
+        const body = added ? { kind: 'stock', code, name: this._scoreMap?.().get(code)?.name || '' } : { code, group: 'stock_default' };
+        await this._ctx.api.post(added ? '/api/p/watchlist/add' : '/api/p/watchlist/remove', body);
+        document.dispatchEvent(new CustomEvent('panel:watchlist-updated'));
+      } catch (e) { toast(`同步自选失败：${(e && e.message) || e}`); }
     },
     _syncFavBadges() { this._root?.querySelectorAll('[data-fav-cnt]').forEach((el) => { el.textContent = String(this._favs.size); }); },
     _hideScoreModal() { const s = this._root?.querySelector('[data-modal="score"]'); if (s && !s.hidden) s.hidden = true; },
