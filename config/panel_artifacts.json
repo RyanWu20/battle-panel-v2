@@ -240,7 +240,7 @@
       "label": "0AMV 主线池状态机与龙头/中军分层",
       "path": "data/panel/amv_mainline_latest.json",
       "whitelist_group": "panel",
-      "tier": "critical",
+      "tier": "normal",
       "owner": "engine",
       "producer": {
         "chain_step": "amv_mainline",
@@ -490,7 +490,7 @@
       "label": "全 A 主力资金序列",
       "path": "data/panel/index_flow_series_880008.json",
       "whitelist_group": "panel",
-      "tier": "critical",
+      "tier": "normal",
       "owner": "thermometer",
       "producer": {
         "chain_step": "index_flow",
