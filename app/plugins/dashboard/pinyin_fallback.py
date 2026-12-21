@@ -13,6 +13,14 @@ _SYLLABLES = ('yi', 'ding', 'kao', 'qi', 'shang', 'xia', 'han', 'wan', 'zhang', 
 _ZLIB_PATH = Path(__file__).with_name("pinyin_fallback.zlib")
 _TABLE: Optional[bytes] = None
 _MEMO: Dict[str, Dict[str, str]] = {}
+# 逐字查表读不出多音字的词境读音（首字母检索最常踩：银行=yh、长江=cj、重庆=cq、厦门=xm）；只收 A 股名称里高频出现的词
+# 单字：A 股名称里「长」几乎都读 chang（长江/长川/步长/波长…），仅「成长/增长/生长」类读 zhang；「都」读 du（成都/首都）
+_ZHANG_AFTER = frozenset("成增生滋助")
+_PHRASE_PINYIN = {
+    "银行": "yin hang", "行业": "hang ye", "重庆": "chong qing", "重药": "chong yao", "厦门": "xia men", "厦钨": "xia wu",
+    "大参林": "da shen lin", "西藏": "xi zang", "藏格": "zang ge", "蚌埠": "beng bu", "朝阳": "chao yang",
+    "招行": "zhao hang", "工行": "gong hang", "农行": "nong hang", "中行": "zhong hang", "建行": "jian hang", "交行": "jiao hang",
+}
 
 
 def _ensure_table() -> bytes:
@@ -29,6 +37,7 @@ def pinyin_of(name: str) -> Dict[str, str]:
     tbl = _ensure_table()
     full: List[str] = []
     ini: List[str] = []
+    chars: List[str] = []  # 与 full / ini 逐项对齐，供词境读音覆盖
     for ch in unicodedata.normalize("NFKC", key):
         if ch.isspace():
             continue
@@ -36,12 +45,28 @@ def pinyin_of(name: str) -> Dict[str, str]:
             low = ch.lower()
             full.append(low)
             ini.append(low)
+            chars.append(ch)
         elif _CJK_START <= (cp := ord(ch)) <= _CJK_END:
             off = (cp - _CJK_START) * 2
             idx = tbl[off] | (tbl[off + 1] << 8)
             if idx < len(_SYLLABLES) and (syl := _SYLLABLES[idx]):
                 full.append(syl)
                 ini.append(syl[0])
+                chars.append(ch)
+    text = "".join(chars)
+    for k, ch in enumerate(chars):
+        if ch == "长":
+            syl = "zhang" if (k and chars[k - 1] in _ZHANG_AFTER) else "chang"
+        elif ch == "都":
+            syl = "du"
+        else:
+            continue
+        full[k], ini[k] = syl, syl[0]
+    for phrase, reading in _PHRASE_PINYIN.items():
+        if (at := text.find(phrase)) < 0:
+            continue
+        for k, syl in enumerate(reading.split()):
+            full[at + k], ini[at + k] = syl, syl[0]
     res = {"f": "".join(full), "i": "".join(ini)}
     if len(_MEMO) < 16384:
         _MEMO[key] = res

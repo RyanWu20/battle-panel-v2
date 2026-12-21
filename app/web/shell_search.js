@@ -3,7 +3,7 @@ import { esc } from './shared/format.js';
 import { lsGetJson, lsSetJson } from './shared/dom.js';
 import { isBattleQuery } from './shell_battle_eva.js';
 
-const LS_RECENT = 'shell_recent_v1', SEARCH_LIMIT = 12, RECENT_MAX = 8;
+const LS_RECENT = 'shell_recent_v1', SEARCH_LIMIT = 12, RECENT_MAX = 8, SEARCH_DEBOUNCE_MS = 80;
 export const searchKindOf = (item) => { const c = String(item?.code || ''); return (item?.kind === '板块' || c.startsWith('880') || c.startsWith('881')) ? 'sector' : 'stock'; };
 
 export function bindSearchController({ el, onPickItem, closeSettings, onBattleQuery, onBattleLaunch }) {
@@ -19,6 +19,16 @@ export function bindSearchController({ el, onPickItem, closeSettings, onBattleQu
     if (typeof el.sBody.querySelectorAll === 'function') { for (const r of el.sBody.querySelectorAll('.sp-i')) if (r?.getAttribute?.('data-battle') !== '1') return r; return null; }
     const r = el.sBody.querySelector?.('.sp-i:not([data-battle="1"])');
     return r?.getAttribute?.('data-battle') !== '1' ? (r || null) : null;
+  }
+  // ↑/↓ 在结果行间移动高亮（回车选中高亮行；未移动过则仍选首行）
+  const activeRow = () => el.sBody?.querySelector?.('.sp-i.is-active') || null;
+  function moveActive(delta) {
+    const rows = [...(el.sBody?.querySelectorAll?.('.sp-i') || [])].filter((r) => r.getAttribute('data-battle') !== '1');
+    if (!rows.length) return;
+    const cur = rows.indexOf(activeRow());
+    const next = rows[cur < 0 ? (delta > 0 ? 0 : rows.length - 1) : (cur + delta + rows.length) % rows.length];
+    rows.forEach((r) => r.classList.toggle('is-active', r === next));
+    next.scrollIntoView?.({ block: 'nearest' });
   }
   function selectRow(row) {
     if (!row) return false;
@@ -84,12 +94,13 @@ export function bindSearchController({ el, onPickItem, closeSettings, onBattleQu
         if (el.sBody) el.sBody.innerHTML = '<div class="sp-sec">⚠ EMERGENCY PROTOCOL</div><div class="sp-i sp-battle" data-battle="1"><span class="sp-n">🚀 BATTLE · 星河巡航紧急启航</span><span class="sp-c">EVA-01</span><span class="sp-k">按 Enter 出击</span></div>';
         return onBattleQuery?.(true);
       }
-      onBattleQuery?.(false); st.timer = setTimeout(() => { st.timer = null; runSearch(q); }, 180);
+      onBattleQuery?.(false); st.timer = setTimeout(() => { st.timer = null; runSearch(q); }, SEARCH_DEBOUNCE_MS);
     });
     el.sInput.addEventListener('keydown', (e) => {
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !e.isComposing) { e.preventDefault(); return moveActive(e.key === 'ArrowDown' ? 1 : -1); }
       if (e.key !== 'Enter' || e.isComposing) return;
       if (isBattleQuery(el.sInput.value)) { e.preventDefault(); closeSearch(); return onBattleLaunch?.(); }
-      const q = String(el.sInput.value || '').trim(), firstRow = firstNonBattleRow();
+      const q = String(el.sInput.value || '').trim(), firstRow = activeRow() || firstNonBattleRow();
       if (firstRow && !(st.showingRecent && q)) { e.preventDefault(); clearTimer(); return selectRow(firstRow); }
       if (q && (st.showingRecent || st.timer || st.inFlight)) {
         e.preventDefault(); clearTimer();

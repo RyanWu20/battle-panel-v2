@@ -188,7 +188,7 @@ body{font-size:0.875rem;line-height:var(--d-rowh,1.6)}
 #s-close:hover{opacity:1}
 .sp-sec{font-size:0.7rem;color:var(--dim);margin:6px 2px 4px}
 .sp-i{display:flex;gap:8px;align-items:baseline;padding:5px 6px;border-radius:var(--radius-sm);cursor:pointer;font-size:0.8rem;color:var(--fg);transition:background var(--fx-fast) var(--ease-standard),transform var(--fx-fast) var(--ease-press)}
-.sp-i:hover,.ctx-item:hover,.np-note-hd:hover{background:var(--accent-bg)}
+.sp-i:hover,.sp-i.is-active,.ctx-item:hover,.np-note-hd:hover{background:var(--accent-bg)}
 .sp-n{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sp-c,.sp-k{opacity:.6;flex:0 0 auto}
 .sp-empty{opacity:.55;font-size:0.78rem;margin:4px 2px}

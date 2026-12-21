@@ -135,12 +135,12 @@ def test_global_search_nvda_amd_tencent_ranking_and_clean_fields() -> None:
         for item in res["stocks"]:
             assert set(item) == {"code", "name", "kind"}
 
-    # 2) 搜 AMD -> AMD.US 排第 1，不被 AMDL.US 或拼音含 amd 的 A 股挤下去
+    # 2) 搜 AMD -> 美股垫底：A 股命中（拼音首字母 amd）排前，AMD.US / AMDL.US 紧随其后且次序不变
     amd_res = dash_search.build_search(ctx, "AMD", limit=12)["stocks"]
-    assert amd_res[0] == {"code": "AMD.US", "name": "超威半导体", "kind": "美股"}
-    assert amd_res[1]["code"] == "AMDL.US"
-    a_codes = [x["code"] for x in amd_res[2:]]
-    assert "999001.SH" in a_codes and "002668.SZ" in a_codes
+    amd_codes = [x["code"] for x in amd_res]
+    assert {"999001.SH", "002668.SZ"} <= set(amd_codes[:2])
+    assert amd_codes[2:] == ["AMD.US", "AMDL.US"]
+    assert amd_res[2] == {"code": "AMD.US", "name": "超威半导体", "kind": "美股"}
 
     # 3) 搜 腾讯 / 腾讯控股 / 00700 / 0700 -> 00700.HK 排第 1（压过恒生腾讯ETF 与 000700.SZ 模塑科技）
     for q in ("腾讯", "腾讯控股", "00700", "0700"):
@@ -364,3 +364,21 @@ console.log('ALL_OK');
     )
     assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
     assert "ALL_OK" in proc.stdout
+
+
+def test_shell_search_js_supports_arrow_navigation_and_active_style() -> None:
+    """常用平台的 ↑/↓ 选择：JS 绑了方向键 + 回车优先选高亮行，CSS 有 .is-active 底色（jsdom 缺失时的静态兜底）。"""
+    js = (ROOT / "app" / "web" / "shell_search.js").read_text(encoding="utf-8")
+    css = (ROOT / "app" / "web" / "shell.css").read_text(encoding="utf-8")
+    assert "ArrowDown" in js and "ArrowUp" in js and "activeRow() || firstNonBattleRow()" in js
+    assert ".sp-i.is-active" in css
+
+
+def test_us_stocks_rank_after_local_and_hk_hits() -> None:
+    """用户不关注美股：同一次搜索里美股排在 A 股 / ETF / 港股之后；只有美股命中时照常展示。"""
+    ctx = _make_search_ctx(global_table=GLOBAL_FIXTURES)
+    tx = dash_search.build_search(ctx, "腾讯", limit=12)["stocks"]
+    assert tx[0]["code"] == "00700.HK" and tx[-1]["code"] == "TCEHY.US"
+    kinds = [x["kind"] for x in tx]
+    assert "美股" not in kinds[: kinds.index("美股")] and all(k == "美股" for k in kinds[kinds.index("美股"):])
+    assert [x["code"] for x in dash_search.build_search(ctx, "nvda", limit=12)["stocks"]][0] == "NVDA.US"

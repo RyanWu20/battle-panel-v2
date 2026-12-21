@@ -44,7 +44,11 @@ def read_state(ctx: Any, name: str) -> Optional[Dict[str, Any]]:
 def name_index(ctx: Any) -> Dict[str, str]:
     data = _read_dict(ctx, "json_read", "stock_names")
     names = data.get("names") if data else None
-    return names if isinstance(names, dict) else {}
+    if not isinstance(names, dict):
+        return {}
+    if names and "." in next(iter(names)):  # 平台脚本写的 600519.SH 形键 / {"name":…} 值 → 面板统一口径：6 位裸码 → 名称
+        return {str(k).split(".", 1)[0]: str(v.get("name") if isinstance(v, dict) else v or "") for k, v in names.items()}
+    return names
 
 
 def name_of(raw_name: Any, code: Any, names: Dict[str, str]) -> str:

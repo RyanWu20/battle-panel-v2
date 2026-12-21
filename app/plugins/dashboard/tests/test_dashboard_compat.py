@@ -606,10 +606,12 @@ def test_search_matches_pinyin_and_code_anywhere():
     got = backend.build_search(ctx, "茅台 519")
     assert got["stocks"][0]["code"] == "600519.SH"
     assert got["sectors"] == []
-    # 2026-10-28 主人定：纯数字不足 3 位不参与代码检索；单字/单字母不参与名称/拼音
+    # 2026-12-21 改常用平台口径：数字按代码前缀从 1 位起命中，「包含」仍需 ≥3 位；
+    # 单个汉字按名称包含、单个字母按首字母前缀命中
     assert backend.build_search(ctx, "51")["stocks"] == []
-    assert backend.build_search(ctx, "茅")["stocks"] == []
-    assert backend.build_search(ctx, "g")["stocks"] == []
+    assert [s["code"] for s in backend.build_search(ctx, "60")["stocks"]] == ["600519.SH"]
+    assert backend.build_search(ctx, "茅")["stocks"][0]["code"] == "600519.SH"
+    assert backend.build_search(ctx, "g")["stocks"][0]["code"] == "600519.SH"
     assert backend.build_search(ctx, "茅台")["stocks"][0]["code"] == "600519.SH"
     assert backend.build_search(ctx, "gzmt")["stocks"][0]["code"] == "600519.SH"
     assert backend.build_search(ctx, "519")["stocks"][0]["code"] == "600519.SH"
@@ -1339,3 +1341,64 @@ def test_gate2_and_real_positions_use_unified_live_hub_without_depth_storm():
         assert row["last_price"] == live_px
         assert row["price_source"] == "eltdx:etfs"
         assert row["day_pnl_amount"] == round((live_px - 0.92) * 100, 2)
+
+
+def _names_ctx(names, etfs=None, py=None):
+    from types import SimpleNamespace  # noqa: PLC0415
+
+    docs = {"stock_names": {"names": names, **({"etfs": etfs} if etfs is not None else {})}, "pinyin_index": {"items": py or {}}}
+    return SimpleNamespace(json_read=lambda n: docs.get(n, {}), db_read=lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("no db")), docs=docs)
+
+
+def test_search_accepts_dotted_ts_code_keys_from_platform_scripts():
+    """platform 脚本写的 stock_names.json 键是 600519.SH、值可为 {name:…}：搜索必须照样命中（曾因此 A 股全搜不到）。"""
+    ctx = _names_ctx({"600519.SH": {"name": "贵州茅台", "symbol": "600519"}, "000001.SZ": "平安银行"})
+    assert backend.build_search(ctx, "600519")["stocks"][0] == {"code": "600519.SH", "name": "贵州茅台", "kind": "股票"}
+    assert backend.build_search(ctx, "payh")["stocks"][0]["code"] == "000001.SZ"
+
+
+def test_search_common_platform_inputs_and_ranking():
+    """sh600519 / 600519.sh / 代码前缀 / 首字母前缀 / 全拼前缀；代码前缀优先于尾号命中。"""
+    names = {"600519": "贵州茅台", "600000": "浦发银行", "000600": "建投能源", "300750": "宁德时代"}
+    ctx = _names_ctx(names, etfs={"510300": "沪深300ETF华泰柏"})
+    for q in ("sh600519", "600519.sh", "SH600519", "6005", "gzmt", "guizhou", "贵州"):
+        assert backend.build_search(ctx, q)["stocks"][0]["code"] == "600519.SH", q
+    assert [s["code"] for s in backend.build_search(ctx, "600")["stocks"]][:2] == ["600000.SH", "600519.SH"]  # 前缀命中在前
+    assert backend.build_search(ctx, "600")["stocks"][-1]["code"] == "000600.SZ"  # 仅含 600 的尾号命中排最后
+    assert backend.build_search(ctx, "ndsd")["stocks"][0]["code"] == "300750.SZ"
+    assert backend.build_search(ctx, "沪深300")["stocks"][0]["kind"] == "ETF"
+
+
+def test_search_index_is_cached_and_rebuilt_when_names_change():
+    from app.plugins.dashboard import search as dash_search  # noqa: PLC0415
+
+    names = {"600519": "贵州茅台"}
+    ctx = _names_ctx(names)
+    assert backend.build_search(ctx, "gzmt")["stocks"][0]["code"] == "600519.SH"
+    rows_a = dash_search._index_rows(ctx)
+    assert dash_search._index_rows(ctx) is rows_a  # 名表未变：复用同一份预计算行
+    ctx.docs["stock_names"] = {"names": {"600519": "贵州茅台", "300750": "宁德时代"}}  # 文件更新 → 新对象
+    assert backend.build_search(ctx, "ndsd")["stocks"][0]["code"] == "300750.SZ"
+
+
+def test_search_is_fast_on_full_market_table():
+    import time  # noqa: PLC0415
+
+    names = {f"{600000 + i:06d}": f"测试股票{i}" for i in range(5600)}
+    etfs = {f"{510000 + i:06d}": f"测试ETF{i}" for i in range(1800)}
+    ctx = _names_ctx(names, etfs)
+    backend.build_search(ctx, "ceshi")  # 预热（建索引）
+    t0 = time.perf_counter()
+    for q in ("6000", "ceshi", "csgp", "测试", "sh600100", "159"):
+        backend.build_search(ctx, q)
+    assert (time.perf_counter() - t0) / 6 < 0.03  # 热查询均值 < 30ms（实测个位数毫秒；留足 CI 余量）
+
+
+def test_pinyin_fallback_phrase_readings_for_common_polyphones():
+    """逐字查表会把 银行→yx、长江→zj、重庆→zq：首字母检索最常用的词境读音必须正确。"""
+    from app.plugins.dashboard import pinyin_fallback as pf  # noqa: PLC0415
+
+    names = ("平安银行", "长江电力", "长川科技", "步长制药", "波长光电", "成长ETF", "重庆啤酒", "厦门钨业", "成都银行", "贵州茅台", "TCL科技")
+    got = {n: pf.pinyin_of(n)["i"] for n in names}
+    assert got == {"平安银行": "payh", "长江电力": "cjdl", "长川科技": "cckj", "步长制药": "bczy", "波长光电": "bcgd", "成长ETF": "czetf",
+                   "重庆啤酒": "cqpj", "厦门钨业": "xmwy", "成都银行": "cdyh", "贵州茅台": "gzmt", "TCL科技": "tclkj"}
