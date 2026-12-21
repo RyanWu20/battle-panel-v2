@@ -12,6 +12,17 @@ def test_algo_version():
     assert ALGO_VERSION == "amvstk-20260921"
 
 
+def test_store_and_engine_import():
+    """store_amvstk / amv_engine 依赖 store 的公共符号；上游改名时这里先红。"""
+    root = Path(__file__).resolve().parents[3]
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    from tools.amv_engine import run_amv_pipeline
+    from tools.amv.store_amvstk import build_amvstk_db
+
+    assert callable(run_amv_pipeline) and callable(build_amvstk_db)
+
+
 def test_first_and_second_bar():
     free, close, amount = 1e8, 10.0, 1e9
     uu = 1.0 - math.exp(-1.0)

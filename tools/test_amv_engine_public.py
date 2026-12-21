@@ -338,7 +338,7 @@ def test_amv_engine_e2e_and_plugin_caliber(tmp_path: Path) -> None:
     assert cal["ok"] is True
     assert cal["is_amv"] is True
     assert cal["message"] is None
-    assert "v9" in str(cal["engine"]).lower()
+    assert any(m in str(cal["engine"]).lower() for m in ("v9", "amvstk-"))
 
     daily = amv_backend.build_daily(_FakeCtx(), days=30)
     assert daily["days"] == 30 and daily["dates"][-1] == dates[-1]

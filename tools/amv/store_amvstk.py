@@ -14,7 +14,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from .amvstk import ALGO_VERSION, compute_series
 from .store import (
     LEVEL_NUM_MAP,
-    _now_iso,
+    now_iso as _now_iso,
     _read_existing_meta,
     ensure_amv_schema,
     load_board_l1,

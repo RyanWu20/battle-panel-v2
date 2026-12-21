@@ -87,7 +87,7 @@ def _daily_total_close_yi(amv_db: Path) -> Tuple[str, float, float]:
     """最近收盘全市场 AMV（亿元）与日涨跌%。返回 `(date, total_yi, dod_pct)`；缺数则空串/0。"""
     if not amv_db.is_file():
         return "", 0.0, 0.0
-    con = _ro_connect(amv_db)
+    con = ro_connect(amv_db)
     try:
         rows = con.execute(
             "SELECT date, total FROM daily_total ORDER BY date DESC LIMIT 2"
@@ -110,7 +110,7 @@ def _daily_total_close_yi(amv_db: Path) -> Tuple[str, float, float]:
 def _read_engine_tag(amv_db: Path) -> str:
     if not amv_db.is_file():
         return ""
-    con = _ro_connect(amv_db)
+    con = ro_connect(amv_db)
     try:
         row = con.execute(
             "SELECT value FROM store_meta WHERE key='engine' LIMIT 1"
@@ -315,7 +315,8 @@ def collect_once(
     t_now = now or now_sh()
     asof, trade_date, date8, p_dir = t_now.strftime("%Y-%m-%d %H:%M:%S"), t_now.strftime("%Y-%m-%d"), t_now.strftime("%Y%m%d"), panel_dir or (data_dir / "panel")
     phase, day_frac = trading_phase_and_frac(t_now)
-    state_date, stock_state, prev_total, prev_l2, prev_idx = _load_amv_baseline(data_dir / "amv_board.db")
+    amv_db = data_dir / "amv_board.db"
+    state_date, stock_state, prev_total, prev_l2, prev_idx = _load_amv_baseline(amv_db)
     boards = load_boards(data_dir / "ths_board.db") if (data_dir / "ths_board.db").is_file() else {}
     l2_boards, idx_boards = boards.get("L2") or {}, boards.get("INDEX") or {}
 
