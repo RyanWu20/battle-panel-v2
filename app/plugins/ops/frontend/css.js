@@ -191,6 +191,7 @@ html[data-userfx="off"] .ops-edge-flow,html[data-userfx="off"] .ops-node-pulse,h
 .ops-retired{margin-top:6px;border-top:1px dashed var(--line);padding-top:8px}
 .ops-retired summary{cursor:pointer;font-size:0.78rem;color:var(--dim);outline:none;padding:2px 0}.ops-retired summary:hover{color:var(--fg)}.ops-retired[open] summary{color:var(--fg-strong)}
 .ops-cal{padding:10px 12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--card)}
+.ops-cal[hidden]{display:none}
 .ops-cal-nav{display:inline-flex;align-items:center;gap:6px}.ops-cal-month{font-size:0.8rem;min-width:4.6rem;text-align:center;font-variant-numeric:tabular-nums}
 .ops-cal-legend{display:flex;gap:12px;flex-wrap:wrap;font-size:0.68rem;color:var(--dim)}.ops-cal-lg{display:inline-flex;align-items:center;gap:4px}
 .ops-cal-dot{width:9px;height:9px;border-radius:2px;display:inline-block}
