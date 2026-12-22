@@ -419,6 +419,7 @@ test('JSDOM：v2.0 盘中实时态（早盘初期护栏 / 进度徽标 / 因子1
   payload.emotion.asof = liveDate;
   payload.emotion.caliber_version = 'v2.0';
   payload.emotion.caliber_revised = '2026-12-14';
+  payload.emotion.caliber_revision_note = '沪深非 ST 现算；晋级率升级为 3C';
   payload.emotion.is_live = true;
   payload.emotion.live_phase = 'INTRADAY';
   payload.emotion.live_time = '09:38';
@@ -497,6 +498,8 @@ test('JSDOM：v2.0 盘中实时态（早盘初期护栏 / 进度徽标 / 因子1
     assert.equal(host.querySelector('.thm-bar-stamp b').textContent, '2026-12-14 盘中实时 09:38');
     assert.equal(host.querySelector('.thm-live-prog').textContent, '进度 34%');
     assert.equal(host.querySelector('.thm-live-early').textContent, '早盘初期·波动大');
+    // 口径徽标悬停显示修订说明（title）
+    assert.equal(host.querySelector('.thm-bar-stamp .thm-pill.is-accent:not(.thm-live-prog)').title, '沪深非 ST 现算；晋级率升级为 3C');
 
     // 早盘初期护栏：即使 score=18.4 且 panic=19.5，也不触发冰点硬警报，显示「早盘观察」
     assert.equal(host.querySelector('.thm-posture .thm-do-v').textContent, '早盘观察');

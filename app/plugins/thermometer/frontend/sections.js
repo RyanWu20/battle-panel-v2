@@ -201,7 +201,7 @@ export function renderThermometer({ root, bar, stamp, hint, d, calm }) {
   const breakDate = (meta && meta.break_from) || BREAK_FALLBACK, breakLabel = (meta && meta.break_label) || '此前三项口径 / 此后四项含量能';
   const asof = today.date || emotion.asof || '', caliber = `口径 v${String(emotion.caliber_version || '?').replace(/^v/, '')} · ${emotion.caliber_revised || ''}`;
   const live = resolveLiveState(emotion, today);
-  renderStampContent(stamp, { asof, caliber, stage: today.stage, live });
+  renderStampContent(stamp, { asof, caliber, caliberNote: emotion.caliber_revision_note, stage: today.stage, live });
 
   const score = num(today.score), panicFresh = !!(panic && normDate8(asof) && normDate8(panic.trade_date) === normDate8(asof));
   const panicStale = !!(panic && !panicFresh), panicVal = panicFresh ? num(panic.value) : null;

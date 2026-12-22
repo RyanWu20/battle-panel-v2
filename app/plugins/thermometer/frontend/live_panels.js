@@ -13,7 +13,7 @@ export function extractZtLiveProgress(today) {
   return { raw, threshold, rawThreshold, progress, progressPct, text: `实时 ${raw === null ? '缺' : Math.round(raw)} 家 / 同时段预期 ${fmtCompactNum(threshold)} 家（进度 ${progressPct}%）` };
 }
 
-export function renderStampContent(stamp, { asof, caliber, stage, live }) {
+export function renderStampContent(stamp, { asof, caliber, caliberNote, stage, live }) {
   stamp.textContent = '';
   const dateLabel = fmtDateDash(asof), lv = live || { isLive: false, livePhase: 'CLOSE', liveTime: null, liveProgress: null, liveEarly: false };
   if (lv.isLive) {
@@ -26,7 +26,7 @@ export function renderStampContent(stamp, { asof, caliber, stage, live }) {
     stamp.append(el('b', null, dateLabel === '—' ? '—' : dateLabel + ' 收盘'));
     if (lv.livePhase === 'PREOPEN') stamp.append(pill('thm-pill is-warn thm-live-preopen', '竞价观察', '集合竞价观察（09:25–09:30），情绪主分沿用前日收盘' + (lv.liveTime ? ' · ' + lv.liveTime : '')));
   }
-  stamp.append(el('span', 'thm-pill is-accent', caliber), el('span', 'thm-pill', '规则 stage ' + (stage || '缺')));
+  stamp.append(pill('thm-pill is-accent', caliber, caliberNote), el('span', 'thm-pill', '规则 stage ' + (stage || '缺')));
 }
 
 export function renderZtProgressBanner(today) {
