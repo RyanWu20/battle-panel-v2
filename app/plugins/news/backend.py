@@ -12,8 +12,8 @@ from fastapi import APIRouter, HTTPException, Query
 from app.core.contract import get_sim_context, is_replay
 from app.shared.plugin_kit import load_sibling_module
 
-_ingest, _cleaning, _grading, _stock_filter = (
-    load_sibling_module(__file__, __package__ or "", "news", m) for m in ("ingest", "cleaning", "grading", "stock_filter")
+_ingest, _cleaning, _folding, _grading, _stock_filter = (
+    load_sibling_module(__file__, __package__ or "", "news", m) for m in ("ingest", "cleaning", "folding", "grading", "stock_filter")
 )
 TZ = timezone(timedelta(hours=8))
 USABILITY_ORDER, TRADEABLE, DEFAULT_VIEW = ("U0", "U1", "U2", "U3", "U4", "U5"), ("U1", "U2"), "home"
@@ -36,17 +36,22 @@ _LATEST_STR = (("source", ""), ("time", "--:--"), ("title_show", ""), ("grade", 
 _LATEST_INT = (("importance", 1), ("major", 0), ("codes_more", 0), ("group_n", 1), ("group_sources", 1))
 _MERGE_KEYS = ("codes", "names", "codes_more", "mine", "usability", "group_n", "group_sources", "merged_count", "sources_list")
 
-def _sim_replay_clock() -> tuple[bool, int, datetime | None]:
+def _sim_replay_clock() -> tuple[bool, int, datetime | None, str]:
     if not is_replay():
-        return False, 0, None
+        return False, 0, None, ""
     sc = get_sim_context()
-    if (epoch := int(getattr(sc, "as_of_epoch", 0) or 0)) > 0:
-        return True, epoch, datetime.fromtimestamp(epoch, TZ)
+    rep_d8 = str(getattr(sc, "as_of_date", "") or "").replace("-", "")[:8]
+    if (epoch := int(getattr(sc, "as_of_epoch", 0) or 0) or int(getattr(sc, "stream_ts", 0) or 0)) > 0:
+        dt = datetime.fromtimestamp(epoch, TZ)
+        return True, epoch, dt, (rep_d8 if len(rep_d8) == 8 and rep_d8.isdigit() else dt.strftime("%Y%m%d"))
     try:
-        dt = datetime.strptime(f"{str(getattr(sc, 'as_of_date', '') or '').replace('-', '')[:8]} {str(getattr(sc, 'as_of_time', '') or '15:00:00').strip()[:8]}", "%Y%m%d %H:%M:%S").replace(tzinfo=TZ)
-        return True, int(dt.timestamp()), dt
+        hms = str(getattr(sc, "as_of_time", "") or "").strip()[:8] or "00:00:00"
+        if len(hms) == 5:
+            hms += ":00"
+        dt = datetime.strptime(f"{rep_d8} {hms}", "%Y%m%d %H:%M:%S").replace(tzinfo=TZ)
+        return True, int(dt.timestamp()), dt, dt.strftime("%Y%m%d")
     except ValueError:
-        return True, 0, None
+        return True, -1, None, (rep_d8 if len(rep_d8) == 8 and rep_d8.isdigit() else "")
 
 _fmt_ts = lambda ts, fmt, empty="": datetime.fromtimestamp(int(ts), TZ).strftime(fmt) if ts else empty
 _normalize_code6 = lambda raw: m.group(1) if (m := re.search(r"(?<!\d)(\d{6})(?!\d)", (raw or "").strip())) else ""
@@ -127,11 +132,24 @@ def register(ctx):  # noqa: ANN001
             _names_cache["v"] = names
         return _names_cache["v"]
 
-    _dates = lambda: [r["trade_date"] for r in _query_rows("SELECT trade_date, COUNT(*) AS n FROM news_raw WHERE trade_date <> '' GROUP BY trade_date ORDER BY trade_date DESC LIMIT 7")]
+    def _dates() -> list[str]:
+        in_rep, rep_ep, _, rep_d8 = _sim_replay_clock()
+        if in_rep and rep_ep < 0:
+            return []
+        where, args = "WHERE trade_date <> ''", []
+        if in_rep and rep_d8:
+            where, args = f"{where} AND trade_date <= ?", [*args, rep_d8]
+        if in_rep and rep_ep > 0:
+            where, args = f"{where} AND source_ts <= ?", [*args, rep_ep]
+        return [r["trade_date"] for r in _query_rows(f"SELECT trade_date, COUNT(*) AS n FROM news_raw {where} GROUP BY trade_date ORDER BY trade_date DESC LIMIT 7", args)]
 
     def _resolve_date8(date: str, dates: list[str] | None = None) -> str:
+        in_rep, _, _, rep_d8 = _sim_replay_clock()
+        req = (date or "").strip().replace("-", "")[:8]
+        if in_rep and rep_d8 and req and req > rep_d8:
+            req = rep_d8
         # 库文件在、表空：返回空串，由端点给 200 空态；库文件缺失仍由 _conn_or_503 → 503
-        return (date or "").strip() or ((dates if dates is not None else _dates()) or [""])[0]
+        return req or ((dates if dates is not None else _dates()) or [rep_d8 if in_rep else ""])[0]
 
     def _enrich_raw_rows(rows: list[dict], focus: set | None, fnames: dict[str, str], kw: str = "", tc: str = "", tn: str = "") -> list[dict]:
         names, out = _load_names(), []
@@ -145,7 +163,9 @@ def register(ctx):  # noqa: ANN001
                     continue
                 if tc not in codes_all:
                     codes_all.insert(0, tc)
-            names_all = [(names.get(c) or row_stocks.get(c) or fnames.get(c) or "").strip() or c for c in codes_all]
+            name_map = {c: (names.get(c) or row_stocks.get(c) or fnames.get(c) or "").strip() for c in codes_all}
+            codes_all = _stock_filter.rank_codes_for_text(codes_all, name_map, row.get("title_show") or row.get("title") or "", row.get("content") or "", tc=tc)
+            names_all = [name_map.get(c) or c for c in codes_all]
             if kw and kw not in text and kw not in codes_all and kw not in " ".join(names_all):
                 continue
             row.update(
@@ -161,9 +181,20 @@ def register(ctx):  # noqa: ANN001
             out.append(row)
         return out
 
+    def _rerank_merged(rep: dict) -> dict:
+        mcodes = list(rep.get("_codes_all") or rep.get("codes") or [])
+        if len(mcodes) <= 1:
+            return rep
+        mnames = list(rep.get("_names_all") or rep.get("names") or [])
+        nmap = {c: (mnames[i] if i < len(mnames) else "") for i, c in enumerate(mcodes)}
+        ranked = _stock_filter.rank_codes_for_text(mcodes, nmap, rep.get("title_show") or rep.get("title") or "", rep.get("content") or "")
+        rnames = [nmap.get(c) or c for c in ranked]
+        rep.update(codes=ranked[:2], names=rnames[:2], codes_more=max(0, len(ranked) - 2), _codes_all=ranked, _names_all=rnames)
+        return rep
+
     def _fold_and_grade(rows: list[dict]) -> list[dict]:
         rules = _grading.load_grading_rules(RULE_FILE)
-        return [_strip_internal({**rep, **_grading.grade_row(rep, rules)}) for rep in (_cleaning.merge_cluster(m) for m in _cleaning.cluster_rows(rows))]
+        return [_strip_internal({**rep, **_grading.grade_row(rep, rules)}) for rep in (_rerank_merged(_cleaning.merge_cluster(m)) for m in _cleaning.cluster_rows(rows))]
 
     def _replay_delta(date8: str, prev_ts: int, curr_ts: int, focus_codes: Any = None, *, db_read_fn: Any = None) -> list[dict[str, Any]]:
         d8, p_ts, c_ts = str(date8 or "").strip(), int(prev_ts or 0), int(curr_ts or 0)
@@ -198,7 +229,7 @@ def register(ctx):  # noqa: ANN001
             rules = _grading.load_grading_rules(RULE_FILE)
             built: list[dict[str, Any]] = []
             for members in _cleaning.cluster_rows(raw):
-                rep = _cleaning.merge_cluster(members)
+                rep = _rerank_merged(_cleaning.merge_cluster(members))
                 graded = {**rep, **_grading.grade_row(rep, rules)}
                 graded["_member_ts"] = sorted({int(m.get("source_ts") or 0) for m in members if int(m.get("source_ts") or 0) > 0})
                 built.append(graded)
@@ -240,6 +271,13 @@ def register(ctx):  # noqa: ANN001
         reg("news.replay_delta", _replay_delta)
 
     def _fetch_news(where: str, args: list, group_expr: str, kw: str, focus: set | None, fnames: dict[str, str], tc: str = "", tn: str = "") -> list[dict]:
+        in_rep, rep_ep, _, rep_d8 = _sim_replay_clock()
+        if in_rep and rep_ep < 0:
+            return []
+        if in_rep and rep_d8:
+            where, args = f"({where}) AND r.trade_date <= ?", [*args, rep_d8]
+        if in_rep and rep_ep > 0:
+            where, args = f"({where}) AND r.source_ts <= ?", [*args, rep_ep]
         sql = f"SELECT {_NEWS_COLS}, {group_expr}, {_GROUP_SOURCES_EXPR} {_NEWS_JOIN} WHERE {where}"
         if kw:
             sql, args = sql + _KW_SQL, [*args, *[f"%{kw}%"] * 4]
@@ -251,6 +289,10 @@ def register(ctx):  # noqa: ANN001
     def _load_day_clusters(date8: str, kw: str = "", focus: set | None = None, fnames: dict | None = None) -> tuple[list[dict], int]:
         raw = _fetch_day_raw(date8, kw, focus, fnames)
         return _fold_and_grade(raw), len(raw)
+
+    def _fold_display_rows(clusters: list[dict]) -> tuple[list[dict], dict[str, int]]:
+        folded = _folding.fold_clusters(clusters)
+        return folded, _folding.fold_stats(folded)
 
     def _slice_view(clusters: list[dict], view: str, hide_noise: bool = False) -> list[dict]:
         pred = _VIEW_PRED.get(view)
@@ -270,7 +312,7 @@ def register(ctx):  # noqa: ANN001
                 pass
         finally:
             conn.close()
-        as_of_ts, (in_rep, _, rep_dt) = ((as_of["ts"] if as_of else None) or None), _sim_replay_clock()
+        as_of_ts, (in_rep, _, rep_dt, _) = ((as_of["ts"] if as_of else None) or None), _sim_replay_clock()
         base = {"as_of_ts": as_of_ts, "as_of": _fmt_ts(as_of_ts, "%m-%d %H:%M"), "as_of_hm": _fmt_ts(as_of_ts, "%H:%M", "--:--"), "sources": states}
         if in_rep:
             now = rep_dt or datetime.now(TZ)
@@ -306,9 +348,10 @@ def register(ctx):  # noqa: ANN001
                     "health": _empty_health(), "focus": {"ok": focus is not None, "count": len(focus or ()), "reason": focus_reason},
                     "cooldown": _ingest.cooldown_left(), "empty": True}
         clusters, raw_total = _load_day_clusters(date8, q, focus, fnames)
-        gc = {g: sum(1 for r in clusters if str(r.get("grade") or "B") == g) for g in ("S", "A", "B", "C")}
-        cleaning = {"raw_total": raw_total, "dedup_total": len(clusters), "removed": max(0, raw_total - len(clusters)), "noise_total": sum(1 for r in clusters if r.get("is_noise")), "grade_counts": gc}
-        return {"ok": True, "date": date8, "dates": dates, "latest_date": dates[0] if dates else "", "counts": {v: len(_slice_view(clusters, v)) for v in VIEWS}, "cleaning": cleaning, "health": _health(), "focus": {"ok": focus is not None, "count": len(focus or ()), "reason": focus_reason}, "cooldown": _ingest.cooldown_left()}
+        folded_rows, fstats = _fold_display_rows(clusters)
+        gc = {g: sum(1 for r in folded_rows if str(r.get("grade") or "B") == g) for g in ("S", "A", "B", "C")}
+        cleaning = {"raw_total": raw_total, "dedup_total": len(clusters), "removed": max(0, raw_total - len(clusters)), "folded_total": fstats["folded_total"], "fold_groups": fstats["fold_groups"], "noise_total": sum(1 for r in folded_rows if r.get("is_noise")), "grade_counts": gc}
+        return {"ok": True, "date": date8, "dates": dates, "latest_date": dates[0] if dates else "", "counts": {v: len(_slice_view(folded_rows, v)) for v in VIEWS}, "cleaning": cleaning, "health": _health(), "focus": {"ok": focus is not None, "count": len(focus or ()), "reason": focus_reason}, "cooldown": _ingest.cooldown_left()}
 
     @router.get("/list")
     def list_rows(view: str = Query("major"), date: str = Query(""), q: str = Query(""), code: str = Query(""), days: int = Query(0, ge=0, le=365), hide_noise: bool = Query(False), strict: bool = Query(True), limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT), offset: int = Query(0, ge=0)) -> dict[str, Any]:
@@ -359,15 +402,24 @@ def register(ctx):  # noqa: ANN001
                 else:
                     rows = sorted([r for r in graded if not (hide_noise and r.get("is_noise"))], key=lambda r: (-(r.get("source_ts") or 0), r["uid"]))
         else:
-            rows = _slice_view(_load_day_clusters(date8, q, focus, fnames)[0], view, hide_noise=hide_noise)
+            rows = _slice_view(_fold_display_rows(_load_day_clusters(date8, q, focus, fnames)[0])[0], view, hide_noise=hide_noise)
         return {"ok": True, "view": view, "date": date8, **extra, "total": len(rows), "offset": offset, "limit": limit, "rows": rows[offset: offset + limit], "focus_ok": focus is not None, "focus_reason": focus_reason}
 
     @router.get("/latest")
     def latest(cursor: str = Query(""), grades: str = Query("S,A"), mine_only: bool = Query(False), limit: int = Query(40, ge=1, le=100)) -> dict[str, Any]:
         wanted = {g.strip().upper() for g in (grades or "").split(",") if g.strip().upper() in ("S", "A", "B", "C")} or {"S", "A"}
-        st = (_query_rows("SELECT MAX(trade_date) AS latest_date, MAX(source_ts) AS max_ts, COUNT(*) AS raw_count FROM news_raw WHERE trade_date <> ''") or [{}])[0]
+        in_rep, rep_ep, _, rep_d8 = _sim_replay_clock()
+        if in_rep and rep_ep < 0:
+            return {"ok": True, "changed": False, "date": "", "cursor": "", "max_ts": 0, "raw_count": 0, "server_ts": 0, "rows": []}
+        where, args = "WHERE trade_date <> ''", []
+        if in_rep and rep_d8:
+            where += " AND trade_date <= ?"
+            args.append(rep_d8)
+        if in_rep and rep_ep > 0:
+            where += " AND source_ts <= ?"
+            args.append(rep_ep)
+        st = (_query_rows(f"SELECT MAX(trade_date) AS latest_date, MAX(source_ts) AS max_ts, COUNT(*) AS raw_count FROM news_raw {where}", args) or [{}])[0]
         latest_date, max_ts, raw_count = st.get("latest_date") or "", int(st.get("max_ts") or 0), int(st.get("raw_count") or 0)
-        in_rep, rep_ep, _ = _sim_replay_clock()
         cur_cursor = f"{latest_date}:{max_ts}:{raw_count}" if latest_date else ""
         base = {"ok": True, "changed": False, "date": latest_date, "cursor": cur_cursor, "max_ts": max_ts, "raw_count": raw_count, "server_ts": rep_ep if (in_rep and rep_ep > 0) else int(datetime.now(TZ).timestamp()), "rows": []}
         if not latest_date or (cursor and cursor.strip() == cur_cursor):
@@ -404,7 +456,7 @@ def register(ctx):  # noqa: ANN001
         date8 = (doc.get("trade_date") or "").strip()
         members = _cleaning.find_cluster_members(uid, _fetch_day_raw(date8, "", focus, fnames)) if date8 else []
         if members:
-            merged = _cleaning.merge_cluster(members)
+            merged = _rerank_merged(_cleaning.merge_cluster(members))
             out_doc = dict(next((m for m in members if m["uid"] == uid), members[0]))
             out_doc.update({k: merged[k] for k in _MERGE_KEYS}, source_level=merged["source_level"] or out_doc.get("source_level") or "")
             m_out = [{"uid": m["uid"], "source": m["source"], "source_level": m.get("source_level") or "", "source_ts": m.get("source_ts"), "time": _fmt_ts(m.get("source_ts"), "%m-%d %H:%M"), "title_show": m.get("title_show") or _cleaning.clean_title_show(m.get("title"), m.get("content"), 80), "url": m.get("url") or "", "is_current": m["uid"] == uid} for m in members] if len(members) > 1 else []

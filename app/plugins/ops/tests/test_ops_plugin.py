@@ -53,6 +53,8 @@ EXPECTED_PATHS = {
     # 2026-11-06 标注可删：单条 delete + 按阶段批量 purge（契约见 test_ops_ui_notes_delete.py）
     "/ui_notes/delete", "/ui_notes/purge",
     "/ops.json", "/ops/topology", "/ops/pulse", "/ops/log", "/ops/run",
+    # 2026-12-21 Phase 1 任务中心（影子模式）
+    "/ops/tasks", "/ops/tasks/{job_id}/run", "/ops/tasks/{job_id}/pause", "/ops/tasks/{job_id}/log",
     "/trade_mode",
     "/alert_plan/toggle", "/alert_plan/delete",
     # 2026-10-24 M1 补缺（A1~A4 + B1/B2 的 HTTP 壳）；A4 `/sector/restart` 2026-10-30 随 8002 下线摘除
@@ -318,9 +320,19 @@ def test_ops_json_passthrough(env: Env) -> None:
     assert body == _OPS_SAMPLE, "只读透传，不改形状不补键"
 
 
-def test_ops_json_refresh_param_is_compatible(env: Env) -> None:
+def test_ops_json_refresh_param_is_compatible(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, object] = {}
+
+    class _FakeOpsStatus:
+        @staticmethod
+        def build(force: bool = False, write: bool = True) -> dict[str, object]:
+            seen.update({"force": force, "write": write})
+            return {"meta": {"updated_at": "2026-10-23 20:00:13"}, "summary": {"tasks_total": 22}}
+
+    monkeypatch.setattr(core_ops_run, "_load_legacy", lambda: _FakeOpsStatus())
     env.put_panel("ops", _OPS_SAMPLE)
     assert env.client.get("/api/ops.json?refresh=1").json() == _OPS_SAMPLE
+    assert seen == {"force": True, "write": True}
 
 
 def test_ops_json_missing_404(env: Env) -> None:

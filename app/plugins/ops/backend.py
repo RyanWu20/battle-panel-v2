@@ -7,13 +7,25 @@ import time
 from typing import Any, Callable, Dict
 
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel  # noqa: F401 - compat re-export
 
 from app.shared.plugin_kit import load_sibling_module
 
 
 def _load_sibling_module(name: str) -> Any: return load_sibling_module(__file__, __package__ or "", "ops", name)
-_panic_calc, _ops_run, _notes, _status_view, _data_calendar = (_load_sibling_module(n) for n in ("panic_calc", "ops_run", "notes", "status_view", "data_calendar"))
+_panic_calc, _ops_run, _notes, _status_view, _data_calendar, _task_store, _task_runner, _task_scheduler = (
+    _load_sibling_module(n) for n in ("panic_calc", "ops_run", "notes", "status_view", "data_calendar", "task_store", "task_runner", "task_scheduler"))
+
+
+class TaskRunBody(BaseModel):
+    date: str = ""
+    force: bool = False
+    downstream: bool = False
+
+
+class TaskPauseBody(BaseModel):
+    paused: bool = True
 
 STATE_UI_NOTES, STATE_ENGINE = "ui_notes", "engine_state"
 PANEL_OPS, PANEL_PANIC, PANEL_ALERT, WRITE_ALERT = "ops", "panic_breadth", "alert_plan_persistent", "alert_plan"
@@ -70,6 +82,7 @@ def register(ctx: Any) -> APIRouter:
     ctx.register_hook("ops.run", lambda name, timeout_s=30.0: _ops_run.run(name, timeout_s=timeout_s))
     ctx.register_hook("ops.action", lambda name: _ops_run.run_action(name))
     ctx.register_hook("ops.run_script", lambda name: _ops_run.run_script(name))
+    _task_scheduler.start(ctx)
     router = APIRouter()
 
     @router.get("/ui_notes/list")
@@ -203,6 +216,35 @@ def register(ctx: Any) -> APIRouter:
         return {"ok": True, "dp_id": body.dp_id, "remaining": len(kept)}
 
     _data_calendar.register_routes(router, ctx, _ops_run)
+    @router.get("/ops/tasks")
+    def ops_tasks_list(date: str = Query(default="")) -> Any:
+        try:
+            day = _task_runner.normalize_date(date) if date else ""
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+        return _task_store.get_tasks_snapshot(day or None, scheduler_status=_task_scheduler.status_snapshot())
+
+    @router.post("/ops/tasks/{job_id}/run")
+    def ops_tasks_run(job_id: str, body: TaskRunBody = TaskRunBody()) -> Any:
+        try:
+            out = _task_runner.run_task(ctx, job_id, target_date=body.date or None, force=body.force, downstream=body.downstream)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+        code = int(out.pop("http", 200 if out.get("ok") else 500))
+        return JSONResponse(out, status_code=code)
+
+    @router.post("/ops/tasks/{job_id}/pause")
+    def ops_tasks_pause(job_id: str, body: TaskPauseBody = TaskPauseBody()) -> Any:
+        out = _task_runner.pause_task(job_id, body.paused)
+        code = int(out.pop("http", 200 if out.get("ok") else 500))
+        return JSONResponse(out, status_code=code)
+
+    @router.get("/ops/tasks/{job_id}/log")
+    def ops_tasks_log(job_id: str, lines: int = Query(default=80)) -> Any:
+        out = _task_runner.read_task_log(job_id, lines=lines)
+        code = int(out.pop("http", 200 if out.get("ok") else 500))
+        return JSONResponse(out, status_code=code)
+
     _status_view.register_status_routes(
         router, ctx, panic_calc_mod=_panic_calc, panel_ops=PANEL_OPS, panel_panic=PANEL_PANIC,
         json_kline_settings=JSON_KLINE_SETTINGS, misc_kline_settings=MISC_KLINE_SETTINGS,

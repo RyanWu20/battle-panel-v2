@@ -272,6 +272,31 @@ def ensure_live_date_rolled(state: dict[str, Any], d8: str, hms: str) -> dict[st
         return info
     return None
 
+def expire_intraday_day_orders(state: dict[str, Any], d8: str, hms: str) -> list[dict[str, Any]]:
+    """当日收盘后（>= 15:00:30）清理收盘前挂出且未成交的 DAY 挂单，立即释放冻结仓位与现金（保留 15:00 后预埋的隔夜限价单）。"""
+    cur_d8 = norm_date8(d8) or norm_date8(state.get("trade_date"))
+    sec = _am.parse_hms_seconds(hms)
+    if len(cur_d8) != 8 or sec is None or sec < 15 * 3600 + 30:
+        return []
+    expired, keep = [], []
+    for o in (state.get("pending_orders") or []):
+        if not isinstance(o, dict):
+            continue
+        o_d8 = norm_date8(o.get("trade_date")) or cur_d8
+        ca = str(o.get("created_at") or "").strip()
+        ca_hms = ca.split(" ", 1)[1].strip() if " " in ca else ""
+        ca_sec = _am.parse_hms_seconds(ca_hms) if ca_hms else 0
+        placed_before_close = (o_d8 < cur_d8) or (o_d8 == cur_d8 and (ca_sec is None or ca_sec <= 15 * 3600))
+        if str(o.get("tif") or "DAY").upper() == "DAY" and placed_before_close:
+            expired.append({**o, "status": "EXPIRED", "expired_at": f"{cur_d8[:4]}-{cur_d8[4:6]}-{cur_d8[6:8]} {hms[:8]}"})
+        else:
+            keep.append(o)
+    if not expired:
+        return []
+    state["pending_orders"] = keep
+    sync_frozen_fields(state)
+    return expired
+
 # ------------------------------------------------------------ 确定性写实撮合（委托 ashare_matching）
 
 def _outcome(status: str, code: str, reason: str, order: dict[str, Any]) -> dict[str, Any]:
@@ -493,10 +518,11 @@ def audit_discipline(
     order_val, eq_info = max(0.0, qty * px), compute_equity(state)
     equity = eq_info["equity"] if eq_info["equity"] > 0 else float(state.get("initial_cash") or 1.0)
     gates = env.get("gates") if isinstance(env.get("gates"), dict) else {}
+    is_arena = bool(((state.get("meta") or {}).get("arena_agent_id")) or cfg.get("autonomous_position_sizing"))
     cap_pct = env.get("position_cap_pct") if env.get("position_cap_pct") is not None else (env["position_cap"].get("final_pct") if isinstance(env.get("position_cap"), dict) else None)
     if str(env.get("gate_status") or "").lower() == "red" or str(gates.get("emotion") or "").lower() == "red" or (cap_pct is not None and float(cap_pct) <= 0):
         flags.append({"code": "RED_GATE", "label": "红灯硬干", "detail": "当前情绪/仓位三道门处于红灯禁开仓状态，强行开新仓属严重违纪", "severity": "violation"})
-    if cap_pct is not None and float(cap_pct) > 0 and equity > 0 and (proj_ratio := (eq_info["market_value"] + order_val) / equity * 100.0) > float(cap_pct) + 1e-6:
+    if (not is_arena) and cap_pct is not None and float(cap_pct) > 0 and equity > 0 and (proj_ratio := (eq_info["market_value"] + order_val) / equity * 100.0) > float(cap_pct) + 1e-6:
         flags.append({"code": "OVER_CAP", "label": "超仓红线", "detail": f"成交后总仓位约 {proj_ratio:.1f}% > AMV 上限 {float(cap_pct):.0f}%", "severity": "violation"})
     chasing_th, day_pct = float(cfg.get("chasing_pct_threshold", 7.0)), order.get("change_pct")
     if day_pct is None and isinstance(quote_or_bar, dict):
@@ -510,7 +536,7 @@ def audit_discipline(
         flags.append({"code": "CHASING_HIGH", "label": "情绪追高", "detail": f"当日涨幅 {float(day_pct):.2f}% > {chasing_th:.1f}% 且未标注计划内打板/突破", "severity": "warn"})
     max_single = float(cfg.get("max_single_pos_pct", 0.35))
     existing_mv = float(ep.get("market_value") or 0.0) if isinstance(ep := (state.get("positions") or {}).get(ts_code), dict) else 0.0
-    if (proj_single := (existing_mv + order_val) / equity if equity > 0 else 0.0) > max_single + 1e-6:
+    if (not is_arena) and (proj_single := (existing_mv + order_val) / equity if equity > 0 else 0.0) > max_single + 1e-6:
         flags.append({"code": "OVER_CONCENTRATED", "label": "单票重仓", "detail": f"成交后单票占比约 {proj_single * 100:.1f}% > 红线 {max_single * 100:.0f}%", "severity": "violation"})
     has_viol = any(f["severity"] == "violation" for f in flags)
     return {"flags": flags, "flag_codes": [f["code"] for f in flags], "requires_cooldown": has_viol, "cooldown_sec": cooldown_sec, "severity": "violation" if has_viol else ("warn" if flags else "ok"), "is_compliant": not has_viol}

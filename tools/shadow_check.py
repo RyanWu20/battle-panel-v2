@@ -50,6 +50,7 @@ DECLARED_NEW_ROUTES: dict[str, str] = {
     "/api/ops/topology": "后台动态运维拓扑聚合与因果故障传播（ops，2026-12-10）",
     "/api/ops/pulse": "后台 5 秒轻量真实心跳脉动（ops，2026-12-10）",
     "/api/ops/log": "后台白名单脱敏只读日志读取（ops，2026-12-10）",
+    **_prefixed("/api/ops/tasks", ("", "/{job_id}/log", "/{job_id}/pause", "/{job_id}/run"), "Phase 1 影子期运维任务中心查询/日志/暂停/单跑接口（ops，2026-12-21）"),
     "/api/p/amv/research": "AMV 板块与个股研究（迁入 amv 插件）",
     "/api/p/thermometer/breadth_880": "880005/880006 涨跌家数（迁入 thermometer 插件）",
     "/api/p/dashboard/dashboard": "仪表盘状态快照（迁入 dashboard 插件）",
@@ -83,7 +84,7 @@ DECLARED_NEW_ROUTES: dict[str, str] = {
     ),
     **_prefixed(
         "/api/p/agent_arena/",
-        ("state", "seats", "seats/{agent_id}/token", "seats/{agent_id}/resume_prompt", "seats/{agent_id}/wake_inbox/{item_id}/ack", "seats/{agent_id}/homework", "seats/{agent_id}/coach", "seats/{agent_id}/lifeline", "seats/{agent_id}/campaigns", "seats/{agent_id}/campaign_prompt", "seats/{agent_id}/campaigns/{replay_uid}/archive", "seats/{agent_id}/performance", "seats/{agent_id}/discipline"),
+        ("state", "enabled", "seats", "seats/{agent_id}/profile", "seats/{agent_id}/desktop", "seats/{agent_id}/token", "seats/{agent_id}/pause", "seats/{agent_id}/delete", "seats/{agent_id}/resume_prompt", "seats/{agent_id}/wake_inbox/{item_id}/ack", "seats/{agent_id}/homework", "seats/{agent_id}/coach", "seats/{agent_id}/lifeline", "seats/{agent_id}/campaigns", "seats/{agent_id}/campaign_prompt", "seats/{agent_id}/campaigns/{replay_uid}/archive", "seats/{agent_id}/performance", "seats/{agent_id}/discipline", "seats/{agent_id}/spectate/poll", "seats/{agent_id}/spectate/control", "derby", "derby/campaign_prompts", "kline_marks", "companion/state", "seats/{agent_id}/companion/ask", "skin_packs", "skin_packs/{pack_id}/{skin_id}/{pose}"),
         "Agent Arena 单宠观战插件（agent_arena，2026-12-17）",
     ),
     **_prefixed("/api/p/ths_sync/", ("status", "auth/browser", "auth/login", "auth/logout", "config", "sync", "confirm", "local_push"), "同花顺双向同步独立扩展插件（ths_sync，2026-12-16）"),
