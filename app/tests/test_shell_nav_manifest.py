@@ -127,11 +127,11 @@ def test_shell_nav_registers_tab_from_manifest_without_editing_shell_js(tmp_path
 
 EXPECTED_RAIL_KEYS = [
     "intraday::intraday.main",
+    "watchlist::watchlist.main",
+    "selection::selection.main",
     "thermometer::thermometer.main",
     "sector::sector.board",
     "daxiao::daxiao.main",
-    "watchlist::watchlist.main",
-    "selection::selection.main",
     "review::review.main",
     "dashboard::dashboard.main",
     "agent_arena::agent_arena.main",
@@ -141,11 +141,11 @@ EXPECTED_RAIL_KEYS = [
 
 EXPECTED_RAIL_LABELS = [
     "盘中",
+    "自选",
+    "选股",
     "温度计",
     "板块",
     "估值",
-    "自选",
-    "选股",
     "复盘",
     "模拟道场",
     "竞技场",

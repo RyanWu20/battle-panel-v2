@@ -45,11 +45,11 @@ TZ_CN = dt.timezone(dt.timedelta(hours=8))
 
 ORIGINAL_13_NAV_KEYS = [
     "intraday::intraday.main",
+    "watchlist::watchlist.main",
+    "selection::selection.main",
     "thermometer::thermometer.main",
     "sector::sector.board",
     "daxiao::daxiao.main",
-    "watchlist::watchlist.main",
-    "selection::selection.main",
     "review::review.main",
     "dashboard::dashboard.main",
     "agent_arena::agent_arena.main",
