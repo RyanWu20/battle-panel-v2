@@ -9,9 +9,11 @@ const shiftMonth = (m, delta) => { const [y, mo] = m.split('-').map(Number), t =
 
 export function createDataCalendar(host, { api, isDead, onMsg }) {
   // picked 跨月保留；sync = 后端补数进度 {busy, current, queue, done, failed}
-  const st = { open: false, month: '', doc: null, focus: '', picked: new Set(), sync: {}, error: '', poll: null };
+  const st = { open: false, month: '', doc: null, focus: '', picked: new Set(), sync: {}, error: '', poll: null, sawSync: false, sawRefresh: false };
   host.className = 'ops-sec ops-cal';
   const busy = () => Boolean(st.sync?.busy);
+  const STEP_LABEL = { thermometer: '温度计', valuation: '估值', perfect_chart: '完美图', score: '打分', selection: '选股', etf: 'ETF', ops_snapshot: '后台快照', daxiao: '大霄' };
+  const STEP_TOTAL = 8;
   const gaps = () => (st.doc?.days || []).filter((d) => SYNCABLE.has(d.state)).map((d) => d.date);
 
   const layerCell = (lab, flag, n) => `<span class="ops-cal-layer ${flag === true ? 'is-ok' : flag === false ? 'is-bad' : 'is-na'}">${esc(lab)} ${flag === true ? '✓' : flag === false ? '✗' : '—'}${flag && n > 1 ? ` <i>${n}</i>` : ''}</span>`;
@@ -24,7 +26,12 @@ export function createDataCalendar(host, { api, isDead, onMsg }) {
   }
 
   function progressText() {
-    const sy = st.sync || {};
+    const sy = st.sync || {}, rf = sy.refresh || {};
+    if (rf.active) {
+      const bad = (rf.failed || []).length ? `，失败 ${(rf.failed || []).map((k) => STEP_LABEL[k] || k).join('、')}` : '';
+      const finished = (rf.done || []).length + (rf.failed || []).length;
+      return rf.phase === 'daxiao' ? `大霄更新中（较慢），其他页面已可查看最新结果${bad}` : `重算中：${STEP_LABEL[rf.step] || '准备'}（已完成 ${finished}/${STEP_TOTAL}）${bad}`;
+    }
     return `补数进行中：${sy.current ? fmtDay(sy.current) : '准备中'}，剩余 ${Math.max(0, (sy.queue || []).length - 1)} 天，已完成 ${(sy.done || []).length}${(sy.failed || []).length ? `，失败 ${sy.failed.length}` : ''}（每天需几分钟，完成后自动刷新）`;
   }
 
@@ -34,7 +41,8 @@ export function createDataCalendar(host, { api, isDead, onMsg }) {
     const prog = b ? `<span class="ops-cal-busy">${progressText()}</span>` : '';
     return `<div class="ops-cal-bar"><button type="button" class="ops-btn subtle" data-cal-all${inMonth && !b ? '' : ' disabled'}>全选本月缺口 (${inMonth})</button>`
       + `<button type="button" class="ops-btn subtle" data-cal-clear${n && !b ? '' : ' disabled'}>清空选择</button>`
-      + `<button type="button" class="ops-btn" data-cal-sync${n && !b ? '' : ' disabled'}>${b ? '补数中…' : `补数所选 (${n})`}</button>${prog}</div>`;
+      + `<button type="button" class="ops-btn" data-cal-sync${n && !b ? '' : ' disabled'}>${b ? (st.sync?.refresh?.active ? '刷新中…' : '补数中…') : `补数所选 (${n})`}</button>`
+      + `<button type="button" class="ops-btn subtle" data-cal-refresh-all${b ? ' disabled' : ''} title="不补数，只重算温度计、估值、完美图、打分、选股、ETF、后台快照与大霄，并刷新所有页面">全部刷新</button>${prog}</div>`;
   }
 
   const shortDay = (d8) => `${d8.slice(4, 6)}-${d8.slice(6)}`;
@@ -49,7 +57,8 @@ export function createDataCalendar(host, { api, isDead, onMsg }) {
     }).join('');
     return `<div class="ops-cal-recent">${chips || '<span class="ops-cal-hint">暂无交易日数据</span>'}</div>`
       + `<div class="ops-cal-hint">${bad ? `最近 ${recent.length} 个交易日有 ${bad} 天数据不完整，点日期展开并选择补数` : `最近 ${recent.length} 个交易日数据完整`}</div>`
-      + (busy() ? `<div class="ops-cal-busy">${progressText()}</div>` : '');
+      + (busy() ? `<div class="ops-cal-busy">${progressText()}</div>` : '')
+      + `<div class="ops-cal-bar"><button type="button" class="ops-btn subtle" data-cal-refresh-all${busy() ? ' disabled' : ''} title="不补数，只重算温度计、估值、完美图、打分、选股、ETF、后台快照与大霄，并刷新所有页面">全部刷新</button></div>`;
   }
 
   function render() {
@@ -78,11 +87,18 @@ export function createDataCalendar(host, { api, isDead, onMsg }) {
       const doc = await api.get('/api/ops/data_calendar' + (month ? `?month=${encodeURIComponent(month)}` : ''));
       if (isDead()) return;
       st.doc = doc; st.month = doc.month; st.sync = doc.sync || {}; st.error = '';
+      if ((st.sync.queue || []).length || st.sync.current) st.sawSync = true;
+      if (st.sync.refresh?.active) st.sawRefresh = true;
       if (was && !busy()) {
         const { done = [], failed = [] } = doc.sync || {};
+        const sawSync = st.sawSync, sawRefresh = st.sawRefresh;
+        st.sawSync = false; st.sawRefresh = false;
         // 补完的日期从勾选里去掉；失败的保留，方便直接重试
-        done.forEach((d) => st.picked.delete(d));
-        onMsg?.(failed.length ? `补数结束：成功 ${done.length} 天，失败 ${failed.length} 天（${failed.map(fmtDay).join('、')}），失败日期仍保持勾选` : `补数结束：已补 ${done.length} 天，日历已刷新`, failed.length ? 'err' : 'ok');
+        if (sawSync) done.forEach((d) => st.picked.delete(d));
+        const bad = (doc.sync?.refresh?.failed || []).map((k) => STEP_LABEL[k] || k);
+        if (bad.length) onMsg?.(`重算有失败：${bad.join('、')}，可点「全部刷新」重试`, 'err');
+        if (sawSync) onMsg?.(failed.length ? `补数结束：成功 ${done.length} 天，失败 ${failed.length} 天（${failed.map(fmtDay).join('、')}），失败日期仍保持勾选` : `补数结束：已补 ${done.length} 天，日历已刷新`, failed.length ? 'err' : 'ok');
+        else if (sawRefresh && !bad.length) onMsg?.('全部刷新结束，各页已可查看最新结果', 'ok');
       }
     } catch (e) {
       if (isDead()) return;
@@ -101,12 +117,25 @@ export function createDataCalendar(host, { api, isDead, onMsg }) {
     const dates = [...st.picked].sort();
     if (!dates.length || busy() || isDead()) return;
     if (!confirm(`确认补数 ${dates.length} 个交易日？\n${dates.map(fmtDay).join('、')}\n将依次拉取行情、快讯并重算 AMV / 恐慌广度（只写本地数据，可重复执行）。`)) return;
-    st.sync = { busy: true, current: dates[0], queue: dates, done: [], failed: [] }; render();
+    st.sync = { busy: true, current: dates[0], queue: dates, done: [], failed: [] }; st.sawSync = true; render();
     try {
       await api.post('/api/ops/data_sync', { dates });
       onMsg?.(`已开始补数 ${dates.length} 天，完成后日历自动刷新`, 'ok');
     } catch (e) {
       st.sync = {}; onMsg?.('补数未启动：' + (e?.message || e), 'err');
+    }
+    await load(st.month);
+  }
+
+  async function refreshAll() {
+    if (busy() || isDead()) return;
+    st.sync = { ...(st.sync || {}), busy: true, refresh: { active: true, phase: 'refresh', step: '', done: [], failed: [] } }; st.sawRefresh = true; render();
+    try {
+      await api.post('/api/ops/refresh_all', {});
+      onMsg?.('已开始全部刷新：依次重算各页数据，大霄最后', 'ok');
+    } catch (e) {
+      st.sawRefresh = false; st.sync = { ...(st.sync || {}), busy: false, refresh: { active: false } };
+      onMsg?.('刷新未启动：' + (e?.message || e), 'err');
     }
     await load(st.month);
   }
@@ -131,6 +160,7 @@ export function createDataCalendar(host, { api, isDead, onMsg }) {
     if (hit('[data-cal-all]')) { gaps().forEach((d) => st.picked.add(d)); return void render(); }
     if (hit('[data-cal-clear]')) { st.picked.clear(); return void render(); }
     if (hit('[data-cal-sync]')) sync().catch(() => {});
+    if (hit('[data-cal-refresh-all]')) refreshAll().catch(() => {});
   });
 
   render();

@@ -1,6 +1,6 @@
 // 面板 v2 壳：拉取 /_plugins，动态 import 插件 frontend.js，挂载卡片与全局导航/浮层桥。
 import { lsGet, lsSet } from './shared/dom.js';
-import { createApiClient } from './shared/http.js';
+import { createApiClient, requestJson } from './shared/http.js';
 import { createCaliberController } from './shell_caliber.js';
 import { createStageShield, createReqTracker } from './shell_feedback.js';
 import { normalizeTheme, readPersistedTheme, readThemeMeta, inferThemeBase, createThemeStudio, bindCruiseRecord, buildFsSeg as _buildFsSeg, buildFxSeg as _buildFxSeg, applyTheme as _applyTheme, pushThemeToFrames as _pushThemeToFrames } from './shell_theme.js';
@@ -285,6 +285,27 @@ bindNote().then((n) => { state.note = n; }).catch((e) => console.warn('[shell] �
 bindNotesPanel().then((p) => { state.notesPanel = p; }).catch((e) => console.warn('[shell] 标注清单面板未就绪', e));
 window.addEventListener('load', () => { if (!themeEngine.isCatalogLoaded()) buildThemeSel(); });
 startStatusLoop({ state, refreshStatus });
+let _dataSeq = null, _dataPollBusy = false;
+async function pollDataGeneration() {
+  if (_dataPollBusy || simBridge.isReplay() || document.hidden) return;
+  _dataPollBusy = true;
+  try {
+    const doc = await requestJson('/api/ops/data_generation');
+    const seq = Number(doc?.seq);
+    if (!Number.isFinite(seq)) return;
+    if (_dataSeq === null) { _dataSeq = seq; return; }
+    if (seq === _dataSeq) return;
+    _dataSeq = seq;
+    await keepAlive.flushAll();
+    const cur = state.active;
+    if (!cur?.card || !cur.key) return;
+    if (typeof cur.card.refresh === 'function') await runSilent(() => cur.card.refresh());
+    else await selectCard(cur.key, null, { silent: true });
+  } catch (e) { console.warn('[shell] 数据代次刷新失败', e); }
+  finally { _dataPollBusy = false; }
+}
+setInterval(() => { pollDataGeneration().catch(() => {}); }, 15000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pollDataGeneration().catch(() => {}); });
 window.addEventListener('beforeunload', () => {
   stopRefreshTimer(); keepAlive.flushAll(); stopStatusLoop(state);
   [evaBattle, shellFx, hoverCardCtl, shellAiCtl, shellAiDrawerCtl, shellLedgerCtl, newsBannerCtl, dragonBannerCtl, simBridge].forEach((c) => c?.destroy?.());

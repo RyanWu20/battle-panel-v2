@@ -157,7 +157,8 @@ def register_routes(router: APIRouter, ctx: Any, ops_run_mod: Any) -> None:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         doc["recent"] = recent_days(ctx)
-        doc["sync"] = {**ops_run_mod.data_sync_progress(), "busy": ops_run_mod.script_busy("data_sync")}
+        gen = ops_run_mod.data_generation()
+        doc["sync"] = {**ops_run_mod.data_sync_progress(), "busy": bool(gen["busy"]), "refresh": gen["refresh"], "generation": gen["seq"]}
         return doc
 
     @router.post("/ops/data_sync")
@@ -185,3 +186,17 @@ def register_routes(router: APIRouter, ctx: Any, ops_run_mod: Any) -> None:
         if not res.get("ok"):
             raise HTTPException(status_code=409, detail=f"已有补数任务在跑，稍后再试（{res.get('reason') or 'busy'}）")
         return {"ok": True, "dates": list(states), "started": True}
+
+    @router.get("/ops/data_generation")
+    def data_generation() -> Dict[str, Any]:
+        return {"ok": True, **ops_run_mod.data_generation()}
+
+    @router.post("/ops/refresh_all")
+    def refresh_all() -> Dict[str, Any]:
+        try:
+            res = ops_run_mod.start_refresh_all()
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=f"刷新不可用：{exc}")
+        if not res.get("ok"):
+            raise HTTPException(status_code=409, detail=f"补数或刷新还没跑完，稍后再试（{res.get('reason') or 'busy'}）")
+        return {"ok": True, "started": True}

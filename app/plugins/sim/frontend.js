@@ -123,6 +123,7 @@ export default {
       if (opts.force || !this._loaded[target]) { this._loaded[target] = true; await this._reloadCurrentTab(); }
     },
 
+    async refresh() { await this._reloadCurrentTab(); },
     async _reloadCurrentTab() {
       if (!this._unmounted) await this._views?.[this._tab]?.load();
     },

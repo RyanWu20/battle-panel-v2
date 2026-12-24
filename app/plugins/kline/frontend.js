@@ -116,7 +116,7 @@ export default {
       this._load = load; this._mode = () => mode; this._onResize = onResize;
     },
     async unmount() { if (this._onResize) window.removeEventListener("resize", this._onResize); this._load = this._mode = this._onResize = null; },
-    async refresh() { if (this._mode?.() === "intraday" && this._load) await this._load(); },
+    async refresh() { if (this._load) await this._load(); },
   }],
 };
 export { drawDaily, drawIntraday, drawChips };

@@ -83,6 +83,7 @@ def test_timeout_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
 
 def test_missing_ingest_entry_returns_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(core_paths, "WS", tmp_path / "empty_ws")
+    monkeypatch.setattr(core_paths, "PANEL_V2_DIR", tmp_path / "empty_panel")  # 便携采集器也不存在
     ctx = _ctx_with_proc(monkeypatch, {"ok": True, "returncode": 0})
     res = ni.run(trigger="manual", ctx=ctx)
     assert res["ok"] is False and res["reason"] == "missing"
@@ -110,3 +111,19 @@ def test_news_ingest_no_forbidden_subprocess_or_write_tokens() -> None:
     rows = []
     _check_no_write_code(rows)
     assert rows and rows[0]["ok"], rows
+
+
+def test_portable_layout_falls_back_to_bundled_collector(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """没有 projects/news-events 时，入口检查与子进程白名单都改用随仓便携采集器，并带上本机数据目录。"""
+    monkeypatch.setattr(core_paths, "WS", tmp_path / "portable_ws")
+    monkeypatch.setattr(core_paths, "DATA_DIR", tmp_path / "portable_data")
+    spec = core_paths.subprocess_spec("news_ingest")
+    assert spec is not None and spec.cmd[3].endswith("tools/data_sources/build_news.py")
+    assert spec.cmd[-4:] == ("--ws", str(tmp_path / "portable_ws"), "--data-dir", str(tmp_path / "portable_data"))
+    ctx = _ctx_with_proc(monkeypatch, {"ok": True, "returncode": 0, "duration_ms": 5.0, "stdout": "", "stderr": "", "timed_out": False})
+    assert ni.run(trigger="manual", ctx=ctx)["ok"] is True
+
+
+def test_external_entry_present_keeps_news_events_command(tmp_path: Path) -> None:
+    spec = core_paths.subprocess_spec("news_ingest")  # 夹具已写入 projects/news-events/run_ingest.py
+    assert spec is not None and spec.cmd[-3:] == ("-m", "news_events", "ingest")

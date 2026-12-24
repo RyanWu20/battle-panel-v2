@@ -143,6 +143,7 @@ export default {
         } finally { clearTimeout(veilTimer); veil.classList.add('is-gone'); }
       }
 
+      this._valReload = loadData;
       reloadBtn.onclick = async () => {
         reloadBtn.disabled = true; reloadBtn.textContent = '载入中…';
         try { await loadData(); dispatch('panel:toast', { text: '✓ 估值雷达已重新载入' }); } finally { reloadBtn.disabled = false; reloadBtn.textContent = '重新载入'; }
@@ -193,6 +194,7 @@ export default {
         ro?.disconnect(); tipApi.hide(); modalApi.close();
       };
     },
-    async unmount() { const fn = activeCleanup; activeCleanup = null; fn?.(); },
+    async refresh() { if (typeof this._valReload === 'function') await this._valReload(); },
+    async unmount() { const fn = activeCleanup; activeCleanup = null; fn?.(); this._valReload = null; },
   }],
 };

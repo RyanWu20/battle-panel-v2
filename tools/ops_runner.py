@@ -319,6 +319,19 @@ def check_script(name: str) -> tuple[list[str], str, int]:
         return _data_sync_cmd(key.split(":", 1)[1].strip())
     if key == "perfect_chart_refresh":
         return [sys.executable, str(_require_file(ROOT / "tools/perfect_chart_engine.py")), "--data-dir", str(paths.DATA_DIR), "--out-dir", str(paths.OUT_DIR / "perfect_chart")], str(ROOT), 180
+    if key == "score_refresh":
+        return [sys.executable, str(_require_file(ROOT / "tools/stock_score_engine.py")), "--data-dir", str(paths.DATA_DIR), "--panel-dir", str(paths.PANEL_DIR), "--out", str(paths.OUT_DIR / "score")], str(ROOT), 600
+    if key == "selection_refresh":
+        return [sys.executable, str(_require_file(ROOT / "tools/selection_engine.py")), "--data-dir", str(paths.DATA_DIR), "--panel-dir", str(paths.PANEL_DIR)], str(ROOT), 240
+    if key == "postclose_downstream_refresh":
+        if (paths.WS / "engine").is_dir() and os.environ.get("PANEL_V2_FORCE_STANDALONE") != "1":
+            raise ValueError("postclose_downstream_refresh 仅用于无 engine 的便携环境")
+        return [sys.executable, str(_require_file(ROOT / "tools/daily_update.py")), "--only", "mainline,score,selection", "--data-dir", str(paths.DATA_DIR), "--panel-dir", str(paths.PANEL_DIR), "--quiet"], str(ROOT), 1800
+    if key == "etf_snapshot_refresh":
+        return [sys.executable, str(_require_file(ROOT / "tools/data_sources/build_etf_snapshot.py")), "--data-dir", str(paths.DATA_DIR), "--panel-dir", str(paths.PANEL_DIR)], str(ROOT), 300
+    if key == "daxiao_refresh":
+        # 大霄脚本默认读 WS/data；便携布局的活数据在 PANEL_V2_DATA_DIR，必须显式传入。
+        return [sys.executable, str(_require_file(ROOT / "tools/daxiao/jzz_build.py")), "--data-dir", str(paths.DATA_DIR), "--out", str(paths.OUT_DIR / "daxiao")], str(ROOT), 1800
     if key == "dragon_penetration_backfill":
         script_path = _require_file(ROOT / "tools/dragon_penetration_build.py")
         py_bin = os.environ.get("PANEL_V2_PYTHON", "").strip() or sys.executable

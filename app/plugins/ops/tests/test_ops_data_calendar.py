@@ -155,6 +155,13 @@ class _FakeRun:
     def data_sync_progress(self) -> dict:
         return {"queue": [], "current": None, "done": ["20261218"], "failed": []}
 
+    def data_generation(self) -> dict:
+        return {"seq": 0, "at": "", "reason": "", "busy": False, "refresh": {"active": False, "phase": "", "step": "", "done": [], "failed": []}}
+
+    def start_refresh_all(self) -> dict:
+        self.calls.append(["refresh_all"])
+        return self.result
+
 
 def _client(ctx: _Ctx, fake: _FakeRun, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     real = dc.build_calendar
@@ -179,7 +186,13 @@ def test_sync_only_for_incomplete_trading_days(ctx: _Ctx, monkeypatch: pytest.Mo
     assert ok.status_code == 200 and ok.json() == {"ok": True, "dates": ["20261218"], "started": True}
     assert fake.calls == [["20261218"]]
     assert len(c.get("/api/ops/data_calendar?month=2026-12").json()["recent"]) == 5
-    assert c.get("/api/ops/data_calendar?month=2026-12").json()["sync"] == {"queue": [], "current": None, "done": ["20261218"], "failed": [], "busy": False}
+    assert c.get("/api/ops/data_calendar?month=2026-12").json()["sync"] == {
+        "queue": [], "current": None, "done": ["20261218"], "failed": [], "busy": False,
+        "refresh": {"active": False, "phase": "", "step": "", "done": [], "failed": []}, "generation": 0,
+    }
+    assert c.get("/api/ops/data_generation").json()["seq"] == 0
+    started = c.post("/api/ops/refresh_all")
+    assert started.status_code == 200 and started.json() == {"ok": True, "started": True} and fake.calls[-1] == ["refresh_all"]
 
 
 def test_sync_multi_select_is_all_or_nothing(ctx: _Ctx, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -225,6 +238,7 @@ def test_run_data_sync_runs_dates_in_order_and_tracks_failures(monkeypatch: pyte
 
     monkeypatch.setattr(plugin_ops_run, "_invoke_runner", fake_invoke)
     monkeypatch.setattr(plugin_ops_run, "_active_ctx", lambda ctx=None: None)
+    monkeypatch.setattr(plugin_ops_run, "_latest_trade_date", lambda: "20990101")
     started = plugin_ops_run.run_data_sync(["20261215", "20261216", "20261217"])
     assert started == {"ok": True, "started": True, "dates": ["20261215", "20261216", "20261217"]}
     deadline = time.time() + 5
@@ -244,7 +258,111 @@ def test_run_data_sync_rejects_when_busy(monkeypatch: pytest.MonkeyPatch) -> Non
     try:
         assert plugin_ops_run.script_busy("data_sync") is True
         assert plugin_ops_run.run_data_sync(["20261215"])["reason"] == "busy"
+        assert plugin_ops_run.start_refresh_all()["reason"] == "busy"
         with pytest.raises(ValueError):
             plugin_ops_run.run_data_sync([])
     finally:
         lock.release()
+
+
+def _wait_sync_idle() -> None:
+    deadline = time.time() + 5
+    while (plugin_ops_run.script_busy("data_sync") or plugin_ops_run.data_generation()["busy"]) and time.time() < deadline:
+        time.sleep(0.02)
+
+
+def test_refresh_chain_puts_daxiao_last_and_bumps_before_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[list[str]] = []
+    seq_at_call: list[int] = []
+
+    def fake_invoke(args, timeout_s, ctx=None):
+        calls.append(list(args))
+        seq_at_call.append(plugin_ops_run.data_generation()["seq"])
+        return {"ok": True, "result": {"ok": True}}
+
+    monkeypatch.setattr(plugin_ops_run, "_invoke_runner", fake_invoke)
+    monkeypatch.setattr(plugin_ops_run, "_active_ctx", lambda ctx=None: None)
+    monkeypatch.setattr(plugin_ops_run, "_selection_session_open", lambda: False)
+    before = plugin_ops_run.data_generation()["seq"]
+    plugin_ops_run.run_refresh_chain(None, "manual")
+    assert [c[1] for c in calls] == [
+        "thermometer_refresh", "valuation_refresh", "perfect_chart_refresh", "score_refresh", "selection_refresh", "etf_snapshot_refresh", "ops_snapshot", "daxiao_refresh",
+    ]
+    assert calls[-2][0] == "action" and calls[-1][0] == "script"
+    assert seq_at_call[-1] == before + 1
+    assert plugin_ops_run.data_generation()["seq"] == before + 2
+    assert plugin_ops_run.data_generation()["refresh"]["active"] is False
+
+
+def test_historical_sync_notifies_pages_without_refresh_chain(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[list[str]] = []
+
+    def fake_invoke(args, timeout_s, ctx=None):
+        calls.append(list(args))
+        return {"ok": True, "result": {"ok": True}}
+
+    monkeypatch.setattr(plugin_ops_run, "_invoke_runner", fake_invoke)
+    monkeypatch.setattr(plugin_ops_run, "_active_ctx", lambda ctx=None: None)
+    monkeypatch.setattr(plugin_ops_run, "_latest_trade_date", lambda: "20261218")
+    before = plugin_ops_run.data_generation()["seq"]
+    assert plugin_ops_run.run_data_sync(["20261215"])["ok"] is True
+    _wait_sync_idle()
+    assert [c[1] for c in calls if c[0] == "script"] == ["data_sync:20261215"]
+    assert plugin_ops_run.data_generation()["seq"] == before + 1
+    assert plugin_ops_run.data_generation()["reason"] == "data_sync"
+
+
+def test_latest_day_sync_runs_refresh_chain(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[list[str]] = []
+
+    def fake_invoke(args, timeout_s, ctx=None):
+        calls.append(list(args))
+        return {"ok": True, "result": {"ok": True}}
+
+    monkeypatch.setattr(plugin_ops_run, "_invoke_runner", fake_invoke)
+    monkeypatch.setattr(plugin_ops_run, "_active_ctx", lambda ctx=None: None)
+    monkeypatch.setattr(plugin_ops_run, "_latest_trade_date", lambda: "20261218")
+    before = plugin_ops_run.data_generation()["seq"]
+    assert plugin_ops_run.run_data_sync(["20261218"])["ok"] is True
+    _wait_sync_idle()
+    scripts = [c[1] for c in calls if c[0] in ("script", "action")]
+    assert scripts[0] == "data_sync:20261218"
+    assert scripts[-1] == "daxiao_refresh" and "thermometer_refresh" in scripts and "score_refresh" in scripts and "etf_snapshot_refresh" in scripts
+    assert plugin_ops_run.data_generation()["seq"] == before + 2
+
+
+def test_daxiao_refresh_command_uses_live_data_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(core_paths, "DATA_DIR", tmp_path / "panel_data")
+    monkeypatch.setattr(core_paths, "OUT_DIR", tmp_path / "panel_data" / "panel_v2")
+    cmd, cwd, timeout = core_ops_run.check_script("daxiao_refresh")
+    assert cmd[1].endswith("tools/daxiao/jzz_build.py")
+    assert cmd[cmd.index("--data-dir") + 1] == str(tmp_path / "panel_data")
+    assert cmd[cmd.index("--out") + 1] == str(tmp_path / "panel_data" / "panel_v2" / "daxiao")
+    assert timeout == 1800 and cwd.endswith("battle-panel-v2")
+
+
+def test_refresh_chain_uses_live_selection_while_session_open(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(plugin_ops_run, "_selection_session_open", lambda: True)
+    names = [name for _label, _kind, name, _timeout in plugin_ops_run.refresh_chain()]
+    assert names[3] == "score_refresh" and names[4] == "selection_live_refresh" and names[5] == "etf_snapshot_refresh" and names[-1] == "daxiao_refresh"
+
+
+def test_postclose_refresh_commands_use_live_data_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(core_paths, "DATA_DIR", tmp_path / "panel_data")
+    monkeypatch.setattr(core_paths, "PANEL_DIR", tmp_path / "panel_data" / "panel")
+    monkeypatch.setattr(core_paths, "OUT_DIR", tmp_path / "panel_data" / "panel_v2")
+    score, _, score_timeout = core_ops_run.check_script("score_refresh")
+    assert score[1].endswith("tools/stock_score_engine.py")
+    assert score[score.index("--out") + 1] == str(tmp_path / "panel_data" / "panel_v2" / "score") and score_timeout == 600
+    sel, _, sel_timeout = core_ops_run.check_script("selection_refresh")
+    etf, _, etf_timeout = core_ops_run.check_script("etf_snapshot_refresh")
+    assert sel[1].endswith("tools/selection_engine.py") and "--live" not in sel
+    assert sel[sel.index("--data-dir") + 1] == str(tmp_path / "panel_data")
+    assert sel[sel.index("--panel-dir") + 1] == str(tmp_path / "panel_data" / "panel") and sel_timeout == 240
+    assert etf[1].endswith("tools/data_sources/build_etf_snapshot.py")
+    assert etf[etf.index("--panel-dir") + 1] == str(tmp_path / "panel_data" / "panel") and etf_timeout == 300
+
+
+def test_refresh_all_busy_is_conflict(ctx: _Ctx, monkeypatch: pytest.MonkeyPatch) -> None:
+    c = _client(ctx, _FakeRun({"ok": False, "reason": "busy"}), monkeypatch)
+    assert c.post("/api/ops/refresh_all").status_code == 409

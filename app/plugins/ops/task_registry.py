@@ -2,8 +2,13 @@
 """ops 插件任务中心注册表（Phase 1 影子模式 + Phase 2 DAG 元数据 + 外部 OS 任务）。"""
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+import os
+from dataclasses import asdict, dataclass, replace
 from typing import Any, Dict, List, Optional, Tuple
+
+from app.core import paths
+
+PORTABLE_POSTCLOSE_KEY = "postclose_downstream_refresh"
 
 
 @dataclass(frozen=True)
@@ -300,12 +305,37 @@ TASK_REGISTRY: Tuple[TaskSpec, ...] = (
 _BY_ID: Dict[str, TaskSpec] = {spec.id: spec for spec in TASK_REGISTRY}
 
 
+def is_portable_runtime() -> bool:
+    """无 engine 的便携/macOS 布局：盘后下游改由本机日更执行，不再当 Windows 影子。"""
+    if os.environ.get("PANEL_V2_FORCE_STANDALONE") == "1":
+        return True
+    return not (paths.WS / "engine").is_dir()
+
+
+def _effective_spec(spec: TaskSpec) -> TaskSpec:
+    if spec.id != "postclose_downstream" or not is_portable_runtime():
+        return spec
+    return replace(
+        spec,
+        group="Phase 2 · 盘后主链 DAG（便携日更）",
+        schedule="手动 / 按需触发（K 线就绪后）",
+        interpreter="python",
+        script="tools/daily_update.py",
+        log_node_id="",
+        ops_runner_mode="script",
+        ops_runner_key=PORTABLE_POSTCLOSE_KEY,
+        auto_schedule_default=False,
+        cutover_note="便携环境没有 Windows 盘后链。手动执行 daily_update.py --only mainline,score,selection，写出主线、六维打分和选股快照。复权对账与私有买点未入开源版，本任务不跑这两步。",
+    )
+
+
 def list_registry() -> List[TaskSpec]:
-    return list(TASK_REGISTRY)
+    return [_effective_spec(spec) for spec in TASK_REGISTRY]
 
 
 def get_task_spec(job_id: str) -> Optional[TaskSpec]:
-    return _BY_ID.get(str(job_id or "").strip())
+    spec = _BY_ID.get(str(job_id or "").strip())
+    return _effective_spec(spec) if spec is not None else None
 
 
 def is_redline_job(job_id: str) -> bool:

@@ -119,7 +119,7 @@ export default {
       this._cal = this._pulse = this._log = this._graph = this._tc = this._ctx = this._el = this._topo = this._lastExpanded = null;
     },
 
-    async refresh() { if (!this._dead && this._ctx) await this._load(true); },
+    async refresh() { if (this._dead || !this._ctx) return; this._cal?.load().catch(() => {}); await this._load(true); },
 
     async _load(force, silent = false, opts = {}) {
       if (this._dead || !this._ctx) return;

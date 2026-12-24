@@ -386,6 +386,7 @@ export default {
       return { refresh: () => load(false), onSimClockChange, unmount: doUnmount };
     },
 
+    async refresh() { if (this._al && typeof this._al.load === 'function') await this._al.load(false); },
     async onSimClockChange(ev) { if (this._al && typeof this._al.onSimClockChange === 'function') await this._al.onSimClockChange(ev); },
     async unmount() { if (this._al && typeof this._al.unmount === 'function') { this._al.unmount(); this._al = null; } },
   }],

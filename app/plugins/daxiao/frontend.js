@@ -26,6 +26,7 @@ export default {
       if (typeof document !== 'undefined' && !document.getElementById(STYLE_ID)) document.head.appendChild(Object.assign(document.createElement('style'), { id: STYLE_ID, textContent: DAXIAO_CSS }));
       await this._load();
     },
+    async refresh() { if (this._host) await this._load(); },
     async unmount() {
       document.removeEventListener('keydown', this._onKeyDown);
       document.removeEventListener('panel:theme-change', this._onThemeChange);

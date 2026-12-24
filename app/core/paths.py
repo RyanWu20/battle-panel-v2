@@ -250,4 +250,8 @@ ALLOWED_SUBPROCESSES: dict[str, SubprocessSpec] = {
 
 
 def subprocess_spec(name: str) -> SubprocessSpec | None:
+    # 便携布局下没有 projects/news-events：外部采集入口缺失时改用随仓携带的便携采集器（写 PANEL_V2_DATA_DIR/news/news.db）
+    if name == "news_ingest" and not (WS / "projects" / "news-events" / "run_ingest.py").is_file():
+        tool = PANEL_V2_DIR / "tools" / "data_sources" / "build_news.py"
+        return SubprocessSpec(cmd=(sys.executable, "-X", "utf8", str(tool), "--ws", str(WS), "--data-dir", str(DATA_DIR)), timeout_s=90.0)
     return ALLOWED_SUBPROCESSES.get(name)

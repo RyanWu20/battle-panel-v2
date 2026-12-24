@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Sequence
 
 from app.core import paths
@@ -105,6 +105,83 @@ _SYNC_STATE: dict[str, Any] = {"queue": [], "current": None, "done": [], "failed
 def data_sync_progress() -> dict[str, Any]:
     with _SCRIPT_GUARD: return {k: (list(v) if isinstance(v, list) else v) for k, v in _SYNC_STATE.items()}
 
+# 补数 / 「全部刷新」之后的重算链：先算页面直接读的派生结果，打分放在选股之前，后台监控快照收尾，大霄最慢放最后。
+def _selection_session_open() -> bool:
+    """最近交易日且未到 15:00，选股走盘中现算；其余时间写盘后定稿。"""
+    now = datetime.now()
+    return now.strftime("%Y%m%d") == _latest_trade_date() and (now.hour, now.minute) < (15, 0)
+
+def refresh_chain() -> tuple[tuple[str, str, str, float], ...]:
+    selection = "selection_live_refresh" if _selection_session_open() else "selection_refresh"
+    return (
+        ("thermometer", "script", "thermometer_refresh", 150.0),
+        ("valuation", "script", "valuation_refresh", 330.0),
+        ("perfect_chart", "script", "perfect_chart_refresh", 210.0),
+        ("score", "script", "score_refresh", 630.0),
+        ("selection", "script", selection, 270.0),
+        ("etf", "script", "etf_snapshot_refresh", 330.0),
+        ("ops_snapshot", "action", "ops_snapshot", 200.0),
+        ("daxiao", "script", "daxiao_refresh", 1805.0),
+    )
+_REFRESH_STATE: dict[str, Any] = {"active": False, "phase": "", "step": "", "done": [], "failed": []}
+_GENERATION: dict[str, Any] = {"seq": 0, "at": "", "reason": ""}
+
+def _bump_generation(reason: str) -> None:
+    with _SCRIPT_GUARD:
+        _GENERATION.update(seq=_GENERATION["seq"] + 1, at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"), reason=reason)
+
+def data_generation() -> dict[str, Any]:
+    with _SCRIPT_GUARD:
+        return {**_GENERATION, "busy": bool(_SYNC_STATE["current"] or _SYNC_STATE["queue"] or _REFRESH_STATE["active"]),
+                "refresh": {k: (list(v) if isinstance(v, list) else v) for k, v in _REFRESH_STATE.items()}}
+
+def _latest_trade_date() -> str:
+    """最近一个交易日。周末和日历页同一张休市表都往前推，避免工作日休市被当成最新日。"""
+    from app.plugins.ops.data_calendar import CN_MARKET_HOLIDAYS
+    day = datetime.now().date()
+    while day.weekday() >= 5 or day.strftime("%Y%m%d") in CN_MARKET_HOLIDAYS:
+        day -= timedelta(days=1)
+    return day.strftime("%Y%m%d")
+
+def _refresh_step(kind: str, name: str, timeout_s: float, ctx: Any) -> bool:
+    try:
+        res = _invoke_runner(["script" if kind == "script" else "action", name], timeout_s=timeout_s, ctx=ctx)
+        result = res.get("result")
+        return bool(res.get("ok")) and not (isinstance(result, dict) and result.get("ok") is False)
+    except Exception:  # noqa: BLE001  单步失败不阻断后续步骤
+        return False
+
+def run_refresh_chain(ctx: Any = None, reason: str = "manual") -> None:
+    """同步执行重算链（调用方负责放进后台线程并持有 data_sync 锁）。大霄开始前先递增一次版本号，让其他页面先刷新。"""
+    active_ctx = _active_ctx(ctx)
+    with _SCRIPT_GUARD: _REFRESH_STATE.update(active=True, phase="refresh", step="", done=[], failed=[])
+    try:
+        chain = refresh_chain()
+        for idx, (label, kind, name, timeout_s) in enumerate(chain):
+            if idx == len(chain) - 1:
+                _bump_generation(reason)
+                with _SCRIPT_GUARD: _REFRESH_STATE.update(phase="daxiao")
+            with _SCRIPT_GUARD: _REFRESH_STATE["step"] = label
+            ok = _refresh_step(kind, name, timeout_s, active_ctx)
+            with _SCRIPT_GUARD: _REFRESH_STATE["done" if ok else "failed"].append(label)
+    finally:
+        with _SCRIPT_GUARD: _REFRESH_STATE.update(active=False, phase="", step="")
+        _bump_generation(reason)
+
+def start_refresh_all(ctx: Any = None) -> dict[str, Any]:
+    """「全部刷新」：不补数，只跑重算链并通知页面刷新。与补数共用同一把锁。"""
+    active_ctx = _active_ctx(ctx)
+    with _SCRIPT_GUARD: lock = _SCRIPT_LOCKS.setdefault(DATA_SYNC_LOCK_KEY, threading.Lock())
+    if not lock.acquire(blocking=False): return {"ok": False, "reason": "busy", "detail": "补数或刷新还没跑完"}
+    with _SCRIPT_GUARD: _REFRESH_STATE.update(active=True, phase="refresh", step="", done=[], failed=[])
+    def _worker() -> None:
+        try: run_refresh_chain(active_ctx, "manual")
+        finally:
+            with _SCRIPT_GUARD: _REFRESH_STATE.update(active=False, phase="", step="")
+            lock.release()
+    threading.Thread(target=_worker, daemon=True).start()
+    return {"ok": True, "started": True}
+
 def run_data_sync(dates: Sequence[str], ctx: Any = None) -> dict[str, Any]:
     """多日补数：先逐日校验命令，再在一个后台线程里按日期顺序逐个跑（同一份库不能并发写）。"""
     if not (queue := list(dict.fromkeys(str(d).strip() for d in dates))): raise ValueError("补数日期不能为空")
@@ -120,6 +197,10 @@ def run_data_sync(dates: Sequence[str], ctx: Any = None) -> dict[str, Any]:
                 try: ok = bool(_invoke_runner(["script", f"data_sync:{d}"], timeout_s=DATA_SYNC_TIMEOUT_S, ctx=active_ctx).get("result", {}).get("ok"))
                 except Exception: ok = False
                 with _SCRIPT_GUARD: _SYNC_STATE["done" if ok else "failed"].append(d)
+            with _SCRIPT_GUARD: done = list(_SYNC_STATE["done"])
+            # 情绪 / 选股 / 完美图等只对最近交易日有意义：只补了历史日就不重算，但仍通知页面重读
+            if done and _latest_trade_date() in done: run_refresh_chain(active_ctx, "data_sync")
+            elif done: _bump_generation("data_sync")
         finally:
             with _SCRIPT_GUARD: _SYNC_STATE.update(current=None, queue=[])
             lock.release()

@@ -187,8 +187,10 @@ export default {
       const onEsc = (ev) => { if (ev.key === 'Escape') closeDrawer(); };
       document.addEventListener('keydown', onEsc);
       renderTop(); renderChips(); renderIngest(); await load();
+      this._newsReload = load;
       this._cleanup = () => { if (S.cdTimer) clearInterval(S.cdTimer); document.removeEventListener('keydown', onEsc); closeDrawer(); };
     },
-    async unmount() { if (this._cleanup) { this._cleanup(); this._cleanup = null; } },
+    async refresh() { if (typeof this._newsReload === 'function') await this._newsReload(); },
+    async unmount() { if (this._cleanup) { this._cleanup(); this._cleanup = null; } this._newsReload = null; },
   }],
 };

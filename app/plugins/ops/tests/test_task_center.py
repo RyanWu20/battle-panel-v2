@@ -233,3 +233,73 @@ def test_ops_runner_dragon_penetration_backfill_command(monkeypatch):
 
     with pytest.raises(ValueError):
         ops_runner.check_script("dragon_penetration_backfill --evil")
+
+
+def test_postclose_downstream_stays_shadow_when_engine_present(tmp_path, monkeypatch):
+    engine = tmp_path / "engine"
+    engine.mkdir()
+    monkeypatch.setattr(task_registry.paths, "WS", tmp_path)
+    monkeypatch.delenv("PANEL_V2_FORCE_STANDALONE", raising=False)
+
+    spec = task_registry.get_task_spec("postclose_downstream")
+    assert spec is not None
+    assert not spec.ops_runner_mode and not spec.ops_runner_key
+    snap = task_store.get_tasks_snapshot("20261223", path=tmp_path / "task_ledger.json")
+    row = next(t for t in snap["tasks"] if t["id"] == "postclose_downstream")
+    assert row["can_retry"] is False
+
+    ledger = tmp_path / "run_ledger.json"
+    ctx = type("Ctx", (), {"run_subprocess": lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("shadow must not dispatch"))})()
+    out = task_runner.run_task(ctx, "postclose_downstream", target_date="20261223", ledger_path=ledger)
+    assert out["http"] == 409 and out["status"] == "incomplete" and out["ok"] is False
+
+
+def test_postclose_downstream_runs_portable_daily_update(tmp_path, monkeypatch):
+    monkeypatch.setattr(task_registry.paths, "WS", tmp_path)
+    monkeypatch.setenv("PANEL_V2_FORCE_STANDALONE", "1")
+
+    spec = task_registry.get_task_spec("postclose_downstream")
+    assert spec is not None
+    assert spec.ops_runner_mode == "script" and spec.ops_runner_key == "postclose_downstream_refresh"
+    assert spec.auto_schedule_default is False
+    assert "mainline,score,selection" in spec.cutover_note
+
+    snap = task_store.get_tasks_snapshot("20261223", path=tmp_path / "task_ledger.json")
+    row = next(t for t in snap["tasks"] if t["id"] == "postclose_downstream")
+    assert row["can_retry"] is True and row["ops_runner_key"] == "postclose_downstream_refresh"
+
+    seen = []
+    def fake_ctx(name, args, timeout_s=30.0):
+        seen.append((name, list(args), timeout_s))
+        payload = {"ok": True, "result": {"ok": True, "name": "postclose_downstream_refresh", "returncode": 0}}
+        return {"stdout": "__OPS_RUNNER_JSON__:" + json.dumps(payload), "stderr": "", "timed_out": False}
+
+    out = task_runner.run_task(type("Ctx", (), {"run_subprocess": staticmethod(fake_ctx)})(), "postclose_downstream", target_date="20261223", ledger_path=tmp_path / "run_ledger.json")
+    assert out["http"] == 200 and out["status"] == "done" and out["ok"] is True
+    assert seen == [("ops_runner", ["script", "postclose_downstream_refresh"], 1800.0)]
+
+
+def test_ops_runner_postclose_downstream_refresh_command(tmp_path, monkeypatch):
+    from app.core import paths as core_paths
+    from tools import ops_runner
+
+    monkeypatch.setattr(core_paths, "WS", tmp_path)
+    monkeypatch.setattr(core_paths, "DATA_DIR", tmp_path / "panel_data")
+    monkeypatch.setattr(core_paths, "PANEL_DIR", tmp_path / "panel_data" / "panel")
+    monkeypatch.setattr(ops_runner.paths, "WS", tmp_path)
+    monkeypatch.setattr(ops_runner.paths, "DATA_DIR", tmp_path / "panel_data")
+    monkeypatch.setattr(ops_runner.paths, "PANEL_DIR", tmp_path / "panel_data" / "panel")
+
+    cmd, cwd, timeout_s = ops_runner.check_script("postclose_downstream_refresh")
+    assert cmd[1].replace("\\", "/").endswith("tools/daily_update.py")
+    assert cmd[cmd.index("--only") + 1] == "mainline,score,selection"
+    assert cmd[cmd.index("--data-dir") + 1] == str(tmp_path / "panel_data")
+    assert cmd[cmd.index("--panel-dir") + 1] == str(tmp_path / "panel_data" / "panel")
+    assert "--quiet" in cmd
+    assert timeout_s == 1800
+    assert Path(cwd).resolve() == ops_runner.ROOT.resolve()
+
+    (tmp_path / "engine").mkdir()
+    monkeypatch.delenv("PANEL_V2_FORCE_STANDALONE", raising=False)
+    with pytest.raises(ValueError, match="便携环境"):
+        ops_runner.check_script("postclose_downstream_refresh")

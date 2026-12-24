@@ -166,6 +166,7 @@ export default {
       this._thm = { load, dispose() { alive = false; clearPoll(); clearSync(); } };
       await load();
     },
+    async refresh() { if (this._thm && typeof this._thm.load === 'function') await this._thm.load({ silent: true }); },
     async onSimClockChange(ev) { if (ev && (ev.dateChanged || ev.revealChanged) && this._thm && typeof this._thm.load === 'function') await this._thm.load({ silent: true }); },
     async unmount() { if (this._thm) { this._thm.dispose(); this._thm = null; } if (activeCleanup) { activeCleanup(); activeCleanup = null; } },
   }],

@@ -319,7 +319,12 @@ function mountCard(container, ctx) {
   }
 
   loadAll();
-  return { unmount() { unmounted = true; clearTimeout(loadTimer); stopPoll(); container.innerHTML = ''; } };
+  return { refresh: () => (unmounted ? undefined : loadAll()), unmount() { unmounted = true; clearTimeout(loadTimer); stopPoll(); container.innerHTML = ''; } };
 }
 
-export default { cards: [{ id: 'perfect_chart.main', mount: mountCard }] };
+export default { cards: [{
+  id: 'perfect_chart.main',
+  mount(container, ctx) { this._pc = mountCard(container, ctx); },
+  async refresh() { await this._pc?.refresh?.(); },
+  unmount() { this._pc?.unmount?.(); this._pc = null; },
+}] };

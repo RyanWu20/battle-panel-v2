@@ -96,7 +96,8 @@ def run_task(
     mode = spec.ops_runner_mode
     key = spec.ops_runner_key
     args = ["action", key] if mode == "action" else (["script", key] if mode == "script" else ["manual", key, "--timeout", "30"])
-    timeout_s = float(min(max(spec.timeout_s, 30), 310)) if mode != "manual" else 35.0
+    cap = 1800 if key == "postclose_downstream_refresh" else 310
+    timeout_s = float(min(max(spec.timeout_s, 30), cap)) if mode != "manual" else 35.0
     try:
         env = _invoke_ops_runner(ctx, args, timeout_s=timeout_s)
     except Exception as exc:  # noqa: BLE001

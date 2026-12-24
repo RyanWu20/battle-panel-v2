@@ -61,7 +61,7 @@ EXPECTED_PATHS = {
     "/panic", "/amv_refresh", "/sector_track_backfill",
     "/kline-indicator-settings", "/kline/{ts_code}/xdxr",
     # 2026-12-21 数据完整度日历 + 手动补数
-    "/ops/data_calendar", "/ops/data_sync",
+    "/ops/data_calendar", "/ops/data_sync", "/ops/data_generation", "/ops/refresh_all",
 }
 
 
@@ -195,6 +195,9 @@ def test_routes_complete(env: Env) -> None:
               "/ui_notes/delete", "/ui_notes/purge",
               "/ops/run", "/alert_plan/toggle", "/alert_plan/delete"):
         assert methods[p] == {"POST"}, p
+    assert methods["/ops/data_generation"] == {"GET"}
+    assert methods["/ops/refresh_all"] == {"POST"}
+    assert methods["/ops/data_sync"] == {"POST"}
 
 
 # ---------------------------------------------------------------- 2. ui_notes 四件套

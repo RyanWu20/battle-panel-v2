@@ -34,8 +34,8 @@ def run(trigger: str = "manual", ctx: Any = None) -> dict[str, Any]:
     if (left := cooldown_left()) > 0:
         return fail("cooldown", retry_after=left, http=429)
     entry = paths.WS / "projects" / "news-events" / "run_ingest.py"
-    if not entry.is_file():
-        return fail("missing", f"采集侧入口不存在：{entry}")
+    if not entry.is_file() and not (entry := paths.PANEL_V2_DIR / "tools" / "data_sources" / "build_news.py").is_file():
+        return fail("missing", f"采集侧入口不存在：{paths.WS / 'projects' / 'news-events' / 'run_ingest.py'}，便携采集器也不存在：{entry}")
     active_ctx = _BINDER.active(ctx)
     if not callable(runner := getattr(active_ctx, "run_subprocess", None)):
         return fail("failed", "news 插件上下文未就绪（缺少 run_subprocess 通道）")

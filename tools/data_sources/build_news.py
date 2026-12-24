@@ -2,7 +2,7 @@
 """tools/data_sources/build_news.py · 独立便携版快讯库采集器与零侵入子进程垫片（纯 stdlib）。"""
 from __future__ import annotations
 
-import argparse, datetime as dt, hashlib, json, re, ssl, time, urllib.request
+import argparse, datetime as dt, hashlib, json, re, ssl, sys, time, urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -123,6 +123,10 @@ def build_news_db(ws_dir: Path, data_dir: Path, panel_dir: Optional[Path] = None
                 source_results[src_name] = ("ok", len(got), "")
             except Exception as exc:  # noqa: BLE001
                 source_results[src_name] = ("error", 0, f"{type(exc).__name__}: {exc}")
+    if not items and not offline and not dry_run:
+        detail = "；".join(f"{k}: {v[2] or v[0]}" for k, v in source_results.items())
+        log(f"[news] 抓取失败，未写入任何条目：{detail}")
+        return {"ok": False, "fetched": 0, "inserted": 0, "error": detail}
     if not items:
         items.append({"source": "cls", "source_id": f"local_{now.strftime('%Y%m%d')}", "source_ts": int(now.timestamp()),
                       "title": f"【本地快讯初始化】{now.strftime('%Y-%m-%d')} 快讯库已就绪",
@@ -184,7 +188,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         ap.add_argument(opt, action="store_true")
     args = ap.parse_args(argv)
     ws, ddir = Path(args.ws).expanduser().resolve(), Path(args.data_dir).expanduser().resolve()
-    build_news_db(ws, ddir, _u.resolve_path(args.panel_dir, ddir / "panel"), offline=args.offline, install_shim=args.install_shim, dry_run=args.dry_run)
+    res = build_news_db(ws, ddir, _u.resolve_path(args.panel_dir, ddir / "panel"), offline=args.offline, install_shim=args.install_shim, dry_run=args.dry_run)
+    if not res.get("ok", True):
+        print(f"[news] 抓取失败：{res.get('error')}", file=sys.stderr)
+        return 2
     return 0
 
 if __name__ == "__main__":
