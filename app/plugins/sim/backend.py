@@ -44,10 +44,10 @@ ReplayWatchlistBody = create_model("ReplayWatchlistBody", __base__=ReplaySession
 
 _OrderBase = create_model("_OrderBase", side=(str, "BUY"), qty=(_OptI, None), position_pct=(_OptF, None), price=(_OptF, None), stop_loss_1r=(_OptF, None), logic_tag=(str, ""), mood_tag=(str, ""), note=(str, ""), in_plan=(bool, False), force_override=(bool, False), override_reason=(str, ""))
 OrderBody = create_model("OrderBody", __base__=_OrderBase, ts_code=(str, ""), code=(str, ""), name=(str, ""), limit_price=(_OptF, None), order_type=(str, "limit"), quote=(_OptD, None), allow_duplicate=(bool, False))
-DojoOrderBody = create_model("DojoOrderBody", __base__=_OrderBase, order_type=(str, "market"), candidate_id=(_OptS, None), weight=(_OptF, None))
+DojoOrderBody = create_model("DojoOrderBody", __base__=_OrderBase, order_type=(str, "market"), candidate_id=(_OptS, None), weight=(_OptF, None), arena_agent_id=(_OptS, None))
 DojoCondOrderBody = create_model("DojoCondOrderBody", type=(str, "stop_loss"), side=(_OptS, None), qty=(int, 0), trigger_price=(_OptF, None), trail_pct=(_OptF, None), pct=(_OptF, None), note=(str, ""))
 CondOrderBody = create_model("CondOrderBody", __base__=DojoCondOrderBody, ts_code=(str, ""), code=(str, ""), name=(str, ""), order_type=(str, "market"), limit_price=(_OptF, None), valid_until=(_OptS, None))
-DojoStartBody = create_model("DojoStartBody", scenario=(str, "random_blind"), blind=(Optional[bool], None), mode=(_OptS, None), train_view=(_OptS, None), ts_code=(_OptS, None), code=(_OptS, None), start_date=(_OptS, None), start_time=(_OptS, None), filter_flat=(bool, False), base_pos_pct=(float, 0.0), initial_cash=(float, DEFAULT_INITIAL_CASH), mistake_id=(_OptS, None), seed=(_OptI, None), target_days=(_OptI, None))
+DojoStartBody = create_model("DojoStartBody", scenario=(str, "random_blind"), blind=(Optional[bool], None), mode=(_OptS, None), train_view=(_OptS, None), ts_code=(_OptS, None), code=(_OptS, None), start_date=(_OptS, None), start_time=(_OptS, None), filter_flat=(bool, False), base_pos_pct=(float, 0.0), initial_cash=(float, DEFAULT_INITIAL_CASH), mistake_id=(_OptS, None), seed=(_OptI, None), target_days=(_OptI, None), meta=(_OptD, None))
 MistakeCreateBody = create_model("MistakeCreateBody", source_uid=(str, ""), source_mode=(str, ""), ts_code=(str, ...), name=(str, ""), entry_date=(str, ""), exit_date=(str, ""), pnl_pct=(float, 0.0), r_multiple=(_OptF, None), mistake_tags=(list[str], Field(default_factory=list)), note=(str, ""))
 
 # ------------------------------------------------------------ 行情解析与通用辅助
@@ -134,10 +134,10 @@ def _build_universe_detail(ctx: Any, store: SimStore, md: SimMarketData, state: 
         px = float(qsum["last"]) if (qsum.get("last") is not None and float(qsum["last"]) > 0) else float(pos.get("last_price") or pos.get("avg_cost") or 0.0)
         if px > 0:
             marks[code] = px
-        avail, cost = compute_available_qty(pos, d8, code, state=state), float(pos.get("avg_cost") or 0.0)
-        positions_list.append({"ts_code": code, "name": pos.get("name") or md.get_stock_name(code) or code, "qty": qty, "available_qty": avail, "t1_locked_qty": max(0, qty - avail), "frozen_qty": int(pos.get("frozen_qty") or 0), "avg_cost": round(cost, 4), "last_price": round(px, 4), "market_value": round(qty * px, 2), "pnl": round((px - cost) * qty, 2), "pnl_pct": round((px / cost - 1.0) * 100.0, 2) if cost > 0 else 0.0, "stop_loss_1r": pos.get("stop_loss_1r")})
+        avail, frozen, cost = compute_available_qty(pos, d8, code, state=state), max(0, int(pos.get("frozen_qty") or 0)), float(pos.get("avg_cost") or 0.0)
+        positions_list.append({"ts_code": code, "name": pos.get("name") or md.get_stock_name(code) or code, "qty": qty, "available_qty": avail, "t1_locked_qty": max(0, qty - avail - frozen), "frozen_qty": frozen, "avg_cost": round(cost, 4), "last_price": round(px, 4), "market_value": round(qty * px, 2), "pnl": round((px - cost) * qty, 2), "pnl_pct": round((px / cost - 1.0) * 100.0, 2) if cost > 0 else 0.0, "stop_loss_1r": pos.get("stop_loss_1r")})
     execs, decs = store.load_executions(uid), store.load_decisions(uid)
-    rts = _analytics.build_round_trips(execs, decs, price_series_fn=make_price_series_fn(md))
+    rts = _analytics.build_round_trips(execs, decs, price_series_fn=make_price_series_fn(md), max_date=None if is_live else norm_date8(d8))
     state_view = copy.deepcopy(state)
     for code, px in marks.items():
         if code in (state_view.get("positions") or {}):
@@ -286,7 +286,37 @@ def register(ctx: Any) -> APIRouter:
         with _locked_st(uid) as st:
             ts, cid, is_live = _require_ts(body.ts_code, body.code), f"cond_{uuid.uuid4().hex[:10]}", st["mode"] == "live_paper"
             d8, hms = (today8() if is_live else str(st.get("trade_date") or today8())), (now_str()[11:19] if is_live else str(st.get("sim_time") or "09:30:00"))
-            rec = {"cond_id": cid, "id": cid, "ts_code": ts, "code": ts, "name": body.name or md.get_stock_name(ts) or ts, "type": body.type, "side": str(body.side or ("BUY" if body.type == "breakout_buy" else "SELL")).upper(), "qty": int(body.qty or 0), "trigger_price": body.trigger_price, "trail_pct": body.trail_pct if body.trail_pct is not None else body.pct, "order_type": str(body.order_type or "market"), "limit_price": float(body.limit_price) if body.limit_price is not None else None, "valid_until": norm_date8(body.valid_until) if body.valid_until else None, "status": "ACTIVE", "created_at": f"{date8_to_iso(d8)} {hms}", "note": body.note}
+            eff_side, req_qty = str(body.side or ("BUY" if body.type == "breakout_buy" else "SELL")).upper(), int(body.qty or 0)
+            active_all = [c for c in (st.get("cond_orders") or []) if isinstance(c, dict) and str(c.get("status") or "ACTIVE").upper() == "ACTIVE"]
+            def _same_opt_num(a: Any, b: Any) -> bool:
+                if a is None and b is None:
+                    return True
+                if a is None or b is None:
+                    return False
+                try:
+                    return abs(float(a) - float(b)) <= 1e-6
+                except (TypeError, ValueError):
+                    return str(a) == str(b)
+            for ex_c in active_all:
+                if normalize_ts_code(str(ex_c.get("ts_code") or ex_c.get("code") or "")) == ts and str(ex_c.get("type") or "").lower() == str(body.type or "").lower() and str(ex_c.get("side") or "SELL").upper() == eff_side:
+                    ex_trig, req_trig = ex_c.get("trigger_price"), body.trigger_price
+                    req_trail = body.trail_pct if body.trail_pct is not None else body.pct
+                    if _same_opt_num(ex_trig, req_trig) and (str(body.type or "").lower() != "trailing_sell" or _same_opt_num(ex_c.get("trail_pct"), req_trail)):
+                        raise HTTPException(status_code=400, detail={"error_code": "duplicate_cond_order", "message": f"已存在相同的活跃条件单（{ts} {body.type} {eff_side} 触发价 {req_trig}）。", "ts_code": ts, "existing_cond_id": ex_c.get("cond_id") or ex_c.get("id")})
+            if eff_side == "SELL":
+                avail = compute_available_qty((st.get("positions") or {}).get(ts), d8, ts, state=st)
+                if avail <= 0:
+                    raise HTTPException(status_code=400, detail={"error_code": "no_sellable_position", "message": f"当前 {ts} 无可卖持仓（available_qty=0，T+1 锁定当日不可卖），无法挂出卖出条件单。", "ts_code": ts, "available_qty": avail})
+                if req_qty > 0 and req_qty > avail:
+                    raise HTTPException(status_code=400, detail={"error_code": "insufficient_sellable_qty", "message": f"条件单卖出股数 {req_qty} 大于当前可卖持仓 {avail}。", "ts_code": ts, "requested_qty": req_qty, "available_qty": avail})
+                same_sell_active = [c for c in active_all if normalize_ts_code(str(c.get("ts_code") or c.get("code") or "")) == ts and str(c.get("side") or "SELL").upper() == "SELL"]
+                existing_sum = sum(int(c.get("qty") or 0) for c in same_sell_active)
+                rem_quota = max(0, avail - existing_sum)
+                if any(int(c.get("qty") or 0) == 0 for c in same_sell_active):
+                    raise HTTPException(status_code=400, detail={"error_code": "cond_qty_exceeds_available", "message": f"已有覆盖全部剩余可卖持仓（qty=0）的活跃卖出条件单，剩余可挂额度为 0。", "ts_code": ts, "available_qty": avail, "existing_cond_qty": existing_sum, "remaining_quota": 0, "fix_hint": "请先撤销原 qty=0 条件单后再新增，或改用明确股数拆分挂单。"})
+                if (req_qty > 0 and existing_sum + req_qty > avail) or (req_qty == 0 and rem_quota <= 0):
+                    raise HTTPException(status_code=400, detail={"error_code": "cond_qty_exceeds_available", "message": f"活跃卖出条件单累计股数超过可卖持仓 {avail}（已挂 {existing_sum}，剩余额度 {rem_quota}）。", "ts_code": ts, "available_qty": avail, "existing_cond_qty": existing_sum, "remaining_quota": rem_quota, "fix_hint": f"请将本次股数调低至 <= {rem_quota}，或先撤销旧卖出条件单。"})
+            rec = {"cond_id": cid, "id": cid, "ts_code": ts, "code": ts, "name": body.name or md.get_stock_name(ts) or ts, "type": body.type, "side": eff_side, "qty": req_qty, "trigger_price": body.trigger_price, "trail_pct": body.trail_pct if body.trail_pct is not None else body.pct, "order_type": str(body.order_type or "market"), "limit_price": float(body.limit_price) if body.limit_price is not None else None, "valid_until": norm_date8(body.valid_until) if body.valid_until else None, "status": "ACTIVE", "created_at": f"{date8_to_iso(d8)} {hms}", "note": body.note}
             st.setdefault("cond_orders", []).append(rec)
             st = _save_and_sync(st, uid, mirror=False)
             if is_live:
@@ -298,7 +328,14 @@ def register(ctx: Any) -> APIRouter:
         with _locked_st(uid) as st:
             if (target := find_cond(st, cond_id)) is None:
                 raise HTTPException(status_code=404, detail=f"条件单不存在: {cond_id}")
-            target["status"], target["closed_at"] = "CANCELLED", now_str()
+            is_live = str(st.get("mode") or "live_paper") == "live_paper"
+            if is_live:
+                closed_ts = now_str()
+            else:
+                d8 = norm_date8(st.get("trade_date") or "") or ""
+                hms = str(st.get("sim_time") or "09:30:00")
+                closed_ts = f"{date8_to_iso(d8)} {hms}" if len(d8) == 8 else now_str()
+            target["status"], target["closed_at"] = "CANCELLED", closed_ts
             return {"ok": True, "cond_id": cond_id, "status": "CANCELLED", "universe": _save_and_sync(st, uid, mirror=False)}
 
     @router.post("/universe/{uid}/pass")
@@ -311,7 +348,7 @@ def register(ctx: Any) -> APIRouter:
             if is_live and ensure_live_date_rolled(st, td, hms) is not None:
                 st = _save_and_sync(st, uid)
             sim_t = hms if is_live else str(st.get("sim_time") or "").strip()
-            rec: dict[str, Any] = {"trade_date": td, "action": "PASS", "ts_code": normalize_ts_code(b.ts_code) if b.ts_code else "", "logic_tag": b.logic_tag, "mood_tag": b.mood_tag, "note": b.note}
+            rec: dict[str, Any] = {"trade_date": td, "action": "PASS", "ts_code": normalize_ts_code(b.ts_code) if b.ts_code else "", "logic_tag": b.logic_tag, "mood_tag": b.mood_tag, "note": b.note, "env_snapshot": {"trade_date": td, "sim_time": sim_t, "mode": st.get("mode"), "equity": st.get("equity"), "cash": st.get("cash")}}
             if sim_t:
                 rec["ts"] = f"{td[:4]}-{td[4:6]}-{td[6:8]} {sim_t}" if len(td) == 8 and td.isdigit() else f"{td} {sim_t}"
             dec = store.append_decision(uid, rec)
@@ -331,6 +368,9 @@ def register(ctx: Any) -> APIRouter:
     def dojo_start(body: Optional[DojoStartBody] = None) -> dict[str, Any]:
         b = body or DojoStartBody()
         session = _call(_dojo.start_session, store, md, scenario=b.scenario, blind=b.blind, mode=b.mode, train_view=b.train_view, ts_code=b.ts_code or b.code, start_date=b.start_date, start_time=b.start_time, filter_flat=b.filter_flat, base_pos_pct=b.base_pos_pct, initial_cash=b.initial_cash, mistake_id=b.mistake_id, seed=b.seed, target_days=b.target_days)
+        if isinstance(b.meta, dict) and b.meta and (st := store.get_universe(session["uid"])) is not None:
+            st.setdefault("meta", {}).update({k: v for k, v in b.meta.items() if k != "dojo"})
+            store.save_universe(st)
         return {"ok": True, "uid": session["uid"], "session": session}
 
     @router.get("/dojo/{uid}")
@@ -362,7 +402,11 @@ def register(ctx: Any) -> APIRouter:
         return {"ok": True, "uid": uid, **_call(_dojo.step_session, uid, store, md, step=b.step, minutes=b.minutes, target_time=b.target_time, pass_action=b.pass_action, allocations=b.allocations)}
 
     @router.post("/dojo/{uid}/order")
-    def dojo_order(uid: str, body: DojoOrderBody) -> dict[str, Any]: return {"uid": uid, **_call(_dojo.place_dojo_order, uid, store, md, body.model_dump())}
+    def dojo_order(uid: str, body: DojoOrderBody) -> dict[str, Any]:
+        if body.arena_agent_id and (st := store.get_universe(uid)) is not None and not (st.get("meta") or {}).get("arena_agent_id"):
+            st.setdefault("meta", {})["arena_agent_id"] = body.arena_agent_id
+            store.save_universe(st)
+        return {"uid": uid, **_call(_dojo.place_dojo_order, uid, store, md, body.model_dump())}
 
     @router.post("/dojo/{uid}/reveal")
     def dojo_reveal(uid: str, body: Optional[DojoRevealBody] = None) -> dict[str, Any]: return {"ok": True, "uid": uid, **_call(_dojo.reveal_session, uid, store, md, allocations=(body or DojoRevealBody()).allocations)}  # type: ignore[valid-type]

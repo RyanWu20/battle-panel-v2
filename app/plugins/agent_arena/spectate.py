@@ -13,6 +13,7 @@ from app.core.contract import atomic_write_json_file, exclusive_lock
 from app.shared.plugin_kit import load_sibling_module
 
 _STORE = load_sibling_module(__file__, __package__ or "", "agent_arena", "store")
+_PEERS = load_sibling_module(__file__, __package__ or "", "agent_arena", "spectate_peers")
 
 VALID_PACES: tuple[str, ...] = ("slow", "normal", "fast")
 DEFAULT_LOCKED_PLUGINS: list[str] = ["concept", "valuation", "ops", "daxiao"]
@@ -273,6 +274,8 @@ def build_sim_session_for_shell(
     day_idx, camp_days = int(rm.get("day_index") or 1), int(rm.get("campaign_days") or 5)
     base_tier = str(rm.get("tier_label") or "时光回放")
     locked = [p for p in (rm.get("locked_plugins") or DEFAULT_LOCKED_PLUGINS) if p not in ("alert", "selection", "event")]
+    cond_list = [{"cond_id": str(c.get("cond_id") or c.get("id") or ""), "ts_code": str(c.get("ts_code") or c.get("code") or ""), "type": str(c.get("type") or "stop_loss"), "side": str(c.get("side") or "SELL").upper(), "trigger_price": _sf(c.get("trigger_price")), "status": str(c.get("status") or "ACTIVE")} for c in (st.get("cond_orders") or []) if isinstance(c, dict) and str(c.get("status") or "ACTIVE").upper() == "ACTIVE"]
+    pend_list = [{"order_id": str(o.get("order_id") or ""), "ts_code": str(o.get("ts_code") or ""), "side": str(o.get("side") or "BUY").upper(), "qty": int(o.get("qty") or 0), "price": _sf(o.get("price")), "status": str(o.get("status") or "PENDING")} for o in (st.get("pending_orders") or []) if isinstance(o, dict) and str(o.get("status") or "PENDING").upper() in ("PENDING", "PARTIAL", "OPEN", "SUBMITTED")]
     return {
         "session_id": replay_uid, "uid": replay_uid, "name": str(st.get("name") or replay_uid), "mode": "tm_campaign",
         "as_of_date": d8, "as_of_date_iso": _fmt_d8(d8), "as_of_time": hms, "trade_date": d8, "sim_time": hms,
@@ -280,8 +283,9 @@ def build_sim_session_for_shell(
         "can_next_day": bool(revealed and day_idx < camp_days), "tier_label": f"{base_tier} · 🤖 {agent_name}",
         "locked_plugins": locked, "day_index": day_idx, "campaign_days": camp_days,
         "initial_cash": round(init_cash, 2), "equity": equity, "nav": equity, "cash": round(cash_v, 2),
+        "frozen_cash": round(_sf(st.get("frozen_cash")) or 0.0, 2),
         "market_value": round(pos_mv, 2), "return_pct": ret_pct, "pnl_pct": ret_pct, "day_pnl_pct": day_pnl_pct,
-        "position_count": len(positions), "positions": positions,
+        "position_count": len(positions), "positions": positions, "cond_orders": cond_list, "pending_orders": pend_list,
     }
 
 
@@ -491,7 +495,10 @@ def poll_spectate(
         item = _format_live_event(idx + 1, ev, blind_spec, names)
         feed_items.append(item)
         if is_delta and item["is_bubble"]:
-            bubble_items.append(item)
+            bubble_items.append({
+                **item, "agent_id": aid, "agent_name": aname,
+                "chibi_skin": str(seat.get("chibi_skin") or ""), "theme_color": str(seat.get("theme_color") or ""),
+            })
         if is_delta:
             pl = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
             for nw in (pl.get("triggered_news") or []):
@@ -522,6 +529,9 @@ def poll_spectate(
     else:
         agent_status = {"icon": "📡", "label": "等待 AI 发起下一步动作…", "thought": "", "ts_code": "", "stock_name": "", "blind_translated": False}
 
+    peers = _list_peer_active_replays(store, sim_dir, names)
+    merged_bubbles = _PEERS.merge_peer_bubbles(bubble_items, peers, aid)
+
     return {
         "ok": True, "agent_id": aid, "agent_name": aname, "seat_status": seat.get("status"),
         "theme_color": seat.get("theme_color"), "theme_color_var": seat.get("theme_color_var"), "chibi_skin": seat.get("chibi_skin") or "", "avatar": seat.get("avatar"),
@@ -534,36 +544,22 @@ def poll_spectate(
         "campaign_finished": finished, "final_summary": camp_rec.get("final_summary") if finished else None,
         "sim_session": sim_sess, "agent_status": agent_status,
         "lifeline": store.lifeline_status(aid, replay_uid=eff_uid, trade_date=str((sim_sess or {}).get("as_of_date") or "")) if eff_uid else store.lifeline_status(aid),
-        "cursor_seq": total_seq, "feed_items": feed_items[-16:], "bubble_items": bubble_items[-6:],
+        "cursor_seq": total_seq, "feed_items": feed_items[-16:], "bubble_items": merged_bubbles,
         "triggered_news": trig_news[-6:], "triggered_alerts": trig_alerts[-5:],
-        "peer_active_replays": _list_peer_active_replays(store, sim_dir, names),
+        "peer_active_replays": peers,
     }
 
 
+def _recent_peer_ops(
+    events: list[dict[str, Any]],
+    ruid: str,
+    blind_spec: dict[str, Any] | None,
+    stock_names: dict[str, str],
+    limit: int = 4,
+) -> list[dict[str, Any]]:
+    return _PEERS.recent_peer_ops(events, ruid, blind_spec, stock_names, _format_live_event, limit=limit)
+
+
 def _list_peer_active_replays(store: Any, sim_dir: Path, stock_names: dict[str, str]) -> list[dict[str, Any]]:
-    peers: list[dict[str, Any]] = []
-    for s in store.list_seats():
-        aid, ruid = str(s.get("agent_id") or ""), str(s.get("active_replay_uid") or "").strip()
-        if not aid or not ruid:
-            continue
-        cdoc = (store.load_replay_campaigns(aid).get("campaigns") or {}).get(ruid) or {}
-        if str(cdoc.get("status") or "ACTIVE").upper() != "ACTIVE":
-            continue
-        sess = build_sim_session_for_shell(ruid, sim_dir, stock_names, agent_name=str(s.get("name") or aid))
-        if sess:
-            p_blind = cdoc.get("blind_spec") if (cdoc.get("blind_mode") and isinstance(cdoc.get("blind_spec"), dict)) else None
-            last_ev = next((ev for ev in reversed(store.read_events(aid, limit=40)) if str(ev.get("mode") or "") == "replay_campaign" and str(ev.get("sim_uid") or "") == ruid), None)
-            fmt_ev = _format_live_event(0, last_ev, p_blind, stock_names) if isinstance(last_ev, dict) else None
-            peers.append({
-                "agent_id": aid, "name": str(s.get("name") or aid), "replay_uid": ruid,
-                "theme_color": s.get("theme_color"), "theme_color_var": s.get("theme_color_var"), "chibi_skin": s.get("chibi_skin") or "", "avatar": s.get("avatar"),
-                "day_index": sess.get("day_index") or 1, "campaign_days": sess.get("campaign_days") or 5,
-                "sim_time": str(sess.get("as_of_time") or "08:30")[:5], "phase_label": sess.get("phase_label") or "", "revealed": bool(sess.get("revealed")),
-                "return_pct": sess.get("return_pct"),
-                "last_icon": fmt_ev["icon"] if fmt_ev else "🔭",
-                "last_label": fmt_ev["kind"] if fmt_ev else (sess.get("phase_label") or "参战中"),
-                "last_thought": (fmt_ev["thought"] or fmt_ev["detail"]) if fmt_ev else "",
-                "ts_code": fmt_ev["ts_code"] if fmt_ev else "",
-                "stock_name": fmt_ev["stock_name"] if fmt_ev else "",
-            })
-    return peers
+    return _PEERS.list_peer_active_replays(store, sim_dir, stock_names, _format_live_event, build_sim_session_for_shell)
+

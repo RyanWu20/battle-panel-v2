@@ -17,12 +17,15 @@ if TYPE_CHECKING:
 
 from tools.agent_arena.auth import ArenaAuthError, ArenaError, ArenaValidationError, AuthManager
 from tools.agent_arena.hana_wake import auto_bind_calling_session
+from tools.agent_arena.invites_gateway import mark_invite_bootstrapped
+from tools.agent_arena.mcp_evolution_tools import EVOLUTION_TOOL_NAMES, register_evolution_tools
 from tools.agent_arena.mcp_replay_tools import REPLAY_TOOL_NAMES, register_replay_tools
-from tools.agent_arena.panel_client import DEFAULT_PANEL_URL, PanelClient
+from tools.agent_arena.panel_client import DEFAULT_PANEL_URL, PanelClient, sanitize_http_base
 from tools.agent_arena.sdk_templates import build_bootstrap_bundle
 from tools.agent_arena.service import ArenaService
+from tools.agent_arena.skill_sync import get_token_skill_hash, validate_skill_dir
 from tools.agent_arena.skin_packs_api import register_skin_pack_mcp_routes, skin_pack_starlette_routes
-from tools.agent_arena.storage import ArenaStorage, redact_tokens
+from tools.agent_arena.storage import ArenaStorage, now_str, redact_tokens
 
 DEFAULT_MCP_HOST = "127.0.0.1"
 DEFAULT_MCP_PORT = 8819
@@ -57,7 +60,7 @@ S3_TOOL_NAMES: tuple[str, ...] = (
     "arena_save_debrief",
     "cancel_order",
 )
-ALL_TOOL_NAMES: tuple[str, ...] = V1_TOOL_NAMES + S3_TOOL_NAMES + REPLAY_TOOL_NAMES
+ALL_TOOL_NAMES: tuple[str, ...] = V1_TOOL_NAMES + S3_TOOL_NAMES + REPLAY_TOOL_NAMES + EVOLUTION_TOOL_NAMES
 _INTERNAL_OP_ARGS: frozenset[str] = frozenset({"self", "storage", "auth", "panel", "tracer", "seat", "token"})
 
 
@@ -119,10 +122,10 @@ def dispatch_tool_call(service: ArenaService, tool_name: str, token: str, kwargs
     try:
         return fn(token, **raw_kw)
     except TypeError as exc:
+        if "session_epoch" in str(exc) and "missing" in str(exc):
+            raise ArenaValidationError("缺少必填参数 session_epoch。", error_code="missing_session_epoch", details={"fix_hint": "请传当前有效的 session_epoch（通过 arena_checkin/arena_resume 获取），或后台脚本传 client_role='script'。"}) from None
         raise ArenaValidationError(
-            f"工具 {tool_name} 参数错误: {exc}",
-            error_code="invalid_parameters",
-            details={"allowed_parameters": sorted(allowed)},
+            f"工具 {tool_name} 参数错误: {exc}", error_code="invalid_parameters", details={"allowed_parameters": sorted(allowed)},
         ) from None
 
 
@@ -251,36 +254,36 @@ def build_mcp_server(service: ArenaService, *, default_token: str | None = None)
 
     @mcp.tool()
     def arena_save_debrief(
-        summary: str, kind: str = "nightly_review", focus_stocks: list[str] | None = None,
-        trade_date: str = "", archive_scans: bool | None = None, token: str | None = None,
+        summary: str = "", kind: str = "nightly_review", focus_stocks: list[Any] | None = None,
+        card: dict[str, Any] | None = None, journal: dict[str, Any] | None = None,
+        next_wake_rules: list[dict[str, Any]] | None = None, clear_wake_rules: bool = False,
+        headline: str = "", details: str = "", trade_date: str = "", session_epoch: int | None = None,
+        session_id: str = "", archive_scans: bool | None = None, keep_recent_scans: int = 20, token: str | None = None,
     ) -> dict[str, Any]:
-        """保存 21:00 晚间/周度极简简报卡（≤3 短行、≤220 字、最多 2 个关注标的）并可选归档思考碎片。"""
-        return _run(
-            "arena_save_debrief", token, summary=summary, kind=kind,
-            focus_stocks=focus_stocks, trade_date=trade_date, archive_scans=archive_scans,
-        )
+        """晚间/周度唯一必选原子写接口：一次提交对外 card（headline/summary/details/focus_stocks）、对内小本本 journal（note/tomorrow_calls）与可选 next_wake_rules。"""
+        return _run("arena_save_debrief", token, summary=summary, headline=headline, details=details, kind=kind, focus_stocks=focus_stocks, card=card, journal=journal, next_wake_rules=next_wake_rules, clear_wake_rules=clear_wake_rules, trade_date=trade_date, session_epoch=session_epoch, session_id=session_id, archive_scans=archive_scans, keep_recent_scans=keep_recent_scans)
 
     # ---------------- B. 只读情报侦查 ----------------
 
     @mcp.tool()
-    def get_market_overview(compact: bool = False, sections: list[str] | None = None, replay_uid: str | None = None, thought: str = "", token: str | None = None) -> dict[str, Any]:
-        """大盘全景：AMV 体制、仓位上限、情绪温度计与恐慌广度（可传 compact=True 或 sections 省 Token；战役中自动防剧透）。"""
+    def get_market_overview(compact: bool = True, sections: list[str] | None = None, replay_uid: str | None = None, thought: str = "", token: str | None = None) -> dict[str, Any]:
+        """大盘全景：AMV 体制、仓位上限、情绪温度计与恐慌广度（默认 compact=True；完整版传 compact=False 或指定 sections）。"""
         return _run("get_market_overview", token, compact=compact, sections=sections, replay_uid=replay_uid, thought=thought)
 
     @mcp.tool()
-    def get_sector_leaders(level: str = "L2", top_n: int = 8, sector_code: str | None = None, replay_uid: str | None = None, thought: str = "", token: str | None = None) -> dict[str, Any]:
-        """主线板块强度、盘中实时板块涨幅榜与核心领涨/梯队标的（含 stale 状态标记；战役中自动防剧透）。"""
-        return _run("get_sector_leaders", token, level=level, top_n=top_n, sector_code=sector_code, replay_uid=replay_uid, thought=thought)
+    def get_sector_leaders(level: str = "L2", top_n: int = 8, sector_code: str | None = None, compact: bool = True, replay_uid: str | None = None, thought: str = "", token: str | None = None) -> dict[str, Any]:
+        """主线板块强度、盘中实时板块涨幅榜与核心领涨/梯队标的（默认 compact=True 省略重叠 rank_top；top_n 上限 50）。"""
+        return _run("get_sector_leaders", token, level=level, top_n=top_n, sector_code=sector_code, compact=compact, replay_uid=replay_uid, thought=thought)
 
     @mcp.tool()
-    def get_stock_brief(ts_code: str, daily_limit: int = 60, include_news: bool = True, compact: bool = False, sections: list[str] | None = None, replay_uid: str | None = None, thought: str = "", token: str | None = None) -> dict[str, Any]:
-        """单只标的量价日线、五档盘口、F10、筹码与快讯（支持 compact=True 或 sections=['quote','bars'] 裁剪省 Token）。"""
+    def get_stock_brief(ts_code: str, daily_limit: int = 15, include_news: bool = False, compact: bool = True, sections: list[str] | None = None, replay_uid: str | None = None, thought: str = "", token: str | None = None) -> dict[str, Any]:
+        """单只标的量价日线、五档盘口、F10、筹码与快讯（默认 compact=True CSV 日线、daily_limit=15、include_news=False）。"""
         return _run("get_stock_brief", token, ts_code=ts_code, daily_limit=daily_limit, include_news=include_news, compact=compact, sections=sections, replay_uid=replay_uid, thought=thought)
 
     @mcp.tool()
-    def compare_stocks(ts_codes: list[str], replay_uid: str | None = None, thought: str = "", token: str | None = None) -> dict[str, Any]:
-        """2~8 只候选股横向 PK（供选股对比与淘汰备选；盲测支持 STK-*，可传 thought）。"""
-        return _run("compare_stocks", token, ts_codes=ts_codes, replay_uid=replay_uid, thought=thought)
+    def compare_stocks(ts_codes: list[str], compact: bool = True, sections: list[str] | None = None, replay_uid: str | None = None, thought: str = "", token: str | None = None) -> dict[str, Any]:
+        """2~8 只候选股横向 PK（供选股对比与淘汰备选；盲测支持 STK-*，支持 compact/sections，可传 thought）。"""
+        return _run("compare_stocks", token, ts_codes=ts_codes, compact=compact, sections=sections, replay_uid=replay_uid, thought=thought)
 
     @mcp.tool()
     def get_news_brief(query: str = "", ts_code: str = "", limit: int = 15, replay_uid: str | None = None, thought: str = "", token: str | None = None) -> dict[str, Any]:
@@ -313,37 +316,16 @@ def build_mcp_server(service: ArenaService, *, default_token: str | None = None)
     @mcp.tool()
     def place_order(
         session_epoch: int,
-        ts_code: str,
-        side: str,
-        thesis: str,
-        stop_loss_1r: float,
-        horizon: str,
-        qty: int | None = None,
-        position_pct: float | None = None,
-        order_type: str = "limit",
-        price: float | None = None,
-        rejected_candidates: list[dict[str, Any]] | None = None,
-        max_slippage_pct: float | None = None,
-        allow_stale_limit: bool = False,
-        force_override: bool = False,
-        override_reason: str = "",
-        replay_uid: str | None = None,
-        thought: str = "",
-        client_role: str = "main",
-        client_order_id: str = "",
-        evidence_source: str = "",
-        token: str | None = None,
+        ts_code: str, side: str, thesis: str, stop_loss_1r: float, horizon: str,
+        hypothesis_tag: str = "", qty: int | None = None, position_pct: float | None = None,
+        order_type: str = "limit", price: float | None = None,
+        rejected_candidates: list[dict[str, Any]] | None = None, max_slippage_pct: float | None = None,
+        allow_stale_limit: bool = False, force_override: bool = False, override_reason: str = "",
+        replay_uid: str | None = None, thought: str = "", client_role: str = "main",
+        client_order_id: str = "", evidence_source: str = "", token: str | None = None,
     ) -> dict[str, Any]:
-        """白盒下单到专属模拟宇宙（必填 thesis/stop_loss_1r/horizon；rejected_candidates 选填；伴生 Python 脚本请传 client_role='script' 与 client_order_id 享免踢与 5 分钟防重单）。"""
-        return _run(
-            "place_order", token, session_epoch=session_epoch, ts_code=ts_code, side=side,
-            thesis=thesis, stop_loss_1r=stop_loss_1r, horizon=horizon, qty=qty,
-            position_pct=position_pct, order_type=order_type, price=price,
-            rejected_candidates=rejected_candidates, max_slippage_pct=max_slippage_pct,
-            allow_stale_limit=allow_stale_limit, force_override=force_override,
-            override_reason=override_reason, replay_uid=replay_uid, thought=thought,
-            client_role=client_role, client_order_id=client_order_id, evidence_source=evidence_source,
-        )
+        """白盒下单到专属模拟宇宙（必填 thesis/stop_loss_1r/horizon，建议传 hypothesis_tag 招式ID；伴生脚本传 client_role='script' 与 client_order_id）。"""
+        return _run("place_order", token, session_epoch=session_epoch, ts_code=ts_code, side=side, thesis=thesis, stop_loss_1r=stop_loss_1r, horizon=horizon, hypothesis_tag=hypothesis_tag, qty=qty, position_pct=position_pct, order_type=order_type, price=price, rejected_candidates=rejected_candidates, max_slippage_pct=max_slippage_pct, allow_stale_limit=allow_stale_limit, force_override=force_override, override_reason=override_reason, replay_uid=replay_uid, thought=thought, client_role=client_role, client_order_id=client_order_id, evidence_source=evidence_source)
 
     @mcp.tool()
     def cancel_order(
@@ -355,22 +337,12 @@ def build_mcp_server(service: ArenaService, *, default_token: str | None = None)
 
     @mcp.tool()
     def record_pass(
-        session_epoch: int,
-        reason: str,
-        ts_code: str = "",
-        rejected_candidates: list[dict[str, Any]] | None = None,
-        mood_tag: str = "冷静",
-        replay_uid: str | None = None,
-        thought: str = "",
-        client_role: str = "main",
-        token: str | None = None,
+        session_epoch: int, reason: str, ts_code: str = "", hypothesis_tag: str = "", pass_kind: str = "",
+        rejected_candidates: list[dict[str, Any]] | None = None, mood_tag: str = "冷静",
+        replay_uid: str | None = None, thought: str = "", client_role: str = "main", token: str | None = None,
     ) -> dict[str, Any]:
-        """放弃出手并提交白盒理由与可选淘汰标的，记录守纪 PASS。"""
-        return _run(
-            "record_pass", token, session_epoch=session_epoch, reason=reason,
-            ts_code=ts_code, rejected_candidates=rejected_candidates, mood_tag=mood_tag,
-            replay_uid=replay_uid, thought=thought, client_role=client_role,
-        )
+        """放弃出手并提交白盒理由、招式标签与可选淘汰标的，记录守纪 PASS。"""
+        return _run("record_pass", token, session_epoch=session_epoch, reason=reason, ts_code=ts_code, hypothesis_tag=hypothesis_tag, pass_kind=pass_kind, rejected_candidates=rejected_candidates, mood_tag=mood_tag, replay_uid=replay_uid, thought=thought, client_role=client_role)
 
     @mcp.tool()
     def manage_cond_order(
@@ -484,8 +456,9 @@ def build_mcp_server(service: ArenaService, *, default_token: str | None = None)
         """破壁揭晓本人双盲道场局，获取评分与复盘报告。"""
         return _run("dojo_reveal", token, session_epoch=session_epoch, dojo_uid=dojo_uid, allocations=allocations)
 
-    # ---------------- E. 全景时光机战役（7 工具） ----------------
+    # ---------------- E. 全景时光机战役（7 工具）与自主进化工具 ----------------
     register_replay_tools(mcp, _run)
+    register_evolution_tools(mcp, _run)
 
     # ---------------- 本机 JSON-HTTP 网关端点（纯 Skill 直连 + 一键装机） ----------------
     h_fn, b_fn, c_fn = _make_http_handlers(service)
@@ -499,7 +472,7 @@ def build_mcp_server(service: ArenaService, *, default_token: str | None = None)
 
 def _make_http_handlers(service: ArenaService):
     async def arena_health(_request: Request) -> JSONResponse:
-        return JSONResponse({"ok": True, "service": "agent_arena_gateway", "tools": list(ALL_TOOL_NAMES), "tool_count": len(ALL_TOOL_NAMES)})
+        return JSONResponse({"ok": True, "service": "agent_arena_gateway", "tools": list(ALL_TOOL_NAMES), "tool_count": len(ALL_TOOL_NAMES), "skill_sync_supported": True})
 
     async def arena_bootstrap(request: Request) -> JSONResponse:
         body: dict[str, Any] = {}
@@ -516,15 +489,19 @@ def _make_http_handlers(service: ArenaService):
             err = ArenaAuthError()
             return JSONResponse(err.to_dict(), status_code=err.status_code)
         try:
-            seat = service.auth.authenticate(tok)
-            req_skill_dir = str(body.get("skill_dir") or "").strip()[:260]
+            seat = service.auth.authenticate(tok, allow_pending=True)
+            req_skill_dir, skill_dir_ok = validate_skill_dir(body.get("skill_dir"))
+            if not skill_dir_ok:
+                return JSONResponse({"ok": False, "error": "invalid_skill_dir", "message": "skill_dir 非法：拒绝包含 .. 或越界的路径"}, status_code=400)
             req_bind_tag = str(body.get("bind_tag") or "").strip()[:96]
             req_cwd = str(body.get("cwd") or "").strip()[:260]
             other_sids = {str((o.get("bound_session") or {}).get("session_id") or "").strip() for o in (service.storage.list_seats() or []) if isinstance(o, dict) and str(o.get("agent_id") or "").lower() != seat["agent_id"] and str(o.get("status") or "") != "PAUSED" and str((o.get("bound_session") or {}).get("state") or "BOUND").upper() != "LOST"} - {""}
             bound_sess = auto_bind_calling_session(
                 seat["agent_id"], seat.get("name") or "", bind_tag=req_bind_tag, caller_cwd=req_cwd, exclude_session_ids=other_sids,
             )
-            if req_skill_dir or bound_sess is not None:
+            if seat.get("_is_pending_invite") and seat.get("_pending_invite_id"):
+                seat = mark_invite_bootstrapped(service.storage, str(seat["_pending_invite_id"]), skill_dir=req_skill_dir, bound_session=bound_sess)
+            elif req_skill_dir or bound_sess is not None:
                 def _upd(s: dict[str, Any]) -> None:
                     if req_skill_dir:
                         s["skill_dir"] = req_skill_dir
@@ -534,9 +511,15 @@ def _make_http_handlers(service: ArenaService):
                 seat = service.storage.mutate_seat(seat["agent_id"], _upd)
             host_hdr = str(request.headers.get("host") or f"{DEFAULT_MCP_HOST}:{DEFAULT_MCP_PORT}").strip()
             scheme = str(request.url.scheme or "http")
-            http_base = str(body.get("http_base") or f"{scheme}://{host_hdr}").rstrip("/")
+            http_base = sanitize_http_base(body.get("http_base"), f"{scheme}://{host_hdr}".rstrip("/"))
             bundle = build_bootstrap_bundle(seat, http_base=http_base, raw_token=tok)
-            return JSONResponse(bundle, status_code=200)
+            shash = str(bundle.get("skill_bundle_hash") or "")
+            if shash and not seat.get("_is_pending_invite") and seat.get("agent_id"):
+                service.storage.mutate_seat(
+                    seat["agent_id"],
+                    lambda s, h=shash, ts=now_str(): (s.__setitem__("skill_bundle_hash", h), s.__setitem__("skill_synced_at", ts)),
+                )
+            return JSONResponse(bundle, status_code=200, headers={"X-Arena-Skill-Hash": shash} if shash else None)
         except ArenaError as exc:
             return JSONResponse(exc.to_dict(), status_code=exc.status_code)
         except Exception as exc:  # noqa: BLE001
@@ -557,7 +540,10 @@ def _make_http_handlers(service: ArenaService):
             return JSONResponse(err.to_dict(), status_code=err.status_code)
         try:
             res = dispatch_tool_call(service, tool_name, tok, body)
-            return JSONResponse(res, status_code=200)
+            host_hdr = str(request.headers.get("host") or f"{DEFAULT_MCP_HOST}:{DEFAULT_MCP_PORT}").strip()
+            http_base = f"{request.url.scheme or 'http'}://{host_hdr}".rstrip("/")
+            shash = get_token_skill_hash(service, tok, http_base=http_base)
+            return JSONResponse(res, status_code=200, headers={"X-Arena-Skill-Hash": shash} if shash else None)
         except ArenaError as exc:
             return JSONResponse(exc.to_dict(), status_code=exc.status_code)
         except Exception as exc:  # noqa: BLE001
@@ -569,21 +555,11 @@ def _make_http_handlers(service: ArenaService):
 def build_http_gateway_app(service: ArenaService) -> Starlette:
     """构造无需 fastmcp 依赖的纯轻量 Starlette HTTP 网关（供纯 Skill + arena_client.py 模式直连）。"""
     h_fn, b_fn, c_fn = _make_http_handlers(service)
-    return Starlette(
-        routes=[
-            Route("/arena/health", h_fn, methods=["GET"]),
-            Route("/arena/bootstrap", b_fn, methods=["GET", "POST"]),
-            Route("/arena/call/{tool_name}", c_fn, methods=["POST"]),
-            *skin_pack_starlette_routes(service),
-        ]
-    )
-
+    return Starlette(routes=[Route("/arena/health", h_fn, methods=["GET"]), Route("/arena/bootstrap", b_fn, methods=["GET", "POST"]), Route("/arena/call/{tool_name}", c_fn, methods=["POST"]), *skin_pack_starlette_routes(service)])
 
 def create_default_service(*, data_dir: str | None = None, panel_url: str = DEFAULT_PANEL_URL) -> ArenaService:
     storage = ArenaStorage(base_dir=data_dir or None)
-    auth = AuthManager(storage)
-    panel = PanelClient(base_url=panel_url)
-    return ArenaService(storage, auth, panel)
+    return ArenaService(storage, AuthManager(storage), PanelClient(base_url=panel_url))
 
 
 def main(argv: list[str] | None = None) -> int:

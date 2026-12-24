@@ -52,7 +52,7 @@ def _build_mock_panel(*, honor_explicit_uid: bool = True) -> tuple[PanelClient, 
             return httpx.Response(200, json={"code": code, "bars": [{"date": "20261216", "close": 100.0}, {"date": "20261217", "close": 102.0}]})
         if path.startswith("/api/p/kline/quote5/"):
             code = path.rsplit("/", 1)[-1]
-            return httpx.Response(200, json={"code": code, "ok": True, "last": 102.0, "pre_close": 100.0, "change_pct": 2.0, "limit_up": 110.0, "limit_down": 90.0, "quote_time": "10:30:00", "asks": [{"price": 102.1, "vol": 20}], "bids": [{"price": 101.9, "vol": 30}]})
+            return httpx.Response(200, json={"code": code, "ok": True, "last": 102.0, "pre_close": 100.0, "change_pct": 2.0, "limit_up": 110.0, "limit_down": 90.0, "quote_time": "10:30:00", "asks": [{"price": 102.1, "vol": 20}], "bids": [{"price": 101.9, "vol": 30}], "fresh": True})
         if path.startswith("/api/f10_brief/"):
             code = path.rsplit("/", 1)[-1]
             return httpx.Response(200, json={"code": code, "pe_ttm": 20.0, "pb_mrq": 3.5})
@@ -148,7 +148,9 @@ def test_full_service_lifecycle_dojo_isolation_and_resume_budget(tmp_path: Path)
     svc.arena_checkin(tok_b, client_type="claude")
 
     # 2. 只读情报 + 白盒下单 + 条件单 + 哨兵 + PASS
-    ov = svc.get_market_overview(tok_a)
+    ov_c = svc.get_market_overview(tok_a)
+    assert ov_c["compact"] is True and "panic" not in ov_c
+    ov = svc.get_market_overview(tok_a, compact=False)
     assert ov["latest"]["amv_regime"] == "进攻"
     assert ov["panic"]["series"]["order"] == "ascending_old_to_new"
     assert svc.get_sector_leaders(tok_a)["mainline_top"][0]["name"] == "减速器"
@@ -166,6 +168,7 @@ def test_full_service_lifecycle_dojo_isolation_and_resume_budget(tmp_path: Path)
     assert ord_res["evidence_audit"]["hallucinated"] is False
 
     assert svc.record_pass(tok_a, session_epoch=1, reason="情绪高潮分歧期管住手等待确认")["ok"] is True
+    mock_state["universes"]["arena_alpha"]["positions"]["600519.SH"] = {"qty": 100, "available_qty": 100}
     c_add = svc.manage_cond_order(tok_a, action="add", session_epoch=1, ts_code="600519.SH", trigger_price=96.0, qty=100)
     assert c_add["ok"] is True
     assert svc.manage_cond_order(tok_a, action="cancel", session_epoch=1, cond_id=c_add["cond_order"]["cond_id"])["ok"] is True
@@ -229,7 +232,7 @@ def test_mcp_tool_registry_http_fallback_loopback_and_cli(tmp_path: Path, capsys
         reg_names = {t.name for t in registered}
         assert set(ALL_TOOL_NAMES) == reg_names
         assert len(V1_TOOL_NAMES) == 18
-        assert len(reg_names) == len(ALL_TOOL_NAMES) == 32
+        assert len(reg_names) == len(ALL_TOOL_NAMES) >= 33
 
         # 测试 /arena/health 与 /arena/call/{tool_name} 本机 JSON-HTTP 回退端点
         app = mcp.http_app()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import re
 from typing import Any
 
 from tools.agent_arena import blind_mask as _bm, spectate_pacing as _pacing
@@ -217,6 +218,8 @@ def replay_start(
             f"防背题盲测罩已开启：仅匿名化历史日期（Day-001 起）与证券/板块代码名称（STK-* / SEC-*），"
             f"保留真实股价、涨跌停与初始资金 {real_init_cash:.2f} 元（最小 1 手=100 股）；可直接传 STK-* 与真实报价查票或下单。"
         )
+    if isinstance(seat.get("bound_session"), dict) and seat["bound_session"].get("session_id"):
+        out["session_isolation_notice"] = "考场防污染提示：检测到绑定为日常实盘会话，80~160步战役推演建议使用独立考场会话或完赛后立即日切 arena_resume。"
     return _maybe_mask_and_save(storage, seat["agent_id"], camp, out, day_index=1)
 
 
@@ -237,7 +240,8 @@ def _peer_paused_response(
     lagging_peers: list[dict[str, Any]], notice: str,
 ) -> dict[str, Any]:
     out: dict[str, Any] = {
-        "ok": True, "paused_by_peer": True, "waiting_for_peers": True, "replay_uid": uid,
+        "ok": True, "advanced": False, "retry_after_sec": 3,
+        "paused_by_peer": True, "waiting_for_peers": True, "replay_uid": uid,
         "blind_mode": bool(camp.get("blind_mode")), "lagging_peers": lagging_peers, "notice": notice,
         "session": {k: camp.get(k) for k in ("name", "trade_date", "sim_time", "day_index", "campaign_days", "phase", "phase_label", "revealed", "equity", "cash", "return_pct")},
     }
@@ -268,6 +272,31 @@ def _attach_urgent_lifelines(storage: ArenaStorage, agent_id: str, uid: str, out
     out["notice"] = f"{lead} ｜ {out['notice']}" if out.get("notice") else lead
 
 
+def _fix_step_note_actual(note: str, prev_sim: str, next_sim: str) -> tuple[str, str]:
+    """按响应里的真实时钟跨度校正「+N 分钟」限幅文案（跨午休按交易分钟计算），返回 (校正后 note, 实际跨度说明)。"""
+    def _hm_min(s: Any) -> tuple[int, str] | None:
+        m = re.search(r"(\d{1,2}):(\d{2})", str(s or ""))
+        if not m:
+            return None
+        hh, mm = int(m.group(1)), int(m.group(2))
+        if not (0 <= hh <= 23 and 0 <= mm <= 59):
+            return None
+        return hh * 60 + mm, f"{hh:02d}:{mm:02d}"
+    pre_t, post_t = _hm_min(prev_sim), _hm_min(next_sim)
+    if not note or pre_t is None or post_t is None or post_t[0] <= pre_t[0]:
+        return note, ""
+    pre, pre_lbl = pre_t
+    post, post_lbl = post_t
+    # 若跨过午休 11:30–13:00，扣除重叠的 90 分钟午休时间
+    lunch_overlap = max(0, min(post, 13 * 60) - max(pre, 11 * 60 + 30))
+    actual = post - pre - lunch_overlap
+    claimed = {int(x) for x in re.findall(r"\+(\d+)\s*分钟", note)}
+    if claimed and actual not in claimed:
+        add = f"（本次时钟实际推进 {pre_lbl}→{post_lbl}，共 +{actual} 分钟）"
+        return f"{note.rstrip('。；; ')}{add}。", add
+    return note, ""
+
+
 def replay_step(
     storage: ArenaStorage, auth: AuthManager, panel: PanelClient, seat: dict[str, Any], *,
     session_epoch: int, replay_uid: str = "", minutes: int | None = None, step: str | None = None,
@@ -284,6 +313,7 @@ def replay_step(
         ctrl, str(camp.get("sim_time") or "08:30:00"),
         minutes=minutes, step=step, target_time=target_time,
     )
+    prev_sim_time = str(camp.get("sim_time") or "08:30:00")
     peer_gate = _pacing.gate_peer_intraday(
         storage, seat["agent_id"], camp,
         minutes=eff_min, step=eff_step, target_time=eff_tgt,
@@ -334,7 +364,16 @@ def replay_step(
     }
     if clamp_note:
         out["pacing_clamped"] = True
+        clamp_note, actual_note = _fix_step_note_actual(clamp_note, prev_sim_time, str(camp.get("sim_time") or ""))
         out["pacing_note"] = clamp_note
+        if actual_note:
+            out["pacing_actual_note"] = actual_note
+        cur_notice = str(out.get("notice") or "").strip()
+        if clamp_note not in cur_notice:
+            out["notice"] = f"{cur_notice}；{clamp_note}" if cur_notice else clamp_note
+    elif ctrl.get("spectate_active") and not _pacing.is_viewer_watching(ctrl):
+        out["pacing_clamped"] = False
+        out["pacing_note"] = "观战心跳已超时，本次按未限幅步幅推进。"
     _attach_urgent_lifelines(storage, seat["agent_id"], uid, out)
     return _maybe_mask_and_save(storage, seat["agent_id"], camp, out)
 
@@ -507,13 +546,27 @@ def replay_stop(
 
     fill_cnt = len(execs)
     rt_cnt = int(summary["trade_count"]) if summary.get("trade_count") is not None else (fill_cnt // 2)
+    g_prof = sum(float(e.get("realized_pnl") or 0.0) for e in execs if isinstance(e, dict) and float(e.get("realized_pnl") or 0.0) > 0)
+    g_loss = sum(abs(float(e.get("realized_pnl") or 0.0)) for e in execs if isinstance(e, dict) and float(e.get("realized_pnl") or 0.0) < 0)
+    pf_val = round(min(3.0, g_prof / g_loss), 2) if g_loss > 1e-9 else (3.0 if g_prof > 0 else None)
+    camp_evs = [e for e in storage.read_events(seat["agent_id"], limit=0) if str(e.get("sim_uid") or "") == uid]
+    sc_flags = {"SELF_CONTRACT_SINGLE_CAP", "SELF_CONTRACT_TOTAL_CAP", "SELF_CONTRACT_SL_WIDE", "SELF_CONTRACT_1R_EQUITY"}
+    ev_viol_cnt = sum(1 for e in camp_evs if str(e.get("event_type") or "") == "ORDER_SUBMIT" and not (e.get("payload") or {}).get("kind") and any(isinstance(b, dict) and b.get("code") in sc_flags for b in ((e.get("payload") or {}).get("style_breaches") or [])))
+    dec_viol_cnt = sum(1 for d in decs if isinstance(d, dict) and any(f in sc_flags for f in (d.get("discipline_flags") or [])))
+    viol_total = max(ev_viol_cnt, dec_viol_cnt)
+    buy_decs = [d for d in decs if isinstance(d, dict) and str(d.get("action") or "").upper() == "BUY"]
+    c_1r = round(max(0, sum(1 for d in buy_decs if float(d.get("stop_loss_1r") or 0) > 0) - viol_total) / len(buy_decs) * 100.0, 1) if buy_decs else None
+    is_sq = str(camp.get("cohort_id") or "").lower().startswith("coh_") or int(camp.get("peer_count") or 0) >= 2
     final_summary = {
         "final_equity": summary.get("equity") if summary.get("equity") is not None else camp.get("equity"),
         "return_pct": summary.get("total_return_pct") if summary.get("total_return_pct") is not None else camp.get("return_pct"),
         "max_drawdown_pct": summary.get("max_drawdown_pct"), "win_rate": summary.get("win_rate"),
+        "profit_factor": pf_val, "gross_profit": round(g_prof, 2), "gross_loss": round(g_loss, 2),
+        "discipline_1r_rate_pct": c_1r, "xp_awarded": 60 if is_sq else 50,
+        "traded_codes": sorted({str(e.get("ts_code") or "").upper() for e in execs if isinstance(e, dict) and e.get("ts_code")}),
         "trade_count": rt_cnt, "roundtrip_count": rt_cnt, "fill_count": fill_cnt,
         "pass_count": sum(1 for d in decs if isinstance(d, dict) and str(d.get("action") or "").upper() == "PASS"),
-        "violation_count": sum(1 for d in decs if isinstance(d, dict) and d.get("discipline_flags")),
+        "violation_count": viol_total,
         "days_completed": int(camp.get("day_index") or 1),
         "end_date": str(uni.get("trade_date") or camp.get("trade_date") or ""),
     }
@@ -536,6 +589,7 @@ def replay_stop(
         "initial_cash": camp.get("initial_cash"),
         "day_reports": copy.deepcopy(camp.get("day_reports") or []),
         "final_summary": copy.deepcopy(final_summary),
+        "context_rollover_hint": "战役推演已完赛；建议新开日度会话运行 arena_resume 轻装接续（≤1,500 tokens），避免历史虚拟K线滞留日常看盘会话。",
     }
     if camp.get("blind_mode") and isinstance(camp.get("blind_spec"), dict):
         masked_stop = _bm.mask_payload(camp["blind_spec"], out, current_day_index=camp.get("day_index"))

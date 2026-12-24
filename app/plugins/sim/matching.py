@@ -367,7 +367,7 @@ def match_order(
     if isinstance(quote5, dict):
         raw_res, default_reason = _am.match_order_book(side, qty, order_type=otype, limit_price=lp_arg, quote=quote5, ts_code=ts_code, slippage_bps=slip_bps if otype in ("market", "auction") else 0.0, limit_up=limit_up, limit_down=limit_down, allow_stale=allow_off_hours, allow_odd_lot=odd_clear, strict_price_cage=bool(cfg.get("strict_price_cage", True)), is_call_auction=(otype == "auction"), pending_mode=pending_mode), "quote5"
     elif isinstance(bar, dict):
-        raw_res, default_reason = _am.match_historical_bar(side, qty, order_type=otype, limit_price=lp_arg, bar=bar, ts_code=ts_code, slippage_bps=slip_bps, max_vol_ratio=float(cfg.get("max_vol_ratio", 0.25)), limit_up=limit_up, limit_down=limit_down, allow_odd_lot=odd_clear, strict_limit_fill=bool(cfg.get("strict_limit_fill", False)), strict_price_cage=bool(cfg.get("strict_price_cage", True)) and bool(bar.get("is_spot", False)) and (not pending_mode), is_call_auction=(otype == "auction"), market_price_mode=str(order.get("market_price_mode") or "close"), default_volume_unit="shares"), "bar"
+        raw_res, default_reason = _am.match_historical_bar(side, qty, order_type=otype, limit_price=lp_arg, bar=bar, ts_code=ts_code, slippage_bps=slip_bps if otype in ("market", "auction") else 0.0, max_vol_ratio=float(cfg.get("max_vol_ratio", 0.25)), limit_up=limit_up, limit_down=limit_down, allow_odd_lot=odd_clear, strict_limit_fill=bool(cfg.get("strict_limit_fill", False)), strict_price_cage=bool(cfg.get("strict_price_cage", True)) and bool(bar.get("is_spot", False)) and (not pending_mode), is_call_auction=(otype == "auction"), market_price_mode=str(order.get("market_price_mode") or "close"), default_volume_unit="shares"), "bar"
     else:
         return _outcome("REJECTED", "NO_MARKET_DATA", "缺少 quote5 或 bar 行情输入", order)
     b_status = str(raw_res.get("status") or "REJECTED")
@@ -424,8 +424,21 @@ def apply_fill_to_state(state: dict[str, Any], order: dict[str, Any], match_resu
         realized_pct_out = round((realized_out / cost_closed) * 100.0, 2) if cost_closed > 0 else 0.0
         state["realized_pnl"] = round(float(state.get("realized_pnl") or 0.0) + realized_out, 2)
         sync_position_fields(pos, trade_date, mark_price=px, t_plus_zero=t0, state=state)
-        if int(pos.get("qty") or 0) <= 0:
+        rem_pos_qty = int(pos.get("qty") or 0)
+        if rem_pos_qty <= 0:
             positions.pop(ts_code, None)
+        td_d8 = norm_date8(trade_date)
+        sim_close_ts = _resolve_sim_close_ts(state, td_d8, fallback_ts=str(order.get("ts") or "") or None)
+        for co in (state.get("cond_orders") or []):
+            if not isinstance(co, dict) or str(co.get("status") or "ACTIVE").upper() != "ACTIVE":
+                continue
+            if normalize_ts_code(str(co.get("ts_code") or co.get("code") or "")) != ts_code or str(co.get("side") or "SELL").upper() != "SELL":
+                continue
+            if rem_pos_qty <= 0:
+                co["status"], co["closed_at"], co["cancel_reason"] = "CANCELLED", sim_close_ts, "position_closed"
+            elif (c_qty := int(co.get("qty") or 0)) > rem_pos_qty:
+                co.setdefault("orig_qty", c_qty)
+                co["qty"], co["adjusted_at"], co["adjust_reason"] = rem_pos_qty, sim_close_ts, "position_reduced"
     return {
         "exec_id": f"ex_{uuid.uuid4().hex[:12]}", "order_id": str(order.get("order_id") or f"ord_{uuid.uuid4().hex[:10]}"),
         "ts": str(order.get("ts") or now_str()), "trade_date": trade_date, "ts_code": ts_code,
@@ -437,6 +450,7 @@ def apply_fill_to_state(state: dict[str, Any], order: dict[str, Any], match_resu
         "tag": str(order.get("tag") or order.get("logic_tag") or ""), "logic_tag": str(order.get("logic_tag") or order.get("tag") or ""),
         "mood_tag": str(order.get("mood_tag") or ""), "stop_loss_1r": float(stop_loss) if stop_loss is not None else None,
         "discipline_flags": list(order.get("discipline_flags") or []), "reason": str(match_result.get("reason") or ""),
+        **({"source": str(order["source"])} if order.get("source") else {}), **({"cond_id": str(order["cond_id"])} if order.get("cond_id") else {}),
     }
 
 def execute_order(state: dict[str, Any], order: dict[str, Any], **kwargs: Any) -> tuple[dict[str, Any] | None, dict[str, Any]]:
@@ -444,6 +458,15 @@ def execute_order(state: dict[str, Any], order: dict[str, Any], **kwargs: Any) -
     return (apply_fill_to_state(state, order, res, t_plus_zero=kwargs.get("t_plus_zero")), res) if (res["status"] in ("FILLED", "PARTIAL") and res["filled_qty"] > 0) else (None, res)
 
 # ------------------------------------------------------------ 条件单评估 & 纪律审计官
+
+def _resolve_sim_close_ts(state: dict[str, Any] | None, td_d8: str, *, fallback_ts: str | None = None) -> str:
+    """回放态统一返回仿真时间戳，非回放态返回当前系统时间。"""
+    if fallback_ts:
+        return fallback_ts
+    if isinstance(state, dict) and len(td_d8) == 8 and str(state.get("mode") or "live_paper") != "live_paper":
+        return f"{td_d8[:4]}-{td_d8[4:6]}-{td_d8[6:8]} {str(state.get('sim_time') or '15:00:00')}"
+    return now_str()
+
 
 def evaluate_cond_orders(
     cond_orders: list[dict[str, Any]], market_by_code: dict[str, dict[str, Any]], *,
@@ -458,7 +481,7 @@ def evaluate_cond_orders(
             continue
         if (vu_raw := cond.get("valid_until")) and len(td_d8) == 8 and (vu_d8 := norm_date8(vu_raw)) and vu_d8 < td_d8:
             cond["status"] = "EXPIRED"
-            cond.setdefault("closed_at", now_str())
+            cond.setdefault("closed_at", _resolve_sim_close_ts(state, td_d8))
             continue
         code = normalize_ts_code(str(cond.get("ts_code") or ""))
         snap = market_by_code.get(code) or market_by_code.get(str(cond.get("ts_code") or ""))
@@ -466,41 +489,44 @@ def evaluate_cond_orders(
             continue
         hi_px, lo_px = float(snap.get("high") or last_px), float(snap.get("low") or last_px)
         ctype, trig_px = str(cond.get("type") or "").lower(), float(cond.get("trigger_price") or 0.0)
-        fired, fire_price, detail, side = False, last_px, "", str(cond.get("side") or "").upper()
+        fired, fire_price, trig_line, detail, side = False, last_px, None, "", str(cond.get("side") or "").upper()
         if ctype == "stop_loss":
             side = "SELL"
             if trig_px > 0 and lo_px <= trig_px + 1e-9:
-                fired, fire_price, detail = True, min(last_px, trig_px), f"触发止损 {lo_px:.3f} <= {trig_px:.3f}"
+                fired, fire_price, trig_line, detail = True, min(last_px, trig_px), trig_px, f"触发止损 {lo_px:.3f} <= {trig_px:.3f}"
         elif ctype in ("take_profit", "breakout_buy"):
             side = "SELL" if ctype == "take_profit" else "BUY"
             if trig_px > 0 and hi_px >= trig_px - 1e-9:
-                fired, fire_price, detail = True, max(last_px, trig_px), f"{'触发止盈' if ctype == 'take_profit' else '突破买入触发'} {hi_px:.3f} >= {trig_px:.3f}"
+                fired, fire_price, trig_line, detail = True, max(last_px, trig_px), trig_px, f"{'触发止盈' if ctype == 'take_profit' else '突破买入触发'} {hi_px:.3f} >= {trig_px:.3f}"
         elif ctype == "trailing_sell":
             side = "SELL"
             trail_pct, prev_peak = float(cond.get("trail_pct") or 0.0), float(cond.get("peak_price") or 0.0)
             if trail_pct > 0 and prev_peak > 0 and lo_px <= (prev_stop := prev_peak * (1.0 - trail_pct / 100.0)) + 1e-9:
-                fired, fire_price, detail = True, min(last_px, prev_stop), f"移动止盈回撤触发：前峰值 {prev_peak:.3f}，止盈线 {prev_stop:.3f}"
+                fired, fire_price, trig_line, detail = True, min(last_px, prev_stop), prev_stop, f"移动止盈回撤触发：前峰值 {prev_peak:.3f}，止盈线 {prev_stop:.3f}"
             peak = max(prev_peak, hi_px)
             cond["peak_price"] = round(peak, 4)
             if trail_pct > 0 and peak > 0:
                 stop_line = peak * (1.0 - trail_pct / 100.0)
                 cond["stop_line"] = round(stop_line, 4)
                 if not fired and last_px <= stop_line + 1e-9:
-                    fired, fire_price, detail = True, min(last_px, stop_line), f"移动止盈回撤触发：峰值 {peak:.3f}，止盈线 {stop_line:.3f}"
+                    fired, fire_price, trig_line, detail = True, min(last_px, stop_line), stop_line, f"移动止盈回撤触发：峰值 {peak:.3f}，止盈线 {stop_line:.3f}"
         elif ctype == "ma5_break":
             side = "SELL"
             ma5 = snap.get("ma5") if snap.get("ma5") is not None else cond.get("ma5")
             if ma5 is not None and float(ma5) > 0 and last_px < float(ma5) - 1e-9:
-                fired, fire_price, detail = True, last_px, f"跌破 MA5 触发 {last_px:.3f} < {float(ma5):.3f}"
+                fired, fire_price, trig_line, detail = True, last_px, float(ma5), f"跌破 MA5 触发 {last_px:.3f} < {float(ma5):.3f}"
         if not fired:
             continue
+        if trig_line is not None:
+            cond["triggered_threshold"] = round(float(trig_line), 4)
         t1_blocked = side == "SELL" and isinstance(state, dict) and compute_available_qty((state.get("positions") or {}).get(code), trade_date, code, t_plus_zero=t0, state=state) <= 0
         c_otype, c_lp_raw = str(cond.get("order_type") or "market").strip().lower(), cond.get("limit_price")
         triggered.append({
             "cond_id": str(cond.get("cond_id") or cond.get("id") or ""), "ts_code": code, "type": ctype, "side": side,
             "qty": int(cond.get("qty") or 0), "order_type": c_otype if c_otype in ("limit", "market") else "market",
             "limit_price": round_price(float(c_lp_raw), code) if (c_lp_raw is not None and float(c_lp_raw) > 0) else None,
-            "trigger_price": round_price(fire_price, code), "detail": detail, "t1_blocked": t1_blocked, "cond": copy.deepcopy(cond),
+            "trigger_price": round_price(fire_price, code), "trigger_line": round(float(trig_line), 4) if trig_line is not None else None,
+            "detail": detail, "t1_blocked": t1_blocked, "cond": copy.deepcopy(cond),
         })
     return triggered
 
@@ -520,8 +546,27 @@ def audit_discipline(
     gates = env.get("gates") if isinstance(env.get("gates"), dict) else {}
     is_arena = bool(((state.get("meta") or {}).get("arena_agent_id")) or cfg.get("autonomous_position_sizing"))
     cap_pct = env.get("position_cap_pct") if env.get("position_cap_pct") is not None else (env["position_cap"].get("final_pct") if isinstance(env.get("position_cap"), dict) else None)
-    if str(env.get("gate_status") or "").lower() == "red" or str(gates.get("emotion") or "").lower() == "red" or (cap_pct is not None and float(cap_pct) <= 0):
-        flags.append({"code": "RED_GATE", "label": "红灯硬干", "detail": "当前情绪/仓位三道门处于红灯禁开仓状态，强行开新仓属严重违纪", "severity": "violation"})
+    reg_obj, sent_obj = env.get("regime"), (env.get("sentiment") if isinstance(env.get("sentiment"), dict) else {})
+    reg_state = reg_obj.get("state") if isinstance(reg_obj, dict) else reg_obj
+    sent_stage, sent_score = sent_obj.get("stage"), sent_obj.get("score")
+    gate_st = str(env.get("gate_status") or gates.get("emotion") or "").lower() or "unknown"
+    cap_zero = cap_pct is not None and float(cap_pct) <= 0
+    bear_ice = reg_state == "空" and sent_stage in ("退潮", "冰点")
+    is_red = gate_st == "red" or str(gates.get("emotion") or "").lower() == "red" or cap_zero
+    gate_details = {
+        "gate_status": "red" if is_red else gate_st,
+        "amv_regime": reg_state, "sentiment_stage": sent_stage, "sentiment_score": sent_score,
+        "position_cap_pct": cap_pct, "trend_baseline_ref_pct": cap_pct, "arena_blocking": not is_arena,
+        "red_triggers": [k for k, v in (("position_cap_zero", cap_zero), ("bear_and_ebb_or_ice", bear_ice)) if v] or (["env_gate_red"] if is_red else []),
+        "rule": (
+            "客观市场气象遥测（竞技场零拦截、零扣分）：trend_baseline_ref_pct 为面板右侧趋势基准参考值（非席位仓位上限），右侧趋势派可顺向控仓，冰点转折/左侧潜伏/动量突破等流派可自主逆向或突破利用"
+            if is_arena else
+            "position_cap_pct<=0 或 (amv_regime=='空' 且 sentiment_stage∈{'退潮','冰点'}) 时触发 RED_GATE 红灯禁开新仓；当 cap_pct>0 且情绪进入分歧/修复/发酵时自动转黄/绿灯放行"
+        ),
+    }
+    if (not is_arena) and is_red:
+        snap_txt = f"（当前 AMV={reg_state or '—'}、情绪={sent_stage or '—'}{f'/{sent_score}' if sent_score is not None else ''}、仓位上限={cap_pct if cap_pct is not None else '—'}%）"
+        flags.append({"code": "RED_GATE", "label": "红灯硬干", "detail": f"当前情绪/仓位三道门处于红灯禁开仓状态{snap_txt}，强行开新仓属严重违纪", "severity": "violation"})
     if (not is_arena) and cap_pct is not None and float(cap_pct) > 0 and equity > 0 and (proj_ratio := (eq_info["market_value"] + order_val) / equity * 100.0) > float(cap_pct) + 1e-6:
         flags.append({"code": "OVER_CAP", "label": "超仓红线", "detail": f"成交后总仓位约 {proj_ratio:.1f}% > AMV 上限 {float(cap_pct):.0f}%", "severity": "violation"})
     chasing_th, day_pct = float(cfg.get("chasing_pct_threshold", 7.0)), order.get("change_pct")
@@ -532,11 +577,11 @@ def audit_discipline(
             day_pct = float(quote_or_bar["change_pct"])
         elif (pc := float(quote_or_bar.get("prev_close") or 0.0)) > 0 and (cur := float(quote_or_bar.get("close") or quote_or_bar.get("last") or px or 0.0)) > 0:
             day_pct = (cur / pc - 1.0) * 100.0
-    if day_pct is not None and float(day_pct) > chasing_th and not (bool(order.get("in_plan", False)) or str(order.get("logic_tag") or "") in ("计划打板", "计划突破")):
+    if (not is_arena) and day_pct is not None and float(day_pct) > chasing_th and not (bool(order.get("in_plan", False)) or str(order.get("logic_tag") or "") in ("计划打板", "计划突破")):
         flags.append({"code": "CHASING_HIGH", "label": "情绪追高", "detail": f"当日涨幅 {float(day_pct):.2f}% > {chasing_th:.1f}% 且未标注计划内打板/突破", "severity": "warn"})
     max_single = float(cfg.get("max_single_pos_pct", 0.35))
     existing_mv = float(ep.get("market_value") or 0.0) if isinstance(ep := (state.get("positions") or {}).get(ts_code), dict) else 0.0
     if (not is_arena) and (proj_single := (existing_mv + order_val) / equity if equity > 0 else 0.0) > max_single + 1e-6:
         flags.append({"code": "OVER_CONCENTRATED", "label": "单票重仓", "detail": f"成交后单票占比约 {proj_single * 100:.1f}% > 红线 {max_single * 100:.0f}%", "severity": "violation"})
     has_viol = any(f["severity"] == "violation" for f in flags)
-    return {"flags": flags, "flag_codes": [f["code"] for f in flags], "requires_cooldown": has_viol, "cooldown_sec": cooldown_sec, "severity": "violation" if has_viol else ("warn" if flags else "ok"), "is_compliant": not has_viol}
+    return {"flags": flags, "flag_codes": [f["code"] for f in flags], "gate_details": gate_details, "requires_cooldown": has_viol, "cooldown_sec": cooldown_sec, "severity": "violation" if has_viol else ("warn" if flags else "ok"), "is_compliant": not has_viol}

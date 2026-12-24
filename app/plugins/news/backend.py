@@ -146,8 +146,7 @@ def register(ctx):  # noqa: ANN001
     def _resolve_date8(date: str, dates: list[str] | None = None) -> str:
         in_rep, _, _, rep_d8 = _sim_replay_clock()
         req = (date or "").strip().replace("-", "")[:8]
-        if in_rep and rep_d8 and req and req > rep_d8:
-            req = rep_d8
+        # 回放态请求未来日：不回落为回放日（fail-closed），保留请求日，由调用方返回空集
         # 库文件在、表空：返回空串，由端点给 200 空态；库文件缺失仍由 _conn_or_503 → 503
         return req or ((dates if dates is not None else _dates()) or [rep_d8 if in_rep else ""])[0]
 
@@ -362,6 +361,9 @@ def register(ctx):  # noqa: ANN001
             _conn_or_503().close()
             return {"ok": True, "view": view, "date": "", "total": 0, "offset": offset, "limit": limit, "rows": [],
                     "focus_ok": focus is not None, "focus_reason": focus_reason}
+        in_rep, _, _, rep_d8 = _sim_replay_clock()
+        if in_rep and rep_d8 and date8 > rep_d8:
+            return {"ok": True, "view": view, "date": date8, "total": 0, "offset": offset, "limit": limit, "rows": [], "focus_ok": focus is not None, "focus_reason": focus_reason}
         if code_raw := (code or "").strip():
             code6, span = _normalize_code6(code_raw), (days if days > 0 else 30)
             extra, rows = {"code": code6, "days": span, "strict": strict, "filtered_out": 0}, []

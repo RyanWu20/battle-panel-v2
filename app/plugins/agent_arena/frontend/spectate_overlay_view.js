@@ -1,7 +1,9 @@
 // app/plugins/agent_arena/frontend/spectate_overlay_view.js · 全站 AI 伴飞顶栏进度导播条 × 独立分体桌宠样式（零裸色、z-index<=200）
 import { esc, fmtNum, pct, clsSign } from '../../../web/shared/format.js';
 import { renderPixelAvatarSvg } from './pixel_avatar.js?v=0.9.2';
+import { renderPetAvatarImg, resolveChibiSkinId } from './companion_sprites.js?v=0.9.2';
 import { renderSpectateFightersHtml } from './spectate_fighters.js?v=0.9.2';
+import { bubbleKey } from './spectate_multi_bubbles.js?v=0.9.2';
 
 export const SPECTATE_LAYER_ID = 'aa-spectate-layer';
 export const SPECTATE_STYLE_ID = 'aa-spectate-overlay-css';
@@ -65,6 +67,9 @@ html[data-aa-spectate="1"] .sim-hud .sim-hud-badge{background:var(--accent-solid
 .aa-sp-bub.is-down{border-color:color-mix(in srgb,var(--down) 65%,var(--line));box-shadow:var(--shadow-pop),var(--card-hairline),inset 3px 0 0 var(--down-solid)}
 .aa-sp-bub.is-warn{border-color:color-mix(in srgb,var(--warn) 65%,var(--line));box-shadow:var(--shadow-pop),var(--card-hairline),inset 3px 0 0 var(--warn)}
 .aa-sp-bub-hd{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.aa-sp-bub-pet{display:inline-flex;align-items:center;gap:4px;padding:1px 6px 1px 2px;border-radius:var(--radius-pill);background:color-mix(in srgb,var(--card2) 86%,var(--bg));border:1px solid var(--line-soft);font-size:0.65rem;font-weight:600;color:var(--fg);white-space:nowrap;flex:0 0 auto;max-width:98px}
+.aa-sp-bub-pet .aa-pet-av-img,.aa-sp-bub-pet .aa-pet-av-px{width:18px;height:18px;border-radius:50%;object-fit:cover;flex:0 0 auto;background:var(--card)}
+.aa-sp-bub-pname{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .aa-sp-bub-kind{font-weight:700;color:var(--fg-strong)}
 .aa-sp-bub.is-up .aa-sp-bub-kind{color:var(--up-ink)}
 .aa-sp-bub.is-down .aa-sp-bub-kind{color:var(--down-ink)}
@@ -79,11 +84,18 @@ html[data-aa-spectate="1"] .sim-hud .sim-hud-badge{background:var(--accent-solid
 .aa-sp-pet-unit.is-cur{z-index:197}
 .aa-sp-pet-unit.is-dragging{z-index:199;cursor:grabbing}
 .aa-sp-pet-unit.is-dragging .aa-sp-fighter{transform:scale(1.04)}
-.aa-sp-overhead-slot,.aa-sp-body-slot{display:flex;flex-direction:column;align-items:center}
+.aa-sp-overhead-slot{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);margin-bottom:4px;display:flex;flex-direction:column;align-items:center;gap:3px;max-width:180px}
+.aa-sp-body-slot{display:flex;flex-direction:column;align-items:center}
 .aa-sp-overhead{position:relative;max-width:172px;padding:4px 8px;border-radius:var(--radius-md);background:color-mix(in srgb,var(--card) 94%,transparent);border:1px solid color-mix(in srgb,var(--accent) 45%,var(--line));box-shadow:var(--shadow-pop);color:var(--fg-strong);font-size:0.68rem;line-height:1.35;text-align:center;word-break:break-word}
 .aa-sp-overhead::after{content:'';position:absolute;left:50%;bottom:-5px;width:8px;height:8px;margin-left:-4px;background:color-mix(in srgb,var(--card) 94%,transparent);border-right:1px solid color-mix(in srgb,var(--accent) 45%,var(--line));border-bottom:1px solid color-mix(in srgb,var(--accent) 45%,var(--line));transform:rotate(45deg)}
 .aa-sp-overhead.is-peer{font-size:0.64rem;padding:3px 7px;color:var(--fg);border-color:color-mix(in srgb,var(--line) 85%,var(--accent))}
 .aa-sp-overhead.is-peer::after{border-right-color:color-mix(in srgb,var(--line) 85%,var(--accent));border-bottom-color:color-mix(in srgb,var(--line) 85%,var(--accent))}
+.aa-sp-overhead.is-up{border-color:color-mix(in srgb,var(--up) 64%,var(--line))}
+.aa-sp-overhead.is-down{border-color:color-mix(in srgb,var(--down) 64%,var(--line))}
+.aa-sp-overhead.is-warn{border-color:color-mix(in srgb,var(--warn) 64%,var(--line))}
+.aa-sp-overhead.is-prev{opacity:.58;font-size:0.61rem;padding:2px 6px;transform:scale(.9);transform-origin:bottom center;filter:saturate(.7);animation:aaSpPrevIn var(--fx-base) var(--ease-out)}
+.aa-sp-overhead.is-prev::after{display:none}
+@keyframes aaSpPrevIn{from{opacity:.18;transform:scale(.82)}to{opacity:.58;transform:scale(.9)}}
 .aa-sp-fighter{border:0;background:transparent;border-radius:var(--radius-sm);padding:2px 4px;display:inline-flex;flex-direction:column;align-items:center;gap:2px;cursor:inherit;font-family:inherit;color:var(--fg);transition:transform var(--fx-fast) var(--ease-press),opacity var(--fx-fast) var(--ease-standard)}
 .aa-sp-fighter:hover{transform:translateY(-2px)}
 .aa-sp-fighter.is-on .aa-chibi-img{filter:drop-shadow(0 4px 10px color-mix(in srgb,var(--accent) 44%,transparent))}
@@ -155,14 +167,20 @@ export function buildSpectateBubbleHtml(b) {
   const mainTxt = b.thought ? `“${esc(b.thought)}”` : esc(b.detail || '');
   const subTxt = (b.thought && b.detail && b.detail !== b.thought) ? esc(b.detail) : '';
   const pillTxt = b.price_pill ? `<span class="aa-mono">${esc(b.price_pill)}</span>` : '';
+  const hasOwner = Boolean(b.agent_name || b.chibi_skin || b.agent_id);
+  const ownerHtml = hasOwner
+    ? `<span class="aa-sp-bub-pet" title="${esc(b.agent_name || b.agent_id || '')}">${renderPetAvatarImg(resolveChibiSkinId(b.chibi_skin || '', { agent_id: b.agent_id || '', name: b.agent_name || '' }), { size: 18 })}${b.agent_name ? `<span class="aa-sp-bub-pname">${esc(b.agent_name)}</span>` : ''}</span>`
+    : '';
+  const bKey = bubbleKey(b);
   return `
-    <div class="aa-sp-bub${toneCls}" data-sp-bub-seq="${esc(b.seq)}">
+    <div class="aa-sp-bub${toneCls}" data-sp-bub-seq="${esc(bKey)}">
       <div class="aa-sp-bub-hd">
+        ${ownerHtml}
         <span>${esc(b.icon || '🤖')}</span>
         <span class="aa-sp-bub-kind">${esc(b.kind || 'AI 动态')}</span>
         ${stkBtn}${blindTag}
         <span class="aa-sp-bub-tm">${esc(b.sim_time || '')}</span>
-        <button type="button" class="aa-sp-bub-x" data-sp-dismiss="${esc(b.seq)}" aria-label="关闭气泡">✕</button>
+        <button type="button" class="aa-sp-bub-x" data-sp-dismiss="${esc(bKey)}" aria-label="关闭气泡">✕</button>
       </div>
       ${mainTxt ? `<div class="aa-sp-bub-thought">${mainTxt}</div>` : ''}
       ${(subTxt || pillTxt) ? `<div class="aa-sp-bub-det">${subTxt}${subTxt && pillTxt ? ' · ' : ''}${pillTxt}</div>` : ''}
@@ -184,6 +202,11 @@ export function buildSpectateHudMidHtml(m) {
   const [paceLbl, paceTip] = PACE_META[paceId];
   const retVal = sess.return_pct ?? sess.pnl_pct;
   const retCls = clsSign(retVal, 'aa-up', 'aa-down');
+  const multiPet = Array.isArray(m.peerReplays) && m.peerReplays.length >= 2;
+  const scopeAll = m.bubbleScope !== 'current';
+  const scopeBtn = multiPet
+    ? `<button type="button" class="aa-sp-chip${scopeAll ? ' is-on' : ''}" data-sp-act="cycle-bubble-scope" data-sp-bubble-scope="${scopeAll ? 'all' : 'current'}" title="${scopeAll ? '正在聚合全场参战宠物的动态气泡（点击切为仅播报当前席位）' : '仅播报当前观战席位的气泡（点击切为聚合全场参战宠物的全场播报）'}">📡 ${scopeAll ? '全场播报' : '仅当前'}</button>`
+    : '';
 
   return `
     <span class="aa-sp-hud-playgrp">
@@ -205,6 +228,7 @@ export function buildSpectateHudMidHtml(m) {
     </div>
     ${m.campaignFinished ? `<button type="button" class="aa-sp-ibtn is-up" data-sp-act="finish-to-report" title="战役已完赛，前往查看完整战报">🏁 完赛 <span class="${retCls}">${retVal != null ? pct(retVal) : ''}</span> · 📊 战报</button>` : ''}
     <button type="button" class="aa-sp-chip${m.feedOpen ? ' is-on' : ''}" data-sp-act="toggle-feed" title="展开/收起 AI 盘中决策轨迹流">轨迹(${(m.feedItems || []).length})</button>
+    ${scopeBtn}
     <button type="button" class="aa-sp-ibtn${m.menuOpen ? ' is-on' : ''}" data-sp-act="toggle-menu" title="快捷切页（盘中/板块/快讯）、持仓透视与终止战役" aria-expanded="${m.menuOpen ? 'true' : 'false'}">⋯</button>
   `;
 }
@@ -218,11 +242,13 @@ export function buildSpectatePopoverHtml(m) {
   const positions = Array.isArray(sess.positions) ? sess.positions : [];
 
   const posChips = positions.length
-    ? positions.slice(0, 4).map((p) => {
+    ? positions.slice(0, 6).map((p) => {
         const pCls = clsSign(p.pnl_pct, 'aa-up', 'aa-down');
         return `<button type="button" class="aa-sp-stk" data-sp-kline="${esc(p.ts_code)}" data-sp-kname="${esc(p.name)}" title="点击查看回放 K 线（自动绘出 AI 买卖点与止损线）">${esc(p.name || p.ts_code)} <span class="aa-num ${pCls}">${pct(p.pnl_pct)}</span>${p.stop_loss_1r ? `<small class="aa-mono">止${fmtNum(p.stop_loss_1r, 2)}</small>` : ''}</button>`;
       }).join('')
     : '<span class="aa-sub">当前空仓盯盘中</span>';
+
+  const recentOps = (m.feedItems || []).slice().reverse().slice(0, 5).map((f) => `<div class="aa-sp-feed-row"><span class="aa-mono">${esc(f.sim_time || '--:--')}</span><span>${esc(f.icon)}</span><b>${esc(f.kind)}</b>${f.ts_code ? `<button type="button" class="aa-sp-stk" data-sp-kline="${esc(f.ts_code)}" data-sp-kname="${esc(f.stock_name)}">${esc(f.stock_name || f.ts_code)}</button>` : ''}<span>${esc((f.thought || f.detail || '').slice(0, 32))}</span></div>`).join('');
 
   const feedRows = (m.feedItems || []).slice().reverse().slice(0, 10).map((f) => `
     <div class="aa-sp-feed-row">
@@ -241,11 +267,13 @@ export function buildSpectatePopoverHtml(m) {
         ${m.blindMode ? '<span class="aa-badge is-sleeping">🕶️ 盲测传译</span>' : ''}
       </div>
       <div class="aa-sp-pos-row" style="width:100%">${posChips}</div>
+      ${recentOps ? `<div style="width:100%;display:flex;flex-direction:column;gap:3px;border-top:1px dashed var(--line-soft);padding-top:5px"><span class="aa-sub" style="font-size:0.64rem">最近操作</span>${recentOps}</div>` : ''}
       <div class="aa-sp-bar" style="width:100%;justify-content:space-between">
         <div class="aa-sp-pos-row">
           <button type="button" class="aa-sp-chip" data-sp-jump="intraday.main">盘中</button>
           <button type="button" class="aa-sp-chip" data-sp-jump="sector.board">板块</button>
           <button type="button" class="aa-sp-chip" data-sp-jump="event.main">快讯</button>
+          <button type="button" class="aa-sp-chip" data-sp-jump="sim.main" title="前往模拟道场查看完整账本">道场</button>
         </div>
         <div class="aa-sp-pos-row">
           <button type="button" class="aa-sp-ibtn" data-sp-act="exit-spectate" title="退出全屏观战回实盘（AI 在后台继续跑完战役）">🚪 退出观战</button>
@@ -259,6 +287,39 @@ export function buildSpectatePopoverHtml(m) {
 
 export function buildSpectateDockHtml(m) {
   return `${buildSpectateHudMidHtml(m)}${buildSpectatePopoverHtml(m)}${renderSpectateFightersHtml(m)}`;
+}
+
+export function buildSpectateLedgerAccounts(m) {
+  const peers = Array.isArray(m?.peerReplays) && m.peerReplays.length
+    ? m.peerReplays
+    : (m?.agentId ? [{
+        agent_id: m.agentId,
+        name: m.agentName || m.agentId,
+        replay_uid: m.replayUid || '',
+        chibi_skin: m.chibiSkin || '',
+        avatar: m.avatar || null,
+        theme_color: m.themeColor || '',
+        positions: m.simSession?.positions || [],
+        cond_orders: m.simSession?.cond_orders || [],
+        pending_orders: m.simSession?.pending_orders || [],
+      }] : []);
+  const usedSkins = new Set();
+  return peers.map((p, idx) => {
+    const isCur = p.agent_id === m.agentId && (!p.replay_uid || !m.replayUid || p.replay_uid === m.replayUid);
+    let skinId = resolveChibiSkinId('', p);
+    if (peers.length >= 2 && usedSkins.has(skinId)) skinId = resolveChibiSkinId('', p, idx);
+    usedSkins.add(skinId);
+    const sess = isCur && m.simSession ? m.simSession : p;
+    return {
+      id: String(p.agent_id || `pet_${idx}`),
+      name: String(p.name || p.agent_id || 'AI'),
+      isHuman: false,
+      avatarHtml: renderPetAvatarImg(skinId, { size: 18, avatar: p.avatar, themeColor: p.theme_color }),
+      positions: Array.isArray(sess?.positions) ? sess.positions : (Array.isArray(p.positions) ? p.positions : []),
+      cond_orders: Array.isArray(sess?.cond_orders) ? sess.cond_orders : (Array.isArray(p.cond_orders) ? p.cond_orders : []),
+      pending_orders: Array.isArray(sess?.pending_orders) ? sess.pending_orders : (Array.isArray(p.pending_orders) ? p.pending_orders : []),
+    };
+  });
 }
 
 export { renderPixelAvatarSvg, renderSpectateFightersHtml };

@@ -52,6 +52,7 @@ def dojo_start_blind(
         "scenario": sc,
         "blind": True,
         "initial_cash": float(initial_cash),
+        "meta": {"arena_agent_id": seat["agent_id"]},
     }
     if target_days is not None:
         payload["target_days"] = int(target_days)
@@ -78,7 +79,10 @@ def dojo_start_blind(
         event_type="TOOL_SCAN",
         payload={"tool": "dojo_start_blind", "scenario": sc, "dojo_uid": dojo_uid},
     )
-    return {"ok": True, "dojo_uid": dojo_uid, "scenario": sc, "session": res.get("session")}
+    out: dict[str, Any] = {"ok": True, "dojo_uid": dojo_uid, "scenario": sc, "session": res.get("session")}
+    if isinstance(seat.get("bound_session"), dict) and seat["bound_session"].get("session_id"):
+        out["session_isolation_notice"] = "考场防污染提示：dojo_* 建议在独立练习会话执行，或结束后日切 arena_resume 保持实盘会话轻装。"
+    return out
 
 
 def dojo_step(
@@ -152,6 +156,7 @@ def dojo_order(
         "order_type": str(order_type or "market").lower(),
         "logic_tag": thesis_s[:40],
         "note": thesis_s,
+        "arena_agent_id": seat["agent_id"],
     }
     if candidate_id is not None:
         payload["candidate_id"] = str(candidate_id)
