@@ -365,6 +365,29 @@ test('store, ind_panel, skeleton_render, sub_legend & drawer_score (stocks + ETF
   sec.unmount();
 });
 
+test('skeleton_calc: last-bar envelope matches dynamicLine and hardBrk bypasses SLOPE_CHANNEL/BOLL_BAND in 1 bar', () => {
+  const box = calcSkeleton(makeBoxSeries(120), { code: '601398.SH' });
+  assert.equal(box.regime, 'BOX_RANGE');
+  assert.equal(box.envelope.midPrice, box.dynamicLine[box.dynamicLine.length - 1]);
+
+  const chBars = makeLogChannelSeries(130, -0.0038);
+  const chBase = calcSkeleton(chBars, { code: '002594.SZ' });
+  assert.equal(chBase.regime, 'SLOPE_CHANNEL');
+  assert.equal(chBase.envelope.midPrice, chBase.dynamicLine[chBase.dynamicLine.length - 1]);
+  const chBrk = chBase.envelope.upperPrice * 1.18;
+  chBars.push(mkBar(chBars.length, chBrk * 0.99, chBrk * 1.01, chBrk * 0.98, chBrk));
+  const chAfter = calcSkeleton(chBars, { code: '002594.SZ' });
+  assert.notEqual(chAfter.regime, 'SLOPE_CHANNEL');
+
+  const blBars = makeBollBandSeries(110);
+  const blBase = calcSkeleton(blBars, { code: '600036.SH' });
+  assert.equal(blBase.regime, 'BOLL_BAND');
+  const blBrk = blBase.envelope.upperPrice * 1.25;
+  blBars.push(mkBar(blBars.length, blBrk * 0.99, blBrk * 1.01, blBrk * 0.98, blBrk));
+  const blAfter = calcSkeleton(blBars, { code: '600036.SH' });
+  assert.notEqual(blAfter.regime, 'BOLL_BAND');
+});
+
 test('static guards: skeleton_calc.js, skeleton_render.js & skeleton_section.js obey budgets and zero raw colors', () => {
   for (const [name, maxL] of [['skeleton_calc.js', 480], ['skeleton_render.js', 240], ['skeleton_section.js', 180]]) {
     const src = fs.readFileSync(path.join(V2_DIR, name), 'utf8');

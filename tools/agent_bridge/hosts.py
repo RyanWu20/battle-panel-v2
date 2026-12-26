@@ -22,6 +22,8 @@ from tools.agent_bridge._common import (
     to_posix_path,
 )
 
+HANA_PROBE_TIMEOUT_S = 6.0
+
 HOST_PRIORITY: tuple[str, ...] = (
     "hana",
     "claude_code",
@@ -264,7 +266,7 @@ def _probe_hana(
     getter = http_get or _default_local_get
     headers = {"Authorization": f"Bearer {info['token']}"}
     try:
-        resp = getter(f"{info['base_url']}/api/agents", headers=headers, timeout=1.5)
+        resp = getter(f"{info['base_url']}/api/agents", headers=headers, timeout=HANA_PROBE_TIMEOUT_S)
         status = int(getattr(resp, "status_code", 0))
         if status != 200:
             entry["reason"] = f"HANA /api/agents 返回异常状态 {status}"

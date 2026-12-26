@@ -10,6 +10,7 @@ from app.shared.plugin_kit import load_sibling_module
 
 _C = load_sibling_module(__file__, __package__ or "", "kline", "common")
 _D = load_sibling_module(__file__, __package__ or "", "kline", "daily")
+_SM = load_sibling_module(__file__, __package__ or "", "kline", "skeleton_math")
 
 MIN_VALID_BARS, CONFIRM_BARS, TOUCH_COOLDOWN = 35, 3, 4
 NOISY_FLOOR, HYST_MARGIN, HYST_STREAK = 52.0, 5.5, 4
@@ -19,32 +20,19 @@ _SKEL_CACHE_LOCK = threading.Lock()
 _SKEL_CACHE: Dict[Tuple[Any, ...], Tuple[float, Any, Any, Dict[str, Any]]] = {}
 _SKEL_CACHE_MAX, _SKEL_TTL_LIVE_S, _SKEL_TTL_POST_S = 128, 10.0, 1800.0
 
-MA_CANDIDATES: Tuple[Tuple[str, str, str, int], ...] = (
-    ("sys_white", "体系白线", "SYSTEM", 10),
-    ("sys_yellow", "体系黄线", "SYSTEM", 57),
-    ("ma5", "MA5", "MA", 5),
-    ("ma10", "MA10", "MA", 10),
-    ("ma20", "MA20", "MA", 20),
-    ("ma30", "MA30", "MA", 30),
-    ("ma60", "MA60", "MA", 60),
-    ("ma120", "MA120", "MA", 120),
-    ("ema8", "斐波EMA8", "FIB", 8),
-    ("ema13", "斐波EMA13", "FIB", 13),
-    ("ema21", "斐波EMA21", "FIB", 21),
-    ("ema34", "斐波EMA34", "FIB", 34),
-    ("ema55", "斐波EMA55", "FIB", 55),
-    ("ema89", "斐波EMA89", "FIB", 89),
-    ("ema144", "斐波EMA144", "FIB", 144),
-)
-COLINEAR_PAIRS: Tuple[Tuple[str, str, float], ...] = (
-    ("ema21", "ma20", 2.2),
-    ("ema34", "ma30", 2.0),
-    ("ema55", "ma60", 2.0),
-    ("ema144", "ma120", 2.0),
-)
-FAST_TRAIL_KEYS: Tuple[str, ...] = ("ma5", "ema8", "sys_white", "ma10", "ema13")
-REGIME_CN: Dict[str, str] = {"TREND_MA": "趋势均线", "BOLL_BAND": "布林包络", "SLOPE_CHANNEL": "斜率通道", "BOX_RANGE": "水平箱体", "NOISY": "股性散乱", "INSUFFICIENT": "样本不足"}
-FAMILY_CN: Dict[str, str] = {"SYSTEM": "知行体系", "MA": "经典均线", "FIB": "斐波那契", "BOLL": "布林波动", "CHANNEL": "平行通道", "BOX": "箱体震荡", "NONE": "无显著骨架"}
+MA_CANDIDATES = _SM.MA_CANDIDATES
+COLINEAR_PAIRS = _SM.COLINEAR_PAIRS
+FAST_TRAIL_KEYS = _SM.FAST_TRAIL_KEYS
+REGIME_CN = _SM.REGIME_CN
+FAMILY_CN = _SM.FAMILY_CN
+
+_round_n = _SM.round_n
+_limit_pct_of = _SM.limit_pct_of
+_is_etf_code = _SM.is_etf_code
+_quantile_sorted = _SM.quantile_sorted
+_calc_ma = _SM.calc_ma
+_calc_ema = _SM.calc_ema
+_fit_log_channel = _SM.fit_log_channel
 
 
 def clear_skeleton_cache() -> None:
@@ -52,99 +40,8 @@ def clear_skeleton_cache() -> None:
         _SKEL_CACHE.clear()
 
 
-def _round_n(v: float, d: int) -> float:
-    p = 10 ** d
-    val = (math.floor(abs(float(v)) * p + 0.5 + 1e-12) / p) * (-1.0 if float(v) < 0 else 1.0)
-    return 0.0 if val == 0 else val
-
-
-def _limit_pct_of(code: str) -> float:
-    d = "".join(ch for ch in str(code or "") if ch.isdigit())
-    return 0.20 if d.startswith(("30", "68")) else (0.30 if d.startswith(("4", "8", "92")) else 0.10)
-
-
-def _is_etf_code(code: str) -> bool:
-    body, _, sfx = str(code or "").strip().upper().partition(".")
-    return len(body) == 6 and body.isdigit() and ((sfx == "SH" and body.startswith("5")) or (sfx == "SZ" and body.startswith(("15", "16", "18"))))
-
-
-def _quantile_sorted(sv: Sequence[float], q: float) -> float:
-    m = len(sv)
-    if m <= 1:
-        return float(sv[0]) if m == 1 else 0.0
-    pos = max(0.0, min(float(m - 1), q * (m - 1)))
-    lo = int(math.floor(pos))
-    hi = min(m - 1, lo + 1)
-    return float(sv[lo]) * (1.0 - (pos - lo)) + float(sv[hi]) * (pos - lo)
-
-
-def _calc_ma(cs: Sequence[float], period: int) -> List[Optional[float]]:
-    n, p = len(cs), max(1, int(period))
-    out: List[Optional[float]] = [None] * n
-    s = 0.0
-    for i, v in enumerate(cs):
-        s += v
-        if i >= p:
-            s -= cs[i - p]
-        if i >= p - 1:
-            out[i] = s / p
-    return out
-
-
-def _calc_ema(cs: Sequence[float], period: int, warmup: int = 0) -> List[Optional[float]]:
-    n = len(cs)
-    if not n:
-        return []
-    k, prev = 2.0 / (max(1, int(period)) + 1.0), cs[0]
-    out: List[Optional[float]] = [None] * n
-    if warmup <= 0:
-        out[0] = prev
-    for i in range(1, n):
-        prev += k * (cs[i] - prev)
-        if i >= warmup:
-            out[i] = prev
-    return out
-
-
 def _norm_bars(raw_bars: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    out: List[Dict[str, Any]] = []
-    for idx, b in enumerate(raw_bars or ()):
-        if not isinstance(b, dict):
-            continue
-        o = _C._f(b.get("open") if b.get("open") is not None else b.get("o"))
-        h = _C._f(b.get("high") if b.get("high") is not None else b.get("h"))
-        l = _C._f(b.get("low") if b.get("low") is not None else b.get("l"))
-        c = _C._f(b.get("close") if b.get("close") is not None else b.get("c"))
-        if o is None or h is None or l is None or c is None or l <= 0 or h < l or c <= 0:
-            continue
-        v = _C._f(b.get("volume") if b.get("volume") is not None else b.get("v")) or 0.0
-        a = _C._f(b.get("amount") if b.get("amount") is not None else b.get("a")) or 0.0
-        out.append({"raw_idx": idx, "i": len(out), "t": str(b.get("t8") or b.get("date") or b.get("t") or idx), "o": o, "h": h, "l": l, "c": c, "v": max(0.0, v), "a": max(0.0, a)})
-    return out
-
-
-def _fit_log_channel(log_c: Sequence[float], log_h: Sequence[float], log_l: Sequence[float], start: int, end_excl: int) -> Optional[Dict[str, float]]:
-    m = end_excl - start
-    if m < 20:
-        return None
-    xm, ym = (m - 1) * 0.5, sum(log_c[start:end_excl]) / m
-    sxx = sxy = syy = 0.0
-    for j in range(m):
-        dx, dy = j - xm, log_c[start + j] - ym
-        sxx += dx * dx
-        sxy += dx * dy
-        syy += dy * dy
-    if sxx <= 1e-9:
-        return None
-    slp = sxy / sxx
-    r2 = max(0.0, min(1.0, (sxy * sxy) / (sxx * syy))) if syy > 1e-10 else 0.0
-    res_c = [log_c[start + j] - (ym + slp * (j - xm)) for j in range(m)]
-    res_hi = sorted(log_h[start + j] - (ym + slp * (j - xm)) for j in range(m))
-    res_lo = sorted(log_l[start + j] - (ym + slp * (j - xm)) for j in range(m))
-    uo, do = _quantile_sorted(res_hi, 0.88), _quantile_sorted(res_lo, 0.12)
-    cnt_in = sum(1 for rc in res_c if (do - 0.008) <= rc <= (uo + 0.008)) / float(m)
-    lp = ym + slp * (m - xm)
-    return {"ym": ym, "xm": xm, "slope": slp, "r2": r2, "contain": cnt_in, "up_off": uo, "dn_off": do, "mid_proj": math.exp(lp), "up_proj": math.exp(lp + uo), "dn_proj": math.exp(lp + do), "width_pct": math.exp(uo) - math.exp(do), "drift": slp * m}
+    return _SM.norm_bars(raw_bars, _C._f)
 
 
 def analyze_skeleton_bars(raw_bars: Sequence[Dict[str, Any]], *, code: str = "", period: str = "d", mode: str = "auto", lookback: int = 60, is_etf: Optional[bool] = None) -> Dict[str, Any]:
@@ -409,7 +306,18 @@ def analyze_skeleton_bars(raw_bars: Sequence[Dict[str, Any]], *, code: str = "",
         elif cur_key == "box" and causal_box[t] is not None:
             b_hi, _, b_lo = causal_box[t]  # type: ignore[misc]
             hard_brk = cs[t] > b_hi + 1.15 * atr[t] or cs[t] < b_lo - 1.15 * atr[t]
+        elif cur_key == "channel" and causal_chan[t] is not None:
+            cc_t = causal_chan[t]  # type: ignore[assignment]
+            hard_brk = cs[t] > cc_t["up_proj"] + 1.15 * atr[t] or cs[t] < cc_t["dn_proj"] - 1.15 * atr[t]
+        elif cur_key == "boll20" and t >= 1 and boll_up[t - 1] is not None and boll_dn[t - 1] is not None:
+            hard_brk = cs[t] > float(boll_up[t - 1]) + 1.15 * atr[t - 1] or cs[t] < float(boll_dn[t - 1]) - 1.15 * atr[t - 1]  # type: ignore[arg-type]
 
+        if hard_brk and cur_key in ("box", "channel", "boll20") and key == cur_key:
+            alt = next((r for r in ranked if r["key"] != cur_key and r["rawScore"] >= NOISY_FLOOR), None)
+            if alt is not None:
+                reg, key, lbl, fam, sc = alt["regime"], alt["key"], alt["label"], alt["family"], alt["rawScore"]
+            else:
+                reg, key, lbl, fam, sc = "NOISY", "noisy", "杂波散乱", "NONE", ranked[0]["rawScore"] if ranked else 0.0
         noisy_fade = cur_key != "noisy" and inc_now < NOISY_FLOOR - 4.5 and reg == "NOISY"
         if key == cur_key:
             cur_reg, cur_lbl, cur_fam, cur_sc, streak_key, streak_cnt = reg, lbl, fam, sc, "", 0
@@ -471,13 +379,17 @@ def analyze_skeleton_bars(raw_bars: Sequence[Dict[str, Any]], *, code: str = "",
 
     envelope: Optional[Dict[str, Any]] = None
     if cur_reg == "BOX_RANGE":
-        b0 = max(0, n - BOX_WIN)
-        b_hi, b_lo = _quantile_sorted(sorted(hs[b0:n]), 0.90), _quantile_sorted(sorted(ls[b0:n]), 0.10)
-        b_mid = 0.5 * (b_hi + b_lo)
+        b0 = max(0, last_i - BOX_WIN)
+        cb_last = causal_box[last_i]
+        if cb_last is not None:
+            b_hi, b_mid, b_lo = cb_last
+        else:
+            b_hi, b_lo = _quantile_sorted(sorted(hs[b0:last_i]), 0.90), _quantile_sorted(sorted(ls[b0:last_i]), 0.10)
+            b_mid = 0.5 * (b_hi + b_lo)
         envelope = {"kind": "box", "startIdx": bars[b0]["raw_idx"], "endIdx": bars[last_i]["raw_idx"], "upper": map_raw([_round_n(b_hi, dec) if k >= b0 else None for k in range(n)]), "mid": map_raw([_round_n(b_mid, dec) if k >= b0 else None for k in range(n)]), "lower": map_raw([_round_n(b_lo, dec) if k >= b0 else None for k in range(n)]), "upperPrice": _round_n(b_hi, dec), "midPrice": _round_n(b_mid, dec), "lowerPrice": _round_n(b_lo, dec), "widthPct": _round_n(((b_hi - b_lo) / max(1e-6, b_mid)) * 100.0, 2), "slopePctPerBar": 0.0, "r2": 0.0}
     elif cur_reg == "SLOPE_CHANNEL":
-        c0 = max(0, n - CHAN_WIN)
-        fit = _fit_log_channel(log_c, log_h, log_l, c0, n)
+        c0 = max(0, last_i - CHAN_WIN)
+        fit = causal_chan[last_i] if causal_chan[last_i] is not None else _fit_log_channel(log_c, log_h, log_l, c0, last_i)
         if fit is not None:
             up_a, md_a, dn_a = [None] * n, [None] * n, [None] * n
             for j in range(n - c0):

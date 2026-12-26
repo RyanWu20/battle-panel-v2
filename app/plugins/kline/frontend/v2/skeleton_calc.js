@@ -315,13 +315,23 @@ export function calcSkeleton(rawBars, opts) {
       }
     } else if (curKey === 'box' && causalBox[t]) {
       const [bHi, , bLo] = causalBox[t]; hardBrk = cs[t] > bHi + 1.15 * atr[t] || cs[t] < bLo - 1.15 * atr[t];
+    } else if (curKey === 'channel' && causalChan[t]) {
+      hardBrk = cs[t] > causalChan[t].upProj + 1.15 * atr[t] || cs[t] < causalChan[t].dnProj - 1.15 * atr[t];
+    } else if (curKey === 'boll20' && t >= 1 && bollUp[t - 1] != null && bollDn[t - 1] != null) {
+      hardBrk = cs[t] > bollUp[t - 1] + 1.15 * atr[t - 1] || cs[t] < bollDn[t - 1] - 1.15 * atr[t - 1];
     }
-    const noisyFade = curKey !== 'noisy' && incNow < NOISY_FLOOR - 4.5 && reg === 'NOISY';
-    if (key === curKey) { curReg = reg; curLbl = lbl; curFam = fam; curSc = sc; streakKey = ''; streakCnt = 0; }
-    else if (hardBrk || noisyFade || sc >= incNow + HYST_MARGIN || (curKey === 'noisy' && sc >= NOISY_FLOOR + 3.0)) {
-      if (streakKey === key) streakCnt += 1; else { streakKey = key; streakCnt = 1; }
+    let rReg = reg, rKey = key, rLbl = lbl, rFam = fam, rSc = sc;
+    if (hardBrk && (curKey === 'box' || curKey === 'channel' || curKey === 'boll20') && rKey === curKey) {
+      const alt = ranked.find((r) => r.key !== curKey && r.rawScore >= NOISY_FLOOR);
+      if (alt) { rReg = alt.regime; rKey = alt.key; rLbl = alt.label; rFam = alt.family; rSc = alt.rawScore; }
+      else { rReg = 'NOISY'; rKey = 'noisy'; rLbl = '杂波散乱'; rFam = 'NONE'; rSc = ranked[0]?.rawScore ?? 0; }
+    }
+    const noisyFade = curKey !== 'noisy' && incNow < NOISY_FLOOR - 4.5 && rReg === 'NOISY';
+    if (rKey === curKey) { curReg = rReg; curLbl = rLbl; curFam = rFam; curSc = rSc; streakKey = ''; streakCnt = 0; }
+    else if (hardBrk || noisyFade || rSc >= incNow + HYST_MARGIN || (curKey === 'noisy' && rSc >= NOISY_FLOOR + 3.0)) {
+      if (streakKey === rKey) streakCnt += 1; else { streakKey = rKey; streakCnt = 1; }
       const needN = hardBrk ? 1 : (noisyFade ? 3 : HYST_STREAK);
-      if (streakCnt >= needN) { curReg = reg; curKey = key; curLbl = lbl; curFam = fam; curSc = sc; streakKey = ''; streakCnt = 0; if (t >= swCut) switches60 += 1; }
+      if (streakCnt >= needN) { curReg = rReg; curKey = rKey; curLbl = rLbl; curFam = rFam; curSc = rSc; streakKey = ''; streakCnt = 0; if (t >= swCut) switches60 += 1; }
     } else { curSc = incNow; streakKey = ''; streakCnt = 0; }
     barWinner[t] = [curReg, curKey, curLbl, curFam];
   }
@@ -353,11 +363,12 @@ export function calcSkeleton(rawBars, opts) {
 
   let envelope = null;
   if (curReg === 'BOX_RANGE') {
-    const b0 = Math.max(0, n - BOX_WIN), bHi = quantileSorted(hs.slice(b0, n).sort(numSort), 0.90), bLo = quantileSorted(ls.slice(b0, n).sort(numSort), 0.10), bMid = 0.5 * (bHi + bLo);
+    const b0 = Math.max(0, lastI - BOX_WIN);
+    const [bHi, bMid, bLo] = causalBox[lastI] || (() => { const hi = quantileSorted(hs.slice(b0, lastI).sort(numSort), 0.90), lo = quantileSorted(ls.slice(b0, lastI).sort(numSort), 0.10); return [hi, 0.5 * (hi + lo), lo]; })();
     const up = cs.map((_, k) => (k >= b0 ? roundN(bHi, dec) : null)), md = cs.map((_, k) => (k >= b0 ? roundN(bMid, dec) : null)), dn = cs.map((_, k) => (k >= b0 ? roundN(bLo, dec) : null));
     envelope = { kind: 'box', startIdx: bars[b0].rawIdx, endIdx: bars[lastI].rawIdx, upper: mapRaw(up), mid: mapRaw(md), lower: mapRaw(dn), upperPrice: roundN(bHi, dec), midPrice: roundN(bMid, dec), lowerPrice: roundN(bLo, dec), widthPct: roundN(((bHi - bLo) / Math.max(1e-6, bMid)) * 100, 2), slopePctPerBar: 0, r2: 0 };
   } else if (curReg === 'SLOPE_CHANNEL') {
-    const c0 = Math.max(0, n - CHAN_WIN), fit = fitLogChannel(logC, logH, logL, c0, n);
+    const c0 = Math.max(0, lastI - CHAN_WIN), fit = causalChan[lastI] || fitLogChannel(logC, logH, logL, c0, lastI);
     if (fit) {
       const up = new Array(n).fill(null), md = new Array(n).fill(null), dn = new Array(n).fill(null);
       for (let j = 0; j < n - c0; j += 1) { const ly = fit.ym + fit.slope * (j - fit.xm); md[c0 + j] = roundN(Math.exp(ly), dec); up[c0 + j] = roundN(Math.exp(ly + fit.upOff), dec); dn[c0 + j] = roundN(Math.exp(ly + fit.dnOff), dec); }

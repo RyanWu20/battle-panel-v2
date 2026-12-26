@@ -139,6 +139,10 @@ def test_skeleton_plugin_contract_and_line_budget() -> None:
     assert len(lines) <= 600, f"skeleton.py 超过 600 行红线: {len(lines)}"
     hits = scan_plugin_source(src, "app/plugins/kline/skeleton.py", "kline", set(), {"kline"})
     assert hits == set(), f"kline/skeleton.py 存在架构违规: {hits}"
+    math_path = KLINE_DIR / "skeleton_math.py"
+    math_src = math_path.read_text(encoding="utf-8")
+    assert len(math_src.splitlines()) <= 600, f"skeleton_math.py 超过 600 行红线: {len(math_src.splitlines())}"
+    assert scan_plugin_source(math_src, "app/plugins/kline/skeleton_math.py", "kline", set(), {"kline"}) == set()
 
 
 def test_python_and_js_golden_vector_exact_parity() -> None:
@@ -261,3 +265,32 @@ def test_skeleton_endpoint_ai_snapshot_and_sim_replay_pit(monkeypatch: pytest.Mo
             assert all(a["t"] <= cut_t8 for a in dp["anchors"])
     finally:
         ctx.sim = None
+
+
+def test_skeleton_last_bar_envelope_consistency_and_hard_brk_bypass() -> None:
+    ds = {c["name"]: c for c in _build_golden_datasets()}
+
+    # 1. Last-bar envelope midPrice matches causal dynamicLine[-1] exactly for BOX_RANGE and SLOPE_CHANNEL
+    for name, exp_reg in (("box_601398", "BOX_RANGE"), ("bear_chan_002594", "SLOPE_CHANNEL")):
+        c = ds[name]
+        doc = K_SK.analyze_skeleton_bars(c["bars"], code=c["code"], period="d", mode="auto", lookback=60)
+        assert doc["regime"] == exp_reg
+        assert doc["envelope"] is not None
+        assert doc["envelope"]["midPrice"] == doc["dynamicLine"][-1], f"{name} last-bar envelope/dynamicLine drift"
+
+    # 2. hard_brk 1-bar bypass fires on sharp breakout from SLOPE_CHANNEL and BOLL_BAND
+    chan_bars = list(ds["bear_chan_002594"]["bars"])
+    ch_base = K_SK.analyze_skeleton_bars(chan_bars, code="002594.SZ")
+    assert ch_base["regime"] == "SLOPE_CHANNEL"
+    brk_px = ch_base["envelope"]["upperPrice"] * 1.18
+    chan_bars.append(_mk_bar(len(chan_bars), brk_px * 0.99, brk_px * 1.01, brk_px * 0.98, brk_px))
+    ch_after = K_SK.analyze_skeleton_bars(chan_bars, code="002594.SZ")
+    assert ch_after["regime"] != "SLOPE_CHANNEL", f"SLOPE_CHANNEL failed 1-bar hard_brk bypass: {ch_after['regime']}"
+
+    boll_bars = list(ds["boll_600036"]["bars"])
+    bl_base = K_SK.analyze_skeleton_bars(boll_bars, code="600036.SH")
+    assert bl_base["regime"] == "BOLL_BAND"
+    bl_brk = bl_base["envelope"]["upperPrice"] * 1.25
+    boll_bars.append(_mk_bar(len(boll_bars), bl_brk * 0.99, bl_brk * 1.01, bl_brk * 0.98, bl_brk))
+    bl_after = K_SK.analyze_skeleton_bars(boll_bars, code="600036.SH")
+    assert bl_after["regime"] != "BOLL_BAND", f"BOLL_BAND failed 1-bar hard_brk bypass: {bl_after['regime']}"
