@@ -132,9 +132,12 @@ async function main() {
     const linkPopped = await ev(`(async () => {
       const linkEl = document.querySelector('.ml-detail-dock .isp-stk-link[data-open-kline]');
       linkEl.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true }));
-      await new Promise((r) => setTimeout(r, 450));
-      const hc = document.getElementById('stock-hover-card');
-      const ok = !!(hc && !hc.hidden);
+      let ok = false;
+      for (let k = 0; k < 12; k++) {
+        await new Promise((r) => setTimeout(r, 120));
+        const hc = document.getElementById('stock-hover-card');
+        if (hc && !hc.hidden) { ok = true; break; }
+      }
       linkEl.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, cancelable: true }));
       return ok;
     })()`);
@@ -181,12 +184,60 @@ async function main() {
 
     await ev(`Array.from(document.querySelector('.sector-card .sec-top-l .seg').querySelectorAll('.seg-btn')).find((b) => b.textContent.trim() === '全量排行').click()`);
     if (!(await waitFor("document.querySelectorAll('.sector-card .panels .panel').length === 2"))) throw new Error('全量排行双榜超时');
-    await ev(`Array.from(document.querySelectorAll('.sector-card .st-seg .seg-btn')).find((b) => b.textContent.trim() === '全量单表排行').click()`);
-    const tblOk = await ev(`!!document.querySelector('.sector-card .panels.is-full-single')`);
-    if (!tblOk || badHttp.length > 0 || pageErrors.length > 0) {
-      throw new Error('全量单表或HTTP/JS异常: ' + JSON.stringify({ tblOk, badHttp, pageErrors }));
+
+    // v2.1 双榜动态标题与微数据条核验
+    const splitBefore = await ev(`(() => ({
+      titles: Array.from(document.querySelectorAll('.sector-card .panels .panel-hd .panel-title-tx')).map((n) => n.textContent.trim()),
+      hasBars: document.querySelectorAll('.sector-card .panels .rk-bar-bg').length,
+    }))()`);
+    if (!splitBefore.titles[0]?.includes('权重变化 前10%') || splitBefore.hasBars < 2) {
+      throw new Error('双榜默认标题或微数据条异常: ' + JSON.stringify(splitBefore));
     }
-    console.log('PASS sector_v2.cdp.mjs: 3-mode nav, Master-Detail, narrow fold, 60d validity, 713-board scatter, 3x3 themes/fonts, 0 errors');
+    await ev(`document.querySelector('.sector-card .panel-in .col-hd button.th[data-k="main"]').click()`);
+    const splitAfter = await ev(`Array.from(document.querySelectorAll('.sector-card .panels .panel-hd .panel-title-tx')).map((n) => n.textContent.trim())`);
+    if (!splitAfter[0]?.includes('主力净流入 前10%') || !splitAfter[1]?.includes('主力净流入 后10%')) {
+      throw new Error('双榜标题未随排序键联动: ' + JSON.stringify(splitAfter));
+    }
+
+    // v2.1 全量宽表工作台：左表右舱免弹窗联动 + 3x3 主题字阶零溢出
+    await ev(`Array.from(document.querySelectorAll('.sector-card .st-seg .seg-btn')).find((b) => b.textContent.trim() === '全量宽表工作台').click()`);
+    if (!(await waitFor("!!document.querySelector('.sector-card .rk-workbench') && document.querySelectorAll('.rk-detail-dock [data-sec-inspector] .isp-pbar').length >= 3", 12000))) {
+      throw new Error('全量宽表工作台或右侧解剖舱挂载超时');
+    }
+    const rkCheck = await ev(`(async () => {
+      const rows = document.querySelectorAll('.sector-card .rk-tbl tbody tr.rk-row');
+      if (rows.length > 1) rows[1].click();
+      await new Promise((r) => setTimeout(r, 150));
+      const rowHasKline = Array.from(rows).some((r) => r.hasAttribute('data-open-kline'));
+      return {
+        rows: rows.length,
+        selCode: document.querySelector('.sector-card .rk-tbl tbody tr.rk-row.is-sel')?.dataset.code || '',
+        modalOpen: !!document.getElementById('sector-modal'),
+        rowHasKline,
+        hasFilters: document.querySelectorAll('.sector-card [data-rk-filter]').length,
+      };
+    })()`);
+    if (rkCheck.rows < 10 || !rkCheck.selCode || rkCheck.modalOpen || rkCheck.rowHasKline || rkCheck.hasFilters < 3) {
+      throw new Error('全量宽表工作台交互校验失败: ' + JSON.stringify(rkCheck));
+    }
+
+    for (const th of ['dark', 'light', 'eyecare']) {
+      for (const fsKey of ['sm', 'md', 'lg']) {
+        const ov = await ev(`(() => {
+          document.documentElement.dataset.theme = '${th}';
+          document.documentElement.dataset.fs = '${fsKey}';
+          const card = document.querySelector('.sector-card');
+          return Math.max(0, card.scrollWidth - card.clientWidth);
+        })()`);
+        if (ov > 2) throw new Error(`全量宽表主题/字阶(${th}/${fsKey})横向溢出: ${ov}px`);
+      }
+    }
+    await ev(`document.documentElement.dataset.theme = 'dark'; document.documentElement.dataset.fs = 'md';`);
+
+    if (badHttp.length > 0 || pageErrors.length > 0) {
+      throw new Error('HTTP/JS异常: ' + JSON.stringify({ badHttp, pageErrors }));
+    }
+    console.log('PASS sector_v2.cdp.mjs: 3-mode nav, Master-Detail, Ranking v2.1 workbench, narrow fold, 60d validity, 713-board scatter, 3x3 themes/fonts, 0 errors');
     return 0;
   } finally {
     try { ws?.close(); } catch { /* ignore */ }

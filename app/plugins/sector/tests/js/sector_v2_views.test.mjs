@@ -185,7 +185,7 @@ function buildMockApi() {
         return { available: true, map: { '300308': [86.0, 1, 'core', ['趋势中军'], 84.5, 'S'], '002281': [74.0, 3, 'core', ['蓄势'], 72.6, 'A'] } };
       }
       if (p === '/api/p/perfect_chart/badges') {
-        return { available: true, badges: { '002281': ['BRICK', 86.4, 'S', 'PROTO_1'] }, protos: {}, res: {} };
+        return { available: true, asof: '2026-11-30', badges: { '002281': ['BRICK', 86.4, 'S', 'PROTO_1'] }, protos: {}, res: {} };
       }
       if (p === '/api/concept.json') {
         return { ok: true, active: [{ name: '光通信/CPO', slug: '光通信CPO', stage_short: '主升', sectors_list: [{ code: '881101.TI', name: '通信设备' }] }], watch: [], chain: [], archived: [] };
@@ -314,15 +314,16 @@ test('板块工作台 v2.0：三模导航、左榜右舱免弹窗联动、四角
   host.querySelector('.mig-mat-cell[data-mat-r="1"][data-mat-c="3"]').click();
   assert.equal(host.querySelectorAll('.mig-tbl tbody tr.mig-row').length, 25);
 
-  // 5. 切换至「全量排行」视图：支持 [前/后10%双榜对照 | 全量单表排行] 一键切换
+  // 5. 切换至「全量排行」视图：支持 [前/后10%双榜对照 | 全量宽表工作台] 一键切换与左表右舱同屏解剖
   const tblTab = [...card.viewSeg.querySelectorAll('.seg-btn')].find((b) => b.textContent.trim() === '全量排行');
   tblTab.click();
   assert.equal(card.view, 'table');
   assert.equal(host.querySelectorAll('.panels .panel').length, 2, '默认保持前/后 10% 双榜对照');
-  const fullModeBtn = [...host.querySelectorAll('.st-seg .seg-btn')].find((b) => b.textContent.trim() === '全量单表排行');
+  const fullModeBtn = [...host.querySelectorAll('.st-seg .seg-btn')].find((b) => b.textContent.trim() === '全量宽表工作台');
   assert.ok(fullModeBtn);
   fullModeBtn.click();
-  assert.ok(host.querySelector('.panels.is-full-single'), '切换后应展开舒展全量单表排行');
+  assert.ok(host.querySelector('.rk-workbench'), '切换后应挂载 58%/42% 全量宽表工作台（左表右舱）');
+  assert.ok(host.querySelector('.rk-detail-dock [data-sec-inspector]'), '右侧常驻解剖舱应同步挂载');
   assert.ok(host.querySelector('.foot').textContent.includes('4×4 档位迁移矩阵'));
 
   await card.unmount();

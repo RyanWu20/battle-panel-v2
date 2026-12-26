@@ -1,17 +1,14 @@
-// sector 工作台 v2.0 · 右侧常驻赛道/板块解剖舱（Master-Detail 免弹窗，<= 420 行，零裸色、零 6 位代码裸露）
+// sector 工作台 v2.1 · 右侧常驻赛道/板块解剖舱（Master-Detail 免弹窗，<= 370 行，支持 PIT 历史日期透传、零裸色、零 6 位代码裸露）
 import { el, esc } from './board.js';
 import { openConceptJump } from './board_ui.js';
 import {
-  LV_TAG, SCALE_A, ensureScore, attachScore, ensurePerfectChart, attachPerfectChart,
-  getPerfectChartState, conceptMatchesFor, pcStampHtml,
+  LV_TAG, SCALE_A, ensureScore, attachScore, getScoreState, ensurePerfectChart, attachPerfectChart,
+  getPerfectChartState, isSnapAllowedForDate, conceptMatchesFor, pcStampHtml,
 } from './detail_render.js';
 
 const LC_CN = {
-  EMERGING: ['lc-emerging', '起势萌芽'],
-  MAIN_UP: ['lc-main_up', '主升发酵'],
-  BENIGN_PULLBACK: ['lc-benign_pullback', '良性回调'],
-  CROWDED_WARN: ['lc-crowded_warn', '高位拥挤预警'],
-  TRUE_BROKEN: ['lc-true_broken', '精准避坑C'],
+  EMERGING: ['lc-emerging', '起势萌芽'], MAIN_UP: ['lc-main_up', '主升发酵'],
+  BENIGN_PULLBACK: ['lc-benign_pullback', '良性回调'], CROWDED_WARN: ['lc-crowded_warn', '高位拥挤预警'], TRUE_BROKEN: ['lc-true_broken', '精准避坑C'],
 };
 const BUY_SIG_SET = new Set(['B1_W', 'B1_Y', 'TOP_RES', 'B2', 'LP_EMO', 'LP_TREND', 'DB_TECH', 'WEEK_B1', '周']);
 const SIG_SHORT = { B1_W: 'B1', B1_Y: 'B1阳', TOP_RES: '砖首', B2: 'B2', LP_EMO: '龙回踩', LP_TREND: '强回踩', DB_TECH: '双底', WEEK_B1: '周B1', '周': '周B1' };
@@ -19,6 +16,7 @@ const SIG_SHORT = { B1_W: 'B1', B1_Y: 'B1阳', TOP_RES: '砖首', B2: 'B2', LP_E
 const fmtPct = (v, u = '%') => (v == null || !isFinite(Number(v)) ? '—' : `${Number(v) > 0 ? '+' : ''}${Number(v).toFixed(2)}${u}`);
 const clsNum = (v) => (v == null || !isFinite(Number(v)) ? 'flat' : (Number(v) > 0 ? 'up' : (Number(v) < 0 ? 'dn' : 'flat')));
 const code6Of = (s) => String(s || '').split('.')[0].replace(/^(?:sh|sz|bj)/i, '');
+const normD8 = (s) => String(s || '').replace(/[^0-9]/g, '').slice(0, 8);
 const cleanStockName = (nm, fallbackCode) => {
   const raw = String(nm || '').trim();
   if (!raw || /^\d{6}(?:\.[A-Z]{2})?$/i.test(raw)) return '成分标的';
@@ -28,31 +26,30 @@ const cleanStockName = (nm, fallbackCode) => {
 function candidateSubSectors(sel) {
   if (!sel) return [];
   if (sel.kind === 'theme') {
-    const th = sel.data || {};
-    const out = [];
+    const th = sel.data || {}, out = [];
     for (const [lv, arr] of [['L2', th.l2_sectors], ['L3', th.l3_sectors], ['CONCEPT', th.core_concepts]]) {
       for (const s of (arr || [])) if (s?.code) out.push({ code: s.code, name: s.name || s.code, level: lv, score: s.score, grade: s.grade, pct: s.pct });
     }
     return out;
   }
   const s = sel.data || {};
-  return s.code ? [{ code: s.code, name: s.name || s.code, level: s.level || 'L2', score: s.mainline_score, grade: s.grade, pct: s.pct }] : [];
+  return s.code ? [{ code: s.code, name: s.name || s.code, level: s.level || 'L2', score: s.mainline_score ?? s.score, grade: s.grade, pct: s.pct }] : [];
 }
 
 function resolveActiveSub(c, sel) {
   const subs = candidateSubSectors(sel);
   if (!subs.length) return null;
-  if (c._ispSubCode) {
-    const hit = subs.find((x) => x.code === c._ispSubCode);
-    if (hit) return hit;
-  }
-  return subs[0];
+  return (c._ispSubCode && subs.find((x) => x.code === c._ispSubCode)) || subs[0];
 }
 
-function renderPulseBars(sr, subLabel) {
+function renderPulseBars(sr, subLabel, maxDate) {
   const box = el('div', { class: 'isp-sec' });
-  const dates = Array.isArray(sr?.dates) ? sr.dates : [];
-  const amv = Array.isArray(sr?.amv) ? sr.amv : [];
+  const rawDates = Array.isArray(sr?.dates) ? sr.dates : [];
+  const rawAmv = Array.isArray(sr?.amv) ? sr.amv : [];
+  const cutLen = maxDate && rawDates.length
+    ? rawDates.reduce((n, dt, idx) => (!dt || dt <= maxDate ? idx + 1 : n), 0)
+    : rawAmv.length;
+  const dates = rawDates.slice(0, cutLen), amv = rawAmv.slice(0, cutLen);
   const hd = el('div', { class: 'isp-sec-hd' });
   hd.append(
     el('span', null, `近 8 日活跃市值量价脉冲${subLabel ? ` · ${subLabel}` : ''}`),
@@ -88,9 +85,8 @@ function renderPulseBars(sr, subLabel) {
 }
 
 function renderDiffusionAudit(sel, sr, ct, subLabel) {
-  const d = sel?.data || {};
-  const isTheme = sel?.kind === 'theme';
-  const amvPct = sr?.amv_pct ?? ct?.amv_pct ?? null;
+  const d = sel?.data || {}, isTheme = sel?.kind === 'theme';
+  const amvPct = sr?.amv_pct ?? ct?.amv_pct ?? d.amv_pct ?? null;
   const realPct = sr?.real_pct ?? ct?.px_pct ?? (isTheme ? d.theme_pct : d.pct) ?? null;
   const exBreadth = d.ex_topK_breadth != null ? `${(Number(d.ex_topK_breadth) * 100).toFixed(0)}%` : (ct?.struct?.breadth != null ? `${Number(ct.struct.breadth).toFixed(0)}%（全成分）` : '—');
   const effN = ct?.struct?.eff_n != null ? `${Number(ct.struct.eff_n).toFixed(1)} 只` : '—';
@@ -110,9 +106,9 @@ function renderDiffusionAudit(sel, sr, ct, subLabel) {
   return sec;
 }
 
-function mergeRoleBuckets(sel, memRows, subScoped) {
-  const d = sel?.data || {};
-  const pcBadges = getPerfectChartState()?.badges || {};
+function mergeRoleBuckets(sel, memRows, subScoped, allowScoreSnap, allowPcSnap, dateKey, allowRoleSnap) {
+  const d = sel?.data || {}, maxD8 = normD8(dateKey);
+  const pcBadges = allowPcSnap ? (getPerfectChartState()?.badges || {}) : {};
   const byC6 = new Map();
   for (const r of (memRows || [])) {
     const c6 = code6Of(r.stock_code);
@@ -122,20 +118,22 @@ function mergeRoleBuckets(sel, memRows, subScoped) {
     let m = mem || byC6.get(c6) || null;
     if (!m && c6) {
       m = { stock_code: extra.code || c6 };
-      attachScore([m]);
-      attachPerfectChart([m]);
+      if (allowScoreSnap) attachScore([m]);
+      if (allowPcSnap) attachPerfectChart([m]);
     }
     m = m || {};
     const fullCode = m.stock_code || extra.code || c6;
     const nm = cleanStockName(m.stock_name || baseName, c6);
-    const v6 = m._ds ?? extra.v6 ?? null;
+    const v6 = allowScoreSnap ? (m._ds ?? extra.v6 ?? null) : null;
     const pct = m.real_pct ?? extra.pct ?? null;
     const amtYi = m.amt_avg != null ? (m.amt_avg / SCALE_A) : (m.amt != null ? (m.amt / SCALE_A) : null);
     const flowYi = m.main_flow != null ? (m.main_flow / 10000) : null;
-    const sigs = Array.isArray(m.sigs) ? m.sigs : [];
-    const pc = m._pc || pcBadges[c6] || null;
-    const isMicro = !!(extra.isMicro || m.role?.is_micro_cap);
-    return { c6, fullCode, name: nm, v6, grade: m._dg || '', pinch: m._dpinch || '', pct, amtYi, flowYi, sigs, pc, _pc: pc, _pc_res: m._pc_res, isMicro, note: extra.note || '' };
+    const sigOk = !maxD8 || !m.sigs_date || normD8(m.sigs_date) <= maxD8;
+    const sigs = (sigOk && Array.isArray(m.sigs)) ? m.sigs : [];
+    const roleObj = allowRoleSnap ? m.role : null;
+    const pc = allowPcSnap ? (m._pc || pcBadges[c6] || null) : null;
+    const isMicro = !!(extra.isMicro || roleObj?.is_micro_cap);
+    return { c6, fullCode, name: nm, v6, grade: allowScoreSnap ? (m._dg || '') : '', pinch: allowScoreSnap ? (m._dpinch || '') : '', pct, amtYi, flowYi, sigs, pc, _pc: pc, _pc_res: m._pc_res, isMicro, note: extra.note || '' };
   };
 
   const mids = [], leaders = [], resonance = [], latent = [];
@@ -144,16 +142,15 @@ function mergeRoleBuckets(sel, memRows, subScoped) {
   };
   const allowThemePool = !subScoped || !byC6.size;
 
-  const rawMids = d.core_mids || [];
-  for (const x of rawMids) {
+  for (const x of (d.core_mids || [])) {
     const c6 = code6Of(x.code6 || x.code);
     if (allowThemePool || byC6.has(c6)) pushUniq(mids, mkEntry(c6, x.name, null, { pct: x.pct, note: '容量趋势中军' }));
   }
   for (const r of (memRows || [])) {
-    if (r.role?.key === 'core' || (r._dpinch === 'core' && (r._ds || 0) >= 68)) pushUniq(mids, mkEntry(code6Of(r.stock_code), r.stock_name, r));
+    if ((allowRoleSnap && r.role?.key === 'core') || (allowScoreSnap && r._dpinch === 'core' && (r._ds || 0) >= 68)) pushUniq(mids, mkEntry(code6Of(r.stock_code), r.stock_name, r));
   }
   if (!mids.length) {
-    const topTurn = (memRows || []).slice().filter((r) => (r._ds == null || r._ds >= 58)).sort((a, b) => ((b.amt_avg || 0) - (a.amt_avg || 0)));
+    const topTurn = (memRows || []).slice().filter((r) => (!allowScoreSnap || r._ds == null || r._ds >= 58)).sort((a, b) => ((b.amt_avg || 0) - (a.amt_avg || 0)));
     for (const r of topTurn.slice(0, 3)) pushUniq(mids, mkEntry(code6Of(r.stock_code), r.stock_name, r));
   }
 
@@ -162,14 +159,19 @@ function mergeRoleBuckets(sel, memRows, subScoped) {
     const c6 = code6Of(x.code6 || x.code);
     if (allowThemePool || byC6.has(c6)) pushUniq(leaders, mkEntry(c6, x.name, null, { pct: x.pct, isMicro: !!x.is_micro_cap }), 5);
   }
-  for (const r of (memRows || [])) {
-    if (r.role?.key === 'leader') pushUniq(leaders, mkEntry(code6Of(r.stock_code), r.stock_name, r, { isMicro: !!r.role?.is_micro_cap }), 5);
+  if (allowRoleSnap) {
+    for (const r of (memRows || [])) {
+      if (r.role?.key === 'leader') pushUniq(leaders, mkEntry(code6Of(r.stock_code), r.stock_name, r, { isMicro: !!r.role?.is_micro_cap }), 5);
+    }
+  }
+  if (!leaders.length && memRows?.length) {
+    const topGain = memRows.slice().filter((r) => (r.real_pct ?? -99) > 0).sort((a, b) => (b.real_pct || 0) - (a.real_pct || 0));
+    for (const r of topGain.slice(0, 3)) pushUniq(leaders, mkEntry(code6Of(r.stock_code), r.stock_name, r), 4);
   }
 
   const allC6 = new Set([...byC6.keys(), ...mids.map((x) => x.c6), ...leaders.map((x) => x.c6)]);
   for (const c6 of allC6) {
-    const r = byC6.get(c6);
-    const base = mids.find((x) => x.c6 === c6) || leaders.find((x) => x.c6 === c6);
+    const r = byC6.get(c6), base = mids.find((x) => x.c6 === c6) || leaders.find((x) => x.c6 === c6);
     const e = mkEntry(c6, base?.name, r, { pct: base?.pct, isMicro: base?.isMicro });
     const hitBuy = e.sigs.some((s) => BUY_SIG_SET.has(s));
     const hitPc = Array.isArray(e.pc) && Number(e.pc[1]) >= 75;
@@ -177,8 +179,8 @@ function mergeRoleBuckets(sel, memRows, subScoped) {
   }
 
   const lagCands = (memRows || [])
-    .filter((r) => (r._ds || 0) >= 65 && r.real_pct != null && r.real_pct <= 2.5 && r.real_pct >= -3.5)
-    .sort((a, b) => (b._ds || 0) - (a._ds || 0));
+    .filter((r) => (allowScoreSnap ? (r._ds || 0) >= 65 : (r.amt_avg || 0) > 0) && r.real_pct != null && r.real_pct <= 2.5 && r.real_pct >= -3.5)
+    .sort((a, b) => (allowScoreSnap ? ((b._ds || 0) - (a._ds || 0)) : ((b.amt_avg || 0) - (a.amt_avg || 0))));
   for (const r of lagCands) pushUniq(latent, mkEntry(code6Of(r.stock_code), r.stock_name, r), 4);
 
   return [
@@ -189,13 +191,13 @@ function mergeRoleBuckets(sel, memRows, subScoped) {
   ];
 }
 
-function renderRoleTable(sel, memRows, subLabel, subScoped) {
+function renderRoleTable(sel, memRows, subLabel, subScoped, allowScoreSnap, allowPcSnap, dateKey, allowRoleSnap) {
   const sec = el('div', { class: 'isp-sec' });
   const scopeNote = subScoped && subLabel ? ` · ${esc(subLabel)}` : '';
   sec.append(el('div', { class: 'isp-sec-hd', html: `<span>实战四角色个股观察台${scopeNote}</span><span class="isp-sec-sub">悬停个股看体检 · 点名称开 K 线</span>` }));
   const wrap = el('div', { class: 'isp-roles' });
   const colHdHtml = '<span>个股 / 角色信号</span><span title="v6 板块内掐头去尾核心分（与悬浮体检卡第二行「核心」分一致）">核心分</span><span class="isp-stk-amt" title="区间活跃市值均值">活跃市值</span><span title="当日真实涨跌幅">涨跌幅</span>';
-  for (const [title, hint, items, roleKind] of mergeRoleBuckets(sel, memRows, subScoped)) {
+  for (const [title, hint, items, roleKind] of mergeRoleBuckets(sel, memRows, subScoped, allowScoreSnap, allowPcSnap, dateKey, allowRoleSnap)) {
     const blk = el('div', { class: 'isp-rblk', 'data-isp-role': roleKind });
     blk.append(el('div', { class: 'isp-rhd', html: `<span>${esc(title)} (${items.length})</span><span class="isp-rhint">· ${esc(hint)}</span>` }));
     if (!items.length) {
@@ -210,22 +212,17 @@ function renderRoleTable(sel, memRows, subLabel, subScoped) {
         ? '<span class="role-badge role-leader role-micro" title="流通市值小于40亿微盘警示龙，流动性偏弱">微</span>'
         : (roleKind === 'core' ? '<span class="role-badge role-core">军</span>' : (roleKind === 'leader' ? '<span class="role-badge role-leader">龙</span>' : ''));
       const sigHtml = it.sigs.filter((s) => SIG_SHORT[s]).slice(0, 2).map((s) => `<span class="ml-ech-chip">${esc(SIG_SHORT[s])}</span>`).join('');
-      const pcHtml = pcStampHtml(it);
+      const pcHtml = allowPcSnap ? pcStampHtml(it) : '';
       const amtTxt = it.amtYi != null ? `${it.amtYi.toFixed(1)}亿` : (it.flowYi != null ? `${it.flowYi > 0 ? '+' : ''}${it.flowYi.toFixed(2)}亿` : '—');
       const row = el('div', {
-        class: 'isp-stk-row',
-        'data-ctx': 'stock',
-        'data-code': it.c6,
-        'data-name': it.name,
+        class: 'isp-stk-row', 'data-ctx': 'stock', 'data-code': it.c6, 'data-name': it.name,
         html: `<span class="isp-stk-nm"><span class="isp-stk-link" role="button" tabindex="0" data-open-kline="${esc(it.fullCode)}" data-open-name="${esc(it.name)}">${esc(it.name)}</span>${roleTag}${sigHtml}${pcHtml}</span>`
           + `<span class="isp-stk-num" title="v6 板块内掐头去尾核心分">${it.v6 != null ? Number(it.v6).toFixed(1) : '—'}</span>`
           + `<span class="isp-stk-num isp-stk-amt" title="${it.amtYi != null ? '区间活跃市值均值' : '主力净流入（跨子板块标的暂无当前板块活跃市值）'}">${esc(amtTxt)}</span>`
           + `<span class="isp-stk-num ${clsNum(it.pct)}" title="当日涨跌幅">${esc(fmtPct(it.pct))}</span>`,
       });
       const link = row.querySelector('.isp-stk-link');
-      link?.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); link.click(); }
-      });
+      link?.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); link.click(); } });
       list.append(row);
     }
     blk.append(list);
@@ -236,29 +233,32 @@ function renderRoleTable(sel, memRows, subLabel, subScoped) {
 }
 
 export function renderInspectorPane(c, sel) {
-  const pane = el('aside', { class: 'sec-isp', 'data-sec-inspector': '1', 'aria-label': '主线解剖舱' });
+  const pane = el('aside', { class: 'sec-isp', 'data-sec-inspector': '1', 'aria-label': '板块解剖舱' });
   if (!sel?.data) {
-    pane.append(el('div', { class: 'rb-empty' }, '点击左侧任一主线赛道或板块卡片，在此同屏透视量价脉冲与四角色核心标的'));
+    pane.append(el('div', { class: 'rb-empty' }, '点击左侧任一赛道或板块行，在此同屏透视量价脉冲与四角色核心标的'));
     return pane;
   }
   const d = sel.data, isTheme = sel.kind === 'theme';
   const subs = candidateSubSectors(sel), activeSub = resolveActiveSub(c, sel);
   const title = isTheme ? (d.theme_name || d.theme_id || '主线赛道') : (d.name || d.code || '板块');
-  const grade = (isTheme ? d.theme_grade : d.grade) || 'B';
-  const lcStage = String(d.lifecycle_stage || '').toUpperCase();
-  const [lcCls, lcDefCn] = LC_CN[lcStage] || ['lc-main_up', d.label || '主线观察'];
-  const daysTxt = d.badge_key === 'broken'
-    ? (d.cooldown_left ? `冷却剩 ${d.cooldown_left} 日` : '走坏退潮')
-    : (d.days_in_pool != null ? `在池 ${d.days_in_pool} 日` : (isTheme && d.n_sectors ? `聚合 ${d.n_sectors} 板块` : '在池跟踪'));
+  const hasMlGrade = !!(isTheme || d.grade || d.lifecycle_stage || d.badge_key);
 
   const hd = el('div', { class: 'isp-hd' });
   const tRow = el('div', { class: 'isp-title-row' });
-  tRow.append(
-    el('span', { class: 'isp-nm' }, title),
-    el('span', { class: 'ml-gr' }, `${grade}级`),
-    el('span', { class: `ml-lc-pill ${lcCls}` }, d.lifecycle_cn || lcDefCn),
-    el('span', { class: 'isp-days' }, daysTxt),
-  );
+  tRow.append(el('span', { class: 'isp-nm' }, title));
+  if (hasMlGrade) {
+    const grade = (isTheme ? d.theme_grade : d.grade) || 'B';
+    const lcStage = String(d.lifecycle_stage || '').toUpperCase();
+    const [lcCls, lcDefCn] = LC_CN[lcStage] || ['lc-main_up', d.label || '主线观察'];
+    const daysTxt = d.badge_key === 'broken'
+      ? (d.cooldown_left ? `冷却剩 ${d.cooldown_left} 日` : '走坏退潮')
+      : (d.days_in_pool != null ? `在池 ${d.days_in_pool} 日` : (isTheme && d.n_sectors ? `聚合 ${d.n_sectors} 板块` : '在池跟踪'));
+    tRow.append(el('span', { class: 'ml-gr' }, `${grade}级`), el('span', { class: `ml-lc-pill ${lcCls}` }, d.lifecycle_cn || lcDefCn), el('span', { class: 'isp-days' }, daysTxt));
+  } else {
+    tRow.append(el('span', { class: 'ml-lv' }, LV_TAG[d.level] || d.level || '板块'));
+    if (d.bull != null) tRow.append(el('span', { class: `dk ${d.bull ? 'bull' : 'bear'}` }, d.bull ? '双轨多' : '双轨空'));
+    if (d.rank != null) tRow.append(el('span', { class: 'isp-days' }, `排名 #${d.rank}${d.score != null ? ` · 迁移 ${d.score}` : ''}`));
+  }
 
   const acts = el('span', { class: 'isp-hd-acts' });
   const paintHeaderActs = (curSub) => {
@@ -266,23 +266,14 @@ export function renderInspectorPane(c, sel) {
     const cpHit = (curSub && conceptMatchesFor(curSub.code, curSub.name)[0]) || conceptMatchesFor('', title)[0] || null;
     if (cpHit) {
       acts.append(el('button', {
-        type: 'button',
-        class: 'sec-cp-pill',
-        'data-sec-concept': cpHit.slug,
-        title: `直达题材图谱 · 产业链追踪：${cpHit.name}`,
-        onclick: (ev) => {
-          ev.stopPropagation();
-          openConceptJump({ slug: cpHit.slug, name: cpHit.name, sectorCode: curSub?.code || '', sectorName: curSub?.name || title, focusChain: true });
-        },
+        type: 'button', class: 'sec-cp-pill', 'data-sec-concept': cpHit.slug, title: `直达题材图谱 · 产业链追踪：${cpHit.name}`,
+        onclick: (ev) => { ev.stopPropagation(); openConceptJump({ slug: cpHit.slug, name: cpHit.name, sectorCode: curSub?.code || '', sectorName: curSub?.name || title, focusChain: true }); },
       }, '图谱·产业链 ›'));
     }
     if (curSub?.code) {
       const diveLbl = (isTheme && subs.length > 1) ? `深潜·${curSub.name} ↗` : '全屏深潜 ↗';
       acts.append(el('button', {
-        type: 'button',
-        class: 'ml-dive-btn',
-        'data-full-dive': curSub.code,
-        title: `打开「${curSub.name}」全屏深度弹窗查看完整成分表与黄白线`,
+        type: 'button', class: 'ml-dive-btn', 'data-full-dive': curSub.code, title: `打开「${curSub.name}」全屏深度弹窗查看完整成分表与黄白线`,
         onclick: (ev) => { ev.stopPropagation(); c._openDetail?.(curSub.code, curSub.name, curSub.level); },
       }, diveLbl));
     }
@@ -302,15 +293,13 @@ export function renderInspectorPane(c, sel) {
     for (const sb of subs.slice(0, 6)) {
       const on = activeSub?.code === sb.code;
       subBar.append(el('button', {
-        type: 'button',
-        class: 'isp-sub-btn' + (on ? ' on' : ''),
+        type: 'button', class: 'isp-sub-btn' + (on ? ' on' : ''), 'data-code': sb.code,
         onclick: () => {
           c._ispSubCode = sb.code;
           paintHeaderActs(sb);
           hydrateInspectorBody(c, bodySlot, sel, sb, true);
           Array.from(subBar.children).forEach((b) => b.classList.toggle('on', b.dataset.code === sb.code));
         },
-        'data-code': sb.code,
       }, `${sb.name} (${LV_TAG[sb.level] || sb.level})`));
     }
     hd.append(subBar);
@@ -325,18 +314,18 @@ function hydrateInspectorBody(c, slot, sel, activeSub, subScoped = false) {
   if (!c._ispCache) c._ispCache = new Map();
   if (!c._ispInflight) c._ispInflight = new Map();
   const reqId = (slot._ispReqSeq = (slot._ispReqSeq || 0) + 1);
-  const dateKey = c.mainline?.asof || c.rankRecent?.dates?.[c.dayB] || '';
-  const ck = `${activeSub?.code || 'none'}|${dateKey}`;
+  const dateKey = sel?.dateOverride || (c.view === 'table' ? c.rankRecent?.dates?.[c.dayB] : '') || c.mainline?.asof || c.rankRecent?.dates?.[c.dayB] || '';
+  const prd = sel?.period || 3;
+  const ck = `${activeSub?.code || 'none'}|${dateKey}|${prd}`;
   const cached = activeSub?.code ? c._ispCache.get(ck) : null;
   const subLabel = sel?.kind === 'theme' ? (activeSub?.name || '') : '';
 
+  const isSnapAllowed = (asof) => isSnapAllowedForDate(asof, dateKey);
   const paint = (sr, ct, memRows) => {
+    const allowScore = isSnapAllowed(getScoreState()?.asof), allowPc = isSnapAllowed(getPerfectChartState()?.asof);
+    const allowRole = !dateKey || (!!c.mainline?.asof && normD8(c.mainline.asof) <= normD8(dateKey));
     slot.textContent = '';
-    slot.append(
-      renderPulseBars(sr, subLabel),
-      renderDiffusionAudit(sel, sr, ct, subLabel),
-      renderRoleTable(sel, memRows, subLabel, subScoped),
-    );
+    slot.append(renderPulseBars(sr, subLabel, dateKey), renderDiffusionAudit(sel, sr, ct, subLabel), renderRoleTable(sel, memRows, subLabel, subScoped, allowScore, allowPc, dateKey, allowRole));
   };
 
   if (cached && (Date.now() - cached.ts) < 90000) {
@@ -350,17 +339,18 @@ function hydrateInspectorBody(c, slot, sel, activeSub, subScoped = false) {
   let p = c._ispInflight.get(ck);
   if (!p) {
     const api = c.ctx.api, enc = encodeURIComponent(activeSub.code);
+    const dq = dateKey ? '&date=' + encodeURIComponent(dateKey) : '';
     const safeGet = (path) => api.get(path).catch(() => null);
     p = Promise.all([
-      safeGet(`/series?code=${enc}&days=15&period=1`),
-      safeGet(`/contrib?code=${enc}&period=3${dateKey ? '&date=' + encodeURIComponent(dateKey) : ''}`),
-      safeGet(`/members/${enc}?full=1&period=3${dateKey ? '&date=' + encodeURIComponent(dateKey) : ''}`),
+      safeGet(`/series?code=${enc}&days=15&period=1${dq}`),
+      safeGet(`/contrib?code=${enc}&period=${prd}${dq}`),
+      safeGet(`/members/${enc}?full=1&period=${prd}${dq}`),
       ensureScore(api),
       ensurePerfectChart(api),
     ]).then(([sr, ct, mem]) => {
       const rows = Array.isArray(mem?.rows) ? mem.rows.slice() : [];
-      attachScore(rows);
-      attachPerfectChart(rows);
+      if (isSnapAllowed(getScoreState()?.asof)) attachScore(rows);
+      if (isSnapAllowed(getPerfectChartState()?.asof)) attachPerfectChart(rows);
       const entry = { sr, ct, memRows: rows, ts: Date.now() };
       if (!c.destroyed && (c._cacheEpoch || 0) === epoch) c._ispCache.set(ck, entry);
       return entry;

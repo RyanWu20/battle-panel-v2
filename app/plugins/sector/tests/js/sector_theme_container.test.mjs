@@ -9,12 +9,13 @@ import { CARD_CSS } from '../../frontend/legacy.css.js';
 import { ML_V3_CSS } from '../../frontend/mainline_v3.js';
 import { ML_CSS } from '../../frontend/mainline_view.js';
 import { SECTOR_V2_CSS } from '../../frontend/sector_v2_css.js';
+import { RANKING_CSS } from '../../frontend/ranking_css.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FE_DIR = join(dirname(dirname(HERE)), 'frontend');
 
 test('sector 全量 CSS 改用 rem 相对字阶且零 <0.6875rem(11px) 超微字号', () => {
-  for (const [name, css] of [['legacy.css.js', CARD_CSS], ['mainline_v3.js', ML_V3_CSS], ['mainline_view.js', ML_CSS], ['sector_v2_css.js', SECTOR_V2_CSS]]) {
+  for (const [name, css] of [['legacy.css.js', CARD_CSS], ['mainline_v3.js', ML_V3_CSS], ['mainline_view.js', ML_CSS], ['sector_v2_css.js', SECTOR_V2_CSS], ['ranking_css.js', RANKING_CSS]]) {
     const pxFonts = css.match(/font-size\s*:\s*[0-9.]+px/gi) || [];
     assert.deepEqual(pxFonts, [], `${name} 不得残留固定像素 font-size: ${pxFonts.join(', ')}`);
     for (const m of css.matchAll(/font-size\s*:\s*([0-9.]+)rem/gi)) {
@@ -49,7 +50,7 @@ test('sector 清零 T4/T6 旧债、对齐 .sector-modal 毛玻璃遮罩并补齐
 });
 
 test('sector 容器查询仅开启于纯列表舞台 .sec-stage，严禁污染 fixed 浮层祖先', () => {
-  const allCss = [CARD_CSS, ML_V3_CSS, ML_CSS, SECTOR_V2_CSS].join('\n');
+  const allCss = [CARD_CSS, ML_V3_CSS, ML_CSS, SECTOR_V2_CSS, RANKING_CSS].join('\n');
   const ctMatches = [...allCss.matchAll(/([^{}\n]+)\{[^{}]*container-type\s*:\s*inline-size[^{}]*\}/g)].map((m) => m[1].trim());
   assert.deepEqual(ctMatches, ['.sector-card .sec-stage'], '仅允许在 .sector-card .sec-stage 上声明 container-type: inline-size');
   assert.ok(CARD_CSS.includes('@container (max-width:1180px)'));

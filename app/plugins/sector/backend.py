@@ -117,21 +117,23 @@ def build_rank(ctx: Any, date: Optional[str], level: str, period: int) -> Dict[s
     return resp
 
 
-def build_series(ctx: Any, code: str, level: Optional[str], days: int, period: int) -> Dict[str, Any]:
+def build_series(ctx: Any, code: str, level: Optional[str], days: int, period: int, date: Optional[str] = None) -> Dict[str, Any]:
     owner = _owner()
     with _db_conn(ctx, AMV_DB) as conn:
         lv, code = _store._resolve_level(conn, code, level, owner=owner)
-        rows = list(reversed(_fetch(conn, "SELECT date, name, amv, share, rank FROM sector_daily WHERE level=? AND code=? ORDER BY date DESC LIMIT ?", (lv, code, days))))
+        ds_cap, is_latest = _store._resolve_date_latest(conn, date, owner=owner) if date else (None, True)
+        sql = "SELECT date, name, amv, share, rank FROM sector_daily WHERE level=? AND code=?" + (" AND date<=?" if ds_cap else "") + " ORDER BY date DESC LIMIT ?"
+        rows = list(reversed(_fetch(conn, sql, (lv, code, ds_cap, days) if ds_cap else (lv, code, days))))
         if not rows:
             return {"error": "not found", "code": code, "level": lv}
         amv = [r["amv"] / 1e8 for r in rows]
         ma, meta, ds = _store._rolling_ma(amv, MA_N), _store._meta_map(conn, lv, owner=owner).get(code, {}), rows[-1]["date"]
         fl = _board_flow(conn, ds, period, lv, {code})
         if code == "ALL":
-            _apply_all_real_pct(ctx, conn, fl, ds, period)
+            _apply_all_real_pct(ctx, conn, fl, ds, period, allow_live=is_latest)
     real_pct, amv_pct, diverge = fl["real_pct"].get(code), fl["amv_pct"].get(code), fl["diverge"].get(code)
     live_meta, phase, live_applied = None, "", False
-    if period == 1:
+    if period == 1 and is_latest:
         board_pct, phase, live_meta = _live_pct.get_board_live_pct(ctx, ds, extra_codes=[code], owner=owner)
         if board_pct and live_meta and code in board_pct:
             real_pct, live_applied = board_pct[code], True
@@ -241,7 +243,7 @@ def register(ctx: Any) -> APIRouter:
     @router.get("/rank")
     def rank(date: Optional[str] = Query(default=None), level: str = Query(default="L2"), period: int = Query(default=1)): return build_rank(ctx, date, nl(level), np(period))
     @router.get("/series")
-    def series(code: str = Query(...), level: Optional[str] = Query(default=None), days: int = Query(default=DEFAULT_DAYS), period: int = Query(default=1)): return build_series(ctx, code, level, cl(days, DEFAULT_DAYS, 1, MAX_DAYS), np(period))
+    def series(code: str = Query(...), level: Optional[str] = Query(default=None), days: int = Query(default=DEFAULT_DAYS), period: int = Query(default=1), date: Optional[str] = Query(default=None)): return build_series(ctx, code, level, cl(days, DEFAULT_DAYS, 1, MAX_DAYS), np(period), date=date)
     @router.get("/minute_rank")
     def minute_rank(date: Optional[str] = Query(default=None), level: str = Query(default="L2"), n: int = Query(default=20)): return build_minute_rank(ctx, date, nl(level), cl(n, 20, 1, 500))
     @router.get("/minute_series")

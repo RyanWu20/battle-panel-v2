@@ -1,8 +1,8 @@
 // 板块卡片 · 详情卡（弹窗与指数层内联共用；含 MA10 偏离度口径与趋势视图）
 import { el, esc, heatGrid } from './board.js';
 import {
-  LV_TAG, SCALE_A, CARD_COLS, clsNum, fmtPctNum, ensureScore, attachScore, scoreNoteHtml,
-  ensureConceptMap, conceptBadgesHtml, ensurePerfectChart, attachPerfectChart,
+  LV_TAG, SCALE_A, CARD_COLS, clsNum, fmtPctNum, ensureScore, attachScore, getScoreState, scoreNoteHtml,
+  ensureConceptMap, conceptBadgesHtml, ensurePerfectChart, attachPerfectChart, getPerfectChartState, isSnapAllowedForDate,
   buildRoleAndPcFilterBar, liveBadgeHtml, sparkInner, pxZoneInner, secRankTip,
   buildThead, buildTbody, detailSkeletonHtml,
 } from './detail_render.js';
@@ -17,7 +17,10 @@ function observeSparks(box) {
   ro.observe(box); return ro;
 }
 function renderFetched(box, o, [sr, mem, ct, kl], close) {
-  attachScore(mem?.rows || []); attachPerfectChart(mem?.rows || []); paintCard(box, o, sr, mem, ct, kl, initTableState(), close);
+  const rows = mem?.rows || [];
+  if (isSnapAllowedForDate(getScoreState()?.asof, o.date)) attachScore(rows);
+  if (isSnapAllowedForDate(getPerfectChartState()?.asof, o.date)) attachPerfectChart(rows);
+  paintCard(box, o, sr, mem, ct, kl, initTableState(), close);
 }
 
 export function openDetail(o) {
@@ -61,9 +64,10 @@ export function openDetail(o) {
 
 function fetchDetail(api, { code, winN, date }) {
   const q = (p) => api.get(p).catch((err) => ({ __err: String(err?.message || err) })), c = encodeURIComponent(code);
+  const dq = date ? '&date=' + encodeURIComponent(date) : '';
   return Promise.all([
-    q(`/series?code=${c}&days=60&period=${winN}`), q(`/members/${c}?full=1&period=${winN}`),
-    q(`/contrib?code=${c}&period=${winN}${date ? '&date=' + encodeURIComponent(date) : ''}`),
+    q(`/series?code=${c}&days=60&period=${winN}${dq}`), q(`/members/${c}?full=1&period=${winN}${dq}`),
+    q(`/contrib?code=${c}&period=${winN}${dq}`),
     q(`/api/kline/${encodeURIComponent(code === 'ALL' ? '880008.SH' : code)}?limit=60`),
     ensureScore(api), ensureConceptMap(api), ensurePerfectChart(api),
   ]);

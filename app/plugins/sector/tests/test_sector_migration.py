@@ -261,8 +261,11 @@ def test_validity_60d_pit_zero_lookahead_and_close_discontinuity_immunity(tmp_pa
     m_trunc = c_trunc.get("/api/p/sector/migration_panel", params={"date": cutoff_ds, "level": "ALL", "win": 3}).json()
 
     # 1. 物理删库 vs 含未来剧毒库在 cutoff_ds 下结果必须 100% 逐字段相等（零剧透！）
+    s_poison = c_poison.get("/api/p/sector/series", params={"code": "881001.TI", "days": 15, "period": 1, "date": cutoff_ds}).json()
+    s_trunc = c_trunc.get("/api/p/sector/series", params={"code": "881001.TI", "days": 15, "period": 1, "date": cutoff_ds}).json()
     assert v_poison == v_trunc
     assert m_poison == m_trunc
+    assert s_poison == s_trunc and s_poison["dates"][-1] == cutoff_ds
 
     # 2. 6 条白盒规则齐全，任何规则的 last_closed_signal_date + H 绝不超过 cutoff_ds
     assert len(v_poison["rules"]) == 6

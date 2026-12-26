@@ -69,7 +69,15 @@ export function ensurePerfectChart(api) {
     (j?.available && j.badges) ? { state: 'ok', badges: j.badges, protos: j.protos || {}, res: j.res || {}, asof: j.asof || null } : { state: 'none', badges: {}, protos: {}, res: {} },
   )).catch(() => Object.assign(PC_STATE, { state: 'none', badges: {} })));
 }
+export const getScoreState = () => SCORE;
 export const getPerfectChartState = () => PC_STATE;
+const normD8 = (s) => String(s || '').replace(/[^0-9]/g, '').slice(0, 8);
+export const isSnapAllowedForDate = (asof, dateKey) => {
+  const inReplay = !!(typeof window !== 'undefined' && window.__v2SimShell?.isReplay?.());
+  if (!dateKey) return !inReplay || !!normD8(asof);
+  const a8 = normD8(asof), d8 = normD8(dateKey);
+  return !!(a8 && d8 && a8 <= d8);
+};
 
 export function attachPerfectChart(rows) {
   const { badges: bMap = {}, protos: pMap = {}, res: rMap = {} } = PC_STATE;
