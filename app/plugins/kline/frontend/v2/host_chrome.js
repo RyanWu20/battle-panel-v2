@@ -1,9 +1,9 @@
 /** K线 v2 工作台 DOM 骨架、顶栏、左侧栏、内联 HUD、键盘精灵搜股与 Toast。 */
-import { DRAW_TOOLS } from './drawings.js?v=0.9.73';
-import { DRAW_ACT_SVGS } from './drawings_ui.js?v=0.9.73';
-import { formatTplCycleHint, isIntradayPeriod, isStockCode, MINUTE_PERIODS, TPL_GLYPHS } from './store.js?v=0.9.73';
-import { ratioText } from './data_cache.js?v=0.9.73';
-import { clampPop, esc, fmt as fmtPx, fmtPct, lsGet, num } from './theme.js?v=0.9.73';
+import { DRAW_TOOLS } from './drawings.js?v=0.9.74';
+import { DRAW_ACT_SVGS } from './drawings_ui.js?v=0.9.74';
+import { formatTplCycleHint, isIntradayPeriod, isStockCode, MINUTE_PERIODS, TPL_GLYPHS } from './store.js?v=0.9.74';
+import { ratioText } from './data_cache.js?v=0.9.74';
+import { clampPop, esc, fmt as fmtPx, fmtPct, lsGet, num } from './theme.js?v=0.9.74';
 
 const POP_ID = 'klv2-popover', SEARCH_ID = 'klv2-search', TOAST_ID = 'klv2-toast', LS_RECENT = 'shell_recent_v1';
 const MIN_LABELS = Object.freeze({ m60: '60分', m30: '30分', m15: '15分', m5: '5分', m1: '1分' });
@@ -175,16 +175,24 @@ export function createHostChrome(store, dataCache, handlers) {
     const dtTxt = h.formatBarDate?.(bar) || (policy.blindMask ? '盲测' : (bar.t8 ? fmtDate8(bar.t8) : (bar.t || '')));
     els.candleHudLine1.innerHTML = `<span class="klv2-hud-k">${esc(dtTxt)}</span>${kv('开', fmtPx(bar.open))}${kv('高', fmtPx(bar.high))}${kv('低', fmtPx(bar.low))}${kv('收', fmtPx(bar.close) + (pct != null ? ` (${fmtPct(pct)})` : ''), toneCls(pct))}${num(bar.amount) > 0 ? kv('额', fmtHudAmt(bar.amount)) : ''}${num(bar.turnover) != null ? kv('换', `${Number(bar.turnover).toFixed(2)}%`) : ''}`;
     els.candleHudLine1.hidden = false;
-    const main = settings?.main || {}, items = [], dot = (tok, lb, val) => `<span class="klv2-ind-item"><i class="klv2-ind-dot" style="background:${tok}"></i><span>${esc(lb)}</span><span class="klv2-hud-v">${val}</span></span>`;
-    if (main.defaultTrend?.enabled !== false && indicators) {
+    const main = settings?.main || {}, skOn = Boolean(main.skeleton?.enabled), items = [], dot = (tok, lb, val) => `<span class="klv2-ind-item"><i class="klv2-ind-dot" style="background:${tok}"></i><span>${esc(lb)}</span><span class="klv2-hud-v">${val}</span></span>`;
+    if (!skOn && main.defaultTrend?.enabled !== false && indicators) {
       const dtL = main.defaultTrend?.lines || [];
       if (dtL[0]?.visible !== false && num(indicators.yellow) != null) items.push(dot('var(--warn)', '黄线', fmtPx(indicators.yellow)));
       if (dtL[1]?.visible !== false && num(indicators.white) != null) items.push(dot('var(--fg)', '白线', fmtPx(indicators.white)));
     }
-    if (main.skeleton?.enabled) {
-      const sk = indicators?.skeleton, skCol = sk?.family === 'SYSTEM' ? 'var(--warn)' : (sk?.family === 'FIB' ? 'var(--purple-300)' : (sk?.family === 'BOLL' || sk?.family === 'BOX' ? 'var(--cyan-300)' : (sk?.family === 'CHANNEL' ? 'var(--up)' : (sk?.regime === 'NOISY' || sk?.regime === 'INSUFFICIENT' ? 'var(--dim)' : 'var(--accent)'))));
-      const skTxt = !sk ? '开' : (sk.regime === 'NOISY' || sk.regime === 'INSUFFICIENT' ? (sk.score != null ? `${sk.regimeCn}(${Math.round(sk.score)}分)` : sk.regimeCn) : [sk.upperPrice != null && sk.lowerPrice != null ? `${sk.label} ${fmtPx(sk.lowerPrice)}~${fmtPx(sk.upperPrice)}` : `${sk.label}${sk.val != null ? ` ${fmtPx(sk.val)}` : ''}`, sk.tacticalPrice != null && `护${sk.tacticalLabel} ${fmtPx(sk.tacticalPrice)}`, sk.defensePrice != null && `防${fmtPx(sk.defensePrice)}`].filter(Boolean).join(' · '));
-      items.push(dot(skCol, sk?.isHist ? '骨架(段)' : '骨架', skTxt));
+    if (skOn) {
+      const sk = indicators?.skeleton, showF = (main.skeleton?.showFast ?? main.skeleton?.showTactical) !== false;
+      if (!sk) items.push(dot('var(--accent)', '骨架', '开'));
+      else if (sk.regime === 'NOISY' || sk.regime === 'INSUFFICIENT') items.push(dot('var(--dim)', '骨架', esc(sk.regimeCn || '股性散乱')));
+      else if (sk.regime === 'TREND_MA') {
+        const fTok = (sk.slowKey === 'sys_yellow' && sk.fastKey === 'sys_white') ? 'var(--fg)' : 'var(--accent)';
+        if (showF && sk.fastLabel) items.push(dot(fTok, `快·${sk.fastLabel}`, sk.fastPrice != null ? fmtPx(sk.fastPrice) : '预热'));
+        if (sk.slowLabel) items.push(dot('var(--warn)', `慢·${sk.slowLabel}`, `${sk.slowPrice != null ? fmtPx(sk.slowPrice) : '预热'}${sk.pairStateCn ? ` · ${esc(sk.pairStateCn)}` : ''}`));
+      } else {
+        const eTok = sk.family === 'CHANNEL' ? (sk.direction === 'bear' ? 'var(--down)' : 'var(--up)') : 'var(--cyan-300)';
+        items.push(dot(eTok, sk.label || sk.regimeCn || '骨架', (sk.upperPrice != null && sk.lowerPrice != null) ? `${fmtPx(sk.lowerPrice)}~${fmtPx(sk.upperPrice)}` : esc(sk.pairStateCn || '区间外')));
+      }
     }
     [['ma', 'MA·A', 'var(--accent)'], ['ma2', 'MA·B', 'var(--purple-300)']].forEach(([k, fb, col]) => {
       if (!main[k]?.enabled) return; const mv = indicators?.[k];

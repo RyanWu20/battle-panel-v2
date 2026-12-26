@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
-"""K 线「自适应操盘骨架与动态均线体系」(`skeleton.py`) 单测、Sim Replay PIT 水位与 Python/JS 双端黄金向量 100% 对拍。"""
+"""K 线「自适应快慢双轨骨架 v2」(`skeleton.py`) 单测、200+ 真股实证校验、Sim Replay PIT 水位与 Python/JS 黄金向量 100% 对拍。"""
 from __future__ import annotations
 
 import json
 import math
 import shutil
+import sqlite3
 import subprocess
 import sys
 from datetime import datetime
@@ -27,6 +28,7 @@ from app.plugins.kline import daily as K_D  # noqa: E402
 from app.plugins.kline import skeleton as K_SK  # noqa: E402
 
 KLINE_DIR = ROOT / "app" / "plugins" / "kline"
+TRACK_POOL_DB = ROOT.parents[1] / "data" / "track_pool.db"
 
 
 def _node_bin() -> str | None:
@@ -49,8 +51,8 @@ def _mk_bar(idx: int, o: float, h: float, l: float, c: float, v: float = 120000.
 
 
 def _build_golden_datasets() -> List[Dict[str, Any]]:
-    # 1. Trend MA + late overextension tactical trail
-    trend_bars: List[Dict[str, Any]] = []
+    # 1. Trend MA Bull Resonance (close >= fastPrice >= slowPrice)
+    trend_res: List[Dict[str, Any]] = []
     for i in range(140):
         base = 20.0 + i * 0.22
         cyc = i % 16
@@ -60,20 +62,44 @@ def _build_golden_datasets() -> List[Dict[str, Any]]:
             l, c, h = ma_ap - 0.05, ma_ap + 0.18, ma_ap + 0.56
         elif cyc == 9:
             c, l, h = base + 0.35, base - 1.30, base + 0.80
-        if i >= 134:
-            jmp = (i - 133) * 1.95
-            c += jmp
-            h, l = c + 0.50, c - 0.45
-        trend_bars.append(_mk_bar(i, c - 0.12, h, l, c))
+        trend_res.append(_mk_bar(i, c - 0.12, h, l, c))
 
-    # 2. Horizontal Box Range
+    # 2. Trend MA Bull Pullback (slowPrice <= close < fastPrice)
+    trend_pb = [dict(b) for b in trend_res]
+    for k, dip in enumerate((0.8, 1.7, 2.5)):
+        idx = len(trend_pb) - 3 + k
+        b0 = trend_pb[idx]
+        nc = round(b0["close"] - dip, 4)
+        trend_pb[idx] = _mk_bar(idx, nc + 0.22, nc + 0.35, nc - 0.25, nc)
+
+    # 3. Trend MA Bear Suppress (close < fastPrice < slowPrice)
+    bear_tr: List[Dict[str, Any]] = []
+    for i in range(135):
+        base = 52.0 - i * 0.21
+        cyc = i % 15
+        c, l, h = base - 0.80, base - 1.22, base - 0.42
+        if cyc == 7:
+            ma_ap = base + 1.75
+            h, c, l = ma_ap + 0.06, ma_ap - 0.20, ma_ap - 0.58
+        elif cyc == 8:
+            c, h, l = base - 0.35, base + 1.15, base - 0.82
+        bear_tr.append(_mk_bar(i, c + 0.10, h, l, c))
+
+    # 4. Horizontal Box Range
     box_bars = []
     for i in range(120):
         ph = math.sin((i * 2.0 * math.pi) / 14.0)
         c = 15.0 + 1.05 * ph
         box_bars.append(_mk_bar(i, c - 0.05 * ph, c + (0.32 if ph > 0.75 else 0.20), c - (0.32 if ph < -0.75 else 0.20), c))
 
-    # 3. Log-Slope Parallel Channel (bearish)
+    # 5. Log-Slope Parallel Channels (bullish + bearish)
+    up_chan_bars = []
+    for i in range(130):
+        mid = 24.0 * math.exp(0.0038 * i)
+        w = math.sin((i * 2.0 * math.pi) / 11.0)
+        c = mid * math.exp(0.044 * w)
+        up_chan_bars.append(_mk_bar(i, c * 0.998, c * 1.015, c * 0.985, c))
+
     chan_bars = []
     for i in range(130):
         mid = 40.0 * math.exp(-0.0038 * i)
@@ -81,14 +107,14 @@ def _build_golden_datasets() -> List[Dict[str, Any]]:
         c = mid * math.exp(0.044 * w)
         chan_bars.append(_mk_bar(i, c * 1.002, c * 1.015, c * 0.985, c))
 
-    # 3b. Bollinger Band Volatility Mean-Reversion
+    # 6. Bollinger Band Volatility Mean-Reversion
     boll_bars = []
     for i in range(110):
         zig = (1.0 if i % 2 == 0 else -1.0) * (1.25 + (i % 5) * 0.35)
         c = 30.0 + zig + math.sin(i * 0.93) * 0.8 + math.cos(i * 1.71) * 0.7
         boll_bars.append(_mk_bar(i, 30.0 - zig * 0.4, c + 1.6, c - 1.6, c))
 
-    # 4. Noisy fakeout whipsaw (overshoots bands then crashes across MAs)
+    # 7. Noisy fakeout whipsaw (overshoots bands then crashes across MAs)
     noisy_bars = []
     prev_n = 30.0
     for i in range(120):
@@ -105,9 +131,9 @@ def _build_golden_datasets() -> List[Dict[str, Any]]:
         noisy_bars.append(_mk_bar(i, prev_n, max(prev_n, c_nv) + 0.35, min(prev_n, c_nv) - 0.35, c_nv))
         prev_n = c_nv
 
-    # 5. ETF 3-decimal + interleaved malformed row + one-word locked boards
+    # 8. ETF 3-decimal + interleaved malformed row + one-word locked boards
     etf_bars: List[Dict[str, Any]] = []
-    for i, b in enumerate(trend_bars[:95]):
+    for i, b in enumerate(trend_res[:95]):
         if i == 17:
             etf_bars.append({"t": "bad-row", "open": None, "high": -1, "low": 0, "close": None})
         etf_bars.append({
@@ -121,14 +147,29 @@ def _build_golden_datasets() -> List[Dict[str, Any]]:
         lim = round(p0 * (1.10 ** j), 3)
         etf_bars[70 + j] = _mk_bar(70 + j, lim, lim, lim, lim, 10000.0)
 
+    # 9. Sub-new short parabolic sample (46 bars: 35 <= N < 65, accelerating along MA10/EMA13, MA60 not yet warmed up)
+    subnew_bars: List[Dict[str, Any]] = []
+    for i in range(46):
+        base = 18.0 + 0.14 * i + 0.0065 * (i ** 2)
+        cyc = i % 9
+        c, l, h = base + 0.45, base + 0.18, base + 0.78
+        if cyc == 5:
+            dip_p = base - (0.65 + 0.025 * i)
+            l, c, h = dip_p - 0.04, dip_p + 0.16, dip_p + 0.48
+        subnew_bars.append(_mk_bar(i, c - 0.08, h, l, c))
+
     return [
-        {"name": "trend_hot_300750", "code": "300750.SZ", "period": "d", "mode": "auto", "lookback": 60, "bars": trend_bars},
+        {"name": "trend_res_300750", "code": "300750.SZ", "period": "d", "mode": "auto", "lookback": 60, "bars": trend_res},
+        {"name": "trend_pullback_300750", "code": "300750.SZ", "period": "d", "mode": "auto", "lookback": 60, "bars": trend_pb},
+        {"name": "trend_bear_601012", "code": "601012.SH", "period": "d", "mode": "auto", "lookback": 60, "bars": bear_tr},
         {"name": "box_601398", "code": "601398.SH", "period": "d", "mode": "auto", "lookback": 60, "bars": box_bars},
+        {"name": "up_chan_600519", "code": "600519.SH", "period": "d", "mode": "auto", "lookback": 60, "bars": up_chan_bars},
         {"name": "bear_chan_002594", "code": "002594.SZ", "period": "d", "mode": "auto", "lookback": 60, "bars": chan_bars},
         {"name": "boll_600036", "code": "600036.SH", "period": "d", "mode": "auto", "lookback": 60, "bars": boll_bars},
         {"name": "noisy_000001", "code": "000001.SZ", "period": "d", "mode": "auto", "lookback": 60, "bars": noisy_bars},
         {"name": "etf_malformed_510300", "code": "510300.SH", "period": "d", "mode": "ma_only", "lookback": 50, "bars": etf_bars},
-        {"name": "insufficient_short", "code": "688981.SH", "period": "w", "mode": "auto", "lookback": 60, "bars": trend_bars[:20]},
+        {"name": "subnew_46_688981", "code": "688981.SH", "period": "d", "mode": "auto", "lookback": 60, "bars": subnew_bars},
+        {"name": "insufficient_short", "code": "688981.SH", "period": "w", "mode": "auto", "lookback": 60, "bars": trend_res[:20]},
     ]
 
 
@@ -156,9 +197,30 @@ def test_python_and_js_golden_vector_exact_parity() -> None:
         for c in cases
     }
 
+    # Verify v2 dual-line invariants across all synthetic regimes
+    assert py_out["trend_res_300750"]["regime"] == "TREND_MA"
+    assert py_out["trend_res_300750"]["pairState"] == "BULL_RESONANCE"
+    assert py_out["trend_pullback_300750"]["regime"] == "TREND_MA"
+    assert py_out["trend_pullback_300750"]["pairState"] == "BULL_PULLBACK"
+    assert py_out["trend_bear_601012"]["regime"] == "TREND_MA"
+    assert py_out["trend_bear_601012"]["pairState"] == "BEAR_SUPPRESS"
+    assert py_out["subnew_46_688981"]["regime"] == "TREND_MA"
+    assert py_out["noisy_000001"]["regime"] == "NOISY"
+    assert py_out["noisy_000001"]["fastLine"] is None and py_out["noisy_000001"]["slowLine"] is None
+    assert all(v is None for v in py_out["noisy_000001"]["dynamicLine"])
+
+    for name, doc in py_out.items():
+        if doc["regime"] == "TREND_MA":
+            fl, sl = doc["fastLine"], doc["slowLine"]
+            assert fl is not None and sl is not None, f"{name} TREND_MA must output both fastLine and slowLine"
+            assert sl["effPeriod"] / fl["effPeriod"] >= 2.2 - 1e-9, f"{name} violated >=2.2x period separation"
+            assert {fl["key"], sl["key"]} != {"ma20", "ema21"}, f"{name} tangled MA20+EMA21"
+            assert doc["dynamicLine"] == sl["values"], f"{name} dynamicLine must continuously equal slowLine.values"
+            assert len(doc["anchors"]) <= 5
+
     js_runner = """
 import fs from 'node:fs';
-import { calcSkeleton } from './app/plugins/kline/frontend/v2/skeleton_calc.js?v=0.9.73';
+import { calcSkeleton } from './app/plugins/kline/frontend/v2/skeleton_calc.js?v=0.9.74';
 const cases = JSON.parse(fs.readFileSync(0, 'utf8'));
 const out = {};
 for (const c of cases) {
@@ -185,15 +247,78 @@ process.stdout.write(JSON.stringify(out));
         assert p_doc == j_doc, f"Python vs JS 对拍不一致 ({name}):\nPY={p_doc.get('regime')}/{p_doc.get('winnerKey')}/{p_doc.get('score')}/{p_doc.get('verdict')}\nJS={j_doc.get('regime')}/{j_doc.get('winnerKey')}/{j_doc.get('score')}/{j_doc.get('verdict')}"
 
 
+@pytest.mark.skipif(not TRACK_POOL_DB.is_file(), reason="本地 data/track_pool.db 不存在，跳过 200+ 真实 A 股实证校验")
+def test_empirical_200_plus_real_ashare_dual_line_invariants_and_js_parity() -> None:
+    node = _node_bin()
+    assert node is not None
+    conn = sqlite3.connect(f"file:{TRACK_POOL_DB}?mode=ro", uri=True)
+    try:
+        codes = [
+            r[0]
+            for r in conn.execute(
+                "SELECT DISTINCT ts_code FROM kline WHERE trade_date >= '20261101' ORDER BY ts_code LIMIT 690"
+            ).fetchall()
+        ][::3][:220]
+        cases = []
+        for code in codes:
+            rows = conn.execute(
+                "SELECT trade_date, open, high, low, close, vol, amount FROM kline WHERE ts_code=? ORDER BY trade_date DESC LIMIT 240",
+                (code,),
+            ).fetchall()[::-1]
+            if len(rows) >= 35:
+                bars = [{"t": r[0], "t8": r[0], "open": r[1], "high": r[2], "low": r[3], "close": r[4], "volume": r[5], "amount": r[6]} for r in rows]
+                cases.append({"name": code, "code": code, "period": "d", "mode": "auto", "lookback": 60, "bars": bars})
+    finally:
+        conn.close()
+
+    assert len(cases) >= 200, f"实证真股样本不足 200 只: {len(cases)}"
+    py_out = {c["name"]: K_SK.analyze_skeleton_bars(c["bars"], code=c["code"]) for c in cases}
+
+    js_runner = """
+import fs from 'node:fs';
+import { calcSkeleton } from './app/plugins/kline/frontend/v2/skeleton_calc.js?v=0.9.74';
+const cases = JSON.parse(fs.readFileSync(0, 'utf8'));
+const out = {};
+for (const c of cases) out[c.name] = calcSkeleton(c.bars, { code: c.code });
+process.stdout.write(JSON.stringify(out));
+""".strip()
+    proc = subprocess.run([node, "--input-type=module", "-e", js_runner], input=json.dumps(cases), cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert proc.returncode == 0, proc.stderr
+    js_out = json.loads(proc.stdout)
+
+    trend_cnt = 0
+    for c in cases:
+        nm = c["name"]
+        doc = py_out[nm]
+        assert doc == js_out[nm], f"真股 {nm} Python/JS 输出不一致"
+        if doc["regime"] == "TREND_MA":
+            trend_cnt += 1
+            fl, sl = doc["fastLine"], doc["slowLine"]
+            assert fl is not None and sl is not None
+            assert sl["effPeriod"] / fl["effPeriod"] >= 2.2 - 1e-9, f"{nm} 快慢线周期跨度不足 2.2x"
+            assert {fl["key"], sl["key"]} != {"ma20", "ema21"}, f"{nm} 出现 MA20+EMA21 粘连"
+            assert "segments" not in doc, f"{nm} 不应残留分段跳崖 segments 字段"
+            assert len(doc["anchors"]) <= 5
+    assert trend_cnt >= 30
+
+
 def test_skeleton_endpoint_ai_snapshot_and_sim_replay_pit(monkeypatch: pytest.MonkeyPatch) -> None:
     K_SK.clear_skeleton_cache()
-    trend_bars = _build_golden_datasets()[0]["bars"]
+    base_bars = _build_golden_datasets()[0]["bars"]
+    # Spike bars after cut_idx=80 by +45% to prove swingPct at cut_idx=80 never leaks future bars > 80
+    spiked_bars = [dict(b) for b in base_bars]
+    for idx in range(81, len(spiked_bars)):
+        b = spiked_bars[idx]
+        spiked_bars[idx] = _mk_bar(idx, b["open"] * 1.45, b["high"] * 1.55, b["low"] * 1.40, b["close"] * 1.50)
+    # Append undated & masked-date valid-OHLC rows to verify Sim Replay PIT truncation is strictly fail-closed
+    spiked_bars.append({"t": "bad-row", "open": 88.0, "high": 96.0, "low": 85.0, "close": 95.0, "volume": 100000.0, "amount": 9500000.0})
+    spiked_bars.append({"t": "bad-row", "date": "2026-12-31", "open": 90.0, "high": 99.0, "low": 88.0, "close": 98.0, "volume": 100000.0, "amount": 9800000.0})
 
     def fake_build_kline(_ctx: Any, ts_code: str, *, period: str = "d", limit: int = 240, **_kw: Any) -> Dict[str, Any]:
-        return {"code": ts_code.upper(), "period": period, "source": "fake_qfq", "bars": trend_bars[-limit:]}
+        return {"code": ts_code.upper(), "period": period, "source": "fake_qfq", "bars": spiked_bars[-limit:]}
 
     def fake_build_bars(_ctx: Any, ts_code: str, limit: int = 25, adjust: str = "qfq") -> Dict[str, Any]:
-        return {"code": ts_code.upper(), "adjust": adjust, "source": "fake_qfq", "bars": trend_bars[-limit:], "warnings": []}
+        return {"code": ts_code.upper(), "adjust": adjust, "source": "fake_qfq", "bars": spiked_bars[-limit:], "warnings": []}
 
     monkeypatch.setattr(K_D, "build_kline", fake_build_kline)
     monkeypatch.setattr(K_D, "build_bars", fake_build_bars)
@@ -213,33 +338,33 @@ def test_skeleton_endpoint_ai_snapshot_and_sim_replay_pit(monkeypatch: pytest.Mo
     app.include_router(K_BE.register(ctx), prefix="/api/p/kline")
     client = TestClient(app)
 
-    # 1. Compact endpoint (include_series=0) omits heavy per-bar arrays
+    # 1. Compact endpoint (include_series=0) omits heavy per-bar arrays on dynamicLine, fastLine, slowLine, envelope
     r0 = client.get("/api/p/kline/skeleton/300750.SZ?period=d&lookback=60")
     assert r0.status_code == 200
     d0 = r0.json()
     assert d0["ok"] is True and d0["pit_safe"] is True and d0["available"] is True
-    assert d0["regime"] == "TREND_MA"
-    assert "dynamicLine" not in d0 and "segments" not in d0
-    if d0.get("tactical"):
-        assert "values" not in d0["tactical"]
+    assert "dynamicLine" not in d0
+    if d0.get("fastLine"):
+        assert "values" not in d0["fastLine"]
+    if d0.get("slowLine"):
+        assert "values" not in d0["slowLine"]
 
-    # 2. Full series endpoint (include_series=1) includes per-bar arrays
+    # 2. Full series endpoint (include_series=1) includes continuous per-bar arrays
     r1 = client.get("/api/p/kline/skeleton/300750.SZ?include_series=1")
     assert r1.status_code == 200
     d1 = r1.json()
-    assert isinstance(d1.get("dynamicLine"), list) and len(d1["dynamicLine"]) == len(trend_bars)
-    assert isinstance(d1.get("segments"), list) and len(d1["segments"]) >= 1
+    assert isinstance(d1.get("dynamicLine"), list) and len(d1["dynamicLine"]) == len(spiked_bars)
 
     # 3. AI Snapshot hook includes compact skeleton diagnosis
     assert "kline.ai_snapshot" in hooks and "kline.skeleton" in hooks
     snap = hooks["kline.ai_snapshot"]("300750.SZ")
     assert snap["skeleton"] is not None
-    assert snap["skeleton"]["regime"] == "TREND_MA"
     assert "dynamicLine" not in snap["skeleton"]
 
-    # 4. Sim Replay PIT watermark clamp prevents future-bar leakage
-    cut_t8 = trend_bars[80]["t8"]
+    # 4. Sim Replay PIT watermark clamp prevents future-bar & swingPct leakage
+    cut_t8 = base_bars[80]["t8"]
     cut_dash = f"{cut_t8[:4]}-{cut_t8[4:6]}-{cut_t8[6:8]}"
+    pure_prefix_doc = K_SK.analyze_skeleton_bars(base_bars[:81], code="300750.SZ")
     sim_ctx = sc.SimContext(
         mode="replay",
         session_id="rep_skel_pit",
@@ -262,7 +387,8 @@ def test_skeleton_endpoint_ai_snapshot_and_sim_replay_pit(monkeypatch: pytest.Mo
             assert dp["sim_replay"] is True
             assert dp["asof"] == cut_dash
             assert dp["stats"]["validBars"] == 81
-            assert all(a["t"] <= cut_t8 for a in dp["anchors"])
+            assert all(a["t"] <= cut_t8 and a["i"] <= 77 for a in dp["anchors"])
+            assert dp["anchors"] == pure_prefix_doc["anchors"], "Sim Replay swingPct/anchors leaked future bars beyond cut_t8!"
     finally:
         ctx.sim = None
 

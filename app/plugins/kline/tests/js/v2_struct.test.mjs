@@ -4,14 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { MAIN_KEYS, createDefaultSettings, createKlineStore, mergeSettingsInto } from '../../frontend/v2/store.js?v=0.9.73';
-import { createIndPanel } from '../../frontend/v2/ind_panel.js?v=0.9.73';
-import { buildCandleHudIndicators } from '../../frontend/v2/sub_legend.js?v=0.9.73';
-import { createStructPrimitive } from '../../frontend/v2/primitives.js?v=0.9.73';
+import { MAIN_KEYS, createDefaultSettings, createKlineStore, mergeSettingsInto } from '../../frontend/v2/store.js?v=0.9.74';
+import { createIndPanel } from '../../frontend/v2/ind_panel.js?v=0.9.74';
+import { buildCandleHudIndicators } from '../../frontend/v2/sub_legend.js?v=0.9.74';
+import { createStructPrimitive } from '../../frontend/v2/primitives.js?v=0.9.74';
 import {
   calcCausalAtr, calcStructLines, detectKeyLevels,
   detectUnfilledGaps, extractCausalPivots,
-} from '../../frontend/v2/struct_calc.js?v=0.9.73';
+} from '../../frontend/v2/struct_calc.js?v=0.9.74';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const V2_DIR = path.resolve(HERE, '../../frontend/v2');
@@ -209,7 +209,7 @@ test('store & ind_panel: 模板③ preset, tightened virgin migration, activeTpl
   assert.ok(textXsWithChips[0] < textXsNoChips[0] - 100, 'chipsOpen must shift struct pills left clear of daily chips wall');
 });
 
-test('static guards: struct_calc.js & struct_render.js obey line budgets, zero raw colors & ?v=0.9.73 imports', () => {
+test('static guards: struct_calc.js & struct_render.js obey line budgets, zero raw colors & ?v=0.9.74 imports', () => {
   for (const [name, maxL] of [['struct_calc.js', 260], ['struct_render.js', 220], ['store.js', 320]]) {
     const src = fs.readFileSync(path.join(V2_DIR, name), 'utf8');
     const lines = src.split(/\r?\n/).length;
@@ -217,6 +217,6 @@ test('static guards: struct_calc.js & struct_render.js obey line budgets, zero r
     assert.deepEqual(src.match(/#[0-9a-fA-F]{3,8}\b/g) || [], [], `${name} must have zero raw hex`);
     assert.deepEqual(src.match(/rgba?\([^)]*\)/g) || [], [], `${name} must have zero raw rgb/rgba`);
     const imps = [...src.matchAll(/from\s+['"](\.[^'"]+)['"]/g)].map((m) => m[1]);
-    for (const spec of imps) assert.ok(spec.endsWith('?v=0.9.73'), `${name} import ${spec} missing ?v=0.9.73`);
+    for (const spec of imps) assert.ok(spec.endsWith('?v=0.9.74'), `${name} import ${spec} missing ?v=0.9.74`);
   }
 });

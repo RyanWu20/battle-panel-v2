@@ -1,10 +1,10 @@
 /**
  * K线 v2 右侧检查器 · 嵌入式纸盘下单 Tab（买入 / 卖出 / 9类条件单 / 全市场记录与预警，纯 ESM，零裸色值）。
  */
-import { isGlobalIndex, isTiIndex } from './store.js?v=0.9.73';
-import { isTradingHours } from './data_cache.js?v=0.9.73';
-import { esc, fetchJson, fmt, lsGet, lsSet, num } from './theme.js?v=0.9.73';
-import { computePositionAllocation, renderAllRecordsHtml, renderLedgerHeaderHtml, renderPositionBarHtml, renderStockRecentHtml, resolveLedgerState, sameStock } from './order_ledger_bar.js?v=0.9.73';
+import { isGlobalIndex, isTiIndex } from './store.js?v=0.9.74';
+import { isTradingHours } from './data_cache.js?v=0.9.74';
+import { esc, fetchJson, fmt, lsGet, lsSet, num } from './theme.js?v=0.9.74';
+import { computePositionAllocation, renderAllRecordsHtml, renderLedgerHeaderHtml, renderPositionBarHtml, renderStockRecentHtml, resolveLedgerState, sameStock } from './order_ledger_bar.js?v=0.9.74';
 
 const POLL_MS = 4000, SCOPE = 'drawer_order';
 export const COND_LABEL = Object.freeze({ stop_loss: '止损卖出', take_profit: '止盈卖出', trailing_sell: '回落卖出', rebound_buy: '反弹买入', breakout_buy: '突破买入', time_order: '定时委托', breakeven_stop: '保本止损', ma5_break: '破五日线卖出', signal_buy: '信号买入' });

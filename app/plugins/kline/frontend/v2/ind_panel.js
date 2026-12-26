@@ -1,6 +1,6 @@
 /** K线 v2 顶栏「指标 ▾」与「图层 ▾」双浮层面板（含三套指标模板任选禁用/恢复，纯 ESM，零裸色值）。 */
-import { clampPop, esc, lsGet, lsSet, readCssToken, readPalette } from './theme.js?v=0.9.73';
-import { enabledTplIndices, INTRA_SUB_KEYS, isTplEnabled, MAIN_KEYS, SUB_KEYS, TPL_COUNT, TPL_GLYPHS } from './store.js?v=0.9.73';
+import { clampPop, esc, lsGet, lsSet, readCssToken, readPalette } from './theme.js?v=0.9.74';
+import { enabledTplIndices, INTRA_SUB_KEYS, isTplEnabled, MAIN_KEYS, SUB_KEYS, TPL_COUNT, TPL_GLYPHS } from './store.js?v=0.9.74';
 
 const POP_ID = 'klv2-popover', KBD_LS_KEY = 'v2.kline.kbdWizard';
 const MA_TOKENS = ['var(--accent)', 'var(--signal-main)', 'var(--mf-orange)', 'var(--purple-300)', 'var(--down)', 'var(--cyan-300)'];
@@ -9,7 +9,7 @@ const SUB_META = { amount: '成交额（五色）', amv: 'AMV 活跃市值', kdj
 const INTRA_SUB_META = { vol: '成交量', macd: 'MACD 指标', kdj: 'KDJ 指标' }, TY_MODES = [['auto', '自动'], ['l2', 'L2紫线'], ['kline', 'K线红线']];
 const CHAN_FLAGS = [['showPens', '笔', true], ['showSegs', '线段', true], ['showMerge', '合并K', false], ['showFractal', '分型', false], ['boxPen', '笔中枢', true], ['boxSeg', '线段中枢', true], ['showSegBSP', '线段买卖', false], ['showPenBSP', '笔买卖', false], ['showTrend', '趋势读数', false], ['penValue', '笔价值区', false]];
 const STRUCT_FLAGS = [['showLines', '斜切线(撑压/转撑)'], ['showGaps', '未补缺口带'], ['showLevels', '前高突破/守低']];
-const SKEL_FLAGS = [['showAnchors', '回踩实证锚点'], ['showRails', '箱体/通道包络轨'], ['showDefense', '破位防守横标'], ['showTactical', '乖离加速护航线']];
+const SKEL_FLAGS = [['showFast', '快线（进攻节奏）'], ['showAnchors', '触点实证微签'], ['showRails', '箱体/通道包络轨'], ['showDefense', '破底防守横标']];
 const clone = (x) => JSON.parse(JSON.stringify(x)), clampInt = (v, lo, hi, fb) => Math.max(lo, Math.min(hi, Math.round(Number(v) || fb)));
 const seg = (act, items, curV) => `<div class="klv2-seg">${items.map(([v, lb]) => `<button type="button" class="klv2-seg-btn${String(v) === String(curV) ? ' is-on' : ''}" data-act="${act}" data-v="${esc(v)}">${esc(lb)}</button>`).join('')}</div>`;
 const ck = (act, label, on, extra = '') => `<label class="klv2-pop-row"><span>${esc(label)}</span><input type="checkbox" data-act="${act}"${extra}${on ? ' checked' : ''}></label>`;
@@ -67,7 +67,7 @@ export function createIndPanel(store) {
     }
     if (k === 'skeleton') {
       return popRow('识别范围 / 窗口', `${sel('data-p="sksel" data-k="skeleton"', cfg.mode || 'auto', [['auto', '全流派自动'], ['ma_only', '仅均线族'], ['box_channel', '仅箱体/通道']])}${nIn('data-p="sknum" data-k="skeleton"', cfg.lookback || 60, 30, 120)}`)
-        + `<div class="klv2-pop-grid">${SKEL_FLAGS.map(([f, lb]) => `<label class="klv2-pop-row" style="padding:2px 4px"><span>${lb}</span><input type="checkbox" data-p="skck" data-k="skeleton" data-f="${f}"${cfg[f] !== false ? ' checked' : ''}></label>`).join('')}</div>`;
+        + `<div class="klv2-pop-grid">${SKEL_FLAGS.map(([f, lb]) => `<label class="klv2-pop-row" style="padding:2px 4px"><span>${lb}</span><input type="checkbox" data-p="skck" data-k="skeleton" data-f="${f}"${(f === 'showFast' ? (cfg.showFast ?? cfg.showTactical) !== false : cfg[f] !== false) ? ' checked' : ''}></label>`).join('')}</div>`;
     }
     if (k === 'struct') {
       return `<div class="klv2-pop-grid">${STRUCT_FLAGS.map(([f, lb]) => `<label class="klv2-pop-row" style="padding:2px 4px"><span>${lb}</span><input type="checkbox" data-p="srck" data-k="struct" data-f="${f}"${cfg[f] !== false ? ' checked' : ''}></label>`).join('')}</div>`

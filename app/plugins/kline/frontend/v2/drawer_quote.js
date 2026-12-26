@@ -1,9 +1,9 @@
 /**
  * K线 v2 右侧检查器 · 盘口 Tab（五档买卖能量条 + 关键指标 + 3s 逐笔成交，纯 ESM，零裸色值）。
  */
-import { isGlobalIndex, isTiIndex } from './store.js?v=0.9.73';
-import { isTradingHours } from './data_cache.js?v=0.9.73';
-import { esc, fmt, fmtPct, num, rafRun, rafStop } from './theme.js?v=0.9.73';
+import { isGlobalIndex, isTiIndex } from './store.js?v=0.9.74';
+import { isTradingHours } from './data_cache.js?v=0.9.74';
+import { esc, fmt, fmtPct, num, rafRun, rafStop } from './theme.js?v=0.9.74';
 
 const POLL_MS = 3000, MAX_TICKS = 30, SCOPE = 'drawer_quote';
 export const fmtQuotePrice = (p) => fmt(p);

@@ -1,9 +1,9 @@
 /**
  * K线 v2 · 恶庄案发现场主图叠加层（纯 ESM，零裸色值，Node 可导入）。
  */
-import { d8Of, fmtPct, num, readPalette, withCanvasAlpha } from './theme.js?v=0.9.73';
-import { isStockCode } from './store.js?v=0.9.73';
-import { injectEvidenceCss, renderEvidenceCardHtml } from './dna_evidence.js?v=0.9.73';
+import { d8Of, fmtPct, num, readPalette, withCanvasAlpha } from './theme.js?v=0.9.74';
+import { isStockCode } from './store.js?v=0.9.74';
+import { injectEvidenceCss, renderEvidenceCardHtml } from './dna_evidence.js?v=0.9.74';
 
 const SCOPE = 'dna_overlay';
 

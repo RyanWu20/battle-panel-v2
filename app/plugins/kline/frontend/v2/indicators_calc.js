@@ -1,6 +1,6 @@
 /** K线 v2 纯数学指标计算库（纯 ESM，零 DOM，零裸色值，Node 可直接单测）。 */
-import { d8Of, num } from './theme.js?v=0.9.73';
-import { amtLimitPct } from './store.js?v=0.9.73';
+import { d8Of, num } from './theme.js?v=0.9.74';
+import { amtLimitPct } from './store.js?v=0.9.74';
 
 const EPS = 1e-4, U_SEG = [[30, 0.18], [90, 0.27], [90, 0.28], [30, 0.27]];
 const ok = (x) => typeof x === 'number' && Number.isFinite(x), numOr0 = (x) => num(x) ?? 0, mkArr = (n, v = null) => new Array(n).fill(v);
@@ -280,4 +280,4 @@ export function calcVirtualVolume(bars, opts) {
   if (!(prog > 0.02) || prog >= 0.999) return null;
   const amt = num(last.amount); return { idx: bars.length - 1, progress: prog, estimatedAmount: amt != null ? amt / prog : null, source };
 }
-export { calcDailyChips } from './chips_calc.js?v=0.9.73';
+export { calcDailyChips } from './chips_calc.js?v=0.9.74';

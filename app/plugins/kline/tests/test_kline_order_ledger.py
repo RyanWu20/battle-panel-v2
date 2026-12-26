@@ -31,7 +31,7 @@ def test_v2_line_budget_and_versioned_imports():
     for name in ("order_ledger_bar.js", "drawer_order.js", "overlay_lines.js", "overlay_drag.js"):
         src = (V2_DIR / name).read_text(encoding="utf-8")
         for m in re.finditer(r"""from\s+['"](\./[^'"]+)['"]""", src):
-            assert "?v=0.9.73" in m.group(1), f"{name} missing ?v=0.9.73 on {m.group(1)}"
+            assert "?v=0.9.74" in m.group(1), f"{name} missing ?v=0.9.74 on {m.group(1)}"
     for name in ("order_ledger_bar.js", "drawer_order.js", "styles_craft.js"):
         src = (V2_DIR / name).read_text(encoding="utf-8")
         assert not re.search(r"#[0-9a-fA-F]{3,8}\b", src), f"{name} has raw hex color"

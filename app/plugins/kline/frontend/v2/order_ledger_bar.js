@@ -1,7 +1,7 @@
 /**
  * K线 v2 下单抽屉 · 统一三段仓位条、临时账本切换与本票/全市场委托成交视图（纯 ESM，零裸色值）。
  */
-import { esc, fmt, num } from './theme.js?v=0.9.73';
+import { esc, fmt, num } from './theme.js?v=0.9.74';
 
 const STATUS_CN = Object.freeze({ REPORTED: '挂单', PARTIAL: '部成', FILLED: '已成', CANCELLED: '已撤', REJECTED: '已拒', ACTIVE: '监控', TRIGGERED: '已触发', EXPIRED: '已过期', FAILED: '失败' });
 const clampPct = (v) => Math.max(0, Math.min(100, Number.isFinite(v) ? v : 0));

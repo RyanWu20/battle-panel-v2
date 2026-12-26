@@ -59,7 +59,7 @@ export const isCandlePeriod = (p) => CANDLE_PERIODS.includes(p);
 const mkLines = (specs, w) => specs.map(([label, period, color]) => (w ? { label, period, color, width: w, visible: true } : { label, period, color, visible: true }));
 export const createDefaultMain = () => ({
   defaultTrend: { enabled: true, lines: mkLines([['黄线', 20, 'var(--warn)'], ['白线', 60, 'var(--fg)']]) },
-  skeleton: { enabled: false, mode: 'auto', lookback: 60, showAnchors: true, showRails: true, showDefense: true, showTactical: true },
+  skeleton: { enabled: false, mode: 'auto', lookback: 60, showFast: true, showAnchors: true, showRails: true, showDefense: true },
   ma: { enabled: false, lines: mkLines([['MA5', 5, 'var(--accent)'], ['MA10', 10, 'var(--signal-main)'], ['MA20', 20, 'var(--mf-orange)']], 1) },
   ma2: { enabled: false, lines: mkLines([['MA30', 30, 'var(--purple-300)'], ['MA60', 60, 'var(--down)'], ['MA120', 120, 'var(--dim)']], 1) },
   boll: { enabled: false, period: 20, multiplier: 2, colors: { upper: 'var(--cyan-300)', middle: 'var(--dim)', lower: 'var(--cyan-300)' }, widths: { upper: 1, middle: 1, lower: 1 } },
@@ -124,6 +124,10 @@ export function mergeSettingsInto(target, raw) {
   target.tpl.saved.forEach((slot, i) => {
     slot.enabled = isTplEnabled(slot, i);
     slot.main.mainOrder = reconcileOrder(slot.main.mainOrder, MAIN_KEYS);
+    if (typeof slot.main.skeleton?.showTactical === 'boolean') {
+      if (!(raw.tpl?.saved?.[i]?.main?.skeleton && 'showFast' in raw.tpl.saved[i].main.skeleton) && !(raw.main?.skeleton && 'showFast' in raw.main.skeleton)) slot.main.skeleton.showFast = slot.main.skeleton.showTactical;
+      delete slot.main.skeleton.showTactical;
+    }
     MAIN_KEYS.forEach((k) => {
       if (!slot.main[k] || typeof slot.main[k] !== 'object') slot.main[k] = clone(tplDef[k]);
       else Object.keys(tplDef[k]).forEach((f) => { if (slot.main[k][f] === undefined) slot.main[k][f] = clone(tplDef[k][f]); });

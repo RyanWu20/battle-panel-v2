@@ -1,7 +1,7 @@
-/** K线 v2 · 体检抽屉内「自适应操盘骨架与动态均线诊断」卡片（纯因果客户端计算，兼容个股/ETF/指数与回放防未来，零裸色值）。 */
-import { isCandlePeriod, isEtfCode } from './store.js?v=0.9.73';
-import { calcSkeleton } from './skeleton_calc.js?v=0.9.73';
-import { esc, fmt, fmtPct, num } from './theme.js?v=0.9.73';
+/** K线 v2 · 体检抽屉内「自适应快慢双轨骨架 v2」诊断卡片（纯因果客户端计算，兼容个股/ETF/指数与 Sim Replay 防未来，零裸色值）。 */
+import { isCandlePeriod, isEtfCode } from './store.js?v=0.9.74';
+import { calcSkeleton } from './skeleton_calc.js?v=0.9.74';
+import { esc, fmt, fmtPct, num } from './theme.js?v=0.9.74';
 
 const STYLE_ID = 'klv2-skel-sec-css', SCOPE_SKEL = 'skel_drawer';
 
@@ -19,6 +19,7 @@ const SKEL_SEC_CSS = `
 body .klv2 .klv2-sk-btn{width:100%;display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:26px;padding:4px 8px;border-radius:var(--r-base-sm);border:1px solid var(--line);background:var(--card);color:var(--fg);font-size:0.7rem;cursor:pointer;transition:border-color var(--fx-fast) var(--ease-standard),background var(--fx-fast) var(--ease-standard),color var(--fx-fast) var(--ease-standard);}
 body .klv2 .klv2-sk-btn:hover:not(:disabled){border-color:var(--accent);background:var(--card2);color:var(--fg-strong);}
 body .klv2 .klv2-sk-btn:focus-visible{outline:2px solid var(--accent);outline-offset:1px;}
+body .klv2 .klv2-sk-btn:active:not(:disabled){transform:translateY(0.5px);}
 body .klv2 .klv2-sk-btn.is-on{background:var(--accent-bg);border-color:var(--accent);color:var(--accent-ink);font-weight:600;}
 .klv2-sk-sub{font-size:0.66rem;color:var(--dim);font-weight:600;padding-top:4px;border-top:1px solid var(--line-soft);}
 .klv2-sk-list{gap:5px;}
@@ -28,34 +29,50 @@ body .klv2 .klv2-sk-btn.is-on{background:var(--accent-bg);border-color:var(--acc
 .klv2-sk-track{flex:1 1 auto;height:5px;border-radius:var(--r-base-pill);background:var(--card);border:1px solid var(--line-soft);overflow:hidden;}
 .klv2-sk-fill{display:block;height:100%;border-radius:var(--r-base-pill);background:var(--dim);}
 .klv2-sk-row.is-win .klv2-sk-fill{background:var(--accent);}
-.klv2-sk-meta{flex:0 0 64px;text-align:right;font-family:var(--font-num);color:var(--dim);font-size:0.65rem;white-space:nowrap;}
+.klv2-sk-row.is-win.is-slow .klv2-sk-fill{background:var(--warn);}
+.klv2-sk-meta{flex:0 0 68px;text-align:right;font-family:var(--font-num);color:var(--dim);font-size:0.65rem;white-space:nowrap;}
 .klv2-sk-row.is-win .klv2-sk-meta{color:var(--fg-strong);font-weight:600;}
 `;
 
 const PERIOD_CN = Object.freeze({ d: '日线', w: '周线', m60: '60分', m30: '30分', m15: '15分', m5: '5分', m1: '1分' });
+const TONE_BY_STATE = Object.freeze({ BULL_RESONANCE: 'core', BULL_PULLBACK: 'good', BEAR_REBOUND: 'warn', BEAR_SUPPRESS: 'bad', NOISY_WAIT: 'mut', INSUFFICIENT: 'mut' });
 const TONE_BY_CONF = Object.freeze({ high: 'core', medium: 'good', low: 'warn', none: 'mut' });
 
 export function buildSkeletonCardModel(bars, opts) {
   const o = opts || {}, code = String(o.code || '').trim().toUpperCase(), period = String(o.period || 'd');
   const isEtf = isEtfCode(code), dec = isEtf ? 3 : 2;
   const sk = calcSkeleton(bars, { code, period, isEtf, mode: o.mode || 'auto', lookback: o.lookback || 60 });
-  const lv = sk.levels || {}, kvs = [];
-  if (sk.available && sk.regime !== 'NOISY') {
-    if (lv.primaryPrice != null) kvs.push(['主操盘线', `${fmt(lv.primaryPrice, dec)} (${fmtPct(lv.distPct, 1)})`]);
-    if (lv.defensePrice != null) kvs.push([lv.defenseLabel || '破位防守', fmt(lv.defensePrice, dec)]);
-    if (sk.tactical) kvs.push([`护航·${sk.tactical.label}`, fmt(sk.tactical.price, dec)]);
-    else if (sk.envelope) kvs.push([`${lv.upperLabel || '上轨'} / ${lv.lowerLabel || '下轨'}`, `${fmt(lv.upperPrice, dec)} / ${fmt(lv.lowerPrice, dec)}`]);
-    kvs.push(['实证应验 / 换锚', `${sk.stats?.winCount ?? sk.anchors.length}次 / 60根${sk.stats.switchCount60}换`]);
+  const lv = sk.levels || {}, fl = sk.fastLine, sl = sk.slowLine, kvs = [];
+  if (sk.available && sk.regime === 'TREND_MA' && fl && sl) {
+    kvs.push(['快线（节奏）', `${fl.label} ${fmt(fl.price, dec)} (${fmtPct(fl.distPct, 1)} · ${fl.wins}/${fl.tests}稳)`]);
+    kvs.push(['慢线（多空底）', `${sl.label} ${fmt(sl.price, dec)} (${fmtPct(sl.distPct, 1)} · ${sl.wins}/${sl.tests}稳)`]);
+    kvs.push([`1R ${lv.defenseLabel || '破底防守'}`, fmt(sl.defensePrice ?? lv.defensePrice, dec)]);
+    kvs.push(['实证应验 / 跨度', `${sk.stats.winCount}次 (慢${sk.stats.slowWins}·快${sk.stats.fastWins}) / ${sk.stats.periodRatio.toFixed(1)}×`]);
+  } else if (sk.available && sk.envelope) {
+    kvs.push([`${lv.upperLabel || '上轨'} / ${lv.lowerLabel || '下轨'}`, `${fmt(lv.upperPrice, dec)} / ${fmt(lv.lowerPrice, dec)}`]);
+    kvs.push(['中轴（偏离）', `${fmt(lv.primaryPrice, dec)} (${fmtPct(lv.distPct, 1)})`]);
+    if (lv.defensePrice != null) kvs.push([`1R ${lv.defenseLabel || '破轨防守'}`, fmt(lv.defensePrice, dec)]);
+    kvs.push(['实证应验 / 带宽', `${sk.stats.winCount}次 / ${sk.envelope.widthPct.toFixed(1)}%`]);
   } else if (sk.available) {
     kvs.push(['效率比 ER30', sk.stats.er30.toFixed(2)]);
     kvs.push(['日均波幅 ATR', `${sk.stats.atrPct.toFixed(2)}%`]);
   }
+  const stateLabel = !sk.available || sk.regime === 'NOISY' ? sk.regimeCn : (sk.regime === 'TREND_MA' ? sk.pairStateCn : `${sk.regimeCn} · ${sk.winnerLabel}`);
+  const toneCls = sk.regime === 'TREND_MA' ? (TONE_BY_STATE[sk.pairState] || 'core') : (TONE_BY_STATE[sk.pairState] || TONE_BY_CONF[sk.confidence] || 'mut');
   return {
-    ...sk, dec, periodCn: PERIOD_CN[period] || period,
-    toneCls: TONE_BY_CONF[sk.confidence] || 'mut',
+    ...sk, dec, periodCn: PERIOD_CN[period] || period, stateLabel, toneCls,
     cardCls: sk.confidence === 'high' ? 'is-high' : (sk.confidence === 'medium' ? 'is-med' : ''),
     kvs,
   };
+}
+
+function renderCandRows(rows, winKey, dec, isSlow) {
+  return rows.map((c) => {
+    const isWin = !!winKey && c.key === winKey, metaTxt = `${Math.round(c.score)}分 · ${c.wins}/${c.tests}稳`;
+    const cls = `klv2-sk-row${isWin ? ' is-win' : ''}${isSlow ? ' is-slow' : ''}`;
+    const tip = `${c.familyCn} · ${c.label} ｜ 现值 ${fmt(c.price, dec)} ｜ 应验 ${c.wins}/${c.tests} 次 ｜ 穿轴率 ${c.whipRatePct}%`;
+    return `<div class="${cls}" title="${esc(tip)}"><span class="klv2-sk-lab">${esc((isWin ? '★ ' : '') + c.label)}</span><div class="klv2-sk-track"><i class="klv2-sk-fill" style="width:${Math.max(4, Math.min(100, Math.round(c.score)))}%"></i></div><span class="klv2-sk-meta">${esc(metaTxt)}</span></div>`;
+  }).join('');
 }
 
 export function mountSkeletonSection(containerEl, store, dataCache) {
@@ -79,32 +96,35 @@ export function mountSkeletonSection(containerEl, store, dataCache) {
     const idx = Number.isInteger(Number(stNow()?.activeTpl)) ? Number(stNow().activeTpl) : 0;
     const saved = JSON.parse(JSON.stringify(st.tpl.saved)), slot = saved[idx] || saved[0];
     if (!slot?.main) return;
-    slot.main.skeleton = Object.assign({ enabled: false, mode: 'auto', lookback: 60, showAnchors: true, showRails: true, showDefense: true, showTactical: true }, slot.main.skeleton || {});
+    slot.main.skeleton = Object.assign({ enabled: false, mode: 'auto', lookback: 60, showFast: true, showAnchors: true, showRails: true, showDefense: true }, slot.main.skeleton || {});
     slot.main.skeleton.enabled = !slot.main.skeleton.enabled;
     store?.applySettings?.({ tpl: { active: idx, saved } });
   }
 
   function paint() {
     if (unmounted || !lastCode || !Array.isArray(lastBars)) return null;
-    const cfg = skCfgOf(), m = buildSkeletonCardModel(lastBars, { code: lastCode, period: lastPeriod, mode: cfg.mode, lookback: cfg.lookback });
+    const cfg = skCfgOf(), lb = num(cfg.lookback) || 60, m = buildSkeletonCardModel(lastBars, { code: lastCode, period: lastPeriod, mode: cfg.mode, lookback: lb });
     const on = isOverlayOn();
     const badges = [
-      `<span class="klv2-tag ${esc(m.toneCls)}">${esc(m.regime === 'NOISY' || !m.available ? m.regimeCn : `${m.familyCn} · ${m.winnerLabel}`)}</span>`,
-      m.available ? `<span class="klv2-sk-pill"><span class="klv2-rk">骨性契合</span><span class="klv2-sk-num">${Math.round(m.score)}/100</span></span>` : '',
-      m.stats?.overextended ? '<span class="klv2-tag warn">乖离偏热·盯护航线</span>' : '',
+      `<span class="klv2-tag ${esc(m.toneCls)}">${esc(m.stateLabel)}</span>`,
+      m.available ? `<span class="klv2-sk-pill"><span class="klv2-rk">综合契合</span><span class="klv2-sk-num">${Math.round(m.score)}/100</span></span>` : '',
+      m.regime === 'TREND_MA' ? `<span class="klv2-sk-pill"><span class="klv2-rk">${esc(m.winnerLabel)}</span></span>` : '',
     ].filter(Boolean).join('');
     const kvsHtml = m.kvs.length ? `<div class="klv2-rkvs">${m.kvs.map(([k, v]) => `<div class="klv2-rkv"><span class="klv2-rk">${esc(k)}</span><span class="klv2-rv">${esc(v)}</span></div>`).join('')}</div>` : '';
-    const candsHtml = m.candidates.length ? `<div class="klv2-sk-sub">多流派操盘线因果竞速榜（近${num(cfg.lookback) || 60}根）</div><div class="klv2-sk-list">${m.candidates.slice(0, 4).map((c) => {
-      const isWin = m.regime !== 'NOISY' && c.key === m.winnerKey;
-      const metaTxt = `${Math.round(c.score)}分 · ${c.wins}/${c.tests}验`;
-      return `<div class="klv2-sk-row${isWin ? ' is-win' : ''}" title="${esc(`${c.familyCn} · ${c.label} ｜ 现值 ${fmt(c.price, m.dec)} ｜ 应验 ${c.wins}/${c.tests} 次 ｜ 穿轴率 ${c.whipRatePct}%`)}"><span class="klv2-sk-lab">${esc((isWin ? '★ ' : '') + c.label)}</span><div class="klv2-sk-track"><i class="klv2-sk-fill" style="width:${Math.max(4, Math.min(100, Math.round(c.score)))}%"></i></div><span class="klv2-sk-meta">${esc(metaTxt)}</span></div>`;
-    }).join('')}</div>` : '';
+    let candsHtml = '';
+    if (m.envelope && m.candidates.length) {
+      candsHtml = `<div class="klv2-sk-sub">包络与均线Top对比（近${lb}根）</div><div class="klv2-sk-list">${renderCandRows(m.candidates.slice(0, 4), m.winnerKey, m.dec, false)}</div>`;
+    } else if (m.fastCandidates.length || m.slowCandidates.length) {
+      const fWin = m.regime === 'TREND_MA' ? m.fastLine?.key : '', sWin = m.regime === 'TREND_MA' ? m.slowLine?.key : '';
+      candsHtml = (m.fastCandidates.length ? `<div class="klv2-sk-sub">快线池 Top-3（卡节奏 · 近${Math.min(35, lb)}根）</div><div class="klv2-sk-list">${renderCandRows(m.fastCandidates, fWin, m.dec, false)}</div>` : '')
+        + (m.slowCandidates.length ? `<div class="klv2-sk-sub">慢线池 Top-3（定多空 · 近${lb}根）</div><div class="klv2-sk-list">${renderCandRows(m.slowCandidates, sWin, m.dec, true)}</div>` : '');
+    }
 
     containerEl.hidden = false;
-    containerEl.innerHTML = `<div class="klv2-rsec"><div class="klv2-rsec-hd"><span>自适应操盘骨架</span><span class="klv2-rk">${esc(m.periodCn)} · 因果识别</span></div>`
+    containerEl.innerHTML = `<div class="klv2-rsec"><div class="klv2-rsec-hd"><span>自适应快慢双轨骨架</span><span class="klv2-rk">${esc(m.periodCn)} · 因果识别</span></div>`
       + `<div class="klv2-sk-card ${m.cardCls}"><div class="klv2-sk-top"><div class="klv2-sk-badges">${badges}</div></div>`
       + `<div class="klv2-sk-verdict">${esc(m.verdict)}</div>${kvsHtml}`
-      + `<button type="button" class="klv2-sk-btn${on ? ' is-on' : ''}" data-sk-toggle="1">${on ? '✓ 主图已叠加自适应操盘骨架（点击关闭）' : '在主图叠加自适应操盘骨架'}</button>`
+      + `<button type="button" class="klv2-sk-btn${on ? ' is-on' : ''}" data-sk-toggle="1">${on ? '✓ 主图已叠加双轨骨架（点击恢复默认黄白线）' : '在主图叠加自适应双轨骨架'}</button>`
       + `${candsHtml}</div></div>`;
     const btn = containerEl.querySelector?.('[data-sk-toggle="1"]');
     if (btn) btn.onclick = (ev) => { ev?.stopPropagation?.(); toggleMainOverlay(); };
