@@ -1,15 +1,22 @@
-// sector 卡片 · 工具条、筛选条、双滑块、搜索下拉、主画布与悬浮提示
+// sector 卡片 · 工具条、三模导航、全量排行单/双榜切换、搜索下拉、主舞台与悬浮提示
 import { el, seg, buildPanel, renderDirectory, esc } from './board.js';
 import { LEVEL_NAME } from './compute.js';
-import { vizRows, renderGrid, renderQuad } from './views.js';
 import { renderMainlineView } from './mainline_view.js';
+import { renderMigrationView } from './migration_view.js';
+import { ensureSectorV2Css } from './sector_v2_css.js';
+import { createValidityTriggerBtn, mountValidityDrawerIfOpen, syncValidityTriggerBtn } from './validity_drawer.js';
 import { ensureConceptMap, syncConceptCatalog, conceptMatchesFor } from './detail_render.js';
 
-const FOOT_HTML = '<b>口径</b>：板块 = 同花顺 THS 行业（二级 / 三级）+ 概念；活跃市值涨跌幅 = 0AMV 引擎（<b>不复权</b>）环比；真实涨跌幅 = THS 板块指数环比（<b>沪深全A 例外</b>：走通达信 <b>880008 全A等权</b>日线，与实时卡/同花顺一致）。<b>权重</b> = 板块活跃市值 ÷ 大盘活跃市值；<b>权重变化</b> 单位 <b>pp</b>（百分点，非 %）；<b>活跃涨跌</b> = 活跃市值区间涨跌幅（%）。<br><b>读法</b>：<b>权重变化</b> = 板块在活跃市值总量里的<b>份额迁移</b>（<b>相对</b>量：正 = 比大盘强，<b>不等于上涨</b>，也不等于钱流入）；<b>活跃涨跌</b> 答「该板块自己涨跌多少」（<b>绝对</b>）。<b>方向由同一个数决定</b>：权重变化为正 ⇔ 活跃涨跌 > 大盘活跃涨跌，所以「权重涨 + 活跃跌」只在<b>大盘活跃市值下跌</b>时出现，不是独立结构信号。　<b>在榜</b> = 近 30 交易日进过同侧榜（前 / 后 10%）的天数。<br><b>主线徽标</b>：基于 0AMV 主线状态机（<b>主升</b> / <b>回调</b> / <b>观察</b> / <b>走坏</b>；非主线不标），悬停可看分级、在池天数与入出池依据；点顶部「主线池」可看全市场主线与龙头/中军明细。<br><b>概念口径区分</b>：本页「概念」层为<b>同花顺概念板块活跃市值迁移与主力资金异动榜</b>（含 999 自建映射）；若需查看核心题材催化演进、<b>上游→中游→下游产业链映射</b>与题材多股并列看盘，请点行内/详情卡「题材图谱 / 图谱 ›」徽标或顶部子标签前往「题材图谱 · 产业链追踪」。';
+const FOOT_HTML = '<b>口径</b>：板块 = 同花顺 THS 行业（二级 / 三级）+ 概念；活跃市值涨跌幅 = 0AMV 引擎（<b>不复权</b>）环比；真实涨跌幅 = THS 板块指数 `board_flow.pct` 序列（<b>沪深全A 例外</b>：走通达信 <b>880008 全A等权</b>日线）。<b>权重</b> = 板块活跃市值 ÷ 大盘活跃市值；<b>权重变化</b> 单位 <b>pp</b>（百分点）；<b>在榜</b> = 近 30 交易日进入同侧榜（前 / 后 10%）天数。<br><b>0–100 同层分位跃迁</b>：二级行业、三级行业、概念层<b>分层独立计算</b> 0–100 横截面强度百分位（消除概念与行业规模量纲混排失真）；横轴为前两日平均分位，纵轴为所选日分位，<b>45° 对角线左上方</b>（前 &lt; 75 → 今 ≥ 75）为<b>新晋突围区</b>，<b>右下方</b>（前 ≥ 75 → 今 &lt; 50）为<b>高位退潮区</b>，外圈琥珀金环代表<b>0AMV 量价潜伏</b>（分位 ≥ 75 但当日涨幅温和尚未高潮）。<br><b>4×4 档位迁移矩阵</b>：按 ≤25 / 25–50 / 50–75 / ≥75 切分前档（行）× 今档（列）；<b>对角线上方</b>为升档加速格（暖红渐染），<b>对角线下方</b>为降档退潮格（青绿渐染），<b>对角线</b>为维持格；点击任意格子可双向联动筛选散点图与明细表（再点同一格取消）。<br><b>近 60 日效度抽屉与概念消歧</b>：右上角「近60日效度」严格基于成分稳定的二/三级行业与 `board_flow.pct` 因果累乘做零穿越统计（未满前向窗口样本自动剔除，防后视偏差）；如需查看题材催化演进与<b>上游→中游→下游产业链映射</b>，请点行内「图谱 ›」直达「题材图谱 · 产业链追踪」。';
 const LV_TAG = { L1: '一级', L2: '二级', L3: '三级', CONCEPT: '概念' };
 const GROUP_ORDER = ['题材', '风格', '政策区域', '自建'];
+const TABLE_MODES = [
+  { v: 'split', t: '前/后10%双榜对照' },
+  { v: 'full', t: '全量单表排行' },
+];
 
 export function buildCardDom(c) {
+  ensureSectorV2Css(typeof document !== 'undefined' ? document : null);
   const root = (c.root = el('div', { class: 'sector-card' }));
   c.controls = el('div', { class: 'controls' });
   const row1 = el('div', { class: 'ctrl-row sec-topbar' }), topL = el('div', { class: 'sec-top-l' });
@@ -29,8 +36,12 @@ export function buildCardDom(c) {
     (c.btnAdv = el('button', { type: 'button', class: 'sec-qbtn', title: '展开或收起双滑块日期区间微调', onclick: () => { c.advOpen = !c.advOpen; if (c.adv) c.adv.hidden = !c.advOpen; c.btnAdv.classList.toggle('on', c.advOpen); } }, '微调')),
   );
   const topR = el('div', { class: 'sec-top-r' });
-  topR.append((c.metaInline = el('span', { class: 'sec-meta-inline', hidden: '' }, '')),
-    (c.topRegimeBtn = el('button', { type: 'button', class: 'sec-regime-pill', hidden: '', title: '点击进入 0AMV 主线作战台查看主升/回调与龙头中军', onclick: () => { c.view = 'mainline'; c._paintControls(); c._render(); } })));
+  c.valBtn = createValidityTriggerBtn(c);
+  topR.append(
+    (c.metaInline = el('span', { class: 'sec-meta-inline', hidden: '' }, '')),
+    (c.topRegimeBtn = el('button', { type: 'button', class: 'sec-regime-pill', hidden: '', title: '点击进入 0AMV 主线雷达查看主升/回调与右侧解剖舱', onclick: () => { c.view = 'mainline'; c._paintControls(); c._render(); } })),
+    c.valBtn,
+  );
   row1.append(topL, c.boardCtrls, topR);
 
   c.adv = el('div', { class: 'advbox', hidden: '' });
@@ -43,22 +54,25 @@ export function buildCardDom(c) {
     dual, (c.btnLast = el('button', { type: 'button', class: 'step', title: '最新交易日', onclick: () => c._jumpEdge(true) }, '⏭')));
   c.adv.append(advRow); c.controls.append(row1, c.adv);
 
-  c.mlTableFilter = 'all'; c.stSeg = el('span', { class: 'st-seg' }); c.l1Box = el('div', { class: 'l1box' });
+  c.mlTableFilter = 'all';
+  if (!c.tableLayout) c.tableLayout = 'split';
+  c.stSeg = el('span', { class: 'st-seg' }); c.l1Box = el('div', { class: 'l1box' });
   const l1Body = el('div', { class: 'l1-body' }); l1Body.append((c.l1Dir = el('div', { class: 'dir' }))); c.l1Box.append(l1Body);
   c.subBar = el('div', { class: 'sec-subbar', hidden: '' }); c.subBar.append(c.stSeg, c.l1Box);
   c.status = el('div', { class: 'meta' }, '加载中…'); c.body = el('div', { class: 'sec-stage' });
   c.note = el('div', { class: 'foot', html: FOOT_HTML }); c.noteFold = el('details', { class: 'sec-foot-fold' });
-  c.noteFold.append(el('summary', null, '口径与主线徽标说明'), c.note);
+  c.noteFold.append(el('summary', null, '口径、0–100 分位跃迁与 4×4 迁移矩阵说明'), c.note);
   root.append(c.controls, c.subBar, c.status, c.body, c.noteFold); c.host.append(root); c._paintControls();
 }
 
 function syncTopAux(c) {
-  const isMl = c.view === 'mainline';
-  if (c.levelSeg) c.levelSeg.hidden = isMl;
+  const isMl = c.view === 'mainline', isMig = c.view === 'migration';
+  if (c.levelSeg) c.levelSeg.hidden = isMl || isMig;
   if (c.boardCtrls) c.boardCtrls.hidden = isMl;
   if (c.adv) c.adv.hidden = isMl || !c.advOpen;
-  if (c.metaInline) c.metaInline.hidden = isMl || !c.metaInline.textContent;
-  if (c.l1Box) c.l1Box.hidden = isMl || !c._hasL1();
+  if (c.metaInline) c.metaInline.hidden = isMl || isMig || !c.metaInline.textContent;
+  if (c.l1Box) c.l1Box.hidden = isMl || isMig || !c._hasL1();
+  syncValidityTriggerBtn(c);
   if (c.topRegimeBtn) {
     const ml = c.mainline;
     if (isMl || !ml?.available) c.topRegimeBtn.hidden = true;
@@ -71,23 +85,28 @@ function syncTopAux(c) {
       c.topRegimeBtn.innerHTML = `<i></i>${bull ? '大盘多头' : (trans ? '大盘转换' : '大盘空头')} · ${tail}`;
     }
   }
-  if (c.subBar) c.subBar.hidden = isMl || ((c.stSeg ? c.stSeg.hidden : true) && (c.l1Box ? c.l1Box.hidden : true));
+  if (c.subBar) c.subBar.hidden = isMl || isMig || ((c.stSeg ? c.stSeg.hidden : true) && (c.l1Box ? c.l1Box.hidden : true));
 }
 
 export function paintControls(c, { LEVEL_IDS, LEVEL_SHORT, PERIODS, VIEWS }) {
+  if (c.view === 'quad' || c.view === 'grid') c.view = 'migration';
   const mountSeg = (slot, items, cur, onPick) => { slot.textContent = ''; slot.append(seg(items, cur, onPick)); };
   mountSeg(c.levelSeg, LEVEL_IDS.map((id) => ({ v: id, t: LEVEL_SHORT[id] })), c.level, (v) => { c.level = v; c.drillL1 = null; c._paintControls(); c._loadAll(); });
   mountSeg(c.periodSeg, PERIODS.map((n) => ({ v: n, t: n + '天' })), c.winN, (v) => c._setWindow(v));
-  mountSeg(c.viewSeg, VIEWS, c.view, (v) => { c.view = v; c._paintControls(); c._render(); if (c.body) { c.body.classList.remove('is-enter'); void c.body.offsetWidth; c.body.classList.add('is-enter'); } });
+  mountSeg(c.viewSeg, VIEWS, c.view, (v) => { c.view = (v === 'quad' || v === 'grid') ? 'migration' : v; c._paintControls(); c._render(); if (c.body) { c.body.classList.remove('is-enter'); void c.body.offsetWidth; c.body.classList.add('is-enter'); } });
   c._paintStFilter(); syncTopAux(c);
 }
 
-export function paintStFilter(c, lists) {
+export function paintStFilter(c, lists, allPoolRows) {
   if (!c.stSeg) return;
-  const mlMap = c.mainline?.by_code || {}, hidden = c.view !== 'table' || !c.mainline?.available;
+  const hidden = c.view !== 'table';
   c.stSeg.hidden = hidden; c.stSeg.textContent = ''; if (hidden) return;
+  c.stSeg.append(seg(TABLE_MODES, c.tableLayout || 'split', (mode) => { c.tableLayout = mode; c._render(); }));
+  if (!c.mainline?.available) return;
+  const mlMap = c.mainline?.by_code || {};
+  const sampleRows = c.tableLayout === 'full' && Array.isArray(allPoolRows) ? allPoolRows : (lists ? [...(lists.topIn || []), ...(lists.topOut || [])] : []);
   let nActive = 0, nBroken = 0;
-  for (const r of (lists ? [...(lists.topIn || []), ...(lists.topOut || [])] : [])) {
+  for (const r of sampleRows) {
     const bk = mlMap[r.code]?.badge_key;
     if (bk === 'accel' || bk === 'pullback' || bk === 'watch') nActive++; else if (bk === 'broken') nBroken++;
   }
@@ -96,8 +115,8 @@ export function paintStFilter(c, lists) {
     b.append(document.createTextNode(label)); if (cntTxt !== '') b.append(el('span', { class: 'qn' }, cntTxt)); return b;
   };
   c.stSeg.append(
-    mkBtn('仅主线', lists ? String(nActive) : '', c.mlTableFilter === 'active', 'on-ml', '只看 S/A/B 活跃主线板块（主升/回调/观察），隐藏非主线与走坏', 'active'),
-    mkBtn('剔走坏', lists && nBroken ? `-${nBroken}` : '', c.mlTableFilter === 'no_broken', 'on-warn', '剔除 C 级走坏出池板块，保留活跃主线与新轮动方向', 'no_broken'),
+    mkBtn('仅主线', sampleRows.length ? String(nActive) : '', c.mlTableFilter === 'active', 'on-ml', '只看 S/A/B 活跃主线板块（主升/回调/观察），隐藏非主线与走坏', 'active'),
+    mkBtn('剔走坏', sampleRows.length && nBroken ? `-${nBroken}` : '', c.mlTableFilter === 'no_broken', 'on-warn', '剔除 C 级走坏出池板块，保留活跃主线与新轮动方向', 'no_broken'),
   );
   if (c.mlTableFilter !== 'all') c.stSeg.append(el('button', { type: 'button', class: 'sec-qbtn is-reset', title: '清空当前表格筛选，恢复全榜单', onclick: () => { c.mlTableFilter = 'all'; c._render(); } }, '× 重置'));
 }
@@ -167,7 +186,7 @@ function decorateConceptJumps(c) {
 }
 
 export function renderDir(c) {
-  if (!c._hasL1()) { c.l1Box.hidden = true; return; }
+  if (!c._hasL1() || c.view !== 'table') { c.l1Box.hidden = true; return; }
   c.l1Box.hidden = false;
   primeConceptLinks(c);
   const isConcept = c.level === 'CONCEPT';
@@ -218,46 +237,66 @@ const panelBase = (c, C, extra) => ({
 
 export function renderMain(c) {
   if (c.destroyed || !c.rankRecent) return;
+  if (c.view === 'quad' || c.view === 'grid') c.view = 'migration';
   primeConceptLinks(c);
   c.body.textContent = '';
+
   if (c.view === 'mainline') {
     paintStFilter(c, null); syncTopAux(c);
     if (typeof window !== 'undefined' && window.__v2SimShell?.isReplay?.() && (!c.mainline?.available || !c.mainline.sectors?.length)) {
       const box = el('div', { class: 'rb-empty' });
-      box.append(el('div', null, '全景模拟回放态下当日主线作战快照暂缺，建议在「资金异动」查看当日实时活跃市值排行与资金流向。'),
-        el('button', { type: 'button', class: 'sec-qbtn on', style: 'margin-top:8px', onclick: () => { c.view = 'table'; c._paintControls(); c._render(); } }, '前往「资金异动」'));
-      c.body.append(box); return;
+      const actRow = el('div', { style: 'display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.5rem' });
+      actRow.append(
+        el('button', { type: 'button', class: 'sec-qbtn on', onclick: () => { c.view = 'table'; c._paintControls(); c._render(); } }, '前往「资金异动」· 全量排行'),
+        el('button', { type: 'button', class: 'sec-qbtn', onclick: () => { c.view = 'migration'; c._paintControls(); c._render(); } }, '切「分位迁移」'),
+      );
+      box.append(el('div', null, '全景模拟回放态下当日主线作战快照暂缺，建议在「全量排行」或「分位迁移」查看当日实时活跃市值分位跃迁与资金流向。'), actRow);
+      c.body.append(box);
+      mountValidityDrawerIfOpen(c);
+      return;
     }
-    c.body.append(renderMainlineView(c)); decorateConceptJumps(c); return;
+    c.body.append(renderMainlineView(c));
+    mountValidityDrawerIfOpen(c);
+    decorateConceptJumps(c);
+    return;
   }
+
+  if (c.view === 'migration') {
+    paintStFilter(c, null); syncTopAux(c);
+    c.body.append(renderMigrationView(c));
+    mountValidityDrawerIfOpen(c);
+    decorateConceptJumps(c);
+    return;
+  }
+
   const C = c._buildCompute(), name = LEVEL_NAME[c.level] || c.level, lists = C.computeBoardLists(c.dayB);
-  if (c.view === 'table') {
-    paintStFilter(c, lists); syncTopAux(c);
+  const isFull = c.tableLayout === 'full';
+  const allRes = isFull ? C.computeAllRows(c.dayB) : null;
+  paintStFilter(c, lists, allRes?.rows || null);
+  if (c.level === 'CONCEPT') renderDir(c);
+  syncTopAux(c);
+
+  const common = panelBase(c, C, {
+    idxMode: false,
+    mainlineMap: c.mainline?.by_code || {},
+    onOpen: (code, nm) => c._openDetail(code, nm, c.level),
+    mlTableFilter: c.mlTableFilter,
+  });
+
+  if (isFull) {
+    const wrap = el('div', { class: 'panels is-full-single' });
+    wrap.append(buildPanel({ ...common, side: 'in', title: `${name} · 全量单表排行（${allRes?.rows?.length || 0}）`, rowsAll: allRes?.rows || [] }));
+    c.body.append(wrap);
+  } else {
     const wrap = el('div', { class: 'panels' });
-    const common = panelBase(c, C, { idxMode: false, mainlineMap: c.mainline?.by_code || {}, onOpen: (code, nm) => c._openDetail(code, nm, c.level), mlTableFilter: c.mlTableFilter });
-    wrap.append(buildPanel({ ...common, side: 'in', title: name + ' · 活跃市值变化 前10%' }), buildPanel({ ...common, side: 'out', title: name + ' · 活跃市值变化 后10%' }));
-    c.body.append(wrap); decorateConceptJumps(c); return;
+    wrap.append(
+      buildPanel({ ...common, side: 'in', title: name + ' · 活跃市值变化 前10%' }),
+      buildPanel({ ...common, side: 'out', title: name + ' · 活跃市值变化 后10%' }),
+    );
+    c.body.append(wrap);
   }
-  if (lists.warmup) { c.body.append(el('div', { class: 'rb-empty' }, `该日历史不足 ${c._effectiveWin()} 天（窗口未填满），请往后选日期`)); return; }
-  let scope = lists;
-  if (c.view === 'quad') {
-    const k = c.vizTopQ === 'all' ? Infinity : Math.max(1, Number(c.vizTopQ) || 10);
-    scope = { topIn: lists.topIn.slice(0, k), exitsIn: [], topOut: lists.topOut.slice(0, k), exitsOut: [], warmup: lists.warmup };
-  }
-  paintStFilter(c, null); syncTopAux(c);
-  const rows = vizRows(scope, c.flowMap, null, null);
-  const hostBox = el('div'), vizbox = el('div', { class: 'vizbox' }), stage = el('div', { id: 'vizStage' });
-  c.body.append(hostBox);
-  const scopeTxt = `${c.view === 'grid' ? '前10% / 后10%（含退出）' : `${c.vizTopQ === 'all' ? '全部榜单' : `前${c.vizTopQ} / 后${c.vizTopQ}`}（不含退出）`}（${rows.filter((r) => r.side === 'in').length} + ${rows.filter((r) => r.side === 'out').length} 个）`;
-  vizbox.append(el('div', { class: 'viz-cap' }, `${name} · 区间 ${c._effectiveWin()} 交易日 · ${scopeTxt} · 红涨绿跌 · ${c.view === 'grid' ? '点格子开详情卡' : '点气泡钉住对比（可多钉）· 点右侧板块名开详情'}`), stage);
-  hostBox.append(vizbox);
-  const common = {
-    rows, C, levelName: name, idxMode: false, flowMap: c.flowMap, mainlineMap: c.mainline?.by_code || {}, vizTopQ: c.vizTopQ, dayA: c.dayA,
-    onTopQ: (n) => { c.vizTopQ = n; c._render(); }, onRerender: () => c._render(),
-    width: Math.max(560, c.body.clientWidth || c.host.clientWidth || 720),
-    onOpen: (code, nm) => c._openDetail(code, nm, c.level), tipShow: (t, ev, m) => c._tipShow(t, ev, m), tipHide: () => c._tipHide(),
-  };
-  stage.append(c.view === 'grid' ? renderGrid(common) : renderQuad(common));
+  mountValidityDrawerIfOpen(c);
+  decorateConceptJumps(c);
 }
 
 export function tipEnsure(c) {

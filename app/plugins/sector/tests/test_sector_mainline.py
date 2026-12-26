@@ -216,7 +216,7 @@ def test_combat_table_filters_and_crescent_border_fix() -> None:
     assert ".sector-card .seg-btn + .seg-btn{border-left:1px" not in legacy_css
     assert ".sector-card .seg-btn + .seg-btn{border-left:0}" in legacy_css
     assert "this.view = 'mainline'" in frontend_js
-    assert "'主线作战'" in frontend_js and "'资金异动'" in frontend_js
+    assert "'主线雷达'" in frontend_js and "'分位迁移'" in frontend_js and "'全量排行'" in frontend_js
     for label in ("仅主线", "剔走坏"):
         assert label in board_ui
     for removed in ("剔虚涨", "仅齐升", "虚涨"):

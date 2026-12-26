@@ -10,9 +10,9 @@ from fastapi import APIRouter, Query
 
 from app.shared.plugin_kit import load_sibling_module
 
-_store, _members, _flow, _ranks, _minute, _cards, _track, _root_routes, _mainline, _live_pct = (
+_store, _members, _flow, _ranks, _minute, _cards, _track, _root_routes, _mainline, _live_pct, _migration = (
     load_sibling_module(__file__, __package__ or "", "sector", n)
-    for n in ("store", "members", "flow", "ranks", "minute", "cards", "track", "root_routes", "mainline", "live_pct")
+    for n in ("store", "members", "flow", "ranks", "minute", "cards", "track", "root_routes", "mainline", "live_pct", "migration")
 )
 
 IDX_CODES, IDX_CACHE_TTL, IDX_POSTCLOSE_TTL = _track.IDX_CODES, _track.IDX_CACHE_TTL, _track.IDX_POSTCLOSE_TTL
@@ -272,6 +272,10 @@ def register(ctx: Any) -> APIRouter:
     def mainline(level: Optional[str] = Query(default=None), ver: Optional[str] = Query(default=None)): return _mainline.build_mainline(ctx, level=level, ver=ver)
     @router.get("/mainline_v3")
     def mainline_v3(level: Optional[str] = Query(default=None)): return _mainline.build_mainline(ctx, level=level, ver="v3")
+    @router.get("/migration_panel")
+    def migration_panel(date: Optional[str] = Query(default=None), level: str = Query(default="ALL"), win: int = Query(default=3)): return _migration.build_migration_panel(ctx, date=date, level=level, win=win, owner=_owner())
+    @router.get("/validity_60d")
+    def validity_60d(date: Optional[str] = Query(default=None), days: int = Query(default=60), level: str = Query(default="IND")): return _migration.build_validity_60d(ctx, date=date, days=days, level=level, owner=_owner())
 
     if callable(reg_hook := getattr(ctx, "register_hook", None)):
         reg_hook("sector.prewarm_replay", lambda wm8="": {"ok": bool(build_tree(ctx))})
