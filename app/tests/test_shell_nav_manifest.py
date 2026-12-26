@@ -132,6 +132,7 @@ EXPECTED_RAIL_KEYS = [
     "daxiao::daxiao.main",
     "watchlist::watchlist.main",
     "selection::selection.main",
+    "factor::factor.main",
     "review::review.main",
     "dashboard::dashboard.main",
     "agent_arena::agent_arena.main",
@@ -146,6 +147,7 @@ EXPECTED_RAIL_LABELS = [
     "估值",
     "自选",
     "选股",
+    "因子",
     "复盘",
     "账户 / 道场",
     "伙伴",
@@ -180,7 +182,7 @@ def test_live_plugins_keep_exact_14_nav_tabs_in_order() -> None:
     items = _run_node_nav(plugins)
     assert [it["key"] for it in items] == EXPECTED_RAIL_KEYS
     assert [it["label"] for it in items] == EXPECTED_RAIL_LABELS
-    assert [it["section"] for it in items] == ["main"] * 9 + ["bottom"] * 2
+    assert [it["section"] for it in items] == ["main"] * 10 + ["bottom"] * 2
 
     by_key = {it["key"]: it for it in items}
     for parent_key, expected_subs in EXPECTED_SUBTABS.items():
@@ -189,6 +191,7 @@ def test_live_plugins_keep_exact_14_nav_tabs_in_order() -> None:
         "thermometer::thermometer.main",
         "watchlist::watchlist.main",
         "selection::selection.main",
+        "factor::factor.main",
         "review::review.main",
         "agent_arena::agent_arena.main",
         "alert::alert.main",

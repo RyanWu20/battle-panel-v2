@@ -1,0 +1,56 @@
+{
+  "manifest_version": 1,
+  "id": "factor",
+  "name": "量化因子工作台",
+  "version": "0.1.0",
+  "min_core_version": "0.5.0",
+  "enabled": true,
+  "kind": "domain",
+  "nav": {
+    "label": "因子",
+    "order": 65,
+    "icon": "<path d='M4 19h16'/><path d='M7 15V9'/><path d='M12 15V5'/><path d='M17 15v-3'/>"
+  },
+  "backend": {
+    "module": "backend",
+    "entry": "register",
+    "timeout_ms": 60000,
+    "permissions": []
+  },
+  "frontend": {
+    "module": "frontend.js",
+    "cards": [
+      {
+        "id": "factor.main",
+        "title": "量化因子工作台",
+        "slot": "main",
+        "order": 65
+      }
+    ]
+  },
+  "data": {
+    "read": [
+      "track_pool.db",
+      "amv_board.db",
+      "ths_board.db",
+      "buy_signal.db"
+    ],
+    "panel": [
+      "amv_regime_latest",
+      "amv_mainline_v3_latest",
+      "panic_breadth"
+    ],
+    "json": [
+      "stock_names"
+    ],
+    "lib": [],
+    "quotes": false,
+    "write": [],
+    "outputs": [
+      "sim",
+      "agent_arena"
+    ]
+  },
+  "config": {},
+  "depends": []
+}

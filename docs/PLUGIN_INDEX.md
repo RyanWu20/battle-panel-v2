@@ -1,6 +1,6 @@
 # panel-v2 Plugin Index (`PLUGIN_INDEX`)
 
-All 21 enabled domain plugins under `app/plugins/`, verified against each `plugin.json` and directory layout.
+All 22 enabled domain plugins under `app/plugins/`, verified against each `plugin.json` and directory layout.
 
 > Phase 3 status notes:
 > - `state_tree` retired (along with `kline/overlay.js` unused fallback and `review` old chart chain `review_chart.py` / `chart_*.py`).
@@ -23,6 +23,7 @@ All 21 enabled domain plugins under `app/plugins/`, verified against each `plugi
 | `daxiao` | 0.3.0 | `None` | No | `daxiao.main` `[main:76]` | Yes | `backend.py`, `calc.py` | `frontend.js`, `frontend/{charts,css,helpers,sphere,views_12,views_345}.js` | `read-only` (all empty) | `app/plugins/daxiao/tests` |
 | `emotion` | 0.1.0 | `None` | No | — (backend-only) | — | `backend.py`, `engine.py`, `source.py` | — | `read-only` (`read:[track_pool.db]`) | `app/plugins/emotion/tests` |
 | `event` | 0.1.0 | `None` | No | `event.main` `[main:17]` | Yes | `backend.py` | `frontend.js` | `read-only` (`text:[event_ledger]`) | `app/plugins/event/tests` |
+| `factor` | 0.1.0 | `None` | No | `factor.main` `[main:65]` | Yes (`manifest.nav`) | `backend.py`, `factor_math.py`, `factor_registry.py`, `fpack_io.py`, `pet_evolution_gate.py`, `tensor_store.py`, `pet_bridge.py` | `frontend.js`, `frontend/{css,workbench_view,inspector_view}.js` | `read-only` (`read:[track_pool.db,amv_board.db,ths_board.db,buy_signal.db]`, `panel:[amv_regime_latest,amv_mainline_v3_latest,panic_breadth]`, `json:[stock_names]`, `outputs:[sim,agent_arena]`) | `app/plugins/factor/tests` |
 | `intraday` | 0.1.9 | `None` | No | `intraday.main` `[main:15]` | Yes | `backend.py` | `frontend.js`, `frontend/{amvrefresh,audit,audit.css,caliber,card.css,css,evo,evo_calc,evo_render,format,indexgrid,indexgrid_calc,indexgrid.css,panic,quotes,quotes.css,research,research.css,sections,sector}.js` | `read-only` (`panel:[amv_live_sector_track]`, `quotes:true`) | `app/plugins/intraday/tests` |
 | `kline` | 0.9.68 | `None` | Yes (`root_routes.py`) | `kline.main` `[main:20]` | Overlay | `backend.py`, `chips_meta.py`, `common.py`, `daily.py`, `f10.py`, `f10_brief.py`, `index_bars.py`, `intraday.py`, `local_daily.py`, `quote5.py`, `root_routes.py`, `sparks.py` | `frontend.js`, `frontend/{canvas,compare,compare.css,compare_bind,compare_model,compare_render,labels,marks}.js`, `frontend/v2/*` (+ `vendor/` LC v5 + drawing) | `read-only` (`read:[amv_board,ths_board,ths_index,track_pool]`, `quotes:true`) | `app/plugins/kline/tests` |
 | `news` | 0.4.2 | `None` | No | `news.main` `[main:16]` | — (untouched) | `backend.py`, `ingest.py` | `frontend.js`, `frontend/css.js` | `read-only` (`read:[news.db]`, `panel:[focus_levels]`, `subprocesses:[news_ingest]`) | `app/plugins/news/tests` |
