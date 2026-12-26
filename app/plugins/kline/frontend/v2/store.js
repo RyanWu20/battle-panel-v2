@@ -10,7 +10,7 @@ export const CANDLE_PERIODS = Object.freeze(['d', 'w', 'm60', 'm30', 'm15', 'm5'
 export const DRAWER_TABS = Object.freeze(['overview', 'f10', 'quote', 'score', 'order']);
 export const DEFAULT_RIGHT_TAB = 'score';
 export const VIEW_MODES = Object.freeze(['single', 'split', 'compare']);
-export const MAIN_KEYS = Object.freeze(['defaultTrend', 'ma', 'ma2', 'boll', 'supertrend', 'chanlun', 'struct']);
+export const MAIN_KEYS = Object.freeze(['defaultTrend', 'skeleton', 'ma', 'ma2', 'boll', 'supertrend', 'chanlun', 'struct']);
 export const SUB_KEYS = Object.freeze(['amount', 'amv', 'kdj', 'brick', 'macd', 'rsi', 'tianyan']);
 export const INTRA_SUB_KEYS = Object.freeze(['vol', 'macd', 'kdj']);
 export const TPL_COUNT = 3, TPL_GLYPHS = Object.freeze(['①', '②', '③']);
@@ -59,6 +59,7 @@ export const isCandlePeriod = (p) => CANDLE_PERIODS.includes(p);
 const mkLines = (specs, w) => specs.map(([label, period, color]) => (w ? { label, period, color, width: w, visible: true } : { label, period, color, visible: true }));
 export const createDefaultMain = () => ({
   defaultTrend: { enabled: true, lines: mkLines([['黄线', 20, 'var(--warn)'], ['白线', 60, 'var(--fg)']]) },
+  skeleton: { enabled: false, mode: 'auto', lookback: 60, showAnchors: true, showRails: true, showDefense: true, showTactical: true },
   ma: { enabled: false, lines: mkLines([['MA5', 5, 'var(--accent)'], ['MA10', 10, 'var(--signal-main)'], ['MA20', 20, 'var(--mf-orange)']], 1) },
   ma2: { enabled: false, lines: mkLines([['MA30', 30, 'var(--purple-300)'], ['MA60', 60, 'var(--down)'], ['MA120', 120, 'var(--dim)']], 1) },
   boll: { enabled: false, period: 20, multiplier: 2, colors: { upper: 'var(--cyan-300)', middle: 'var(--dim)', lower: 'var(--cyan-300)' }, widths: { upper: 1, middle: 1, lower: 1 } },
@@ -74,7 +75,7 @@ export const createDefaultSub = () => ({
   amvC: { amv: 'var(--up)', ma: 'var(--warn)', white: '' }, paneOrder: ['amount', 'macd', 'kdj', 'tianyan', 'amv', 'brick', 'rsi'],
 });
 const applyStructPreset = (s) => { if (s?.main && s?.sub) { s.main.defaultTrend.enabled = false; s.main.struct.enabled = true; s.sub.kdj = false; } return s; };
-const isPreStructVirginS2 = (s) => !!(s && s.enabled === false && s.main && typeof s.main === 'object' && !('struct' in s.main) && s.main.defaultTrend?.enabled !== false && ['ma', 'ma2', 'boll', 'supertrend', 'chanlun'].every((k) => !s.main[k]?.enabled) && (!s.sub || (s.sub.kdj !== false && !s.sub.amv && !s.sub.brick && !s.sub.tianyan && !s.sub.rsi?.enabled)));
+const isPreStructVirginS2 = (s) => !!(s && s.enabled === false && s.main && typeof s.main === 'object' && !('struct' in s.main) && s.main.defaultTrend?.enabled !== false && ['skeleton', 'ma', 'ma2', 'boll', 'supertrend', 'chanlun'].every((k) => !s.main[k]?.enabled) && (!s.sub || (s.sub.kdj !== false && !s.sub.amv && !s.sub.brick && !s.sub.tianyan && !s.sub.rsi?.enabled)));
 export function createDefaultSettings() {
   const saved = Array.from({ length: TPL_COUNT }, (_, i) => ({ enabled: defaultTplEnabled(i), main: createDefaultMain(), sub: createDefaultSub() }));
   applyStructPreset(saved[2]);

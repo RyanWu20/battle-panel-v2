@@ -1,10 +1,10 @@
 /** K线 v2 LightweightCharts v5 图元库与右侧筹码画布（纯 ESM，零裸色值，Node 可导入）。 */
-import { withCanvasAlpha } from './theme.js?v=0.9.72';
-import { amvStateRatio, classifyAmountSeries } from './indicators_calc.js?v=0.9.72';
-import { aCircle, aFill, aStroke, barSpacing, clamp, fillQuad, makeBmPrimitive, strokeLine } from './candle_trend_render.js?v=0.9.72';
-import { capBarPath, drawDualCapBar, drawHollowCapBar, drawSmoothLineRuns, fillCapGrad } from './sub_render.js?v=0.9.72';
-import { createBollCraftPrimitive, drawChanlunBackdrop, drawChanlunCraft, drawSupertrendCraft, drawSupertrendMoat } from './main_ind_render.js?v=0.9.72';
-import { paintCandleTradeMarkers, resolveColor } from './overlay_lines.js?v=0.9.72';
+import { withCanvasAlpha } from './theme.js?v=0.9.73';
+import { amvStateRatio, classifyAmountSeries } from './indicators_calc.js?v=0.9.73';
+import { aCircle, aFill, aStroke, barSpacing, clamp, fillQuad, makeBmPrimitive, strokeLine } from './candle_trend_render.js?v=0.9.73';
+import { capBarPath, drawDualCapBar, drawHollowCapBar, drawSmoothLineRuns, fillCapGrad } from './sub_render.js?v=0.9.73';
+import { createBollCraftPrimitive, drawChanlunBackdrop, drawChanlunCraft, drawSupertrendCraft, drawSupertrendMoat } from './main_ind_render.js?v=0.9.73';
+import { paintCandleTradeMarkers, resolveColor } from './overlay_lines.js?v=0.9.73';
 
 export { resolveColor };
 const SUB_A = 0.70, isCraft = (S) => S.style === 'glass' || S.style === 'vol';
@@ -193,8 +193,9 @@ export function createBsFramePrimitive(opts) {
   }]], opts);
 }
 
-export { createDailyChipsCanvas, drawDailyChips } from './chips_render.js?v=0.9.72';
-export { createStyledCandlesPrimitive, createTrendLinesPrimitive } from './candle_trend_render.js?v=0.9.72';
-export { createBrickCraftPrimitive, createKdjCraftPrimitive, createSmoothLinesPrimitive } from './sub_render.js?v=0.9.72';
+export { createDailyChipsCanvas, drawDailyChips } from './chips_render.js?v=0.9.73';
+export { createStyledCandlesPrimitive, createTrendLinesPrimitive } from './candle_trend_render.js?v=0.9.73';
+export { createBrickCraftPrimitive, createKdjCraftPrimitive, createSmoothLinesPrimitive } from './sub_render.js?v=0.9.73';
 export { createBollCraftPrimitive };
-export { createStructPrimitive } from './struct_render.js?v=0.9.72';
+export { createStructPrimitive } from './struct_render.js?v=0.9.73';
+export { createSkeletonPrimitive } from './skeleton_render.js?v=0.9.73';

@@ -1,7 +1,7 @@
 /** K线 v2 筹码分布画布绘制层（纯 ESM，零裸色值，零 createRadialGradient，Node 可导入）。 */
-import { mkEl, num, readPalette, withCanvasAlpha } from './theme.js?v=0.9.72';
-import { aCircle, aFill, aStroke, clamp, quadTo, roundRectPath, strokeLine } from './candle_trend_render.js?v=0.9.72';
-import { aggregateIntradayChips } from './chips_calc.js?v=0.9.72';
+import { mkEl, num, readPalette, withCanvasAlpha } from './theme.js?v=0.9.73';
+import { aCircle, aFill, aStroke, clamp, quadTo, roundRectPath, strokeLine } from './candle_trend_render.js?v=0.9.73';
+import { aggregateIntradayChips } from './chips_calc.js?v=0.9.73';
 
 const okNum = (x) => typeof x === 'number' && Number.isFinite(x), fmtP = (v) => (!okNum(v) ? '—' : v.toFixed(v < 5 ? 3 : 2)), profitColOf = (pal) => pal.signalMain || pal.up;
 const safeClipRect = (ctx, x, y, w, h) => (typeof ctx.clip === 'function' && typeof ctx.rect === 'function' ? (ctx.beginPath(), ctx.rect(x, y, Math.max(0, w), Math.max(0, h)), ctx.clip(), true) : false);

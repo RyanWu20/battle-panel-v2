@@ -1,9 +1,9 @@
 /** K线 v2 工作台 DOM 骨架、顶栏、左侧栏、内联 HUD、键盘精灵搜股与 Toast。 */
-import { DRAW_TOOLS } from './drawings.js?v=0.9.72';
-import { DRAW_ACT_SVGS } from './drawings_ui.js?v=0.9.72';
-import { formatTplCycleHint, isIntradayPeriod, isStockCode, MINUTE_PERIODS, TPL_GLYPHS } from './store.js?v=0.9.72';
-import { ratioText } from './data_cache.js?v=0.9.72';
-import { clampPop, esc, fmt as fmtPx, fmtPct, lsGet, num } from './theme.js?v=0.9.72';
+import { DRAW_TOOLS } from './drawings.js?v=0.9.73';
+import { DRAW_ACT_SVGS } from './drawings_ui.js?v=0.9.73';
+import { formatTplCycleHint, isIntradayPeriod, isStockCode, MINUTE_PERIODS, TPL_GLYPHS } from './store.js?v=0.9.73';
+import { ratioText } from './data_cache.js?v=0.9.73';
+import { clampPop, esc, fmt as fmtPx, fmtPct, lsGet, num } from './theme.js?v=0.9.73';
 
 const POP_ID = 'klv2-popover', SEARCH_ID = 'klv2-search', TOAST_ID = 'klv2-toast', LS_RECENT = 'shell_recent_v1';
 const MIN_LABELS = Object.freeze({ m60: '60分', m30: '30分', m15: '15分', m5: '5分', m1: '1分' });
@@ -180,6 +180,11 @@ export function createHostChrome(store, dataCache, handlers) {
       const dtL = main.defaultTrend?.lines || [];
       if (dtL[0]?.visible !== false && num(indicators.yellow) != null) items.push(dot('var(--warn)', '黄线', fmtPx(indicators.yellow)));
       if (dtL[1]?.visible !== false && num(indicators.white) != null) items.push(dot('var(--fg)', '白线', fmtPx(indicators.white)));
+    }
+    if (main.skeleton?.enabled) {
+      const sk = indicators?.skeleton, skCol = sk?.family === 'SYSTEM' ? 'var(--warn)' : (sk?.family === 'FIB' ? 'var(--purple-300)' : (sk?.family === 'BOLL' || sk?.family === 'BOX' ? 'var(--cyan-300)' : (sk?.family === 'CHANNEL' ? 'var(--up)' : (sk?.regime === 'NOISY' || sk?.regime === 'INSUFFICIENT' ? 'var(--dim)' : 'var(--accent)'))));
+      const skTxt = !sk ? '开' : (sk.regime === 'NOISY' || sk.regime === 'INSUFFICIENT' ? (sk.score != null ? `${sk.regimeCn}(${Math.round(sk.score)}分)` : sk.regimeCn) : [sk.upperPrice != null && sk.lowerPrice != null ? `${sk.label} ${fmtPx(sk.lowerPrice)}~${fmtPx(sk.upperPrice)}` : `${sk.label}${sk.val != null ? ` ${fmtPx(sk.val)}` : ''}`, sk.tacticalPrice != null && `护${sk.tacticalLabel} ${fmtPx(sk.tacticalPrice)}`, sk.defensePrice != null && `防${fmtPx(sk.defensePrice)}`].filter(Boolean).join(' · '));
+      items.push(dot(skCol, sk?.isHist ? '骨架(段)' : '骨架', skTxt));
     }
     [['ma', 'MA·A', 'var(--accent)'], ['ma2', 'MA·B', 'var(--purple-300)']].forEach(([k, fb, col]) => {
       if (!main[k]?.enabled) return; const mv = indicators?.[k];

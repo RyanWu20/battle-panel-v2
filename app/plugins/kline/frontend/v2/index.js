@@ -1,9 +1,9 @@
 /** K线 v2 公开入口门面与按需脚本装载器（唯一引擎 v2）。 */
-import { createKlineStore } from './store.js?v=0.9.72';
-import { sharedCache } from './data_cache.js?v=0.9.72';
-import { createKlineHost } from './host.js?v=0.9.72';
+import { createKlineStore } from './store.js?v=0.9.73';
+import { sharedCache } from './data_cache.js?v=0.9.73';
+import { createKlineHost } from './host.js?v=0.9.73';
 
-const VER = '0.9.72';
+const VER = '0.9.73';
 const RETIRED_ENGINE_KEYS = Object.freeze(['v2.kline.engine', 'kline_engine']);
 export const VENDOR_SCRIPTS = Object.freeze([
   Object.freeze({ key: 'lc', global: 'LightweightCharts', src: `/plugins/kline/frontend/vendor/lightweight-charts.standalone.production.js?v=${VER}` }),

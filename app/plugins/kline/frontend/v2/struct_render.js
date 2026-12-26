@@ -1,7 +1,7 @@
 /** K线 v2 结构划线主图高质感图元（未补缺口真空带 / 前高突破与守低线 / 多触点切线与避让筹码墙右侧签，纯 ESM，零裸色值）。 */
-import { withCanvasAlpha } from './theme.js?v=0.9.72';
-import { aCircle, aFill, aStroke, aText, clamp, drawOrb, makeBmPrimitive, roundRectPath, strokeLine } from './candle_trend_render.js?v=0.9.72';
-import { layoutRightPills } from './overlay_lines.js?v=0.9.72';
+import { withCanvasAlpha } from './theme.js?v=0.9.73';
+import { aCircle, aFill, aStroke, aText, clamp, drawOrb, makeBmPrimitive, roundRectPath, strokeLine } from './candle_trend_render.js?v=0.9.73';
+import { layoutRightPills } from './overlay_lines.js?v=0.9.73';
 
 const fmtP = (v, isEtf) => (Number.isFinite(v) ? Number(v).toFixed(isEtf ? 3 : 2) : '');
 const mainPaneH = (ch, fb) => { try { const h = ch?.panes?.()?.[0]?.getHeight?.(); if (h > 0) return h; } catch {} return fb; };

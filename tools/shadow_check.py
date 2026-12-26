@@ -63,7 +63,7 @@ DECLARED_NEW_ROUTES: dict[str, str] = {
     **_prefixed("/api/themes", ("", "/import", "/{pack_id}"), "开源主题包发现/导入/移除接口（core，2026-12-11）"),
     **_prefixed("/api/ai/", ("hosts", "hosts/select", "runs", "runs/{run_id}", "runs/{run_id}/commit", "runs/{run_id}/cancel", "review/prompt", "ask/prompts", "ask/prompt"), "无 API 宿主桥接/工单/复盘提示词/随手问只读快照接口（core，2026-12-26）"),
     **_prefixed("/api/real_ledger", ("", "/parse", "/import", "/delete", "/batch_watchlist"), "只读真实账本查询/解析/导入/同步接口（core，2026-12-14）"),
-    **_prefixed("/api/p/kline/", ("sparks", "dna/{ts_code}", "tianyan/{ts_code}"), "K 线迷你线/Stock-DNA/主力持仓接口（kline）"),
+    **_prefixed("/api/p/kline/", ("sparks", "dna/{ts_code}", "tianyan/{ts_code}", "overview/{ts_code}", "skeleton/{ts_code}"), "K 线迷你线/Stock-DNA/主力持仓/概览/自适应操盘骨架接口（kline）"),
     **_prefixed("/api/p/watchlist/", ("enriched", "state", "search", "add", "remove", "move", "reorder", "group/add", "group/rename", "group/remove", "group/reorder"), "自选池列表/检索/增删移排接口（watchlist）"),
     **_prefixed("/api/p/intraday/", ("global-indices", "penetration", "penetration-intraday"), "外盘分时与多指数龙队穿透率只读接口（intraday）"),
     **_prefixed("/api/p/perfect_chart/", ("meta", "rows", "map", "badges", "detail"), "纯量价完美图产物与孪生详情只读接口（perfect_chart，2026-12-15）"),

@@ -1,6 +1,7 @@
 /** K线 v2 副图内联图例层与主图 HUD 实时数值提取器（纯 ESM，零裸色值，Node 可导入）。 */
-import { esc, fmt, mkEl, num } from './theme.js?v=0.9.72';
-import { calcYellowWhite, isNeedleSignal } from './indicators_calc.js?v=0.9.72';
+import { esc, fmt, mkEl, num } from './theme.js?v=0.9.73';
+import { calcYellowWhite, isNeedleSignal } from './indicators_calc.js?v=0.9.73';
+import { summarizeSkeletonHud } from './skeleton_calc.js?v=0.9.73';
 
 const fmtYi = (v) => { const n = num(v); if (n == null) return '—'; const a = Math.abs(n); return a >= 1e8 ? (n / 1e8).toFixed(2) + '亿' : (a >= 1e4 ? (n / 1e4).toFixed(1) + '万' : n.toFixed(0)); };
 const fmtSignedYi = (v) => { const n = num(v); return n == null ? '—' : ((n > 0 ? '+' : '') + fmtYi(n)); };
@@ -20,7 +21,7 @@ export function reconcileAmvMa(bars) {
 export function buildCandleHudIndicators(ind, idx) {
   const o = ind || {}, len = Array.isArray(o.yellow) ? o.yellow.length : (Array.isArray(o.white) ? o.white.length : 0);
   const i = (idx == null || idx < 0 || idx >= len) ? (len - 1) : idx;
-  if (i < 0) return { yellow: null, white: null, ma: [], ma2: [], boll: null, supertrend: null, chanlun: null, struct: null };
+  if (i < 0) return { yellow: null, white: null, ma: [], ma2: [], boll: null, supertrend: null, chanlun: null, struct: null, skeleton: null };
   const mapMa = (a) => (Array.isArray(a) ? a.map((sp) => ({ label: sp.label || '', color: sp.color || 'var(--accent)', val: num(sp.values?.[i]) })) : []), dir = o.supertrend?.dir?.[i];
   return {
     yellow: num(o.yellow?.[i]), white: num(o.white?.[i]), ma: mapMa(o.ma), ma2: mapMa(o.ma2),
@@ -28,6 +29,7 @@ export function buildCandleHudIndicators(ind, idx) {
     supertrend: Array.isArray(o.supertrend?.dir) ? { dir, val: num(dir === 1 ? o.supertrend.lower?.[i] : o.supertrend.upper?.[i]) } : null,
     chanlun: o.chanlun ? { pens: o.chanlun.pens?.length || 0, segs: o.chanlun.segs?.length || 0 } : null,
     struct: o.struct?.summary ? { ...o.struct.summary, isHist: i < len - 1 } : null,
+    skeleton: o.skeleton ? summarizeSkeletonHud(o.skeleton, i, len) : null,
   };
 }
 export function buildSubLegendRows(snap) {

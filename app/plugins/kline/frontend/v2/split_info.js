@@ -1,10 +1,10 @@
 /**
  * K线 v2 · 所属板块芯片条、信息密度渲染与分屏/抽屉「概览」四层体检面板（纯 ESM，零裸色值）。
  */
-import { isStockCode, isTiIndex } from './store.js?v=0.9.72';
-import { buildScoreModel } from './drawer_score.js?v=0.9.72';
-import { buildOverviewModel, buildValuationCrossIndex, fmtHolders, fmtSignedYi, fmtYi } from './overview_model.js?v=0.9.72';
-import { esc, fmt, fmtPct, num } from './theme.js?v=0.9.72';
+import { isStockCode, isTiIndex } from './store.js?v=0.9.73';
+import { buildScoreModel } from './drawer_score.js?v=0.9.73';
+import { buildOverviewModel, buildValuationCrossIndex, fmtHolders, fmtSignedYi, fmtYi } from './overview_model.js?v=0.9.73';
+import { esc, fmt, fmtPct, num } from './theme.js?v=0.9.73';
 
 const SCOPE = 'drawer_overview', BASE_CONC_MAX = 4;
 const toneCls = (v) => { const n = num(v); return n == null ? '' : (n > 0 ? 'is-up' : (n < 0 ? 'is-down' : '')); };
