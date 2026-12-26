@@ -197,14 +197,14 @@ async function main() {
     check('Hero 弧形温度计 5 色渐变', shape.gaugeStops >= 5, shape.gaugeStops);
     check('Hero 状态胶囊属于五档之一', ['冰点', '偏冷', '中性', '偏热', '过热'].includes(shape.band), shape.band);
     check('Hero 展示全部五档条', JSON.stringify(shape.zones) === JSON.stringify(['冰点', '偏冷', '中性', '偏热', '过热']), shape.zones);
-    check('操作姿态三态之一', ['等信号', '不加仓', '做结构', '早盘观察'].includes(shape.decide), shape.decide);
+    check('操作姿态三态之一', ['缺读数', '早盘观察', '等放量出清', '等止跌信号', '试错修复', '控仓防守', '锁盈防剧震', '顺风持股', '高位禁追高', '控仓观察', '做主线结构', '做分歧结构', '控仓做核心', '均衡做结构'].includes(shape.decide), shape.decide);
     check('伴随 KPI 3 格', shape.kpiTitles.length === 3, shape.kpiTitles);
     check('维度拆解 4 张 Bento 卡片', shape.dimCards === 4, shape.dimCards);
     check('维度拆解水平 250 日分位标尺 ≥ 12 行', shape.rulerCount >= 12, shape.rulerCount);
     check('60 日趋势含玻璃渐变面积填充', shape.chartAreas >= 1, shape.chartAreas);
     check('60 日趋势含冰点与过热参考区间带', shape.chartIceBand && shape.chartHotBand);
     check('预警区 ≥ 2 条', shape.alerts >= 2, shape.alerts);
-    check('信号表 5 行 3 列且标注样本不足', shape.sigRows.length === 5 && shape.sigRows.every((r) => r.length === 3 && /样本不足/.test(r[0].title)));
+    check('信号表 5 行 3 列且标注样本不足', shape.sigRows.length === 5 && shape.sigRows.every((r) => r.length === 3 && /(样本不足|对齐样本实算触发)/.test(r[0].title)));
     check('无横向溢出', !shape.overflowX);
 
     // 真实鼠标悬停触发 60 日趋势十字光标与日期详情卡（先滚入视口）

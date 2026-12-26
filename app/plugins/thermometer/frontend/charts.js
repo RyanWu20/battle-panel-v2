@@ -51,7 +51,7 @@ export function buildChartModel(opt) {
 
   const barW = Math.max(2, Math.min(7.5, (plotW / Math.max(1, n)) * 0.44));
   const upBars = hist.map((r, i) => { const v = num(r.up_cnt); if (v === null) return null; const y = yUp(v); return { idx: i, x: +(xAt(i) - barW / 2).toFixed(2), y, w: +barW.toFixed(2), h: +Math.max(0.8, barTop + H_BAR - y).toFixed(2) }; });
-  const bi = breakDate ? hist.findIndex((r) => r.date === breakDate) : -1, bx = bi >= 0 ? xAt(bi) : padL + plotW;
+  const bi = breakDate ? hist.findIndex((r) => r.date === breakDate) : -1, bx = !breakDate ? null : (bi >= 0 ? xAt(bi) : padL + plotW);
   const indexFromSvgX = (svgX) => Math.max(0, Math.min(n - 1, Math.round(((svgX - padL) / Math.max(1, plotW)) * (n - 1))));
   const dayDetailAt = (i) => {
     const idx = Math.max(0, Math.min(n - 1, i)), r = hist[idx], s = num(r.score), pv = panicMap[r.date] ? num(panicMap[r.date].value) : null;
@@ -67,7 +67,7 @@ export function buildChartModel(opt) {
   };
   return {
     width, height, padL, padR, padT, H_MAIN, H_GAP, H_BAR, H_AXIS, barTop, plotW, plotH, n, upMax, zeroY, flowAmp, flowMax,
-    xAt, yAt, hotBand, iceBand, scorePts, scoreSegs, panicPts, panicSegs, flowBars, upBars, breakIndex: bi, breakX: bx, breakNearLeft: bx < padL + 104, indexFromSvgX, dayDetailAt,
+    xAt, yAt, hotBand, iceBand, scorePts, scoreSegs, panicPts, panicSegs, flowBars, upBars, breakIndex: bi, breakX: bx, breakNearLeft: bx !== null && bx < padL + 104, indexFromSvgX, dayDetailAt,
   };
 }
 
@@ -162,11 +162,13 @@ export function drawChart(host, opt) {
     for (const seg of m.panicSegs) if (seg.coords.length >= 2) svg.append(svgEl('polyline', { points: seg.pointsAttr, fill: 'none', stroke: 'var(--chart-2)', 'stroke-width': 1.55, 'stroke-dasharray': seg.dashed ? '4 2.5' : '', 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
     m.panicPts.forEach((p, i) => { if (p.value === null) return; const isBreak = p.date === breakDate; svg.append(svgEl('circle', { cx: m.xAt(i), cy: m.yAt(p.value), r: isBreak ? 3.5 : 1.7, fill: isBreak ? 'var(--chart-2)' : 'var(--bg)', stroke: 'var(--chart-2)', 'stroke-width': 1.1 })); });
 
-    const bt = svgText('口径切换 ' + md(breakDate), { x: m.breakNearLeft ? m.breakX + 6 : m.breakX - 6, y: m.padT + 12, 'text-anchor': m.breakNearLeft ? 'start' : 'end', 'font-size': 9.5, fill: 'var(--danger)' });
-    const btTip = svgEl('title', {}), lastPv = pdates[hist[m.n - 1].date] ? num(pdates[hist[m.n - 1].date].value) : null;
-    btTip.textContent = `断点 ${breakDate.slice(0, 4)}-${md(breakDate)}（${breakLabel}）：今日恐慌 ${lastPv === null ? '缺' : lastPv.toFixed(1)} 为四项口径实心点，历史为三项虚线，两点不连线、不直接比较`;
-    bt.append(btTip);
-    svg.append(svgEl('line', { x1: m.breakX, x2: m.breakX, y1: m.padT, y2: m.barTop + m.H_BAR, stroke: 'var(--danger)', 'stroke-width': 1, 'stroke-dasharray': '4 3', opacity: 0.85 }), bt);
+    if (breakDate && m.breakX !== null) {
+      const bt = svgText('口径切换 ' + md(breakDate), { x: m.breakNearLeft ? m.breakX + 6 : m.breakX - 6, y: m.padT + 12, 'text-anchor': m.breakNearLeft ? 'start' : 'end', 'font-size': 9.5, fill: 'var(--danger)' });
+      const btTip = svgEl('title', {}), lastPv = pdates[hist[m.n - 1].date] ? num(pdates[hist[m.n - 1].date].value) : null;
+      btTip.textContent = `断点 ${breakDate.slice(0, 4)}-${md(breakDate)}（${breakLabel}）：今日恐慌 ${lastPv === null ? '缺' : lastPv.toFixed(1)} 为四项口径实心点，历史为三项虚线，两点不连线、不直接比较`;
+      bt.append(btTip);
+      svg.append(svgEl('line', { x1: m.breakX, x2: m.breakX, y1: m.padT, y2: m.barTop + m.H_BAR, stroke: 'var(--danger)', 'stroke-width': 1, 'stroke-dasharray': '4 3', opacity: 0.85 }), bt);
+    }
 
     const xTicks = [0, Math.floor((m.n - 1) / 3), Math.floor(((m.n - 1) * 2) / 3), m.n - 1].filter((v, idx, arr) => v >= 0 && v < m.n && arr.indexOf(v) === idx);
     xTicks.forEach((i, k) => svg.append(svgText(md(hist[i].date), { x: m.xAt(i), y: m.height - 5, 'text-anchor': k === 0 ? 'start' : (k === xTicks.length - 1 ? 'end' : 'middle'), 'font-size': 9.5, fill: 'var(--dim)' })));

@@ -22,7 +22,7 @@ legacy = load_sibling_module(__file__, __package__ or "", "emotion", "legacy")
 
 PROMOTION_LEVELS = legacy.PROMOTION_LEVELS
 MIN_PROMOTION_SAMPLE = engine.MIN_PROMOTION_SAMPLE
-DISK_CACHE_NAME, CACHE_SCHEMA_VERSION, PK_BATCH_SIZE = "daily_stats_v2", 3, 500
+DISK_CACHE_NAME, CACHE_SCHEMA_VERSION, PK_BATCH_SIZE = "daily_stats_v2", 4, 500
 _ANCHOR_CODES: Tuple[str, ...] = ("000001.SH", "000001.SZ", "600519.SH", "600000.SH", "300750.SZ")
 _POINT_DAY_FIELDS = ("stage", "stage_note", "zt_total", "zt_ever", "dt_total", "height", "lb2plus", "up_cnt", "down_cnt", "reseal_rate")
 
@@ -436,7 +436,7 @@ def build_payload(conn, history_days: int = 60, ctx: Any = None, *, now: Optiona
                 lr = dict(live["live_row"])
                 lr["stage"], lr["stage_note"] = calc.infer_stage(lr, days[-1])
                 az_l = (lr.get("promotions_detail") or {}).get("all_zt") or {}
-                lpt = engine.score_live_point(lr, days, promotion_rate=az_l.get("rate"), promotion_base=az_l.get("base"), live_progress=live["live_progress"])
+                lpt = engine.score_live_point(lr, days, promotion_rate=az_l.get("rate"), promotion_base=az_l.get("base"), live_progress=live["live_progress"], live_phase=live["live_phase"])
                 _enrich_point(lpt, lr, rate=az_l.get("rate"), base=az_l.get("base"), src="live_quotes", promo_detail=lr.get("promotions_detail"),
                               premium=lr.get("premium"), is_live=True, live_phase=live["live_phase"], live_time=live["live_time"], live_progress=live["live_progress"], live_early=live["live_early"])
                 series.append(lpt)
@@ -449,7 +449,7 @@ def build_payload(conn, history_days: int = 60, ctx: Any = None, *, now: Optiona
                 "first_date": promo_dates[0] if promo_dates else None, "last_date": promo_dates[-1] if promo_dates else None,
                 "min_sample": engine.MIN_PROMOTION_SAMPLE, "base_threshold": engine.PROMOTION_BASE, "label": engine.PROMOTION_LABEL,
                 "pool_dates": len(series), "pool_first": series[0]["date"], "pool_last": series[-1]["date"], "premium_available": has_prem,
-                "premium_reason": "基于沪深非 ST 日线与除权昨收现算昨日全涨停股今日涨幅（含 09:25 竞价溢价），暂不入 6 因子总分" if has_prem else "当前样本不足 2 个相邻交易日，暂无法计算昨日涨停溢价",
+                "premium_reason": "基于沪深非 ST 日线与除权昨收现算昨日全涨停股今日涨幅（含 09:25 竞价溢价），日内承接 pm_fade 已纳入 7 因子总分" if has_prem else "当前样本不足 2 个相邻交易日，暂无法计算昨日涨停溢价",
                 "caliber": f"3C 涨停连板率 = |昨日全涨停 ∩ 今日涨停| / |昨日全涨停|（中性基准 20%，分母 < {engine.MIN_PROMOTION_SAMPLE} 只不给分）；副栏并列展示 1进2 与 ≥2板综合",
             }
             caliber = {
@@ -457,9 +457,9 @@ def build_payload(conn, history_days: int = 60, ctx: Any = None, *, now: Optiona
                 "source": f"track_pool.db::kline 现算（除权源={ex_src}）+ stock_names.json" + (" + LiveQuoteHub 盘中实时" if live["is_live"] else ""),
                 "universe": "仅沪深非 ST A 股（60/68.SH、00/30.SZ，剔北交所/ST/退/上市前5日新股；盘中叠加剔 N/C）" if names_map else "仅沪深 A 股（60/68.SH、00/30.SZ，未提供 stock_names.json 时跳过 ST 名称过滤）",
                 "ex_dividend_source": ex_src, "st_lookahead_note": "历史回溯按当日 stock_names.json 剔除 ST/退，67 日实测摘戴帽前视偏差约 0.27%",
-                "stage": "sentiment.stage 优先，缺失时由现算轻规则兜底；与连续分并列展示、不合并", "window_includes_today": True, "live_window_isolated": True,
-                "burst_formula": "clamp(20 − 炸板率×100, ±20)；盘中曾涨停 <10 只暂不给分",
-                "promotion_formula": f"clamp((涨停连板率 − 0.20) × 100, ±15)；分母 < {engine.MIN_PROMOTION_SAMPLE} 只不给分",
+                "stage": "sentiment.stage 优先，缺失时由现算轻规则兜底（含冰点次日禁直跳高潮）；与连续分并列展示、不合并", "window_includes_today": False, "live_window_isolated": True,
+                "burst_formula": "clamp(-(炸板率 − 因果60日q50)×60, ±15)；盘中曾涨停 <10 只暂不给分",
+                "promotion_formula": f"clamp((涨停连板率 − 0.20) × 100, ±10)；分母 < {engine.MIN_PROMOTION_SAMPLE} 只不给分",
             }
             return _base_payload(today=series[-1], window=series[-history_days:] if history_days and history_days > 0 else series,
                                  full_n=len(series), n_trade_dates=len(series), promotion=promo_meta, checks=_cross_checks(series, in_replay, wm8), caliber=caliber, live=live)
@@ -475,9 +475,9 @@ def build_payload(conn, history_days: int = 60, ctx: Any = None, *, now: Optiona
         caliber = {
             "version": engine.CALIBER_VERSION, "revised": engine.CALIBER_REVISED, "revision_note": engine.CALIBER_REVISION_NOTE,
             "source": "track_pool.db::sentiment (ts=close) + xiaoshi_cache 涨停池（无 kline 回退）",
-            "stage": "stage/stage_note 是规则硬判，与打分并列展示、不合并", "window_includes_today": True,
-            "burst_formula": "clamp(20 − 炸板率×100, ±20)",
-            "promotion_formula": f"clamp((涨停连板率 − 0.20) × 100, ±15)；分母 < {engine.MIN_PROMOTION_SAMPLE} 只不给分",
+            "stage": "stage/stage_note 是规则硬判，与打分并列展示、不合并", "window_includes_today": False,
+            "burst_formula": "clamp(-(炸板率 − 因果60日q50)×60, ±15)",
+            "promotion_formula": f"clamp((涨停连板率 − 0.20) × 100, ±10)；分母 < {engine.MIN_PROMOTION_SAMPLE} 只不给分",
         }
         return _base_payload(
             today=series[-1] if series else None, window=series[-history_days:] if history_days and history_days > 0 else series,

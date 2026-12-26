@@ -107,9 +107,10 @@ def test_frontend_is_zero_import_and_consumes_only_existing_endpoints():
     assert "require(" not in text
     non_svg = text.replace("http://www.w3.org/2000/svg", "")
     assert "http://" not in non_svg and "https://" not in non_svg
-    # 三个数据来源：两上游 + 本插件元信息与四维
+    # 四个只读数据来源：三上游（emotion / panic / amv.regime）+ 本插件元信息与四维
     assert "/api/p/emotion/payload" in text
     assert "'/api/panic'" in text
+    assert "'/api/p/amv/regime'" in text
     assert "'/meta'" in text
     assert "'/dims'" in text
     # 不重算：前端不出现情绪总分公式的常量，四维分数也不在前端算
@@ -168,6 +169,13 @@ def test_caliber_three_item_history():
     assert out["store"]["four_item_first"] is None
     assert out["store"]["first"] == "20261020" and out["store"]["last"] == "20261023"
     assert out["drift"] is None
+    # 纯价三项回填了辅助 amount/amount_ratio 但未入分时，必须判为三项库（零误报漂移）
+    pure_three_with_aux_amt = mod.caliber({"series": [
+        {"date": "20210803", "q_limit_down": 20.0, "q_up": 80.0, "q_median": 70.0, "q_amount": 60.0,
+         "amount": 1.2e12, "amount_ratio": 1.05, "panic": 76.67},
+    ]})
+    assert pure_three_with_aux_amt["store"]["four_item_rows"] == 0
+    assert pure_three_with_aux_amt["drift"] is None
 
 
 def test_caliber_four_item_from_declared_break():

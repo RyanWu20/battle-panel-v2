@@ -87,18 +87,26 @@ def build_dims(
     dims.append(_dim("relay", "接力", [ser_item("height", "最高板", "height", "板"), ser_item("lb2plus", "连板数（2 板+）", "lb2plus", "家"), promo_item, burst_item], note="涨停连板率分母 <10 只时不参与"))
 
     # ③ 资金：量能 + 主力资金 + 龙虎榜 + 两融净买
+    asof8_amt = _norm_d8(asof)
     amt_rows, amt_val = _sorted_rows(panic_series, "amount_ratio"), _f(panic_amount)
-    if amt_val is None and amt_rows and asof and str(amt_rows[-1]["date"]) == str(asof):
+    if amt_val is None and amt_rows and asof8_amt and _norm_d8(amt_rows[-1].get("date")) == asof8_amt:
         amt_val = _f(amt_rows[-1].get("amount_ratio"))
     amt_pct, amt_base, amt_src = None, None, "panic:items.amount"
     if amt_val is not None and amt_rows:
-        last_d, last_v = str(amt_rows[-1]["date"]), _f(amt_rows[-1].get("amount_ratio"))
-        same_today = asof and last_d == str(asof) and (panic_amount is None or (last_v is not None and abs(last_v - amt_val) < 1e-4))
-        amt_pool = [r["amount_ratio"] for r in amt_rows] if same_today else ([r["amount_ratio"] for r in amt_rows if not asof or str(r["date"]) < str(asof)] + [amt_val])
+        last_d8, last_v = _norm_d8(amt_rows[-1].get("date")), _f(amt_rows[-1].get("amount_ratio"))
+        same_today = bool(asof8_amt and last_d8 == asof8_amt and (panic_amount is None or (last_v is not None and abs(last_v - amt_val) < 1e-4)))
+        amt_pool = [r["amount_ratio"] for r in amt_rows] if same_today else ([r["amount_ratio"] for r in amt_rows if not asof8_amt or _norm_d8(r.get("date")) < asof8_amt] + [amt_val])
         amt_pct, amt_base, amt_src = pct_rank(amt_pool, amt_val, TW), _sample_n(amt_pool, TW), "panic_breadth:amount_ratio（全交易日 250 日分位）"
     elif panic_amount_q is not None:
         amt_pct, amt_base = float(panic_amount_q) / 100.0, 250
-    amount_item = _item("amount", "量能（成交额/昨日）", amt_val, direction="high_hot", pct=amt_pct, base=amt_base, source=amt_src, unit="×", used=amt_pct is not None, why="上游 /api/panic 与 panic_breadth 均未提供量能比（250 日分位）" if amt_pct is None else "")
+    med_today = _f(panic_median)
+    if med_today is None and panic_series and asof8_amt:
+        med_today = next((_f(r.get("median_pct")) for r in reversed((panic_series or {}).get("rows") or []) if _norm_d8(r.get("date")) == asof8_amt), None)
+    amt_down = bool(amt_pct is not None and med_today is not None and med_today < 0.0)
+    amt_dir = "low_hot" if amt_down else "high_hot"
+    amt_lbl = "量能（下跌日放量偏冷）" if amt_down else "量能（成交额/昨日）"
+    amt_txt = "当日全A中位 <0，按放量偏冷反向计温" if amt_down else None
+    amount_item = _item("amount", amt_lbl, amt_val, direction=amt_dir, pct=amt_pct, base=amt_base, source=amt_src, unit="×", text=amt_txt, used=amt_pct is not None, why="上游 /api/panic 与 panic_breadth 均未提供量能比（250 日分位）" if amt_pct is None else "")
 
     fs_rows = _sorted_rows(flow_series, "zc_pct")
     flow_pct = flow_base = None
@@ -133,12 +141,24 @@ def build_dims(
     ht_rows = [r for r in ((dragon or {}).get("rows") or []) if r.get("net_sum") is not None]
     fb_rows = [r for r in ((dragon_series or {}).get("rows") or []) if r.get("net_sum") is not None]
     ht_d, fb_d = (str(ht_rows[-1]["date"]) if ht_rows else None), (str(fb_rows[-1]["date"]) if fb_rows else None)
-    use_ht = (len(ht_rows) >= _df.MIN_SAMPLE and ((asof and ht_d == str(asof)) or not fb_rows or (ht_d and fb_d and ht_d >= fb_d))) or (bool(ht_rows) and not fb_rows)
+    ht_d8, fb_d8, prev8 = _norm_d8(ht_d), _norm_d8(fb_d), _norm_d8(prev_asof)
+    use_ht = (len(ht_rows) >= _df.MIN_SAMPLE and ((asof8 and ht_d8 == asof8) or not fb_rows or (ht_d8 and fb_d8 and ht_d8 >= fb_d8))) or (bool(ht_rows) and not fb_rows)
     dg_rows, dg_src, dg_why = (ht_rows, "xiaoshi_cache hithink_*_dragon.json（net_value 汇总）", (dragon or {}).get("reason") or "缓存无当日文件") if use_ht else (fb_rows, "东财龙虎榜日汇总 → data/panel_v2/thermometer/dragon_market_series.json", (dragon_series or {}).get("reason") or (dragon or {}).get("reason") or "缺龙虎榜日汇总序列")
     dg_vals = [r["net_sum"] for r in dg_rows if r.get("net_sum") is not None]
-    dg_today = dg_vals[-1] if dg_vals else None
-    dg_item = _item("dragon", "龙虎榜净买额（全市场合计）", None if dg_today is None else dg_today / 1e8, direction="high_hot", pct=None if dg_today is None else pct_rank(dg_vals, dg_today, TW), base=_sample_n(dg_vals, TW) or None, source=dg_src, unit="亿", used=None if dg_today is not None else False, why=dg_why)
-    dg_item.update(asof=dg_rows[-1]["date"] if dg_rows else None, sample_n=dg_rows[-1].get("n") if dg_rows else None)
+    dg_today, dg_date = (dg_vals[-1] if dg_vals else None), (str(dg_rows[-1]["date"]) if dg_rows else None)
+    dg_pct, dg_d8 = (None if dg_today is None else pct_rank(dg_vals, dg_today, TW)), _norm_d8(dg_date)
+    dg_is_t1 = bool(dg_d8 and prev8 and dg_d8 == prev8)
+    dg_fresh = (not asof8) or bool(dg_d8 and dg_d8 >= asof8) or dg_is_t1
+    dg_stale = bool(dg_rows and dg_pct is not None and not dg_fresh)
+    dg_used = bool(dg_today is not None and dg_pct is not None and dg_fresh)
+    if dg_today is not None and dg_pct is None:
+        dg_why = "缺分位：龙虎榜序列不足 5 日"
+    elif dg_stale:
+        dg_why = f"龙虎榜序列陈旧（最新 {dg_date or '缺'}，允许到 T-1={prev_asof or '缺'}）：分位仅供参考，不参与打分"
+    elif dg_used:
+        dg_why = ""
+    dg_item = _item("dragon", "龙虎榜净买额（全市场合计）", None if dg_today is None else dg_today / 1e8, direction="high_hot", pct=dg_pct, base=_sample_n(dg_vals, TW) or None, source=dg_src, unit="亿", used=dg_used, why=dg_why)
+    dg_item.update(asof=dg_date, sample_n=dg_rows[-1].get("n") if dg_rows else None, t_minus_1=dg_is_t1, stale=dg_stale)
     _attach_prev(dg_item, dg_vals, TW, scale=1e-8)
 
     mg_rows = _sorted_rows(margin_series, "rz_net_yi")

@@ -298,7 +298,7 @@ def test_portable_minimal_60d_kline_db_returns_200_and_keeps_first_5_days(tmp_pa
         assert data["ok"] is True
         assert data["is_live"] is False
         assert data["live_phase"] == "CLOSE"
-        assert data["caliber_version"] == "v2.0"
+        assert data["caliber_version"] == "v2.1"
         assert data["caliber"]["ex_dividend_source"] == "none"
 
         hist = data["history"]
@@ -629,14 +629,14 @@ def test_payload_endpoint_returns_six_factors_v2(client):
     assert res.status_code == 200, res.text
     data = res.json()
     assert data["ok"] is True
-    assert data["caliber_version"] == "v2.0"
-    assert data["caliber_revised"] == "2026-12-14"
+    assert data["caliber_version"] == "v2.1"
+    assert data["caliber_revised"] == "2026-12-26"
     assert data["live_phase"] in ("CLOSE", "PREOPEN", "INTRADAY", "POST_CLOSE_LIVE")
     assert isinstance(data["is_live"], bool)
     assert isinstance(data["live_early"], bool)
 
     today = data["today"]
-    assert len(today["factors"]) == 6
+    assert len(today["factors"]) == 7
     assert [f["key"] for f in today["factors"]] == list(engine.FACTOR_KEYS)
     assert 0 <= today["score"] <= 100
     assert today["band"] in ("亢奋", "偏热", "中性", "偏冷", "冰点")

@@ -196,3 +196,33 @@ def test_panic_calc_has_zero_sim_plugin_import() -> None:
     assert 'get_hook("sim.panic_live")' in src
     assert "app.plugins.sim" not in src
     assert "import sim" not in src
+
+
+def test_panic_vol_confirm_narrowed_right_turn_250_series_and_note(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """验证 vol_confirm 收窄至 <10、右拐确认字段、250 日历史切片与三项等权新 note。"""
+    _make_ctx(tmp_path, monkeypatch)
+    monkeypatch.setattr(panic_calc, "stage", lambda: None)
+
+    assert panic_calc.vol_confirm(9.5, 1.05) == "放量确认"
+    assert panic_calc.vol_confirm(9.5, 0.85) == "缩量未出清"
+    assert panic_calc.vol_confirm(10.0, 1.30) is None
+    assert panic_calc.vol_confirm(18.0, 0.70) is None
+
+    assert panic_calc.right_turn_confirm(22.0, 8.5) == "右拐脱离"
+    assert panic_calc.right_turn_confirm(20.0, 9.0) is None
+    assert panic_calc.right_turn_confirm(25.0, 10.5) is None
+    assert panic_calc.right_turn_confirm(9.8, 5.0) is None
+
+    dates = [f"2025{(i // 28 + 1):02d}{(i % 28 + 1):02d}" for i in range(280)]
+    doc = _series_doc(dates)
+    doc["series"][-2]["panic"] = 7.5
+    doc["series"][-1]["panic"] = 21.0
+    res = panic_calc.build_payload(doc, {}, None, now_dt=datetime(2025, 11, 20, 16, 0))
+    assert res["ok"] is True
+    assert len(res["series"]) == 250
+    assert res["prev_value"] == pytest.approx(7.5)
+    assert res["right_turn"] == "右拐脱离"
+    assert "价三维（跌停占比/上涨占比/全A中位）250 日滚动分位反向等权均值" in res["note"]
+    assert "极冰(<10)放量出清辅助确认" in res["note"]

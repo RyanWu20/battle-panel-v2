@@ -177,8 +177,8 @@ def build_panic_day_table(md: SimMarketData, sid: str, d8: str, *, store_doc: di
         "store_sig": _raw_store_sig(store_doc), "legacy_sig": _legacy_sig(legacy),
         "freq5": freq5, "pc9": pc9, "prev_d8": prev_d8, "prev_day_amt": panic_prev_day_amt(md, sid, date8, hist_before),
         "today_stored": today_stored, "hist_before_last": hist_before[-1] if hist_before else None,
-        "hist_before_tail": [r for r in hist_before if r.get("panic") is not None][-125:],
-        "raw_series_tail": [r for r in raw_series if r.get("panic") is not None][-125:],
+        "hist_before_tail": [r for r in hist_before if r.get("panic") is not None][-255:],
+        "raw_series_tail": [r for r in raw_series if r.get("panic") is not None][-255:],
         "win_size": win_size, "min_sample": min_sample, "wins": wins,
         "hhmm_list": hhmm_list, "intraday_pts": intraday_pts, "raw_pts": raw_pts,
         "cum_amt_list": cum_amt_list, "prev_hhmm_list": prev_hhmm_list, "prev_cum_amt_list": prev_cum_amt_list,
@@ -269,7 +269,7 @@ def preload_replay_day(store: Any, md: SimMarketData, sid: str, d8: str, *, half
         had_ok = had_err = False
         for fn in fns:
             try:
-                had_ok = had_ok or bool(isinstance(res := fn(prev_d8), dict) and res.get("ok"))
+                had_ok = bool(isinstance(res := fn(prev_d8), dict) and res.get("ok")) or had_ok
             except Exception:  # noqa: BLE001
                 had_err = True
         return "ok" if had_ok else ("error" if had_err else "skipped")

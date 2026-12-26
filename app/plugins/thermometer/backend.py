@@ -35,7 +35,17 @@ THREE_ITEM_NOTE, FOUR_ITEM_NOTE, FOUR_ITEM_FIELDS = "三项口径：跌停占比
 
 _now_dt = datetime.now
 _norm_d8 = lambda val: s if len(s := str(val or "").replace("-", "").strip()[:8]) == 8 and s.isdigit() else ""
-_row_has_amount = lambda row: any(row.get(k) is not None for k in FOUR_ITEM_FIELDS)
+def _is_four_item_scored(row: dict[str, Any]) -> bool:
+    if row.get("amount_active") is True:
+        return True
+    if not any(row.get(k) is not None for k in FOUR_ITEM_FIELDS):
+        return False
+    p = row.get("panic")
+    qs = [row.get("q_limit_down"), row.get("q_up"), row.get("q_median")]
+    if p is not None and any(x is not None for x in qs):
+        parts = ([float(qs[0])] if qs[0] is not None else []) + ([100.0 - float(qs[1])] if qs[1] is not None else []) + ([100.0 - float(qs[2])] if qs[2] is not None else [])
+        return abs(float(p) - (100.0 - sum(parts) / len(parts))) > 0.05
+    return not any(row.get(k) is not None for k in ("q_limit_down", "q_up", "q_median", "up_pct", "median_pct"))
 
 def clear_replay_cache() -> None:
     with _REPLAY_CACHE_LOCK:
@@ -60,6 +70,16 @@ def _replay_put(cache: OrderedDict, key: tuple | None, val: Any, *, deep: bool =
         while len(cache) > _REPLAY_CACHE_MAX:
             cache.popitem(last=False)
 
+def _prev_td8(ctx: Any, d8: str) -> str:
+    if not (s := _norm_d8(d8)): return ""
+    if callable(fn := getattr(getattr(ctx, "trade_clock", None), "prev_trading_date", None)):
+        try: return dt.strftime("%Y%m%d") if hasattr(dt := fn(s), "strftime") else _norm_d8(dt)
+        except Exception: pass  # noqa: BLE001
+    from datetime import timedelta
+    d = datetime.strptime(s, "%Y%m%d").date() - timedelta(days=1)
+    while d.weekday() >= 5: d -= timedelta(days=1)
+    return d.strftime("%Y%m%d")
+
 def _sim_watermark(ctx: Any = None) -> tuple[bool, str]:
     sim = getattr(ctx, "sim", None) if ctx is not None else None
     if sim is not None and callable(getattr(sim, "is_replay", None)):
@@ -68,6 +88,18 @@ def _sim_watermark(ctx: Any = None) -> tuple[bool, str]:
         wm_fn = getattr(sim, "daily_watermark", None)
         return True, _norm_d8(wm_fn() if callable(wm_fn) else "")
     return (True, _norm_d8(getattr(get_sim_context(), "daily_watermark", ""))) if is_replay() else (False, "")
+
+def _replay_pit_watermarks(ctx: Any = None, wm_override: str = "") -> tuple[bool, str, str, str]:
+    in_rep, wm_base = (True, _norm_d8(wm_override)) if wm_override else _sim_watermark(ctx)
+    if not in_rep: return False, "", "", ""
+    sc_fn = getattr(getattr(ctx, "sim", None) if ctx is not None else None, "get_sim_context", None)
+    sc = (sc_fn() if callable(sc_fn) else None) or get_sim_context()
+    close_wm8 = wm_base or _norm_d8(getattr(sc, "daily_watermark", ""))
+    raw_d8, as_of_hms, revealed = _norm_d8(getattr(sc, "as_of_date", "")), str(getattr(sc, "as_of_time", "") or "15:00:00"), bool(getattr(sc, "reveal", False))
+    prev_wm8 = _prev_td8(ctx, close_wm8) if close_wm8 else ""
+    dragon_wm8 = prev_wm8 if (raw_d8 and close_wm8 and raw_d8 == close_wm8 and not revealed and as_of_hms < "17:30:00") else close_wm8
+    margin_wm8 = prev_wm8 if (raw_d8 and close_wm8 and raw_d8 <= close_wm8) else close_wm8
+    return True, close_wm8, dragon_wm8, margin_wm8
 
 def _run_timeout(fn, timeout: float):
     with ThreadPoolExecutor(max_workers=1) as ex:
@@ -137,11 +169,12 @@ def _caliber_payload(ok: bool, store: dict[str, Any], *, drift: Any = None, note
 
 def caliber(doc: dict[str, Any]) -> dict[str, Any]:
     rows = [r for r in (doc.get("series") or []) if isinstance(r, dict)]
-    four, dates = [r for r in rows if _row_has_amount(r)], [str(r["date"]) for r in rows if r.get("date")]
+    four, dates = [r for r in rows if _is_four_item_scored(r)], [str(r["date"]) for r in rows if r.get("date")]
     first_four = (str(four[0].get("date") or "") or None) if four else None
     drift = {"store_four_item_first": first_four, "declared_break": CALIBER_BREAK, "why": "序列库首条四项行与常量不同：要么序列库被回填、要么口径又变了，需人工确认后改常量"} if (first_four and first_four != CALIBER_BREAK) else None
     store = {"rows": len(rows), "first": dates[0] if dates else None, "last": dates[-1] if dates else None, "three_item_rows": len(rows) - len(four), "four_item_rows": len(four), "four_item_first": first_four}
-    return _caliber_payload(True, store, drift=drift, note="恐慌广度序列库只读；今日读数由 /api/panic 快照现算（四项口径首日），断点左右不可直接连线比较")
+    note = ("恐慌广度序列库只读（全量纯价三项等权口径，量能仅作辅助确认标签，无跨口径断线）" if not four else "恐慌广度序列库只读；存在四项含量能入分行，断点左右不可直接连线比较")
+    return _caliber_payload(True, store, drift=drift, note=note)
 
 def _degraded(reason: str) -> dict[str, Any]:
     return _caliber_payload(False, {k: None for k in ("rows", "first", "last", "three_item_rows", "four_item_rows", "four_item_first")}, note="序列库不可读：断点常量照用，行数显示「缺」", reason=reason)
@@ -180,25 +213,27 @@ def _load_meta(ctx: Any, in_replay: bool, wm8: str, *, allow_degraded: bool = Tr
     return out
 
 def _load_dims_src(ctx: Any, in_replay: bool, wm8: str, target_asof: str = "") -> dict[str, Any]:
-    src_key = (id(ctx), str(getattr(ctx, "data_dir", "") or ""), str(paths.SUMMER_TOOLS_DIR), wm8) if (in_replay and wm8) else None
+    _, close_wm8, dragon_wm8, margin_wm8 = _replay_pit_watermarks(ctx, wm8) if in_replay else (False, "", "", "")
+    src_key = (id(ctx), str(getattr(ctx, "data_dir", "") or ""), str(paths.SUMMER_TOOLS_DIR), close_wm8, dragon_wm8, margin_wm8) if (in_replay and close_wm8) else None
     if (cached := _replay_get(_REPLAY_DIMS_SRC_CACHE, src_key)) is not None:
         return cached
-    kw, data_dir = ({"max_date8": wm8} if in_replay else {}), Path(ctx.data_dir)
-    index = _dims.load_index_series(data_dir / INDEX_FILE, **kw)
+    kw_c, kw_d, kw_m = (({"max_date8": close_wm8}, {"max_date8": dragon_wm8}, {"max_date8": margin_wm8}) if in_replay else ({}, {}, {}))
+    data_dir = Path(ctx.data_dir)
+    index = _dims.load_index_series(data_dir / INDEX_FILE, **kw_c)
     if not in_replay:
         index = _patch_index_880008(ctx, index, target_asof)
     try:
-        panic_series = _dims.parse_panic_series(ctx.panel_json("panic_breadth"), **kw)
+        panic_series = _dims.parse_panic_series(ctx.panel_json("panic_breadth"), **kw_c)
     except (FileNotFoundError, PermissionError, ValueError) as exc:
         panic_series = {"rows": [], "reason": f"{type(exc).__name__}: {exc}"}
     try:
-        flow_series = _dims.parse_index_flow_series(ctx.panel_json(FLOW_SERIES_NAME), **kw)
+        flow_series = _dims.parse_index_flow_series(ctx.panel_json(FLOW_SERIES_NAME), **kw_c)
     except (FileNotFoundError, PermissionError, ValueError) as exc:
         flow_series = {"rows": [], "meta": {}, "latest": {}, "reason": f"主力资金序列不可读（{type(exc).__name__}: {exc}）"}
     bundle = {
-        "dragon": _dims.load_dragon_series(Path(paths.SUMMER_TOOLS_DIR) / DRAGON_CACHE_DIRNAME, **kw),
-        "dragon_series": _dims.load_dragon_series_file(data_dir / DRAGON_FILE, **kw),
-        "index": index, "margin_series": _dims.load_margin_series(data_dir / MARGIN_FILE, **kw),
+        "dragon": _dims.load_dragon_series(Path(paths.SUMMER_TOOLS_DIR) / DRAGON_CACHE_DIRNAME, **kw_d),
+        "dragon_series": _dims.load_dragon_series_file(data_dir / DRAGON_FILE, **kw_d),
+        "index": index, "margin_series": _dims.load_margin_series(data_dir / MARGIN_FILE, **kw_m),
         "panic_series": panic_series, "flow_series": flow_series,
     }
     _replay_put(_REPLAY_DIMS_SRC_CACHE, src_key, bundle)
@@ -236,7 +271,10 @@ def register(ctx) -> APIRouter:
                 conn.close()
         if not rows:
             return {"ok": False, "reason": "track_pool.db 里既无 emotion v2.0 日线也无 sentiment ts='close' 行", "dims": [], "missing": []}
-        src = _load_dims_src(ctx, in_replay, wm8, _norm_d8(rows[-1].get("trade_date")))
+        target_asof = _norm_d8(rows[-1].get("trade_date"))
+        src = _load_dims_src(ctx, in_replay, wm8, target_asof)
+        if in_replay and target_asof and any(_norm_d8(r.get("date")) == target_asof for r in (src["panic_series"].get("rows") or [])):
+            panic_median = panic_median_q = panic_amount = panic_amount_q = None
         index_flow = None if (src["flow_series"]["rows"] or in_replay) else _index_flow(ctx)
         return _dims.build_dims(
             rows, src["index"], promo_rate=promo_rate, promo_base=promo_base, promo_label=promo_label,

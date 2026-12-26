@@ -248,7 +248,7 @@ test('JSDOM 挂载：Hero 弧形仪表 + 250 日分位标尺 + 60 日趋势 SVG 
         async get(url) {
           if (url.startsWith('/api/p/emotion/payload')) return payload.emotion;
           if (url === '/api/panic') return payload.panic;
-          if (url === '/meta') return payload.meta;
+          if (url === '/meta') return payload.meta; if (url === '/api/p/amv/regime') return { state: '多' };
           if (url.startsWith('/dims')) return payload.dims;
           throw new Error('unexpected url: ' + url);
         },
@@ -354,7 +354,7 @@ test('JSDOM：/api/panic 旧行回落时恐慌与成交额标缺不补 0', async
         async get(url) {
           if (url.startsWith('/api/p/emotion/payload')) return payload.emotion;
           if (url === '/api/panic') return payload.panic;
-          if (url === '/meta') return payload.meta;
+          if (url === '/meta') return payload.meta; if (url === '/api/p/amv/regime') return { state: '多' };
           if (url.startsWith('/dims')) { dimsQuery = url; return payload.dims; }
           throw new Error('unexpected url: ' + url);
         },
@@ -394,7 +394,7 @@ test('JSDOM：无前日数据时不编造也不渲染任何前日淡色对比条
         async get(url) {
           if (url.startsWith('/api/p/emotion/payload')) return payload.emotion;
           if (url === '/api/panic') return payload.panic;
-          if (url === '/meta') return payload.meta;
+          if (url === '/meta') return payload.meta; if (url === '/api/p/amv/regime') return { state: '多' };
           if (url.startsWith('/dims')) return payload.dims;
           throw new Error('unexpected url: ' + url);
         },
@@ -486,7 +486,7 @@ test('JSDOM：v2.0 盘中实时态（早盘初期护栏 / 进度徽标 / 因子1
         async get(url) {
           if (url.startsWith('/api/p/emotion/payload')) return payload.emotion;
           if (url === '/api/panic') return payload.panic;
-          if (url === '/meta') return payload.meta;
+          if (url === '/meta') return payload.meta; if (url === '/api/p/amv/regime') return { state: '多' };
           if (url.startsWith('/dims')) { dimsUrl = url; return payload.dims; }
           throw new Error('unexpected url: ' + url);
         },
@@ -589,7 +589,7 @@ test('JSDOM：PREOPEN 竞价观察与开盘溢价 + POST_CLOSE_LIVE + 缺失溢�
         async get(url) {
           if (url.startsWith('/api/p/emotion/payload')) { emotionCalls += 1; return curEmotion; }
           if (url === '/api/panic') return payload.panic;
-          if (url === '/meta') return payload.meta;
+          if (url === '/meta') return payload.meta; if (url === '/api/p/amv/regime') return { state: '多' };
           if (url.startsWith('/dims')) return payload.dims;
           throw new Error('unexpected url: ' + url);
         },
@@ -704,7 +704,7 @@ test('JSDOM：预警区与信号表同步因子3炸板率 ±20 钳位及盘中�
         async get(url) {
           if (url.startsWith('/api/p/emotion/payload')) return curPayload.emotion;
           if (url === '/api/panic') return curPayload.panic;
-          if (url === '/meta') return curPayload.meta;
+          if (url === '/meta') return curPayload.meta; if (url === '/api/p/amv/regime') return { state: '多' };
           if (url.startsWith('/dims')) return curPayload.dims;
           throw new Error('unexpected url: ' + url);
         },
@@ -818,7 +818,7 @@ test('JSDOM：两融净买 T-1 徽标/前日对比条渲染 + 上涨日两市成
         async get(url) {
           if (url.startsWith('/api/p/emotion/payload')) return payload.emotion;
           if (url === '/api/panic') return payload.panic;
-          if (url === '/meta') return payload.meta;
+          if (url === '/meta') return payload.meta; if (url === '/api/p/amv/regime') return { state: '多' };
           if (url.startsWith('/dims')) return payload.dims;
           throw new Error('unexpected url: ' + url);
         },

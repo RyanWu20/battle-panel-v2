@@ -163,13 +163,13 @@ def test_panic_store_mode_shape(env: Env) -> None:
     assert body["window"] == 250
     assert [it["key"] for it in body["items"]] == ["limit_down", "up_ratio", "median", "amount"]
     assert set(body) == {"ok", "asof", "trade_date", "mode", "live", "source", "window",
-                         "value", "state", "items", "series", "stage", "note",
+                         "value", "prev_value", "right_turn", "state", "items", "series", "stage", "note",
                          "volume", "intraday_series"}, set(body)
     # volume：2026-10-29 新增的量能汇总（只加键）
     # intraday_series：2026-11-18 新增的**当日恐慌分时**（主人要「当日的恐慌走势图」）——
     #   tick_feed 每分钟落原始点，这里用日频 250 日历史现算分位/恐慌值；无记录时为 []（只加键）
-    # 120 日裁剪（库里 260 行）
-    assert len(body["series"]) == 120
+    # 250 日裁剪（库里 260 行）
+    assert len(body["series"]) == 250
     assert body["series"][-1]["date"] == today
 
 
@@ -300,8 +300,8 @@ def test_panic_volume_item_forecast_on_down_day(env: Env, monkeypatch: pytest.Mo
     assert vol["value"] == round(1.60e12 / 1.70e12, 4)      # 预估全天 / 昨日全天
     assert vol["ratio_same_time"] == round(1.50e12 / 1.45e12, 4)   # 校验比：背离不改分
     assert vol["percentile"] is not None                    # 仍下发供排查
-    # 确认标签：只有在冰点区（<25）才给；比值 <1 → 缩量未出清
-    if body["value"] is not None and body["value"] < 25:
+    # 确认标签：只有在极冰区（<10）才给；比值 <1 → 缩量未出清
+    if body["value"] is not None and body["value"] < 10:
         assert vol["confirm"] == "缩量未出清"
     else:
         assert vol["confirm"] is None
@@ -619,7 +619,7 @@ def test_panic_snapshot_prefers_unified_live_indices_hub(env: Env, monkeypatch: 
     assert snap["880006"] == {"last": 39.0, "open": 42.0, "high": 48.0, "pre_close": 73.0}
     assert snap["880009"] == {"last": 765.89, "open": 783.18, "high": 783.95, "pre_close": 786.31}
 
-    # 端到端 payload 保持精确 15 键契约
+    # 端到端 payload 保持精确 17 键契约
     body = panic_calc.payload(
         _HubQ(),
         store_doc=_panic_doc(last="20261022"),
@@ -628,6 +628,6 @@ def test_panic_snapshot_prefers_unified_live_indices_hub(env: Env, monkeypatch: 
     )
     assert body["ok"] is True
     assert set(body) == {"ok", "asof", "trade_date", "mode", "live", "source", "window",
-                         "value", "state", "items", "series", "stage", "note",
+                         "value", "prev_value", "right_turn", "state", "items", "series", "stage", "note",
                          "volume", "intraday_series"}
     assert body["source"] == "eltdx:880005+880006+880009"

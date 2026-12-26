@@ -216,7 +216,14 @@ def score_row(legacy: Any, series: list, raw: dict, day8: str) -> dict:
 def vol_confirm(value: Any, ratio: Any) -> str | None:
     if value is None or ratio is None: return None
     with contextlib.suppress(TypeError, ValueError):
-        return None if float(value) >= 25 else ("放量确认" if float(ratio) >= 1 else "缩量未出清")
+        return None if float(value) >= 10 else ("放量确认" if float(ratio) >= 1 else "缩量未出清")
+    return None
+
+def right_turn_confirm(curr_val: Any, prev_val: Any) -> str | None:
+    if prev_val is None or curr_val is None: return None
+    with contextlib.suppress(TypeError, ValueError):
+        p, c = float(prev_val), float(curr_val)
+        return "右拐脱离" if (p < 10.0 and c >= 10.0 and (c - p) >= 12.0) else None
     return None
 
 def vol_state(row: dict) -> str:
@@ -325,21 +332,23 @@ def build_payload(store_doc: dict[str, Any], snap: dict[str, Any] | None,
     ]
     _hr = lambda it: {"date": it["date"], "value": it.get("panic"), **{k: it.get(k) for k in _HIST_KEYS}}
     hist = [_hr(r) for r in series if r.get("panic") is not None]
-    if not series or series[-1].get("date") != row.get("date"):
+    if (not series or series[-1].get("date") != row.get("date")) and value is not None:
         hist.append(_hr(row))
+    prev_panic = (hist[-2]["value"] if len(hist) >= 2 else None) if (hist and hist[-1].get("date") == row.get("date")) else (hist[-1]["value"] if hist else None)
     return {
         "ok": True, "asof": now_dt.strftime("%Y-%m-%d %H:%M:%S"), "trade_date": row.get("date"),
         "mode": kind, "live": bool(row.get("live", kind == "live" and source.startswith("eltdx"))),
         "source": source, "window": legacy.WINDOW, "value": value,
-        "state": row.get("state") or legacy.state_of(value), "items": items, "series": hist[-120:],
+        "prev_value": prev_panic, "right_turn": right_turn_confirm(value, prev_panic),
+        "state": row.get("state") or legacy.state_of(value), "items": items, "series": hist[-250:],
         "stage": stage_info or None,
         "volume": {"amount": row.get("amount"), "kind": row.get("amount_kind"),
                    "prev_day_amount": row.get("amount_prev"), "ratio": row.get("amount_ratio"),
                    "ratio_same_time": row.get("amount_ratio_same_time"), "percentile": row.get("q_amount"),
                    "state": vol_state(row), "source": row.get("amount_source")},
         "intraday_series": intraday_series(store_doc, str(row.get("date") or day8), legacy),
-        "note": ("恐慌广度=价三维（跌停占比/上涨占比/全A中位）+ 量一维（当日全天额÷昨日全天额，"
-                 "盘中用预估、只在下跌日计入）250 日滚动分位（越高越恐慌）反向均值；低值=恐慌；涨停家数为展示项，不进分数"),
+        "note": ("恐慌广度=价三维（跌停占比/上涨占比/全A中位）250 日滚动分位反向等权均值（低值=恐慌，零平滑）；"
+                 "成交额量比仅作极冰(<10)放量出清辅助确认，涨停家数为展示项，均不计入分数"),
     }
 
 

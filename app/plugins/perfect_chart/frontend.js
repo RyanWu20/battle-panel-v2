@@ -63,17 +63,19 @@ function fmtMatchStamp(score) {
 }
 
 function buildTrafficLight(panicDoc, regimeDoc, breadthDoc) {
-  const panicRaw = panicDoc && (panicDoc.panic ?? panicDoc.score ?? panicDoc.latest?.panic);
+  const panicRaw = panicDoc && (panicDoc.value ?? panicDoc.panic ?? panicDoc.score ?? panicDoc.latest?.value ?? panicDoc.latest?.panic);
   const panicVal = panicRaw != null && isFinite(Number(panicRaw)) ? Number(panicRaw) : null;
   const panicState = panicDoc?.state || panicDoc?.latest?.state || '';
   const regState = regimeDoc?.state || '';
   const bRatio = breadthDoc?.market?.ratio != null ? Number(breadthDoc.market.ratio) : null;
 
-    let [cls, light, desc] = ['', '择时数据暂缺', '阶段一纯量价形态匹配不受影响'];
+  let [cls, light, desc] = ['', '择时数据暂缺', '阶段一纯量价形态匹配不受影响'];
   if (panicVal != null) {
     [cls, light, desc] = panicVal >= 70
       ? (regState === '多'
-        ? ['is-green', '绿灯 · 顺风窗口', '广度温度计 ≥70 且全A AMV 多头（4折WF双时期顺风区）']
+        ? (panicVal >= 90
+          ? ['is-yellow', '黄灯 · 亢奋防震', '广度 ≥90 极度亢奋（多头去弱留强锁盈，禁追高开新仓）']
+          : ['is-green', '绿灯 · 顺风窗口', '广度 70–90 且全A AMV 多头（顺风持股，忌次晨大幅高开追涨）'])
         : ['is-yellow', '黄灯 · 广度脉冲', '广度 ≥70 但全A AMV 体制未翻多，精选主线控仓'])
       : (panicVal < 40
         ? ['is-red', '红灯 · 冰点逆风', '广度温度计 <40（4折WF逆风区，谨防盲目抄飞刀）']
