@@ -193,9 +193,11 @@ function renderDetailTable(c, filteredRows, repaint) {
   );
   card.append(hd);
 
+  const winCur = Math.max(2, Math.min(20, Number(c._effectiveWin?.() || c.winN || 3)));
+  const prevColLbl = winCur <= 2 ? '前日分位' : (winCur === 3 ? '前两日分位' : `前${winCur - 1}日均分`);
   const cols = [
     ['name', '板块', false], ['level', '层级', false], ['tag', '迁移信号', false],
-    ['prev', '前两日分位', true], ['cur', '当日分位', true], ['delta', '分位差', true],
+    ['prev', prevColLbl, true], ['cur', '当日分位', true], ['delta', '分位差', true],
     ['amv_pct', '活跃涨跌', true], ['real_pct', '指数涨跌', true], ['flow_main', '主力净额', true], ['act', '详情', false],
   ];
   const wrap = el('div', { class: 'mig-tbl-wrap' });
@@ -368,7 +370,7 @@ function paintMigrationDom(c, host, doc) {
   const plotCard = el('div', { class: 'mig-plot-card' });
   const plotHd = el('div', { class: 'mig-plot-hd' });
   plotHd.append(
-    el('div', { class: 'mig-plot-title' }, `0–100 同层强度分位 45° 对角跃迁图（${doc.date || '—'}${doc.real_pct_live ? ' · 涨跌实时' : ''}）`),
+    el('div', { class: 'mig-plot-title' }, `0–100 同层${c.migEngine === 'flow' ? '主力资金' : '0AMV强度'}分位 45° 对角跃迁图（${doc.date || '—'}${doc.real_pct_live ? ' · 涨跌实时' : ''}）`),
     seg(ENGINE_TABS, c.migEngine, (eng) => { c.migEngine = eng; c.migPage = 0; paintMigrationDom(c, host, doc); }),
   );
   plotCard.append(plotHd);

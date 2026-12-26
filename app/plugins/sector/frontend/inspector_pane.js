@@ -49,12 +49,15 @@ function resolveActiveSub(c, sel) {
   return subs[0];
 }
 
-function renderPulseBars(sr) {
+function renderPulseBars(sr, subLabel) {
   const box = el('div', { class: 'isp-sec' });
   const dates = Array.isArray(sr?.dates) ? sr.dates : [];
   const amv = Array.isArray(sr?.amv) ? sr.amv : [];
   const hd = el('div', { class: 'isp-sec-hd' });
-  hd.append(el('span', null, '近 8 日活跃市值量价脉冲'), el('span', { class: 'isp-sec-sub' }, dates.length ? `${String(dates[Math.max(0, dates.length - 8)] || '').slice(5)} → ${String(dates[dates.length - 1] || '').slice(5)}` : '日频环比'));
+  hd.append(
+    el('span', null, `近 8 日活跃市值量价脉冲${subLabel ? ` · ${subLabel}` : ''}`),
+    el('span', { class: 'isp-sec-sub' }, dates.length ? `${String(dates[Math.max(0, dates.length - 8)] || '').slice(5)} → ${String(dates[dates.length - 1] || '').slice(5)}` : '日频环比'),
+  );
   box.append(hd);
 
   const pts = [];
@@ -84,7 +87,7 @@ function renderPulseBars(sr) {
   return box;
 }
 
-function renderDiffusionAudit(sel, sr, ct) {
+function renderDiffusionAudit(sel, sr, ct, subLabel) {
   const d = sel?.data || {};
   const isTheme = sel?.kind === 'theme';
   const amvPct = sr?.amv_pct ?? ct?.amv_pct ?? null;
@@ -96,7 +99,7 @@ function renderDiffusionAudit(sel, sr, ct) {
   const top1Txt = ct?.struct?.top1 != null ? `${Number(ct.struct.top1).toFixed(1)}%` : '—';
 
   const sec = el('div', { class: 'isp-sec' });
-  sec.append(el('div', { class: 'isp-sec-hd', html: '<span>去头真扩散 vs 伪繁荣对账格</span><span class="isp-sec-sub">防独苗虚胖 · 验梯队厚度</span>' }));
+  sec.append(el('div', { class: 'isp-sec-hd', html: `<span>去头真扩散 vs 伪繁荣对账格${subLabel ? ` · ${esc(subLabel)}` : ''}</span><span class="isp-sec-sub">防独苗虚胖 · 验梯队厚度</span>` }));
   const g = el('div', { class: 'isp-audit-grid' });
   const addKv = (k, vHtml, tip) => g.append(el('div', { class: 'isp-kv', title: tip, html: `<span class="isp-k">${esc(k)}</span><div class="isp-v">${vHtml}</div>` }));
   addKv('活跃涨跌 / 指数涨跌', `<span class="${clsNum(amvPct)}">${esc(fmtPct(amvPct))}</span> <span style="color:var(--dim)">/</span> <span class="${clsNum(realPct)}">${esc(fmtPct(realPct))}</span>`, '左为0AMV活跃市值涨跌，右为板块真实指数涨跌；活跃>指数代表资金暗中扩容');
@@ -107,7 +110,7 @@ function renderDiffusionAudit(sel, sr, ct) {
   return sec;
 }
 
-function mergeRoleBuckets(sel, memRows) {
+function mergeRoleBuckets(sel, memRows, subScoped) {
   const d = sel?.data || {};
   const pcBadges = getPerfectChartState()?.badges || {};
   const byC6 = new Map();
@@ -116,7 +119,13 @@ function mergeRoleBuckets(sel, memRows) {
     if (c6) byC6.set(c6, r);
   }
   const mkEntry = (c6, baseName, mem, extra = {}) => {
-    const m = mem || byC6.get(c6) || {};
+    let m = mem || byC6.get(c6) || null;
+    if (!m && c6) {
+      m = { stock_code: extra.code || c6 };
+      attachScore([m]);
+      attachPerfectChart([m]);
+    }
+    m = m || {};
     const fullCode = m.stock_code || extra.code || c6;
     const nm = cleanStockName(m.stock_name || baseName, c6);
     const v6 = m._ds ?? extra.v6 ?? null;
@@ -133,9 +142,13 @@ function mergeRoleBuckets(sel, memRows) {
   const pushUniq = (arr, item, maxN = 4) => {
     if (item?.c6 && arr.length < maxN && !arr.some((x) => x.c6 === item.c6)) arr.push(item);
   };
+  const allowThemePool = !subScoped || !byC6.size;
 
-  const rawMids = sel?.kind === 'theme' ? (d.core_mids || []) : (d.core_mids || []);
-  for (const x of rawMids) pushUniq(mids, mkEntry(code6Of(x.code6 || x.code), x.name, null, { pct: x.pct, note: '容量趋势中军' }));
+  const rawMids = d.core_mids || [];
+  for (const x of rawMids) {
+    const c6 = code6Of(x.code6 || x.code);
+    if (allowThemePool || byC6.has(c6)) pushUniq(mids, mkEntry(c6, x.name, null, { pct: x.pct, note: '容量趋势中军' }));
+  }
   for (const r of (memRows || [])) {
     if (r.role?.key === 'core' || (r._dpinch === 'core' && (r._ds || 0) >= 68)) pushUniq(mids, mkEntry(code6Of(r.stock_code), r.stock_name, r));
   }
@@ -145,7 +158,10 @@ function mergeRoleBuckets(sel, memRows) {
   }
 
   const rawU40 = sel?.kind === 'theme' ? [...(d.u40_leaders || []), ...(d.micro_cap_leaders || []).map((x) => ({ ...x, is_micro_cap: true }))] : (d.leaders || []);
-  for (const x of rawU40) pushUniq(leaders, mkEntry(code6Of(x.code6 || x.code), x.name, null, { pct: x.pct, isMicro: !!x.is_micro_cap }), 5);
+  for (const x of rawU40) {
+    const c6 = code6Of(x.code6 || x.code);
+    if (allowThemePool || byC6.has(c6)) pushUniq(leaders, mkEntry(c6, x.name, null, { pct: x.pct, isMicro: !!x.is_micro_cap }), 5);
+  }
   for (const r of (memRows || [])) {
     if (r.role?.key === 'leader') pushUniq(leaders, mkEntry(code6Of(r.stock_code), r.stock_name, r, { isMicro: !!r.role?.is_micro_cap }), 5);
   }
@@ -166,25 +182,28 @@ function mergeRoleBuckets(sel, memRows) {
   for (const r of lagCands) pushUniq(latent, mkEntry(code6Of(r.stock_code), r.stock_name, r), 4);
 
   return [
-    ['容量中军', '大成交 + v6 掐头去尾高分核心趋势', mids, 'core'],
-    ['领涨主龙', 'U40 辨识度先锋（微盘股虚线黄标警示）', leaders, 'leader'],
+    ['容量中军', '大权重容量趋势核心', mids, 'core'],
+    ['领涨主龙', 'U40 辨识度先锋（虚线黄标为微盘股）', leaders, 'leader'],
     ['买点共振', '命中 B1/B2/龙头回踩 或 完美图 ≥75%', resonance, 'buy'],
-    ['滞涨潜伏', '同赛道 v6 ≥ 65 且当日未大涨补涨候选', latent, 'latent'],
+    ['滞涨潜伏', '板块核心分 ≥ 65 且当日未大涨补涨候选', latent, 'latent'],
   ];
 }
 
-function renderRoleTable(sel, memRows) {
+function renderRoleTable(sel, memRows, subLabel, subScoped) {
   const sec = el('div', { class: 'isp-sec' });
-  sec.append(el('div', { class: 'isp-sec-hd', html: '<span>实战四角色个股观察台</span><span class="isp-sec-sub">悬停看代码 · 点击直开 K 线</span>' }));
+  const scopeNote = subScoped && subLabel ? ` · ${esc(subLabel)}` : '';
+  sec.append(el('div', { class: 'isp-sec-hd', html: `<span>实战四角色个股观察台${scopeNote}</span><span class="isp-sec-sub">悬停个股看体检 · 点名称开 K 线</span>` }));
   const wrap = el('div', { class: 'isp-roles' });
-  for (const [title, hint, items, roleKind] of mergeRoleBuckets(sel, memRows)) {
+  const colHdHtml = '<span>个股 / 角色信号</span><span title="v6 板块内掐头去尾核心分（与悬浮体检卡第二行「核心」分一致）">核心分</span><span class="isp-stk-amt" title="区间活跃市值均值">活跃市值</span><span title="当日真实涨跌幅">涨跌幅</span>';
+  for (const [title, hint, items, roleKind] of mergeRoleBuckets(sel, memRows, subScoped)) {
     const blk = el('div', { class: 'isp-rblk', 'data-isp-role': roleKind });
-    blk.append(el('div', { class: 'isp-rhd', html: `<span>${esc(title)} (${items.length})</span><span class="isp-rhint">${esc(hint)}</span>` }));
+    blk.append(el('div', { class: 'isp-rhd', html: `<span>${esc(title)} (${items.length})</span><span class="isp-rhint">· ${esc(hint)}</span>` }));
     if (!items.length) {
       blk.append(el('div', { class: 'sb-empty' }, '当前口径暂无命中标的'));
       wrap.append(blk);
       continue;
     }
+    blk.append(el('div', { class: 'isp-col-hd', 'aria-hidden': 'true', html: colHdHtml }));
     const list = el('div', { class: 'isp-stk-list' });
     for (const it of items) {
       const roleTag = it.isMicro
@@ -193,22 +212,19 @@ function renderRoleTable(sel, memRows) {
       const sigHtml = it.sigs.filter((s) => SIG_SHORT[s]).slice(0, 2).map((s) => `<span class="ml-ech-chip">${esc(SIG_SHORT[s])}</span>`).join('');
       const pcHtml = pcStampHtml(it);
       const amtTxt = it.amtYi != null ? `${it.amtYi.toFixed(1)}亿` : (it.flowYi != null ? `${it.flowYi > 0 ? '+' : ''}${it.flowYi.toFixed(2)}亿` : '—');
-      const tip = `${it.name}（${it.fullCode}）${it.v6 != null ? ` · v6核心分 ${Number(it.v6).toFixed(1)}` : ''}${it.pct != null ? ` · 当日 ${fmtPct(it.pct)}` : ''} · 点击打开 K 线`;
       const row = el('div', {
         class: 'isp-stk-row',
-        tabindex: '0',
-        role: 'button',
         'data-ctx': 'stock',
         'data-code': it.c6,
         'data-name': it.name,
-        'data-open-kline': it.fullCode,
-        'data-open-name': it.name,
-        title: tip,
-        html: `<span class="isp-stk-nm"><span>${esc(it.name)}</span>${roleTag}</span>`
-          + `<span class="isp-stk-num" title="v6 掐头去尾核心分">${it.v6 != null ? Number(it.v6).toFixed(1) : '—'}</span>`
-          + `<span class="isp-stk-num isp-stk-amt" title="区间活跃市值均值">${esc(amtTxt)}</span>`
-          + `<span class="isp-stk-num ${clsNum(it.pct)}">${esc(fmtPct(it.pct))}</span>`
-          + `<span class="isp-stk-tags">${sigHtml}${pcHtml}</span>`,
+        html: `<span class="isp-stk-nm"><span class="isp-stk-link" role="button" tabindex="0" data-open-kline="${esc(it.fullCode)}" data-open-name="${esc(it.name)}">${esc(it.name)}</span>${roleTag}${sigHtml}${pcHtml}</span>`
+          + `<span class="isp-stk-num" title="v6 板块内掐头去尾核心分">${it.v6 != null ? Number(it.v6).toFixed(1) : '—'}</span>`
+          + `<span class="isp-stk-num isp-stk-amt" title="${it.amtYi != null ? '区间活跃市值均值' : '主力净流入（跨子板块标的暂无当前板块活跃市值）'}">${esc(amtTxt)}</span>`
+          + `<span class="isp-stk-num ${clsNum(it.pct)}" title="当日涨跌幅">${esc(fmtPct(it.pct))}</span>`,
+      });
+      const link = row.querySelector('.isp-stk-link');
+      link?.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); link.click(); }
       });
       list.append(row);
     }
@@ -245,28 +261,33 @@ export function renderInspectorPane(c, sel) {
   );
 
   const acts = el('span', { class: 'isp-hd-acts' });
-  const cpHit = (activeSub && conceptMatchesFor(activeSub.code, activeSub.name)[0]) || conceptMatchesFor('', title)[0] || null;
-  if (cpHit) {
-    acts.append(el('button', {
-      type: 'button',
-      class: 'sec-cp-pill',
-      'data-sec-concept': cpHit.slug,
-      title: `直达题材图谱 · 产业链追踪：${cpHit.name}`,
-      onclick: (ev) => {
-        ev.stopPropagation();
-        openConceptJump({ slug: cpHit.slug, name: cpHit.name, sectorCode: activeSub?.code || '', sectorName: activeSub?.name || title, focusChain: true });
-      },
-    }, '图谱·产业链 ›'));
-  }
-  if (activeSub?.code) {
-    acts.append(el('button', {
-      type: 'button',
-      class: 'ml-dive-btn',
-      'data-full-dive': activeSub.code,
-      title: `打开「${activeSub.name}」全屏深度弹窗查看完整成分表与黄白线`,
-      onclick: (ev) => { ev.stopPropagation(); c._openDetail?.(activeSub.code, activeSub.name, activeSub.level); },
-    }, '全屏深潜 ↗'));
-  }
+  const paintHeaderActs = (curSub) => {
+    acts.textContent = '';
+    const cpHit = (curSub && conceptMatchesFor(curSub.code, curSub.name)[0]) || conceptMatchesFor('', title)[0] || null;
+    if (cpHit) {
+      acts.append(el('button', {
+        type: 'button',
+        class: 'sec-cp-pill',
+        'data-sec-concept': cpHit.slug,
+        title: `直达题材图谱 · 产业链追踪：${cpHit.name}`,
+        onclick: (ev) => {
+          ev.stopPropagation();
+          openConceptJump({ slug: cpHit.slug, name: cpHit.name, sectorCode: curSub?.code || '', sectorName: curSub?.name || title, focusChain: true });
+        },
+      }, '图谱·产业链 ›'));
+    }
+    if (curSub?.code) {
+      const diveLbl = (isTheme && subs.length > 1) ? `深潜·${curSub.name} ↗` : '全屏深潜 ↗';
+      acts.append(el('button', {
+        type: 'button',
+        class: 'ml-dive-btn',
+        'data-full-dive': curSub.code,
+        title: `打开「${curSub.name}」全屏深度弹窗查看完整成分表与黄白线`,
+        onclick: (ev) => { ev.stopPropagation(); c._openDetail?.(curSub.code, curSub.name, curSub.level); },
+      }, diveLbl));
+    }
+  };
+  paintHeaderActs(activeSub);
   tRow.append(acts);
   hd.append(tRow);
 
@@ -275,6 +296,7 @@ export function renderInspectorPane(c, sel) {
     : '');
   if (reasonTxt) hd.append(el('div', { class: 'isp-reason' }, reasonTxt));
 
+  const bodySlot = el('div', { class: 'isp-sec', style: 'gap:0.6875rem' });
   if (subs.length > 1) {
     const subBar = el('div', { class: 'isp-sub-tabs', role: 'tablist', 'aria-label': '切换赛道内子板块解剖' });
     for (const sb of subs.slice(0, 6)) {
@@ -282,30 +304,39 @@ export function renderInspectorPane(c, sel) {
       subBar.append(el('button', {
         type: 'button',
         class: 'isp-sub-btn' + (on ? ' on' : ''),
-        onclick: () => { c._ispSubCode = sb.code; hydrateInspectorBody(c, bodySlot, sel, sb); Array.from(subBar.children).forEach((b) => b.classList.toggle('on', b.dataset.code === sb.code)); },
+        onclick: () => {
+          c._ispSubCode = sb.code;
+          paintHeaderActs(sb);
+          hydrateInspectorBody(c, bodySlot, sel, sb, true);
+          Array.from(subBar.children).forEach((b) => b.classList.toggle('on', b.dataset.code === sb.code));
+        },
         'data-code': sb.code,
       }, `${sb.name} (${LV_TAG[sb.level] || sb.level})`));
     }
     hd.append(subBar);
   }
 
-  const bodySlot = el('div', { class: 'isp-sec', style: 'gap:0.6875rem' });
   pane.append(hd, bodySlot);
-  hydrateInspectorBody(c, bodySlot, sel, activeSub);
+  hydrateInspectorBody(c, bodySlot, sel, activeSub, !!(isTheme && c._ispSubCode));
   return pane;
 }
 
-function hydrateInspectorBody(c, slot, sel, activeSub) {
+function hydrateInspectorBody(c, slot, sel, activeSub, subScoped = false) {
   if (!c._ispCache) c._ispCache = new Map();
   if (!c._ispInflight) c._ispInflight = new Map();
   const reqId = (slot._ispReqSeq = (slot._ispReqSeq || 0) + 1);
   const dateKey = c.mainline?.asof || c.rankRecent?.dates?.[c.dayB] || '';
   const ck = `${activeSub?.code || 'none'}|${dateKey}`;
   const cached = activeSub?.code ? c._ispCache.get(ck) : null;
+  const subLabel = sel?.kind === 'theme' ? (activeSub?.name || '') : '';
 
   const paint = (sr, ct, memRows) => {
     slot.textContent = '';
-    slot.append(renderPulseBars(sr), renderDiffusionAudit(sel, sr, ct), renderRoleTable(sel, memRows));
+    slot.append(
+      renderPulseBars(sr, subLabel),
+      renderDiffusionAudit(sel, sr, ct, subLabel),
+      renderRoleTable(sel, memRows, subLabel, subScoped),
+    );
   };
 
   if (cached && (Date.now() - cached.ts) < 90000) {

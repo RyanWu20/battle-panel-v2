@@ -5,7 +5,7 @@ export const SECTOR_V2_CSS = `
 .sector-card .sec-val-btn{display:inline-flex;align-items:center;gap:0.35rem;padding:0.1875rem 0.625rem;border-radius:var(--radius-pill);border:1px solid color-mix(in srgb,var(--accent-solid) 42%,var(--line));background:var(--card2);color:var(--fg);font-family:var(--font-ui);font-size:0.75rem;font-weight:600;cursor:pointer;white-space:nowrap;transition:border-color var(--fx-fast) var(--ease-out),background var(--fx-fast) var(--ease-out),color var(--fx-fast) var(--ease-out),transform var(--fx-fast) var(--ease-press)}
 .sector-card .sec-val-btn:hover,.sector-card .sec-val-btn.on{border-color:var(--accent);background:var(--accent-bg);color:var(--accent-ink)}
 .sector-card .sec-val-btn:active,.sector-card .ml-dive-btn:active,.sector-card .mig-mat-cell:active,.sector-card .sec-bento-card:active{transform:scale(0.985)}
-.sector-card .sec-val-btn:focus-visible,.sector-card .ml-dive-btn:focus-visible,.sector-card .mig-mat-cell:focus-visible,.sector-card .sec-bento-card:focus-visible,.sector-card .isp-stk-row:focus-visible,.sector-card .mig-row:focus-visible{outline:none;box-shadow:var(--focus-ring)}
+.sector-card .sec-val-btn:focus-visible,.sector-card .ml-dive-btn:focus-visible,.sector-card .mig-mat-cell:focus-visible,.sector-card .sec-bento-card:focus-visible,.sector-card .isp-stk-link:focus-visible,.sector-card .mig-row:focus-visible{outline:none;box-shadow:var(--focus-ring)}
 .sector-card .sec-val-dot{width:0.4375rem;height:0.4375rem;border-radius:var(--radius-pill);background:var(--accent-solid)}
 
 .sector-card .sec-val-drawer{margin:0 0 var(--d-gap);padding:0.75rem 0.875rem;border-radius:var(--radius-md);border:1px solid var(--border-active);background:var(--surface-glass);backdrop-filter:var(--pop-blur);-webkit-backdrop-filter:var(--pop-blur);box-shadow:var(--shadow-pop);z-index:35;position:relative;animation:secV2Slide var(--fx-base) var(--ease-out)}
@@ -88,15 +88,19 @@ export const SECTOR_V2_CSS = `
 .sector-card .isp-v{font-family:var(--font-mono);font-size:0.8125rem;font-weight:700;color:var(--fg-strong);font-variant-numeric:tabular-nums}
 
 .sector-card .isp-roles{display:flex;flex-direction:column;gap:0.5rem}
-.sector-card .isp-rblk{display:flex;flex-direction:column;gap:0.25rem;padding:0.4375rem 0.5625rem;border-radius:var(--radius-sm);background:var(--card2);border:1px solid var(--line-soft)}
-.sector-card .isp-rhd{display:flex;align-items:center;justify-content:space-between;gap:0.5rem;font-family:var(--font-ui);font-size:0.6875rem;font-weight:700;color:var(--fg-strong)}
-.sector-card .isp-rhint{font-weight:400;color:var(--dim)}
+.sector-card .isp-rblk{display:flex;flex-direction:column;gap:0.2rem;padding:0.4375rem 0.5625rem;border-radius:var(--radius-sm);background:var(--card2);border:1px solid var(--line-soft)}
+.sector-card .isp-rhd{display:flex;align-items:baseline;gap:0.4375rem;flex-wrap:wrap;font-family:var(--font-ui);font-size:0.75rem;font-weight:700;color:var(--fg-strong)}
+.sector-card .isp-rhint{font-size:0.6875rem;font-weight:400;color:var(--dim)}
+.sector-card .isp-col-hd,.sector-card .isp-stk-row{display:grid;grid-template-columns:minmax(6.2rem,1fr) 3.5rem 4.5rem 4.1rem;align-items:center;gap:0.375rem;padding:0.2rem 0.375rem;font-variant-numeric:tabular-nums}
+.sector-card .isp-col-hd{font-family:var(--font-ui);font-size:0.6875rem;font-weight:500;color:var(--dim);border-bottom:1px solid var(--line-soft);padding-top:0.125rem;padding-bottom:0.1875rem}
+.sector-card .isp-col-hd span:not(:first-child){text-align:right;white-space:nowrap}
 .sector-card .isp-stk-list{display:flex;flex-direction:column;gap:0.1875rem}
-.sector-card .isp-stk-row{display:grid;grid-template-columns:minmax(5.2rem,1.25fr) 3.2rem 4.3rem 3.8rem auto;align-items:center;gap:0.35rem;padding:0.25rem 0.375rem;border-radius:var(--radius-sm);border:1px solid transparent;background:var(--card);cursor:pointer;font-variant-numeric:tabular-nums;transition:border-color var(--fx-fast) var(--ease-out),background var(--fx-fast) var(--ease-out)}
-.sector-card .isp-stk-row:hover{border-color:var(--accent);background:var(--card3)}
-.sector-card .isp-stk-nm{display:inline-flex;align-items:center;gap:0.25rem;font-family:var(--font-ui);font-size:0.75rem;font-weight:600;color:var(--fg-strong);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.sector-card .isp-stk-row{padding:0.25rem 0.375rem;border-radius:var(--radius-sm);border:1px solid transparent;background:var(--card);cursor:default;transition:background var(--fx-fast) var(--ease-out)}
+.sector-card .isp-stk-row:hover{background:var(--card3)}
+.sector-card .isp-stk-nm{display:inline-flex;align-items:center;gap:0.25rem;font-family:var(--font-ui);font-size:0.75rem;font-weight:600;color:var(--fg-strong);overflow:hidden;min-width:0}
+.sector-card .isp-stk-link{cursor:pointer;color:var(--fg-strong);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:var(--radius-sm);transition:color var(--fx-fast) var(--ease-out)}
+.sector-card .isp-stk-link:hover{color:var(--accent-ink);text-decoration:underline;text-underline-offset:0.125rem}
 .sector-card .isp-stk-num{font-family:var(--font-mono);font-size:0.75rem;text-align:right;white-space:nowrap;color:var(--fg)}
-.sector-card .isp-stk-tags{display:inline-flex;align-items:center;justify-content:flex-end;gap:0.2rem;flex-wrap:wrap}
 
 .sector-card .mig-wb{display:flex;flex-direction:column;gap:var(--d-gap)}
 .sector-card .mig-filter-bar{display:flex;align-items:center;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;padding:0.5rem 0.75rem;border-radius:var(--radius-md);background:var(--card);border:1px solid var(--line-soft)}
@@ -180,14 +184,14 @@ export const SECTOR_V2_CSS = `
 }
 @container (max-width:680px){
   .sector-card .isp-audit-grid{grid-template-columns:minmax(0,1fr)}
-  .sector-card .isp-stk-row{grid-template-columns:minmax(4.5rem,1fr) 2.9rem 3.6rem auto}
+  .sector-card .isp-col-hd,.sector-card .isp-stk-row{grid-template-columns:minmax(4.8rem,1fr) 3.4rem 3.9rem}
   .sector-card .isp-stk-amt{display:none}
 }
 html[data-userfx="off"] .sector-card .sec-val-drawer{animation:none}
-html[data-userfx="off"] .sector-card .sec-val-btn,html[data-userfx="off"] .sector-card .svd-close,html[data-userfx="off"] .sector-card .sec-bento-card,html[data-userfx="off"] .sector-card .ml-dive-btn,html[data-userfx="off"] .sector-card .isp-sub-btn,html[data-userfx="off"] .sector-card .isp-stk-row,html[data-userfx="off"] .sector-card .mig-mat-cell,html[data-userfx="off"] .sector-card .mig-row{transition:none}
+html[data-userfx="off"] .sector-card .sec-val-btn,html[data-userfx="off"] .sector-card .svd-close,html[data-userfx="off"] .sector-card .sec-bento-card,html[data-userfx="off"] .sector-card .ml-dive-btn,html[data-userfx="off"] .sector-card .isp-sub-btn,html[data-userfx="off"] .sector-card .isp-stk-row,html[data-userfx="off"] .sector-card .isp-stk-link,html[data-userfx="off"] .sector-card .mig-mat-cell,html[data-userfx="off"] .sector-card .mig-row{transition:none}
 @media (prefers-reduced-motion:reduce){
   .sector-card .sec-val-drawer{animation:none}
-  .sector-card .sec-val-btn,.sector-card .svd-close,.sector-card .sec-bento-card,.sector-card .ml-dive-btn,.sector-card .isp-sub-btn,.sector-card .isp-stk-row,.sector-card .mig-mat-cell,.sector-card .mig-row{transition:none}
+  .sector-card .sec-val-btn,.sector-card .svd-close,.sector-card .sec-bento-card,.sector-card .ml-dive-btn,.sector-card .isp-sub-btn,.sector-card .isp-stk-row,.sector-card .isp-stk-link,.sector-card .mig-mat-cell,.sector-card .mig-row{transition:none}
 }
 `;
 

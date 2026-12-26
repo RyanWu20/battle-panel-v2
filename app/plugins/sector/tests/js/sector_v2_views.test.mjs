@@ -265,6 +265,13 @@ test('板块工作台 v2.0：三模导航、左榜右舱免弹窗联动、四角
   for (const nmNode of isp.querySelectorAll('.isp-stk-nm')) {
     assert.equal(/\d{6}/.test(nmNode.textContent), false, `个股可见名称严禁裸露 6 位代码: ${nmNode.textContent}`);
   }
+  for (const rowNode of isp.querySelectorAll('.isp-stk-row')) {
+    assert.equal(rowNode.hasAttribute('data-open-kline'), false, '整行 .isp-stk-row 严禁挂载 data-open-kline，防止悬停空白/数值列误弹个股体检卡');
+    const linkNode = rowNode.querySelector('.isp-stk-link');
+    assert.ok(linkNode && linkNode.getAttribute('data-open-kline'), '仅左侧个股名 .isp-stk-link 挂载 data-open-kline 触发悬停体检与点击开 K 线');
+  }
+  const colHd = isp.querySelector('.isp-col-hd');
+  assert.ok(colHd && colHd.textContent.includes('核心分') && colHd.textContent.includes('活跃市值') && colHd.textContent.includes('涨跌幅'), '四角色观察台必须渲染对齐的四列标题头');
 
   // 左键单击第 2 张赛道卡：平滑刷新右舱，绝不弹出 #sector-modal
   const thCards = host.querySelectorAll('.ml-th-card');

@@ -107,15 +107,38 @@ async function main() {
       const bentoN = document.querySelectorAll('.sector-card .sec-bento-card').length;
       const pbars = document.querySelectorAll('.ml-detail-dock .isp-pbar').length;
       const roles = document.querySelectorAll('.ml-detail-dock [data-isp-role]').length;
+      const colHds = document.querySelectorAll('.ml-detail-dock .isp-col-hd').length;
+      const rowHasKline = Array.from(document.querySelectorAll('.ml-detail-dock .isp-stk-row')).some((r) => r.hasAttribute('data-open-kline'));
+      const linkCount = document.querySelectorAll('.ml-detail-dock .isp-stk-link[data-open-kline]').length;
       const leaked = Array.from(document.querySelectorAll('.ml-detail-dock .isp-stk-nm')).filter((n) => /\\d{6}/.test(n.textContent)).map((n) => n.textContent);
       const cards = document.querySelectorAll('.ml-master [data-sel-key]');
       if (cards.length > 1) cards[1].click();
-      return { tabs, bentoN, pbars, roles, leaked, modalOpen: !!document.getElementById('sector-modal') };
+      return { tabs, bentoN, pbars, roles, colHds, rowHasKline, linkCount, leaked, modalOpen: !!document.getElementById('sector-modal') };
     })()`);
     if (mlCheck.tabs.join('|') !== '主线雷达|分位迁移|全量排行') throw new Error('顶栏三模标签不符: ' + mlCheck.tabs);
-    if (mlCheck.bentoN !== 3 || mlCheck.roles !== 4 || mlCheck.leaked.length > 0 || mlCheck.modalOpen) {
+    if (mlCheck.bentoN !== 3 || mlCheck.roles !== 4 || mlCheck.colHds < 1 || mlCheck.rowHasKline || mlCheck.linkCount < 1 || mlCheck.leaked.length > 0 || mlCheck.modalOpen) {
       throw new Error('主线雷达左榜右舱校验失败: ' + JSON.stringify(mlCheck));
     }
+
+    // 真实浏览器悬停验证：悬停右侧数值列绝不弹卡，仅悬停左侧个股名才弹 #stock-hover-card
+    const numPopped = await ev(`(async () => {
+      const numCell = document.querySelector('.ml-detail-dock .isp-stk-num');
+      numCell.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 380));
+      const hc = document.getElementById('stock-hover-card');
+      return !!(hc && !hc.hidden);
+    })()`);
+    if (numPopped) throw new Error('悬停右侧数值列不应弹出个股体检卡');
+    const linkPopped = await ev(`(async () => {
+      const linkEl = document.querySelector('.ml-detail-dock .isp-stk-link[data-open-kline]');
+      linkEl.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 450));
+      const hc = document.getElementById('stock-hover-card');
+      const ok = !!(hc && !hc.hidden);
+      linkEl.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, cancelable: true }));
+      return ok;
+    })()`);
+    if (!linkPopped) throw new Error('悬停左侧个股名称应正常弹出个股体检卡');
 
     await ev(`document.querySelector('[data-sec-validity-btn]').click()`);
     if (!(await waitFor("document.querySelectorAll('[data-sec-validity-drawer] tbody tr').length === 6"))) throw new Error('近60日效度抽屉加载超时');
