@@ -28,10 +28,21 @@ def now_cst_tag() -> str:
 
 @contextmanager
 def concept_process_lock(target_or_dir: Path, name: str = "concept_write", timeout_s: float = 10.0) -> Iterator[None]:
-    """跨进程排他文件锁（委托 app.core._file_io.exclusive_lock）。"""
+    """跨进程排他文件锁（委托 app.core._file_io.exclusive_lock）。
+
+    统一锚定 `<概念目录>/_data/.concept_write.anchor.lock`：concept_cli / concept_commit / concept_prep /
+    concept_migrate 共用同一把概念写锁，避免各按 name 分锁导致互斥失效。`name` 参数仅作兼容保留、不再分锁文件。
+    归一规则：传 `_data` 目录用其本身；传概念根目录用其下 `_data`；传具体文件用其父目录下 `_data`（若父即 `_data` 则用其父）。
+    """
     base = Path(target_or_dir).expanduser().resolve()
-    lock_anchor = (base / f".{name}.anchor") if base.is_dir() else base
-    lock_anchor.parent.mkdir(parents=True, exist_ok=True)
+    if base.name == "_data":
+        lock_dir = base
+    elif base.is_file() or base.suffix.lower() in (".json", ".md", ".lock", ".anchor"):
+        lock_dir = base.parent if base.parent.name == "_data" else (base.parent / "_data")
+    else:
+        lock_dir = base / "_data"
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    lock_anchor = lock_dir / ".concept_write.anchor"
     with exclusive_lock(lock_anchor, timeout_s=timeout_s):
         yield
 

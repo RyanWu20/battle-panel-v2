@@ -119,3 +119,42 @@
 - **下一验证节点**：{<=60字明确节点}
 - **证伪与撤退红线**：{龙头公告澄清 / 关键价格锚有效跌破 / 参照板块连续空头份额流失}
 ```
+
+---
+
+## 盘中口头关注与新建概念立项流程
+
+> 适用场景：无 `task.md` 工单，在 HANA 等本地宿主对话框中直接口头说「关注一下 XX」「新建 XX 概念追踪」「把 XX 放进观察池」。统一入口为 `<PanelDir>/tools/concept/concept_cli.py`（用本机 `<PythonExe>` 加 `-X utf8` 运行），全程走 `concept_process_lock` + 写前快照 + 原子写 + `concept_validate.py` 闸门。
+
+### 三条铁律
+
+1. **双门槛分流（严禁混级入库）**：
+   - **双达标** = **一手硬催化**（上市公司公告编号 / 部委官网正式文件 / 可核验实锤订单原始 URL；**严禁把旧研报或无出处小作文当新催化**）+ **盘面放量/涨停梯队响应**：调 `concept_cli.py add-active` 原子新建 `{slug}/概况.md` 并写入 `## 活跃概念`（同时写入 `_data/concept_config.json` 的 `slug_sector_map`）；**初始状态固定为 `**发酵·<2~5字特征>(1d)**`**（总表去 `**` 后须 ≤14 字）。从观察池或已归档重激活时同样走 `add-active`，程序自动从原分区移出，保证活跃/观察/归档互斥。
+   - **仅满足其一**（如有政策文件但板块零响应，或盘中异动但未查到可靠一手催化）：调 `concept_cli.py add-watch` 先入 `## 观察池` 跟踪，**严禁强行建空壳活跃卡**。
+   - **双不达标**（纯二手传闻且盘面无响应）：**直接口头驳回并给出证伪依据，零文件写入**。
+2. **盘中禁改日终状态计数**：盘中（`09:15–15:05`）一律只用 `concept_cli.py inspect`（或 `concept_prep.py --dry-run`）做预检，**严禁不带 `--dry-run` 跑 `concept_prep.py`**，防止半截 K 线触发同日幂等锁、导致晚间收盘正式跑不计数。
+3. **严禁裸 `write_file` 绕过闸门**：无论从面板按钮唤起还是在 HANA 口头触发，**禁止直接手改 `概念与催化总表.md` 或用裸 `write_file` 绕过 `concept_validate.py`**。
+
+### 标准调用序列（Tier 1 / 本地 FS 宿主）
+
+```bash
+# 1) 盘中只读预检（查板块码是否存在/撞码、标的简称能否解析、是否已在活跃/观察/归档）
+"<PythonExe>" -X utf8 "<PanelDir>/tools/concept/concept_cli.py" inspect --name "<概念名>" --sector <88xxxx.TI> --stocks "简称1,简称2"
+
+# 2a) 双达标立项（先把符合 §5 模板、五大必选章节齐全且时间线每条带日期+信源的草稿写到沙箱临时路径 <draft.md>）
+"<PythonExe>" -X utf8 "<PanelDir>/tools/concept/concept_cli.py" add-active \
+  --name "<展示名>" --slug "<干净目录名>" --sector "<88xxxx.TI|999xxx.TI>" \
+  --stage "发酵·<2~5字特征>(1d)" --logic "<逻辑类型>" --duration "<持续性>" \
+  --next-node "<验证节点<=60字>" --targets "标的A[容量中军·主业核心]/标的B[情绪先锋·主业核心]" \
+  --card-file "<draft.md>" [--chain-up "上游"] [--chain-mid "本环节"] [--chain-down "下游"]
+
+# 2b) 单边达标入观察池（--sectors 裸 6 位码会自动补 .TI，第三列『多空』表头原样保留）
+"<PythonExe>" -X utf8 "<PanelDir>/tools/concept/concept_cli.py" add-watch \
+  --name "<方向名>" --sectors "<板块名> <885xxx.TI> / <板块名2> <886xxx>" --amv "<多空状态简述>" --question "<待验证问题>"
+
+# 3) 单卡口头增量更新 / 一键回滚最近一次立项快照
+"<PythonExe>" -X utf8 "<PanelDir>/tools/concept/concept_cli.py" update-card --slug "<目录名>" --card-file "<draft.md>"
+"<PythonExe>" -X utf8 "<PanelDir>/tools/concept/concept_cli.py" rollback
+```
+
+- **原子回滚保证**：统一概念写锁与 `concept_commit`/`concept_prep` 互斥；锁内先做预检（零快照），预检过闸后才建快照，严格按「配置+概况卡 → 校验替换总表 → 在线校验 `:8810/api/concept.json`」顺序执行；写后任一步失败自动回滚、删除本次失败快照目录并清理新建空目录。`concept_cli.py rollback` 缺省只回滚 CLI 自身成功快照（严禁碰 `concept_prep` 与 `lifecycle/watchlist` 快照，强制回滚前会校验写入后 SHA 防覆盖第三方改动，必要时加 `--force`）。

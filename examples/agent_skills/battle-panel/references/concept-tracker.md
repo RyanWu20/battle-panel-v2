@@ -81,4 +81,32 @@
   2. 行数暴跌熔断（原表 `>= 20` 行且有效行数下降 `> 40%` 报 `CONTENT_SHRINK_GUARD`，除非冷热迁移后显式 `force_overwrite=True`）；
   3. `base_sha256` 乐观锁比对（并发改动报 `CONFLICT` 暂存 `candidate.md`）；
   4. 跨进程文件锁 + 写前自动快照（`_data/snapshots/`）+ `.tmp + os.replace` 原子替换 + 面板缓存即时刷新。
-- 如需紧急恢复上一版：执行 `"<PythonExe>" "<PanelAppDir>/tools/concept/concept_prep.py" --rollback`。
+- 如需紧急恢复上一版：执行 `"<PythonExe>" "<PanelAppDir>/tools/concept/concept_prep.py" --rollback`（若回滚的是 `concept_cli.py` 立项快照，推荐执行 `"<PythonExe>" -X utf8 "<PanelAppDir>/tools/concept/concept_cli.py" rollback`，会一并清理新建的空概念目录）。
+
+---
+
+## 5. 盘中口头关注与新建概念立项流程
+
+> 本小节专门约束**无工单、在 HANA 对话框直接口头要求关注/新建概念追踪**的场景；与 `references/concept-sop.md` 同名小节为同一口径。
+
+### 5.1 三条铁律
+
+1. **双门槛分流**：
+   - **双达标**：**一手硬催化（公告编号 / 部委官网文件 / 实锤订单 URL，严禁把旧研报或无出处小作文当新催化）+ 盘面放量/涨停梯队响应**同时成立 → 调 `concept_cli.py add-active` 新建 `{slug}/概况.md` 并入 `## 活跃概念`，**初始状态固定为 `**发酵·<2~5字特征>(1d)**`**。若标的原在 `## 观察池` 或 `## 已归档`，由命令自动移出（活跃与归档严格互斥）。
+   - **仅满足其一**：有政策文件但板块零响应，或盘中异动但未查到可靠一手催化 → 调 `concept_cli.py add-watch` 先入 `## 观察池` 跟踪（保留第三列表头含 `多空` 字样，`--sectors` 中裸 6 位板块码自动补 `.TI`），**严禁强行建空壳活跃卡**。
+   - **双不达标**：纯二手传闻且盘面无响应 → **直接口头驳回并给出证伪依据，零文件写入**。
+2. **盘中禁改日终状态计数**：盘中（`09:15–15:05`）一律只用 `concept_cli.py inspect` 或 `concept_prep.py --dry-run` 预检，**严禁不带 `--dry-run` 跑 `concept_prep.py`**（防止半截 K 线占用当日幂等标记，晚间收盘正式跑漏计天数）。
+3. **严禁裸 `write_file` 绕过闸门**：无论从面板按钮唤起还是在 HANA 口头触发，禁止直接手改 `概念与催化总表.md` 或裸写 `concept_config.json` 绕过 `concept_validate.py`。
+
+### 5.2 子命令与硬约束速查
+
+统一调用形式：`"<PythonExe>" -X utf8 "<PanelAppDir>/tools/concept/concept_cli.py" <子命令> ...`（可用 `--concept-dir` 指定非默认目录做隔离测试，生产默认 `<WorkspaceDir>/夏天-activity/概念追踪`）。
+
+- **`inspect --name <概念名> [--sector 88xxxx.TI] [--stocks 简称1,简称2]`**：纯只读预检（板块码是否在 `ths_board.db` 存在、是否与现有 `slug_sector_map` 撞码、个股简称能否在 `stock_names.json` 解析、目标是否已在活跃/观察池/已归档），绝不改写 `lifecycle_state.json` 或 `watchlist_state.json`。
+- **`add-active --name <展示名> [--slug <目录名>] --sector <88xxxx.TI|999xxx.TI> --stage "<状态枚举·特征(1d)>" --logic "<逻辑>" --duration "<持续性>" --next-node "<验证节点<=60字>" --targets "<标的[角色·含金量]/...>" --card-file <草稿概况.md路径> [--chain-up ... --chain-mid ... --chain-down ...]`**：
+  - `--card-file` 草稿必须含一级标题与「概念定位 / 产业链链位 / 当前阶段 / 时间线 / 核心标的池」五大必选章节，且时间线每条带日期催化均含信源名称/公告编号/URL（否则报 `CONTRACT_VIOLATION`）。
+  - 板块码不得与其它活跃概念串码（除非显式 `--allow-shared-sector`）；`88xxxx` 代码必须在 `ths_board.db` 存在（`999xxx` 自建码库内暂缺可放行，非 `.TI` 后缀一律拒绝）；`--next-node` ≤60 字、阶段去 `**` ≤14 字。
+  - 严格顺序：跨进程统一写锁内预检过闸（零快照）→ 建写前快照（`concept_config.json` + `{slug}/概况.md` + 总表）→ 原子写 `slug_sector_map`（及 `--alias 简称=代码` 到 `name_code_aliases`）与概况卡 → 更新总表（顶部 `最后更新`、活跃行第 8 列 `陈旧/停牌` 默认 `0`、从观察池/已归档自动移出；链位表仅传了非空值的列才覆盖已有行，未传列保留原值，已有链位行保留原「概念」列文本）→ `validate_concept_master_markdown` 全量过检后原子落盘 → 在线校验 `:8810/api/concept.json`。任一步写后失败自动回滚并删除本次失败快照目录、清理新建空目录。
+- **`add-watch --name <方向名> --sectors "<板块名 88xxxx.TI / ...>" --amv "<多空状态简述>" --question "<待验证问题>" [--watch-slug <英文稳定键>]`**：自动补/规范 `.TI`（拒非 `.TI` 后缀与双后缀）；若方向名/slug 已在活跃概念中默认报 `WATCH_OVERLAP_ACTIVE` 拒绝；仅在显式传 `--watch-slug` 时写入/覆盖 `watch_slug_aliases`（未传不改配置文件中别名映射），原子过检写入 `## 观察池`。
+- **`update-card (--slug <目录名> | --name <概念名>) --card-file <草稿路径>`**：对已有 `概况.md` 做增量过检原子替换（沿用 `CONTENT_SHRINK_GUARD` 与新增时间线条目信源校验）。
+- **`rollback [--snapshot-id <id>] [--force]`**：缺省**只回滚最近一次 `concept_cli` 成功快照**（绝不选 `concept_prep`/`commit` 快照）；显式指定 ID 若快照含 `lifecycle_state.json`、`watchlist_state.json` 等非 CLI 管理文件报 `SNAPSHOT_SCOPE_FORBIDDEN` 拒绝；回滚前校验文件当前 SHA 与快照写入后 SHA 一致（被第三方改过报 `SNAPSHOT_CONFLICT`，`--force` 可强制），并清理本次新建留下的空概念目录。
