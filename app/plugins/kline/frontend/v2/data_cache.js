@@ -1,5 +1,5 @@
 /** K线 v2 共享内存数据缓存层（有界 LRU + 在途去重 + SWR + 作用域取消 + 分时量比）。 */
-import { isStockCode, isTiIndex } from './store.js?v=0.9.74';
+import { isMarketIndex, isStockCode, isTiIndex } from './store.js?v=0.9.75';
 
 export const SLOT_N = 241;
 const finite = (v) => (v === null || v === undefined || v === '' ? null : (Number.isFinite(Number(v)) ? Number(v) : null));
@@ -182,7 +182,9 @@ export function createDataCache(fetchFn, cfg) {
     [idx + 1, idx - 1].forEach((i) => {
       if (i < 0 || i >= list.length) return;
       const c = normCodeKey(typeof list[i] === 'string' ? list[i] : list[i]?.code); if (!c) return;
-      ((p === 't' || p === 't5') ? (isTiIndex(c) ? null : getIntraday(c, o)) : getCandle(c, p, o))?.catch(() => {});
+      if (p === 't' || p === 't5') { if (!isTiIndex(c)) getIntraday(c, o)?.catch(() => {}); return; }
+      const ch = !!(o.chipsTool && !isTiIndex(c) && !isMarketIndex(c)), co = o.limit != null ? o : { ...o, limit: (p === 'd' && ch) ? 480 : 320, includeChipsMeta: o.includeChipsMeta ?? ch };
+      getCandle(c, p, co)?.catch(() => {});
     });
   }
   const isLiveKey = (k) => LIVE_PREFIXES.some((p) => k.startsWith(p)) || (k.startsWith('candle|') && !k.split('|')[4]);

@@ -6,21 +6,19 @@ export const BOX_WIN = 36, CHAN_WIN = 40;
 const CIRCLED_NUMS = ['①', '②', '③', '④', '⑤'];
 
 export const FAST_CANDIDATES = Object.freeze([
-  ['ma5', 'MA5', 'MA', 5], ['ema8', '斐波EMA8', 'FIB', 8], ['ma10', 'MA10', 'MA', 10],
-  ['ema13', '斐波EMA13', 'FIB', 13], ['sys_white', '体系白线', 'SYSTEM', 18], ['ma20', 'MA20', 'MA', 20], ['ema21', '斐波EMA21', 'FIB', 21],
+  ['ma5', 'MA5', 'MA', 5], ['ma10', 'MA10', 'MA', 10], ['bbi', 'BBI', 'BBI', 11.25], ['ma20', 'MA20', 'MA', 20],
 ]);
 export const SLOW_CANDIDATES = Object.freeze([
-  ['ma30', 'MA30', 'MA', 30], ['ema34', '斐波EMA34', 'FIB', 34], ['ema55', '斐波EMA55', 'FIB', 55], ['sys_yellow', '体系黄线', 'SYSTEM', 57],
-  ['ma60', 'MA60', 'MA', 60], ['ema89', '斐波EMA89', 'FIB', 89], ['ma120', 'MA120', 'MA', 120], ['ema144', '斐波EMA144', 'FIB', 144],
+  ['ma30', 'MA30', 'MA', 30], ['ma60', 'MA60', 'MA', 60], ['ma120', 'MA120', 'MA', 120], ['ma250', 'MA250', 'MA', 250],
 ]);
 export const MA_CANDIDATES = Object.freeze([...FAST_CANDIDATES, ...SLOW_CANDIDATES]);
 
-const SLOW_COLINEAR_PAIRS = [['ema34', 'ma30', 2.0], ['ema55', 'ma60', 2.0], ['ema144', 'ma120', 2.0]];
-const FAST_COLINEAR_PAIRS = [['ema21', 'ma20', 2.0], ['ma20', 'sys_white', 2.0], ['ema21', 'sys_white', 2.0]];
+const SLOW_COLINEAR_PAIRS = [];
+const FAST_COLINEAR_PAIRS = [['bbi', 'ma10', 2.0]];
 
 export const REGIME_CN = Object.freeze({ TREND_MA: '趋势双轨', BOLL_BAND: '布林包络', SLOPE_CHANNEL: '斜率通道', BOX_RANGE: '水平箱体', NOISY: '股性散乱', INSUFFICIENT: '样本不足' });
 export const PAIR_STATE_CN = Object.freeze({ BULL_RESONANCE: '多头共振', BULL_PULLBACK: '多头回档', BEAR_REBOUND: '空头反抽', BEAR_SUPPRESS: '空头压制', RANGE_OSC: '箱体/通道往返', NOISY_WAIT: '散乱观望', INSUFFICIENT: '样本不足' });
-export const FAMILY_CN = Object.freeze({ SYSTEM: '知行体系', MA: '经典均线', FIB: '斐波那契', BOLL: '布林波动', CHANNEL: '平行通道', BOX: '箱体震荡', NONE: '无显著骨架' });
+export const FAMILY_CN = Object.freeze({ MA: '经典均线', BBI: '多空均线', BOLL: '布林波动', CHANNEL: '平行通道', BOX: '箱体震荡', NONE: '无显著骨架' });
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const fin = (v) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
@@ -48,21 +46,16 @@ function calcMaArr(cs, period) {
   for (let i = 0; i < n; i += 1) { s += cs[i]; if (i >= p) s -= cs[i - p]; if (i >= p - 1) out[i] = s / p; }
   return out;
 }
-function calcEmaArr(cs, period, warmup = 0) {
-  const n = cs.length; if (!n) return [];
-  const k = 2 / (Math.max(1, Math.floor(period)) + 1), out = new Array(n).fill(null);
-  let prev = cs[0]; if (warmup <= 0) out[0] = prev;
-  for (let i = 1; i < n; i += 1) { prev += k * (cs[i] - prev); if (i >= warmup) out[i] = prev; }
-  return out;
+function calcBbiArr(cs) {
+  const m3 = calcMaArr(cs, 3), m6 = calcMaArr(cs, 6), m12 = calcMaArr(cs, 12), m24 = calcMaArr(cs, 24);
+  return cs.map((_, i) => (m24[i] != null ? (m3[i] + m6[i] + m12[i] + m24[i]) * 0.25 : null));
 }
 function dedupColinear(rows, pairs) {
   if (rows.length < 2) return;
   for (const [fk, mk, margin] of pairs) {
     const iFk = rows.findIndex((r) => r.key === fk), iMk = rows.findIndex((r) => r.key === mk);
-    if (iFk >= 0 && iFk < iMk) {
-      let maxAbove = -Infinity;
-      for (let k = iFk; k < iMk; k += 1) maxAbove = Math.max(maxAbove, rows[k].rawScore);
-      if (maxAbove - rows[iMk].rawScore < margin) rows.splice(iFk, 0, rows.splice(iMk, 1)[0]);
+    if (iFk >= 0 && iFk < iMk && (rows[iFk].rawScore - rows[iMk].rawScore) < margin) {
+      rows.splice(iMk, 0, rows.splice(iFk, 1)[0]);
     }
   }
 }
@@ -120,7 +113,8 @@ export function calcSkeleton(rawBars, opts) {
   const o = opts || {}, rawLen = Array.isArray(rawBars) ? rawBars.length : 0, bars = normSkeletonBars(rawBars), n = bars.length;
   const code = String(o.code || '').trim().toUpperCase(), period = String(o.period || 'd');
   const etf = typeof o.isEtf === 'boolean' ? o.isEtf : isEtfLike(code), dec = etf ? 3 : 2, tick = etf ? 0.001 : 0.01;
-  const lb = clamp(Math.round(Number(o.lookback) || 60), 30, 120);
+  const lbRaw = Number(o.lookback), lbTr = Number.isFinite(lbRaw) ? Math.trunc(lbRaw) : 0;
+  const lb = clamp(lbTr !== 0 ? lbTr : 60, 30, 120);
   const normMode = (o.mode === 'ma_only' || o.mode === 'box_channel') ? o.mode : 'auto';
   if (n < MIN_VALID_BARS) {
     return {
@@ -146,11 +140,7 @@ export function calcSkeleton(rawBars, opts) {
     pathPref[i + 1] = pathPref[i] + ((i === 0 || locked[i]) ? 0 : Math.abs(cs[i] - cs[i - 1]));
   }
 
-  const white = calcEmaArr(calcEmaArr(cs, 10, 0), 10, 0);
-  const [m14, m28, m57, m114] = [14, 28, 57, 114].map((p) => calcMaArr(cs, p));
-  const yellow = cs.map((_, i) => ((m14[i] != null && m114[i] != null) ? (m14[i] + m28[i] + m57[i] + m114[i]) * 0.25 : null));
-  const smap = { sys_white: white, sys_yellow: yellow, ma5: calcMaArr(cs, 5), ma10: calcMaArr(cs, 10), ma20: calcMaArr(cs, 20), ma30: calcMaArr(cs, 30), ma60: calcMaArr(cs, 60), ma120: calcMaArr(cs, 120) };
-  [8, 13, 21, 34, 55, 89, 144].forEach((p) => { smap[`ema${p}`] = calcEmaArr(cs, p, Math.min(p - 1, 96)); });
+  const smap = { bbi: calcBbiArr(cs), ma5: calcMaArr(cs, 5), ma10: calcMaArr(cs, 10), ma20: calcMaArr(cs, 20), ma30: calcMaArr(cs, 30), ma60: calcMaArr(cs, 60), ma120: calcMaArr(cs, 120), ma250: calcMaArr(cs, 250) };
 
   const m20 = smap.ma20, bollUp = new Array(n).fill(null), bollDn = new Array(n).fill(null);
   for (let i = 19; i < n; i += 1) {
@@ -184,7 +174,7 @@ export function calcSkeleton(rawBars, opts) {
     const evs = [];
     if (fv >= 0) {
       let lastU = -99;
-      for (let u = Math.max(1, fv, key === 'sys_white' ? 9 : 0); u < n - K; u += 1) {
+      for (let u = Math.max(1, fv); u < n - K; u += 1) {
         if (u - lastU < TOUCH_COOLDOWN || locked[u] || ln[u] == null || ln[u - 1] == null || ln[u + K] == null) continue;
         const au = atr[u], luV = ln[u], lpV = ln[u - 1], tol = 0.42 * au;
         if (cs[u - 1] >= lpV - 0.15 * au && ls[u] <= luV + tol) {
@@ -271,11 +261,13 @@ export function calcSkeleton(rawBars, opts) {
       const coh = Math.abs((abovePref[key][t + 1] - abovePref[key][s0]) / Math.max(1, effW) - 0.5) * 2;
       const meanDa = (distPref[key][t + 1] - distPref[key][t - swS + 1]) / Math.max(1, swS), distAtr = Math.abs(cs[t] - lv) / atr[t];
       const shrunk = (wins + 1.6 * 0.35) / (tot + 1.6);
-      const slDrift = smap[key][s0] != null ? Math.abs(lv - smap[key][s0]) / atr[t] : 0, daCap = 4.2 + effPer * 0.08;
-      const steadyStay = coh >= 0.88 && whip <= 0.035 && (er30 >= 0.24 || slDrift >= 1.4) && effW >= 16 && meanDa <= (daCap + 1.0);
-      const hasProof = wins >= 2 || (wins === 1 && coh >= 0.55 && whip <= 0.085 && (er30 >= 0.24 || meanDa <= daCap)) || steadyStay;
-      const proofPen = hasProof ? 0 : (wins === 1 ? 11 : 23), stayBonus = steadyStay ? (wins === 0 ? 18 * coh : (wins === 1 ? 7 * coh : 0)) : 0, spanPen = Math.max(0, (18 - effW) * 0.55);
-      const sc = clamp(shrunk * 48 + Math.min(1, wins / 2.2) * 18 + coh * 24 + Math.min(8, er30 * 18) + stayBonus - Math.max(0, (distAtr - (daCap + 0.6)) * 2.4) - Math.max(0, (meanDa - daCap) * 2.4) - Math.max(0, (whip - 0.055) * 185) - fails * 5.5 - proofPen - spanPen, 0, 99);
+      const slDrift = smap[key][s0] != null ? Math.abs(lv - smap[key][s0]) / atr[t] : 0, isUltra = effPer >= 120, daCap = 4.2 + Math.min(effPer, 65) * 0.08;
+      const stMdaCap = isUltra ? (wins === 0 ? 5.6 : 7.6) : (daCap + 1.0);
+      const steadyStay = coh >= 0.88 && whip <= 0.035 && (er30 >= 0.24 || slDrift >= 1.4) && effW >= 16 && meanDa <= stMdaCap && (!isUltra || distAtr <= (wins === 0 ? 6.2 : 8.2));
+      const hasProof = wins >= 2 || (wins === 1 && coh >= 0.55 && whip <= 0.085 && (er30 >= 0.24 || meanDa <= daCap) && (!isUltra || distAtr <= 8.5)) || steadyStay;
+      const proofPen = hasProof ? 0 : (wins === 1 ? 11 : 23), stayBonus = steadyStay ? (wins === 0 ? (isUltra ? 14.5 : 18) * coh : (wins === 1 ? (isUltra ? 3.5 : 7) * coh : 0)) : 0;
+      const spanPen = Math.max(0, (18 - effW) * 0.55), distSlope = isUltra ? 3.4 : 2.4;
+      const sc = clamp(shrunk * 48 + Math.min(1, wins / 2.2) * 18 + coh * 24 + Math.min(8, er30 * 18) + stayBonus - Math.max(0, (distAtr - (daCap + 0.6)) * distSlope) - Math.max(0, (meanDa - daCap) * distSlope) - Math.max(0, (whip - 0.055) * 185) - fails * 5.5 - proofPen - spanPen, 0, 99);
       slowRows.push({ key, label: lbl, family: fam, familyCn: FAMILY_CN[fam], effPeriod: effPer, regime: 'TREND_MA', role: 'slow', score: roundN(sc, 1), rawScore: sc, wins, tests: tot, winRatePct: tot ? roundN((wins / tot) * 100, 1) : 0, whipRatePct: roundN(whip * 100, 1), price: roundN(lv, dec), distPct: roundN(((cs[t] - lv) / lv) * 100, 2) });
     }
     slowRows.sort((a, b) => b.rawScore - a.rawScore); dedupColinear(slowRows, SLOW_COLINEAR_PAIRS);
@@ -284,7 +276,7 @@ export function calcSkeleton(rawBars, opts) {
     for (const [key, lbl, fam, effPer] of FAST_CANDIDATES) {
       const lv = smap[key][t], fv = firstValid[key];
       if (lv == null || lv <= 0 || fv < 0 || (t - fv + 1) < 12) continue;
-      const fw = Math.min(Wf, t - fv + 1), f0 = t - fw + 1, evW = Math.min(Math.max(Wf, effPer * 2), W);
+      const fw = Math.min(Wf, t - fv + 1), f0 = t - fw + 1, evW = Math.min(Math.max(Wf, Math.ceil(effPer * 2)), W);
       const evsF = maEvents[key].filter((e) => e[0] >= (t - evW) && e[0] <= t - K);
       const tot = evsF.length, winEvsF = evsF.filter((e) => e[1] === 1), wins = winEvsF.length, fails = evsF.filter((e) => e[1] === -1).length;
       const meanRb = wins > 0 ? (winEvsF.reduce((s, e) => s + e[5], 0) / wins) : 0, elast = wins > 0 ? clamp((meanRb - 0.70) / 1.50, 0, 1) : 0;
@@ -340,28 +332,22 @@ export function calcSkeleton(rawBars, opts) {
   }
   envRows.sort((a, b) => b.rawScore - a.rawScore);
 
-  const pickFastFor = (sw) => {
-    const elig = fastRows.filter((f) => (sw.effPeriod / f.effPeriod) >= (MIN_PERIOD_RATIO - 1e-9));
-    if (!elig.length) return null;
-    const topF = elig[0], sameF = elig.find((f) => f.family === sw.family);
-    return (sameF && (topF.rawScore - sameF.rawScore) < 2.0) ? sameF : topF;
-  };
+  const pickFastFor = (sw) => fastRows.find((f) => (sw.effPeriod / f.effPeriod) >= (MIN_PERIOD_RATIO - 1e-9)) || null;
 
   let fastWin = null, slowWin = null, trendSc = 0;
   if (slowRows.length && fastRows.length) {
-    const sTop = slowRows[0], fTop = fastRows[0];
-    if (sTop.rawScore >= NOISY_FLOOR) {
-      const fwCand = pickFastFor(sTop);
-      if (fwCand) {
-        const candSc = fwCand.rawScore >= NOISY_FLOOR ? Math.max(0.56 * sTop.rawScore + 0.44 * fwCand.rawScore, 0.44 * sTop.rawScore + 0.56 * fwCand.rawScore) : (0.58 * sTop.rawScore + 0.42 * fwCand.rawScore);
-        if (candSc >= NOISY_FLOOR) { slowWin = sTop; fastWin = fwCand; trendSc = candSc; }
-      }
+    for (const sCand of slowRows) {
+      if (sCand.rawScore < NOISY_FLOOR) continue;
+      const fwCand = pickFastFor(sCand);
+      if (!fwCand) continue;
+      const candSc = fwCand.rawScore >= NOISY_FLOOR ? Math.max(0.56 * sCand.rawScore + 0.44 * fwCand.rawScore, 0.44 * sCand.rawScore + 0.56 * fwCand.rawScore) : (0.58 * sCand.rawScore + 0.42 * fwCand.rawScore);
+      if (candSc >= NOISY_FLOOR && candSc > trendSc) { slowWin = sCand; fastWin = fwCand; trendSc = candSc; }
     }
+    const sTop = slowRows[0], fTop = fastRows[0];
     if (!slowWin && sTop.rawScore >= 32.0 && (fTop.rawScore >= 56.0 || (n < 65 && fTop.rawScore >= NOISY_FLOOR))) {
       const eligS = slowRows.filter((s) => s.rawScore >= 32.0 && (s.effPeriod / fTop.effPeriod) >= (MIN_PERIOD_RATIO - 1e-9));
       if (eligS.length) {
-        const topS = eligS[0], sameS = eligS.find((s) => s.family === fTop.family);
-        const candSw = (sameS && (topS.rawScore - sameS.rawScore) < 2.0) ? sameS : topS;
+        const candSw = eligS[0];
         const candSc = 0.68 * fTop.rawScore + 0.32 * candSw.rawScore;
         if (candSc >= NOISY_FLOOR) { slowWin = candSw; fastWin = fTop; trendSc = candSc; }
       } else {

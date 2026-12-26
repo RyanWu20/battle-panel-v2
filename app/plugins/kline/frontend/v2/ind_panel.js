@@ -1,6 +1,6 @@
 /** K线 v2 顶栏「指标 ▾」与「图层 ▾」双浮层面板（含三套指标模板任选禁用/恢复，纯 ESM，零裸色值）。 */
-import { clampPop, esc, lsGet, lsSet, readCssToken, readPalette } from './theme.js?v=0.9.74';
-import { enabledTplIndices, INTRA_SUB_KEYS, isTplEnabled, MAIN_KEYS, SUB_KEYS, TPL_COUNT, TPL_GLYPHS } from './store.js?v=0.9.74';
+import { clampPop, esc, lsGet, lsSet, readCssToken, readPalette } from './theme.js?v=0.9.75';
+import { enabledTplIndices, INTRA_SUB_KEYS, isTplEnabled, MAIN_KEYS, SUB_KEYS, TPL_COUNT, TPL_GLYPHS } from './store.js?v=0.9.75';
 
 const POP_ID = 'klv2-popover', KBD_LS_KEY = 'v2.kline.kbdWizard';
 const MA_TOKENS = ['var(--accent)', 'var(--signal-main)', 'var(--mf-orange)', 'var(--purple-300)', 'var(--down)', 'var(--cyan-300)'];
@@ -66,7 +66,7 @@ export function createIndPanel(store) {
         + popRow('笔 / 段 / 中枢', `${cSel('penAlgo', cfg.penAlgo ?? 0, [[0, '严笔'], [1, '严笔+破']])}${cSel('segAlgo', cfg.segAlgo ?? 2, [[0, '原著'], [1, '改良'], [2, '特征'], [3, '特征+破']])}${cSel('boxAlgo', cfg.boxAlgo ?? 0, [[0, '经典'], [1, '智能']])}`);
     }
     if (k === 'skeleton') {
-      return popRow('识别范围 / 窗口', `${sel('data-p="sksel" data-k="skeleton"', cfg.mode || 'auto', [['auto', '全流派自动'], ['ma_only', '仅均线族'], ['box_channel', '仅箱体/通道']])}${nIn('data-p="sknum" data-k="skeleton"', cfg.lookback || 60, 30, 120)}`)
+      return popRow('识别范围 / 窗口', `${sel('data-p="sksel" data-k="skeleton"', cfg.mode || 'auto', [['auto', 'A股共识全自动'], ['ma_only', '仅MA/BBI双轨'], ['box_channel', '仅箱体/通道']])}${nIn('data-p="sknum" data-k="skeleton"', cfg.lookback || 60, 30, 120)}`)
         + `<div class="klv2-pop-grid">${SKEL_FLAGS.map(([f, lb]) => `<label class="klv2-pop-row" style="padding:2px 4px"><span>${lb}</span><input type="checkbox" data-p="skck" data-k="skeleton" data-f="${f}"${(f === 'showFast' ? (cfg.showFast ?? cfg.showTactical) !== false : cfg[f] !== false) ? ' checked' : ''}></label>`).join('')}</div>`;
     }
     if (k === 'struct') {

@@ -1,7 +1,7 @@
 // K 线插件 · 多股并列对比 · 交互绑定（组合拖选 / 翻页 / DnD 排序 / 游标 / 缩放平移 / 快捷键）
-import { OVERLAY_KEY, comboCellAt, comboOf, comboRect, indexFromX, normalizeCombo, normalizePeriod, normalizeSort, writeCap, writeCols, writePeriod, writeSort, zoomView } from './compare_model.js?v=0.9.74';
-import { DEFAULT_VIEW_SPAN, paintCellCanvas, renderQuoteAndReadout, visibleSlice } from './compare_render.js?v=0.9.74';
-import { rafRun } from './v2/theme.js?v=0.9.74';
+import { OVERLAY_KEY, comboCellAt, comboOf, comboRect, indexFromX, normalizeCombo, normalizePeriod, normalizeSort, writeCap, writeCols, writePeriod, writeSort, zoomView } from './compare_model.js?v=0.9.75';
+import { DEFAULT_VIEW_SPAN, paintCellCanvas, renderQuoteAndReadout, visibleSlice } from './compare_render.js?v=0.9.75';
+import { rafRun } from './v2/theme.js?v=0.9.75';
 
 const hit = (ev, sel) => ev.target?.closest?.(sel) || null;
 

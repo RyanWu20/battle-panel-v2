@@ -1,6 +1,6 @@
 /** K线 v2 预警线/交易线防误触双层锁定状态机 & 画布直拖改价引擎（纯 ESM，零裸色值，Node 可单测）。 */
-import { formatDeltaPct } from './overlay_lines.js?v=0.9.74';
-import { num } from './theme.js?v=0.9.74';
+import { formatDeltaPct } from './overlay_lines.js?v=0.9.75';
+import { num } from './theme.js?v=0.9.75';
 
 export const AUX_LOCK_BUCKETS = Object.freeze(['alert', 'cost', 'order', 'tpsl']);
 const NON_PRICE_CONDS = new Set(['time_order', 'trailing_sell', 'rebound_buy', 'signal_buy', 'breakeven_stop', 'ma5_break']);

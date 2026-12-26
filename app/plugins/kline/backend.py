@@ -35,7 +35,7 @@ def register(ctx: Any) -> APIRouter:
             except Exception:  # noqa: BLE001
                 dna_doc = None
             try:
-                skel_doc = build_skeleton(ctx, ts_code, period="d", limit=240, include_series=False)
+                skel_doc = build_skeleton(ctx, ts_code, period="d", limit=320, include_series=False)
             except Exception:  # noqa: BLE001
                 skel_doc = None
             return {"bars": (bars_doc.get("bars") or [])[-20:], "warnings": bars_doc.get("warnings") or [], "dna": dna_doc, "skeleton": skel_doc}
@@ -80,6 +80,6 @@ def register(ctx: Any) -> APIRouter:
     def overview(ts_code: str, force: int = Query(default=0)) -> Dict[str, Any]:
         return build_overview(ctx, ts_code, force=bool(force))
     @router.get("/skeleton/{ts_code}")
-    def skeleton(ts_code: str, period: str = Query(default="d"), limit: int = Query(default=240), mode: str = Query(default="auto"), lookback: int = Query(default=60), include_series: int = Query(default=0)) -> Dict[str, Any]:
+    def skeleton(ts_code: str, period: str = Query(default="d"), limit: int = Query(default=320), mode: str = Query(default="auto"), lookback: int = Query(default=60), include_series: int = Query(default=0)) -> Dict[str, Any]:
         return build_skeleton(ctx, ts_code, period=period, limit=limit, mode=mode, lookback=lookback, include_series=bool(include_series))
     return router

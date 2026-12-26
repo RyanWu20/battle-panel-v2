@@ -1,5 +1,5 @@
 /** K线 v2 筹码分布纯数学引擎（纯 ESM，零 DOM，零裸色值，Node 可直接单测）。 */
-import { d8Of as rawD8 } from './theme.js?v=0.9.74';
+import { d8Of as rawD8 } from './theme.js?v=0.9.75';
 
 const ok = (x) => typeof x === 'number' && Number.isFinite(x), clamp = (v, lo, hi) => (v < lo ? lo : (v > hi ? hi : v)), barD8 = (b) => rawD8(b?.t8 || b?.t);
 const normModel = (m) => ((m === 'triangle' || m === 'uniform') ? m : 'hybrid'), parseDecay = (v) => clamp(ok(Number(v)) ? Number(v) : 1.0, 0.5, 2.0);

@@ -1,9 +1,9 @@
 // K 线插件 · 多股并列对比 · 取数（共享 v2 data_cache）、HTML 模板与 canvas 渲染层
-import { CANDLE_LIMIT, CMP_PAD, GRID_MAX_COLS, GRID_MAX_ROWS, OVERLAY_KEY, PERIODS, SORTS, buildIntradayIndex, candlePct, comboLabel, comboOf, compatPeriod, esc, finite, formatDateLabel, tiUnsupportedReason, toChartBars } from './compare_model.js?v=0.9.74';
-import { ratioText, sharedCache } from './v2/data_cache.js?v=0.9.74';
-import { paintIntradayCanvas } from './v2/chart_intraday.js?v=0.9.74';
-import { paintMiniCandleCanvas } from './v2/compare_view.js?v=0.9.74';
-import { fmt, fmtPct } from './v2/theme.js?v=0.9.74';
+import { CANDLE_LIMIT, CMP_PAD, GRID_MAX_COLS, GRID_MAX_ROWS, OVERLAY_KEY, PERIODS, SORTS, buildIntradayIndex, candlePct, comboLabel, comboOf, compatPeriod, esc, finite, formatDateLabel, tiUnsupportedReason, toChartBars } from './compare_model.js?v=0.9.75';
+import { ratioText, sharedCache } from './v2/data_cache.js?v=0.9.75';
+import { paintIntradayCanvas } from './v2/chart_intraday.js?v=0.9.75';
+import { paintMiniCandleCanvas } from './v2/compare_view.js?v=0.9.75';
+import { fmt, fmtPct } from './v2/theme.js?v=0.9.75';
 
 export const DEFAULT_VIEW_SPAN = 60;
 const COMBO_PRESETS = [[2, 2], [2, 3], [3, 3], [3, 4], [4, 4]];

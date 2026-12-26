@@ -1,9 +1,9 @@
 /** K线 v2 知行天眼副图计算、模式解析与高质感图元（纯 ESM，零裸色值，Node 可导入）。 */
-import { d8Of, num } from './theme.js?v=0.9.74';
-import { aText, collectRuns, makeBmPrimitive, visibleBounds } from './candle_trend_render.js?v=0.9.74';
-import { drawSmoothLineRuns } from './sub_render.js?v=0.9.74';
-import { drawTianyanFlowBars, fillBelowRun } from './tianyan_floor.js?v=0.9.74';
-import { isEtfCode, isGlobalIndex, isMarketIndex, isStockCode, isTiIndex } from './store.js?v=0.9.74';
+import { d8Of, num } from './theme.js?v=0.9.75';
+import { aText, collectRuns, makeBmPrimitive, visibleBounds } from './candle_trend_render.js?v=0.9.75';
+import { drawSmoothLineRuns } from './sub_render.js?v=0.9.75';
+import { drawTianyanFlowBars, fillBelowRun } from './tianyan_floor.js?v=0.9.75';
+import { isEtfCode, isGlobalIndex, isMarketIndex, isStockCode, isTiIndex } from './store.js?v=0.9.75';
 
 export const TIANYAN_MODES = Object.freeze(['auto', 'l2', 'kline']);
 export const TIANYAN_STATUS_L2 = '部分验证';
@@ -91,4 +91,4 @@ export function createTianyanSubHandle({ LC, addSub, lineOpts, attachP, getPal: 
   };
   return { series: [sLine], prims, markersApi: null, update };
 }
-export { createTianyanFloorPrimitive } from './tianyan_floor.js?v=0.9.74';
+export { createTianyanFloorPrimitive } from './tianyan_floor.js?v=0.9.75';

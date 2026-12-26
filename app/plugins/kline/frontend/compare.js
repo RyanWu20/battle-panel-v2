@@ -1,13 +1,13 @@
 // K 线插件 · 多股并列对比浮窗入口协调模块（生命周期管理与模型汇总导出）
-import { injectCompareCss } from './compare.css.js?v=0.9.74';
-import { CMP_PAD, CONCURRENCY, MODAL_ID, SORTS, alignFromRight, clampCap, clampCols, comboLabel, comboOf, dedupCodes, esc, finite, isTiCode, latestGate, normalizePeriod, normalizeSort, periodSpec, pool, readCap, readCols, readPeriod, readSort, sortCodes, writeSort, xForIndex } from './compare_model.js?v=0.9.74';
-import { DEFAULT_VIEW_SPAN, cellHtml, clearCanvas, fetchCandle, fetchIntraday, fetchSortQuotes, overlayPop, overlayPush, paintCellCanvas, renderQuoteAndReadout, setCellMsg, toolbarHtml } from './compare_render.js?v=0.9.74';
-import { bindCompareEvents } from './compare_bind.js?v=0.9.74';
-import { buildIntradayVolSeries, computeVolDiff, isTradingHours, sharedCache } from './v2/data_cache.js?v=0.9.74';
-import { isStockCode } from './v2/store.js?v=0.9.74';
-import { lsGet, lsSet, rafStop } from './v2/theme.js?v=0.9.74';
+import { injectCompareCss } from './compare.css.js?v=0.9.75';
+import { CMP_PAD, CONCURRENCY, MODAL_ID, SORTS, alignFromRight, clampCap, clampCols, comboLabel, comboOf, dedupCodes, esc, finite, isTiCode, latestGate, normalizePeriod, normalizeSort, periodSpec, pool, readCap, readCols, readPeriod, readSort, sortCodes, writeSort, xForIndex } from './compare_model.js?v=0.9.75';
+import { DEFAULT_VIEW_SPAN, cellHtml, clearCanvas, fetchCandle, fetchIntraday, fetchSortQuotes, overlayPop, overlayPush, paintCellCanvas, renderQuoteAndReadout, setCellMsg, toolbarHtml } from './compare_render.js?v=0.9.75';
+import { bindCompareEvents } from './compare_bind.js?v=0.9.75';
+import { buildIntradayVolSeries, computeVolDiff, isTradingHours, sharedCache } from './v2/data_cache.js?v=0.9.75';
+import { isStockCode } from './v2/store.js?v=0.9.75';
+import { lsGet, lsSet, rafStop } from './v2/theme.js?v=0.9.75';
 
-export * from './compare_model.js?v=0.9.74';
+export * from './compare_model.js?v=0.9.75';
 const VOL_DIFF_LS_KEY = 'v2.kline.volDiff', LIVE_REFRESH_MS = 30000;
 let _active = null;
 const code6Of = (code) => { const s = String(code || '').trim().toUpperCase(); return /^\d{6}\.(SH|SZ|BJ)$/.test(s) ? s.slice(0, 6) : s; };

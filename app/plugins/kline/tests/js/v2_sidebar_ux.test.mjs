@@ -11,10 +11,10 @@ import { fileURLToPath } from 'node:url';
 
 import {
   LS_KEYS, DRAWER_TABS, DEFAULT_RIGHT_TAB, createKlineStore,
-} from '../../frontend/v2/store.js?v=0.9.74';
+} from '../../frontend/v2/store.js?v=0.9.75';
 import {
   buildScoreModel, renderScoreBody, mountScoreDrawer,
-} from '../../frontend/v2/drawer_score.js?v=0.9.74';
+} from '../../frontend/v2/drawer_score.js?v=0.9.75';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const V2_DIR = path.resolve(HERE, '../../frontend/v2');
@@ -292,7 +292,7 @@ test('static guards on modified kline files: line budgets, zero raw colors, moti
     assert.deepEqual(src.match(/rgba?\([^)]*\)/g) || [], [], `${file} must have zero raw rgb/rgba`);
     const imps = [...src.matchAll(/from\s+['"](\.[^'"]+)['"]/g)].map((m) => m[1]);
     for (const spec of imps) {
-      assert.ok(spec.endsWith('?v=0.9.74'), `${file} import ${spec} missing ?v=0.9.74`);
+      assert.ok(spec.endsWith('?v=0.9.75'), `${file} import ${spec} missing ?v=0.9.75`);
     }
   }
   const cssSrc = fs.readFileSync(path.join(V2_DIR, 'styles.js'), 'utf8');

@@ -1,7 +1,7 @@
 /** K线 v2 · 体检抽屉内「自适应快慢双轨骨架 v2」诊断卡片（纯因果客户端计算，兼容个股/ETF/指数与 Sim Replay 防未来，零裸色值）。 */
-import { isCandlePeriod, isEtfCode } from './store.js?v=0.9.74';
-import { calcSkeleton } from './skeleton_calc.js?v=0.9.74';
-import { esc, fmt, fmtPct, num } from './theme.js?v=0.9.74';
+import { isCandlePeriod, isEtfCode, isMarketIndex, isTiIndex } from './store.js?v=0.9.75';
+import { calcSkeleton } from './skeleton_calc.js?v=0.9.75';
+import { esc, fmt, fmtPct, num } from './theme.js?v=0.9.75';
 
 const STYLE_ID = 'klv2-skel-sec-css', SCOPE_SKEL = 'skel_drawer';
 
@@ -139,8 +139,9 @@ export function mountSkeletonSection(containerEl, store, dataCache) {
     if (!c || typeof dataCache?.getCandle !== 'function') { clear(); return Promise.resolve(null); }
     const cfg = skCfgOf(), sig = `${c}|${p}|${cfg.mode}|${cfg.lookback}|${simWatermarkOf()}`;
     if (!force && sig === lastSig && lastBars) return Promise.resolve(paint());
-    const my = ++seq, before = stNow()?.minuteBefore || undefined;
-    return dataCache.getCandle(c, p, { limit: 240, includeMf: false, scope: SCOPE_SKEL, force, ...(before ? { before } : {}) })
+    const my = ++seq, s = stNow(), isTi = s?.code === c ? !!s?.isTi : isTiIndex(c), isMkt = s?.code === c ? !!s?.isMarketIndex : isMarketIndex(c);
+    const chipsOn = !!s?.settings?.tools?.chips && !isTi && !isMkt;
+    return dataCache.getCandle(c, p, { limit: (p === 'd' && chipsOn) ? 480 : 320, includeMf: false, includeChipsMeta: chipsOn, scope: SCOPE_SKEL, force })
       .then((res) => {
         if (unmounted || my !== seq) return null;
         const bars = Array.isArray(res?.bars) ? res.bars : [];

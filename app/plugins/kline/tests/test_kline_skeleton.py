@@ -66,7 +66,7 @@ def _build_golden_datasets() -> List[Dict[str, Any]]:
 
     # 2. Trend MA Bull Pullback (slowPrice <= close < fastPrice)
     trend_pb = [dict(b) for b in trend_res]
-    for k, dip in enumerate((0.8, 1.7, 2.5)):
+    for k, dip in enumerate((0.0, 0.9, 2.95)):
         idx = len(trend_pb) - 3 + k
         b0 = trend_pb[idx]
         nc = round(b0["close"] - dip, 4)
@@ -147,7 +147,7 @@ def _build_golden_datasets() -> List[Dict[str, Any]]:
         lim = round(p0 * (1.10 ** j), 3)
         etf_bars[70 + j] = _mk_bar(70 + j, lim, lim, lim, lim, 10000.0)
 
-    # 9. Sub-new short parabolic sample (46 bars: 35 <= N < 65, accelerating along MA10/EMA13, MA60 not yet warmed up)
+    # 9. Sub-new short parabolic sample (46 bars: 35 <= N < 65, accelerating along MA5/MA10, MA60 not yet warmed up)
     subnew_bars: List[Dict[str, Any]] = []
     for i in range(46):
         base = 18.0 + 0.14 * i + 0.0065 * (i ** 2)
@@ -157,6 +157,42 @@ def _build_golden_datasets() -> List[Dict[str, Any]]:
             dip_p = base - (0.65 + 0.025 * i)
             l, c, h = dip_p - 0.04, dip_p + 0.16, dip_p + 0.48
         subnew_bars.append(_mk_bar(i, c - 0.08, h, l, c))
+
+    # 10. 320-bar MA250 annual chassis support (3 clean bounces off MA250)
+    ma250_bars: List[Dict[str, Any]] = []
+    cs250: List[float] = []
+    for i in range(320):
+        if i < 250:
+            c250 = 18.0 + 0.032 * i
+            l250, h250 = c250 - 0.20, c250 + 0.24
+        else:
+            k250 = i - 250
+            ma250_cur = (sum(cs250[-249:]) + cs250[-1]) / 250.0
+            c250 = ma250_cur + 1.15 + 0.028 * k250
+            l250, h250 = c250 - 0.22, c250 + 0.30
+            if k250 in (14, 34, 54):
+                l250, c250, h250 = ma250_cur - 0.03, ma250_cur + 0.22, ma250_cur + 0.68
+            elif k250 in (15, 35, 55):
+                l250, c250, h250 = ma250_cur + 0.30, ma250_cur + 1.05, ma250_cur + 1.38
+        cs250.append(c250)
+        ma250_bars.append(_mk_bar(i, c250 - 0.08, h250, l250, c250))
+
+    # 11. BBI(3,6,12,24) pulse + consolidation drop-off advantage over MA10 (>=2.0 pts, pairs with MA30 at 2.67x)
+    bbi_bars: List[Dict[str, Any]] = []
+    cs_b: List[float] = []
+    for i in range(120):
+        base_b = 20.0 + i * 0.24
+        cyc_b = i % 13
+        cb = base_b + (2.35 if cyc_b in (1, 2) else 0.75)
+        lb_p, hb_p = cb - 0.24, cb + 0.30
+        if i >= 25 and cyc_b == 10:
+            bbi_cur = ((sum(cs_b[-2:]) + base_b) / 3.0 + (sum(cs_b[-5:]) + base_b) / 6.0 + (sum(cs_b[-11:]) + base_b) / 12.0 + (sum(cs_b[-23:]) + base_b) / 24.0) * 0.25
+            lb_p, cb, hb_p = bbi_cur - 0.05, bbi_cur + 0.08, bbi_cur + 0.42
+        elif i >= 25 and cyc_b in (11, 12):
+            cb = base_b + 0.85
+            lb_p, hb_p = cb - 0.20, cb + 0.45
+        cs_b.append(cb)
+        bbi_bars.append(_mk_bar(i, cb - 0.08, hb_p, lb_p, cb))
 
     return [
         {"name": "trend_res_300750", "code": "300750.SZ", "period": "d", "mode": "auto", "lookback": 60, "bars": trend_res},
@@ -169,6 +205,8 @@ def _build_golden_datasets() -> List[Dict[str, Any]]:
         {"name": "noisy_000001", "code": "000001.SZ", "period": "d", "mode": "auto", "lookback": 60, "bars": noisy_bars},
         {"name": "etf_malformed_510300", "code": "510300.SH", "period": "d", "mode": "ma_only", "lookback": 50, "bars": etf_bars},
         {"name": "subnew_46_688981", "code": "688981.SH", "period": "d", "mode": "auto", "lookback": 60, "bars": subnew_bars},
+        {"name": "ma250_annual_000568", "code": "000568.SZ", "period": "d", "mode": "ma_only", "lookback": 60.5, "bars": ma250_bars},
+        {"name": "bbi_pulse_300308", "code": "300308.SZ", "period": "d", "mode": "auto", "lookback": 60, "bars": bbi_bars},
         {"name": "insufficient_short", "code": "688981.SH", "period": "w", "mode": "auto", "lookback": 60, "bars": trend_res[:20]},
     ]
 
@@ -209,18 +247,38 @@ def test_python_and_js_golden_vector_exact_parity() -> None:
     assert py_out["noisy_000001"]["fastLine"] is None and py_out["noisy_000001"]["slowLine"] is None
     assert all(v is None for v in py_out["noisy_000001"]["dynamicLine"])
 
+    assert [k for k, *_ in K_SK.FAST_CANDIDATES] == ["ma5", "ma10", "bbi", "ma20"]
+    assert [k for k, *_ in K_SK.SLOW_CANDIDATES] == ["ma30", "ma60", "ma120", "ma250"]
+    assert py_out["ma250_annual_000568"]["regime"] == "TREND_MA"
+    assert py_out["ma250_annual_000568"]["slowLine"]["key"] == "ma250"
+    assert py_out["bbi_pulse_300308"]["regime"] == "TREND_MA"
+    assert py_out["bbi_pulse_300308"]["fastLine"]["key"] == "bbi"
+    assert py_out["bbi_pulse_300308"]["slowLine"]["key"] == "ma30"
+    assert py_out["bbi_pulse_300308"]["stats"]["periodRatio"] == 2.67
+
+    # IIA-preserving Occam's razor dedup check: BBI <2.0 pts ahead of MA10 yields to MA10 without distorting MA20
+    rows_iia = [
+        {"key": "bbi", "rawScore": 81.2},
+        {"key": "ma20", "rawScore": 80.5},
+        {"key": "ma10", "rawScore": 79.8},
+    ]
+    K_SK._SM.dedup_colinear(rows_iia, K_SK.FAST_COLINEAR_PAIRS)
+    assert [r["key"] for r in rows_iia] == ["ma20", "ma10", "bbi"]
+
     for name, doc in py_out.items():
         if doc["regime"] == "TREND_MA":
             fl, sl = doc["fastLine"], doc["slowLine"]
             assert fl is not None and sl is not None, f"{name} TREND_MA must output both fastLine and slowLine"
+            assert fl["key"] in {"ma5", "ma10", "bbi", "ma20"}
+            assert sl["key"] in {"ma30", "ma60", "ma120", "ma250"}
             assert sl["effPeriod"] / fl["effPeriod"] >= 2.2 - 1e-9, f"{name} violated >=2.2x period separation"
-            assert {fl["key"], sl["key"]} != {"ma20", "ema21"}, f"{name} tangled MA20+EMA21"
+            assert {fl["key"], sl["key"]} != {"ma20", "ma30"}, f"{name} tangled MA20+MA30"
             assert doc["dynamicLine"] == sl["values"], f"{name} dynamicLine must continuously equal slowLine.values"
             assert len(doc["anchors"]) <= 5
 
     js_runner = """
 import fs from 'node:fs';
-import { calcSkeleton } from './app/plugins/kline/frontend/v2/skeleton_calc.js?v=0.9.74';
+import { calcSkeleton } from './app/plugins/kline/frontend/v2/skeleton_calc.js?v=0.9.75';
 const cases = JSON.parse(fs.readFileSync(0, 'utf8'));
 const out = {};
 for (const c of cases) {
@@ -262,7 +320,7 @@ def test_empirical_200_plus_real_ashare_dual_line_invariants_and_js_parity() -> 
         cases = []
         for code in codes:
             rows = conn.execute(
-                "SELECT trade_date, open, high, low, close, vol, amount FROM kline WHERE ts_code=? ORDER BY trade_date DESC LIMIT 240",
+                "SELECT trade_date, open, high, low, close, vol, amount FROM kline WHERE ts_code=? ORDER BY trade_date DESC LIMIT 320",
                 (code,),
             ).fetchall()[::-1]
             if len(rows) >= 35:
@@ -276,7 +334,7 @@ def test_empirical_200_plus_real_ashare_dual_line_invariants_and_js_parity() -> 
 
     js_runner = """
 import fs from 'node:fs';
-import { calcSkeleton } from './app/plugins/kline/frontend/v2/skeleton_calc.js?v=0.9.74';
+import { calcSkeleton } from './app/plugins/kline/frontend/v2/skeleton_calc.js?v=0.9.75';
 const cases = JSON.parse(fs.readFileSync(0, 'utf8'));
 const out = {};
 for (const c of cases) out[c.name] = calcSkeleton(c.bars, { code: c.code });
@@ -287,6 +345,7 @@ process.stdout.write(JSON.stringify(out));
     js_out = json.loads(proc.stdout)
 
     trend_cnt = 0
+    fast_seen, slow_seen = set(), set()
     for c in cases:
         nm = c["name"]
         doc = py_out[nm]
@@ -295,11 +354,16 @@ process.stdout.write(JSON.stringify(out));
             trend_cnt += 1
             fl, sl = doc["fastLine"], doc["slowLine"]
             assert fl is not None and sl is not None
+            assert fl["key"] in {"ma5", "ma10", "bbi", "ma20"}
+            assert sl["key"] in {"ma30", "ma60", "ma120", "ma250"}
+            fast_seen.add(fl["key"])
+            slow_seen.add(sl["key"])
             assert sl["effPeriod"] / fl["effPeriod"] >= 2.2 - 1e-9, f"{nm} 快慢线周期跨度不足 2.2x"
-            assert {fl["key"], sl["key"]} != {"ma20", "ema21"}, f"{nm} 出现 MA20+EMA21 粘连"
+            assert {fl["key"], sl["key"]} != {"ma20", "ma30"}, f"{nm} 出现 MA20+MA30 粘连"
             assert "segments" not in doc, f"{nm} 不应残留分段跳崖 segments 字段"
             assert len(doc["anchors"]) <= 5
     assert trend_cnt >= 30
+    assert "bbi" in fast_seen and "ma250" in slow_seen, f"220只真股中应覆盖 BBI 与 MA250 胜出样本: fast={fast_seen}, slow={slow_seen}"
 
 
 def test_skeleton_endpoint_ai_snapshot_and_sim_replay_pit(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -314,7 +378,7 @@ def test_skeleton_endpoint_ai_snapshot_and_sim_replay_pit(monkeypatch: pytest.Mo
     spiked_bars.append({"t": "bad-row", "open": 88.0, "high": 96.0, "low": 85.0, "close": 95.0, "volume": 100000.0, "amount": 9500000.0})
     spiked_bars.append({"t": "bad-row", "date": "2026-12-31", "open": 90.0, "high": 99.0, "low": 88.0, "close": 98.0, "volume": 100000.0, "amount": 9800000.0})
 
-    def fake_build_kline(_ctx: Any, ts_code: str, *, period: str = "d", limit: int = 240, **_kw: Any) -> Dict[str, Any]:
+    def fake_build_kline(_ctx: Any, ts_code: str, *, period: str = "d", limit: int = 320, **_kw: Any) -> Dict[str, Any]:
         return {"code": ts_code.upper(), "period": period, "source": "fake_qfq", "bars": spiked_bars[-limit:]}
 
     def fake_build_bars(_ctx: Any, ts_code: str, limit: int = 25, adjust: str = "qfq") -> Dict[str, Any]:

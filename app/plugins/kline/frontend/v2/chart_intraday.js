@@ -1,12 +1,12 @@
 /** K线 v2 零依赖高分屏 2D Canvas 分时引擎。 */
-import { d8Of, mkEl, num, rafRun, rafStop, readPalette, withCanvasAlpha } from './theme.js?v=0.9.74';
-import { clamp, strokeLine } from './candle_trend_render.js?v=0.9.74';
-import { SLOT_N, buildIntradayVolSeries, defaultSlots, ratioText } from './data_cache.js?v=0.9.74';
-import { resolveColor } from './primitives.js?v=0.9.74';
-import { drawIntradayChipsOverlay } from './chips_render.js?v=0.9.74';
-import { hitTestPlacedLines, paintHelperLines, paintIntradayTradeMarkers } from './overlay_lines.js?v=0.9.74';
-import { paintIntradayArenaMarks } from './arena_marks.js?v=0.9.74';
-import { clampZoomView, clipPlotRect, computeZoomedBounds, computeZoomedTimeTicks, drawCallAuction, drawEmptyState, drawSubBands, drawVolDiffBackdrop, drawZoomBadge, isZoomedView, panIntradayView, resolveIntradayTapePayload, stepWheelState, syncMultiTapeWithLive } from './intraday_zoom.js?v=0.9.74';
+import { d8Of, mkEl, num, rafRun, rafStop, readPalette, withCanvasAlpha } from './theme.js?v=0.9.75';
+import { clamp, strokeLine } from './candle_trend_render.js?v=0.9.75';
+import { SLOT_N, buildIntradayVolSeries, defaultSlots, ratioText } from './data_cache.js?v=0.9.75';
+import { resolveColor } from './primitives.js?v=0.9.75';
+import { drawIntradayChipsOverlay } from './chips_render.js?v=0.9.75';
+import { hitTestPlacedLines, paintHelperLines, paintIntradayTradeMarkers } from './overlay_lines.js?v=0.9.75';
+import { paintIntradayArenaMarks } from './arena_marks.js?v=0.9.75';
+import { clampZoomView, clipPlotRect, computeZoomedBounds, computeZoomedTimeTicks, drawCallAuction, drawEmptyState, drawSubBands, drawVolDiffBackdrop, drawZoomBadge, isZoomedView, panIntradayView, resolveIntradayTapePayload, stepWheelState, syncMultiTapeWithLive } from './intraday_zoom.js?v=0.9.75';
 
 const MIN_HALF_PCT = 0.5, stopEv = (e) => { e?.preventDefault?.(); e?.stopPropagation?.(); };
 const dot = (ctx, x, y, r, col) => { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); };

@@ -10,39 +10,26 @@ NOISY_FLOOR, MIN_PERIOD_RATIO = 52.0, 2.2
 BOX_WIN, CHAN_WIN = 36, 40
 CIRCLED_NUMS: Tuple[str, ...] = ("①", "②", "③", "④", "⑤")
 
-FAST_CANDIDATES: Tuple[Tuple[str, str, str, int], ...] = (
+FAST_CANDIDATES: Tuple[Tuple[str, str, str, float], ...] = (
     ("ma5", "MA5", "MA", 5),
-    ("ema8", "斐波EMA8", "FIB", 8),
     ("ma10", "MA10", "MA", 10),
-    ("ema13", "斐波EMA13", "FIB", 13),
-    ("sys_white", "体系白线", "SYSTEM", 18),
+    ("bbi", "BBI", "BBI", 11.25),
     ("ma20", "MA20", "MA", 20),
-    ("ema21", "斐波EMA21", "FIB", 21),
 )
 
-SLOW_CANDIDATES: Tuple[Tuple[str, str, str, int], ...] = (
+SLOW_CANDIDATES: Tuple[Tuple[str, str, str, float], ...] = (
     ("ma30", "MA30", "MA", 30),
-    ("ema34", "斐波EMA34", "FIB", 34),
-    ("ema55", "斐波EMA55", "FIB", 55),
-    ("sys_yellow", "体系黄线", "SYSTEM", 57),
     ("ma60", "MA60", "MA", 60),
-    ("ema89", "斐波EMA89", "FIB", 89),
     ("ma120", "MA120", "MA", 120),
-    ("ema144", "斐波EMA144", "FIB", 144),
+    ("ma250", "MA250", "MA", 250),
 )
 
-MA_CANDIDATES: Tuple[Tuple[str, str, str, int], ...] = FAST_CANDIDATES + SLOW_CANDIDATES
+MA_CANDIDATES: Tuple[Tuple[str, str, str, float], ...] = FAST_CANDIDATES + SLOW_CANDIDATES
 
-SLOW_COLINEAR_PAIRS: Tuple[Tuple[str, str, float], ...] = (
-    ("ema34", "ma30", 2.0),
-    ("ema55", "ma60", 2.0),
-    ("ema144", "ma120", 2.0),
-)
+SLOW_COLINEAR_PAIRS: Tuple[Tuple[str, str, float], ...] = ()
 
 FAST_COLINEAR_PAIRS: Tuple[Tuple[str, str, float], ...] = (
-    ("ema21", "ma20", 2.0),
-    ("ma20", "sys_white", 2.0),
-    ("ema21", "sys_white", 2.0),
+    ("bbi", "ma10", 2.0),
 )
 
 REGIME_CN: Dict[str, str] = {
@@ -65,9 +52,8 @@ PAIR_STATE_CN: Dict[str, str] = {
 }
 
 FAMILY_CN: Dict[str, str] = {
-    "SYSTEM": "知行体系",
     "MA": "经典均线",
-    "FIB": "斐波那契",
+    "BBI": "多空均线",
     "BOLL": "布林波动",
     "CHANNEL": "平行通道",
     "BOX": "箱体震荡",
@@ -118,19 +104,13 @@ def calc_ma(cs: Sequence[float], period: int) -> List[Optional[float]]:
     return out
 
 
-def calc_ema(cs: Sequence[float], period: int, warmup: int = 0) -> List[Optional[float]]:
-    n = len(cs)
-    if not n:
-        return []
-    k, prev = 2.0 / (max(1, int(period)) + 1.0), cs[0]
-    out: List[Optional[float]] = [None] * n
-    if warmup <= 0:
-        out[0] = prev
-    for i in range(1, n):
-        prev += k * (cs[i] - prev)
-        if i >= warmup:
-            out[i] = prev
-    return out
+def calc_bbi(cs: Sequence[float]) -> List[Optional[float]]:
+    m3, m6, m12, m24 = calc_ma(cs, 3), calc_ma(cs, 6), calc_ma(cs, 12), calc_ma(cs, 24)
+    return [
+        (float(m3[i]) + float(m6[i]) + float(m12[i]) + float(m24[i])) * 0.25  # type: ignore[arg-type]
+        if m24[i] is not None else None
+        for i in range(len(cs))
+    ]
 
 
 def norm_bars(raw_bars: Sequence[Dict[str, Any]], float_fn: Any) -> List[Dict[str, Any]]:
@@ -185,11 +165,8 @@ def dedup_colinear(rows: List[Dict[str, Any]], pairs: Sequence[Tuple[str, str, f
     for fk, mk, margin in pairs:
         i_fk = next((idx for idx, r in enumerate(rows) if r["key"] == fk), -1)
         i_mk = next((idx for idx, r in enumerate(rows) if r["key"] == mk), -1)
-        if 0 <= i_fk < i_mk:
-            max_above = max(rows[k]["rawScore"] for k in range(i_fk, i_mk))
-            if (max_above - rows[i_mk]["rawScore"]) < margin:
-                item = rows.pop(i_mk)
-                rows.insert(i_fk, item)
+        if 0 <= i_fk < i_mk and (rows[i_fk]["rawScore"] - rows[i_mk]["rawScore"]) < margin:
+            rows.insert(i_mk, rows.pop(i_fk))
 
 
 def classify_pair_state(close_px: float, fast_px: float, slow_px: float, slow_prev3: Optional[float], atr_v: float = 0.0) -> str:

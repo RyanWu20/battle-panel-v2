@@ -4,14 +4,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { MAIN_KEYS, createDefaultSettings, createKlineStore, mergeSettingsInto } from '../../frontend/v2/store.js?v=0.9.74';
-import { createIndPanel } from '../../frontend/v2/ind_panel.js?v=0.9.74';
-import { buildCandleHudIndicators, resolveDefaultTrendVis } from '../../frontend/v2/sub_legend.js?v=0.9.74';
-import { createHostChrome } from '../../frontend/v2/host_chrome.js?v=0.9.74';
-import { createSkeletonPrimitive, layoutAnchorCallouts } from '../../frontend/v2/skeleton_render.js?v=0.9.74';
-import { buildSkeletonCardModel, mountSkeletonSection } from '../../frontend/v2/skeleton_section.js?v=0.9.74';
-import { mountScoreDrawer } from '../../frontend/v2/drawer_score.js?v=0.9.74';
-import { FAST_CANDIDATES, MA_CANDIDATES, MIN_PERIOD_RATIO, MIN_VALID_BARS, SLOW_CANDIDATES, calcSkeleton, limitPctOf, summarizeSkeletonHud } from '../../frontend/v2/skeleton_calc.js?v=0.9.74';
+import { createDataCache } from '../../frontend/v2/data_cache.js?v=0.9.75';
+import { MAIN_KEYS, createDefaultSettings, createKlineStore, mergeSettingsInto } from '../../frontend/v2/store.js?v=0.9.75';
+import { createIndPanel } from '../../frontend/v2/ind_panel.js?v=0.9.75';
+import { buildCandleHudIndicators, resolveDefaultTrendVis } from '../../frontend/v2/sub_legend.js?v=0.9.75';
+import { createHostChrome } from '../../frontend/v2/host_chrome.js?v=0.9.75';
+import { createSkeletonPrimitive, layoutAnchorCallouts } from '../../frontend/v2/skeleton_render.js?v=0.9.75';
+import { buildSkeletonCardModel, mountSkeletonSection } from '../../frontend/v2/skeleton_section.js?v=0.9.75';
+import { mountScoreDrawer } from '../../frontend/v2/drawer_score.js?v=0.9.75';
+import { FAST_CANDIDATES, MA_CANDIDATES, MIN_PERIOD_RATIO, MIN_VALID_BARS, SLOW_CANDIDATES, calcSkeleton, limitPctOf, summarizeSkeletonHud } from '../../frontend/v2/skeleton_calc.js?v=0.9.75';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const V2_DIR = path.resolve(HERE, '../../frontend/v2');
@@ -40,7 +41,7 @@ function makeTrendMaSeries(n = 140, pullbackTail = false) {
     bars.push(mkBar(i, c - 0.12, h, l, c));
   }
   if (pullbackTail && n >= 40) {
-    [0.8, 1.7, 2.5].forEach((dip, k) => {
+    [0.0, 0.9, 2.95].forEach((dip, k) => {
       const idx = n - 3 + k, nc = bars[idx].close - dip;
       bars[idx] = mkBar(idx, nc + 0.22, nc + 0.35, nc - 0.25, nc);
     });
@@ -99,10 +100,10 @@ function makeNoisyWhipSeries(n = 120) {
   return bars;
 }
 
-test('skeleton_calc v2: orthogonal fast/slow pools, INSUFFICIENT (<35 bars), and clean NOISY zero-line refusal', () => {
-  assert.equal(FAST_CANDIDATES.length, 7);
-  assert.equal(SLOW_CANDIDATES.length, 8);
-  assert.equal(MA_CANDIDATES.length, 15);
+test('skeleton_calc v2: pure A-share consensus fast/slow pools (4x4), INSUFFICIENT (<35 bars), and clean NOISY zero-line refusal', () => {
+  assert.deepEqual(FAST_CANDIDATES.map((c) => c[0]), ['ma5', 'ma10', 'bbi', 'ma20']);
+  assert.deepEqual(SLOW_CANDIDATES.map((c) => c[0]), ['ma30', 'ma60', 'ma120', 'ma250']);
+  assert.equal(MA_CANDIDATES.length, 8);
   assert.equal(limitPctOf('600519.SH'), 0.10);
   assert.equal(limitPctOf('300750.SZ'), 0.20);
   assert.equal(limitPctOf('688981.SH'), 0.20);
@@ -134,7 +135,7 @@ test('skeleton_calc v2: continuous dual-rail TREND_MA (>=2.2x period ratio, 4-qu
   assert.equal(tr.pairStateCn, '多头共振');
   assert.ok(tr.fastLine && tr.slowLine);
   assert.ok(tr.slowLine.effPeriod / tr.fastLine.effPeriod >= MIN_PERIOD_RATIO - 1e-9);
-  assert.notDeepEqual(new Set([tr.fastLine.key, tr.slowLine.key]), new Set(['ma20', 'ema21']));
+  assert.notDeepEqual(new Set([tr.fastLine.key, tr.slowLine.key]), new Set(['ma20', 'ma30']));
   assert.equal('segments' in tr, false, 'piecewise cliff-stitched segments must be retired in v2');
   assert.deepEqual(tr.dynamicLine, tr.slowLine.values);
   assert.ok(tr.anchors.length >= 2 && tr.anchors.length <= 5);
@@ -144,6 +145,40 @@ test('skeleton_calc v2: continuous dual-rail TREND_MA (>=2.2x period ratio, 4-qu
   assert.equal(trPb.regime, 'TREND_MA');
   assert.equal(trPb.pairState, 'BULL_PULLBACK');
   assert.equal(trPb.pairStateCn, '多头回档');
+
+  // 320-bar MA250 annual support + BBI(3,6,12,24) pulse consolidation advantage over MA10
+  const ma250Bars = [], cs250 = [];
+  for (let i = 0; i < 320; i += 1) {
+    let c, l, h;
+    if (i < 250) { c = 18 + 0.032 * i; l = c - 0.20; h = c + 0.24; }
+    else {
+      const k = i - 250, ma250Cur = (cs250.slice(-249).reduce((a, b) => a + b, 0) + cs250[cs250.length - 1]) / 250;
+      c = ma250Cur + 1.15 + 0.028 * k; l = c - 0.22; h = c + 0.30;
+      if (k === 14 || k === 34 || k === 54) { l = ma250Cur - 0.03; c = ma250Cur + 0.22; h = ma250Cur + 0.68; }
+      else if (k === 15 || k === 35 || k === 55) { l = ma250Cur + 0.30; c = ma250Cur + 1.05; h = ma250Cur + 1.38; }
+    }
+    cs250.push(c); ma250Bars.push(mkBar(i, c - 0.08, h, l, c));
+  }
+  const sk250 = calcSkeleton(ma250Bars, { code: '000568.SZ', mode: 'ma_only' });
+  assert.equal(sk250.regime, 'TREND_MA');
+  assert.equal(sk250.slowLine.key, 'ma250');
+
+  const bbiBars = [], csB = [];
+  for (let i = 0; i < 120; i += 1) {
+    const base = 20 + i * 0.24, cyc = i % 13;
+    let c = base + ((cyc === 1 || cyc === 2) ? 2.35 : 0.75), l = c - 0.24, h = c + 0.30;
+    if (i >= 25 && cyc === 10) {
+      const sumLast = (m) => csB.slice(-m).reduce((a, b) => a + b, 0);
+      const bbiCur = ((sumLast(2) + base) / 3 + (sumLast(5) + base) / 6 + (sumLast(11) + base) / 12 + (sumLast(23) + base) / 24) * 0.25;
+      l = bbiCur - 0.05; c = bbiCur + 0.08; h = bbiCur + 0.42;
+    } else if (i >= 25 && (cyc === 11 || cyc === 12)) { c = base + 0.85; l = c - 0.20; h = c + 0.45; }
+    csB.push(c); bbiBars.push(mkBar(i, c - 0.08, h, l, c));
+  }
+  const skBbi = calcSkeleton(bbiBars, { code: '300308.SZ' });
+  assert.equal(skBbi.regime, 'TREND_MA');
+  assert.equal(skBbi.fastLine.key, 'bbi');
+  assert.equal(skBbi.slowLine.key, 'ma30');
+  assert.equal(skBbi.stats.periodRatio, 2.67);
 
   // Sub-new short parabolic sample (46 bars: MA60 / sys_yellow not warmed up yet, pairs valid slow MA30/EMA34 at >=2.2x)
   const subNewBars = Array.from({ length: 46 }, (_, i) => {
@@ -398,16 +433,18 @@ test('store, ind_panel, skeleton_render (callout collision + 3-way dodge + minim
   const secHost = { hidden: true, innerHTML: '', textContent: '', ownerDocument: { ...fakeDoc, defaultView: simWin } };
   const simStore = createKlineStore({ storage: { getItem: () => null, setItem: () => {} }, remoteSync: false });
   simStore.set({ open: true, rightDrawerOpen: true, rightDrawerTab: 'score', code: '300750.SZ' });
-  let resolveFirst = null, fetchCalls = 0, lastForce = false;
+  let resolveFirst = null, fetchCalls = 0, lastForce = false, lastOpts = null;
   const sec = mountSkeletonSection(secHost, simStore, {
     getCandle: (_c, _p, opts) => {
-      fetchCalls += 1; lastForce = !!opts?.force;
+      fetchCalls += 1; lastForce = !!opts?.force; lastOpts = opts || null;
       if (fetchCalls === 1) return new Promise((res) => { resolveFirst = res; });
       return Promise.resolve({ code: '300750.SZ', bars: bars.slice(0, opts?.force ? 130 : 90) });
     },
     abortScope() {},
   });
   const p1 = sec.load('300750.SZ');
+  assert.equal(lastOpts?.limit, 320, 'skeleton_section must request 320 bars to warm up MA250 and coalesce with host.js');
+  assert.equal(lastOpts?.includeChipsMeta, false);
   sec.clear();
   resolveFirst({ code: '300750.SZ', bars });
   await p1;
@@ -419,7 +456,21 @@ test('store, ind_panel, skeleton_render (callout collision + 3-way dodge + minim
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(fetchCalls, 3);
   assert.equal(lastForce, true);
+
+  // Verify weekly + chipsOn cache-key alignment & prefetchNeighbors 320/480 cache-key hit
+  simStore.applySettings({ tools: { chips: true } });
+  simStore.setPeriod('w');
+  await sec.load('300750.SZ', { force: true });
+  assert.equal(lastOpts?.limit, 320);
+  assert.equal(lastOpts?.includeChipsMeta, true, 'weekly + chipsOn must align includeChipsMeta=true with host.js');
   sec.unmount();
+
+  const dcUrls = [];
+  const dc = createDataCache(async (url) => { dcUrls.push(url); return { ok: true, json: async () => ({ bars }) }; });
+  dc.prefetchNeighbors(['600519.SH', '300750.SZ', '000001.SH'], 1, 'd', { includeMf: false, chipsTool: true });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(dc.hasCandle('600519.SH', 'd', { limit: 480, includeMf: false, includeChipsMeta: true }), true, 'stock neighbor prefetch hits main 480+chips key');
+  assert.equal(dc.hasCandle('000001.SH', 'd', { limit: 320, includeMf: false, includeChipsMeta: false }), true, 'market index neighbor prefetch hits main 320 non-chips key');
 });
 
 test('skeleton_calc v2: last-bar envelope matches dynamicLine and hardBrk bypasses SLOPE_CHANNEL/BOLL_BAND in 1 bar', () => {
@@ -453,6 +504,6 @@ test('static guards: skeleton_calc.js, skeleton_render.js & skeleton_section.js 
     assert.deepEqual(src.match(/#[0-9a-fA-F]{3,8}\b/g) || [], [], `${name} must have zero raw hex`);
     assert.deepEqual(src.match(/rgba?\([^)]*\)/g) || [], [], `${name} must have zero raw rgb/rgba`);
     const imps = [...src.matchAll(/from\s+['"](\.[^'"]+)['"]/g)].map((m) => m[1]);
-    for (const spec of imps) assert.ok(spec.endsWith('?v=0.9.74'), `${name} import ${spec} missing ?v=0.9.74`);
+    for (const spec of imps) assert.ok(spec.endsWith('?v=0.9.75'), `${name} import ${spec} missing ?v=0.9.75`);
   }
 });

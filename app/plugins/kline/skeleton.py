@@ -24,7 +24,7 @@ FAST_CANDIDATES, SLOW_CANDIDATES, MA_CANDIDATES = _SM.FAST_CANDIDATES, _SM.SLOW_
 SLOW_COLINEAR_PAIRS, FAST_COLINEAR_PAIRS = _SM.SLOW_COLINEAR_PAIRS, _SM.FAST_COLINEAR_PAIRS
 REGIME_CN, PAIR_STATE_CN, FAMILY_CN = _SM.REGIME_CN, _SM.PAIR_STATE_CN, _SM.FAMILY_CN
 _round_n, _limit_pct_of, _is_etf_code = _SM.round_n, _SM.limit_pct_of, _SM.is_etf_code
-_quantile_sorted, _calc_ma, _calc_ema, _fit_log_channel = _SM.quantile_sorted, _SM.calc_ma, _SM.calc_ema, _SM.fit_log_channel
+_quantile_sorted, _calc_ma, _calc_bbi, _fit_log_channel = _SM.quantile_sorted, _SM.calc_ma, _SM.calc_bbi, _SM.fit_log_channel
 
 
 def clear_skeleton_cache() -> None:
@@ -51,7 +51,9 @@ def analyze_skeleton_bars(
     canon_code = str(code or "").strip().upper()
     etf = _is_etf_code(canon_code) if is_etf is None else bool(is_etf)
     dec, tick = (3, 0.001) if etf else (2, 0.01)
-    lb = max(30, min(120, int(lookback or 60)))
+    lb_num = _C._f(lookback)
+    lb_tr = int(math.trunc(lb_num)) if (lb_num is not None and math.isfinite(lb_num)) else 0
+    lb = max(30, min(120, lb_tr if lb_tr != 0 else 60))
     norm_mode = mode if mode in ("auto", "ma_only", "box_channel") else "auto"
     if n < MIN_VALID_BARS:
         return {
@@ -79,17 +81,11 @@ def analyze_skeleton_bars(
             locked[i] = True
         path_pref[i + 1] = path_pref[i] + (0.0 if (i == 0 or locked[i]) else abs(cs[i] - cs[i - 1]))
 
-    e10 = _calc_ema(cs, 10, 0)
-    white = _calc_ema([float(x) for x in e10], 10, 0)
-    m14, m28, m57, m114 = _calc_ma(cs, 14), _calc_ma(cs, 28), _calc_ma(cs, 57), _calc_ma(cs, 114)
-    yellow: List[Optional[float]] = [(m14[i] + m28[i] + m57[i] + m114[i]) * 0.25 if (m14[i] is not None and m114[i] is not None) else None for i in range(n)]  # type: ignore[operator]
     smap: Dict[str, List[Optional[float]]] = {
-        "sys_white": white, "sys_yellow": yellow,
+        "bbi": _calc_bbi(cs),
         "ma5": _calc_ma(cs, 5), "ma10": _calc_ma(cs, 10), "ma20": _calc_ma(cs, 20),
-        "ma30": _calc_ma(cs, 30), "ma60": _calc_ma(cs, 60), "ma120": _calc_ma(cs, 120),
+        "ma30": _calc_ma(cs, 30), "ma60": _calc_ma(cs, 60), "ma120": _calc_ma(cs, 120), "ma250": _calc_ma(cs, 250),
     }
-    for p in (8, 13, 21, 34, 55, 89, 144):
-        smap[f"ema{p}"] = _calc_ema(cs, p, warmup=min(p - 1, 96))
 
     m20 = smap["ma20"]
     boll_up: List[Optional[float]] = [None] * n
@@ -132,7 +128,7 @@ def analyze_skeleton_bars(
         evs: List[Tuple[int, int, str, float, float, float]] = []
         if fv >= 0:
             last_u = -99
-            for u in range(max(1, fv, 9 if key == "sys_white" else 0), n - K):
+            for u in range(max(1, fv), n - K):
                 if u - last_u < TOUCH_COOLDOWN or locked[u] or ln[u] is None or ln[u - 1] is None or ln[u + K] is None:
                     continue
                 au, lu_v, lp_v = atr[u], float(ln[u]), float(ln[u - 1])  # type: ignore[arg-type]
@@ -227,13 +223,23 @@ def analyze_skeleton_bars(
             dist_atr = abs(cs[t] - lv) / atr[t]
             shrunk = (wins + 1.6 * 0.35) / (tot + 1.6)
             sl_drift = abs(lv - float(smap[key][s0])) / atr[t] if smap[key][s0] is not None else 0.0
-            da_cap = 4.2 + eff_per * 0.08
-            steady_stay = coh >= 0.88 and whip <= 0.035 and (er30 >= 0.24 or sl_drift >= 1.4) and eff_w >= 16 and mean_da <= (da_cap + 1.0)
-            has_proof = (wins >= 2) or (wins == 1 and coh >= 0.55 and whip <= 0.085 and (er30 >= 0.24 or mean_da <= da_cap)) or steady_stay
+            is_ultra = eff_per >= 120
+            da_cap = 4.2 + min(eff_per, 65) * 0.08
+            st_mda_cap = (5.6 if wins == 0 else 7.6) if is_ultra else (da_cap + 1.0)
+            steady_stay = (
+                coh >= 0.88 and whip <= 0.035 and (er30 >= 0.24 or sl_drift >= 1.4)
+                and eff_w >= 16 and mean_da <= st_mda_cap
+                and (not is_ultra or dist_atr <= (6.2 if wins == 0 else 8.2))
+            )
+            has_proof = (
+                (wins >= 2)
+                or (wins == 1 and coh >= 0.55 and whip <= 0.085 and (er30 >= 0.24 or mean_da <= da_cap) and (not is_ultra or dist_atr <= 8.5))
+                or steady_stay
+            )
             proof_pen = 0.0 if has_proof else (11.0 if wins == 1 else 23.0)
-            stay_bonus = (18.0 * coh if wins == 0 else (7.0 * coh if wins == 1 else 0.0)) if steady_stay else 0.0
-            span_pen = max(0.0, (18 - eff_w) * 0.55)
-            sc = max(0.0, min(99.0, shrunk * 48.0 + min(1.0, wins / 2.2) * 18.0 + coh * 24.0 + min(8.0, er30 * 18.0) + stay_bonus - max(0.0, (dist_atr - (da_cap + 0.6)) * 2.4) - max(0.0, (mean_da - da_cap) * 2.4) - max(0.0, (whip - 0.055) * 185.0) - fails * 5.5 - proof_pen - span_pen))
+            stay_bonus = ((14.5 if is_ultra else 18.0) * coh if wins == 0 else ((3.5 if is_ultra else 7.0) * coh if wins == 1 else 0.0)) if steady_stay else 0.0
+            span_pen, dist_slope = max(0.0, (18 - eff_w) * 0.55), (3.4 if is_ultra else 2.4)
+            sc = max(0.0, min(99.0, shrunk * 48.0 + min(1.0, wins / 2.2) * 18.0 + coh * 24.0 + min(8.0, er30 * 18.0) + stay_bonus - max(0.0, (dist_atr - (da_cap + 0.6)) * dist_slope) - max(0.0, (mean_da - da_cap) * dist_slope) - max(0.0, (whip - 0.055) * 185.0) - fails * 5.5 - proof_pen - span_pen))
             slow_rows.append({"key": key, "label": lbl, "family": fam, "familyCn": FAMILY_CN[fam], "effPeriod": eff_per, "regime": "TREND_MA", "role": "slow", "score": _round_n(sc, 1), "rawScore": sc, "wins": wins, "tests": tot, "winRatePct": _round_n((wins / tot) * 100.0, 1) if tot else 0.0, "whipRatePct": _round_n(whip * 100.0, 1), "price": _round_n(lv, dec), "distPct": _round_n(((cs[t] - lv) / lv) * 100.0, 2)})
         slow_rows.sort(key=lambda r: -r["rawScore"])
         _SM.dedup_colinear(slow_rows, SLOW_COLINEAR_PAIRS)
@@ -244,7 +250,7 @@ def analyze_skeleton_bars(
             if lv is None or lv <= 0 or fv < 0 or (t - fv + 1) < 12:
                 continue
             fw = min(Wf, t - fv + 1)
-            f0, ev_w = t - fw + 1, min(max(Wf, eff_per * 2), W)
+            f0, ev_w = t - fw + 1, min(max(Wf, int(math.ceil(eff_per * 2))), W)
             evs_f = [e for e in ma_events[key] if (t - ev_w) <= e[0] <= t - K]
             tot = len(evs_f)
             win_evs_f = [e for e in evs_f if e[1] == 1]
@@ -312,30 +318,26 @@ def analyze_skeleton_bars(
     env_rows.sort(key=lambda r: -r["rawScore"])
 
     def pick_fast_for(sw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        elig = [f for f in fast_rows if (sw["effPeriod"] / f["effPeriod"]) >= (MIN_PERIOD_RATIO - 1e-9)]
-        if not elig:
-            return None
-        top_f = elig[0]
-        same_f = next((f for f in elig if f["family"] == sw["family"]), None)
-        return same_f if (same_f is not None and (top_f["rawScore"] - same_f["rawScore"]) < 2.0) else top_f
+        return next((f for f in fast_rows if (sw["effPeriod"] / f["effPeriod"]) >= (MIN_PERIOD_RATIO - 1e-9)), None)
 
     fast_win: Optional[Dict[str, Any]] = None
     slow_win: Optional[Dict[str, Any]] = None
     trend_sc = 0.0
     if slow_rows and fast_rows:
+        for s_cand in slow_rows:
+            if s_cand["rawScore"] < NOISY_FLOOR:
+                continue
+            fw_cand = pick_fast_for(s_cand)
+            if fw_cand is None:
+                continue
+            cand_sc = max(0.56 * s_cand["rawScore"] + 0.44 * fw_cand["rawScore"], 0.44 * s_cand["rawScore"] + 0.56 * fw_cand["rawScore"]) if fw_cand["rawScore"] >= NOISY_FLOOR else (0.58 * s_cand["rawScore"] + 0.42 * fw_cand["rawScore"])
+            if cand_sc >= NOISY_FLOOR and cand_sc > trend_sc:
+                slow_win, fast_win, trend_sc = s_cand, fw_cand, cand_sc
         s_top, f_top = slow_rows[0], fast_rows[0]
-        if s_top["rawScore"] >= NOISY_FLOOR:
-            fw_cand = pick_fast_for(s_top)
-            if fw_cand is not None:
-                cand_sc = max(0.56 * s_top["rawScore"] + 0.44 * fw_cand["rawScore"], 0.44 * s_top["rawScore"] + 0.56 * fw_cand["rawScore"]) if fw_cand["rawScore"] >= NOISY_FLOOR else (0.58 * s_top["rawScore"] + 0.42 * fw_cand["rawScore"])
-                if cand_sc >= NOISY_FLOOR:
-                    slow_win, fast_win, trend_sc = s_top, fw_cand, cand_sc
         if slow_win is None and s_top["rawScore"] >= 32.0 and (f_top["rawScore"] >= 56.0 or (n < 65 and f_top["rawScore"] >= NOISY_FLOOR)):
             elig_s = [s for s in slow_rows if s["rawScore"] >= 32.0 and (s["effPeriod"] / f_top["effPeriod"]) >= (MIN_PERIOD_RATIO - 1e-9)]
             if elig_s:
-                top_s = elig_s[0]
-                same_s = next((s for s in elig_s if s["family"] == f_top["family"]), None)
-                cand_sw = same_s if (same_s is not None and (top_s["rawScore"] - same_s["rawScore"]) < 2.0) else top_s
+                cand_sw = elig_s[0]
                 cand_sc = 0.68 * f_top["rawScore"] + 0.32 * cand_sw["rawScore"]
                 if cand_sc >= NOISY_FLOOR:
                     slow_win, fast_win, trend_sc = cand_sw, f_top, cand_sc
@@ -486,14 +488,14 @@ def build_skeleton(
     ts_code: str,
     *,
     period: str = "d",
-    limit: int = 240,
+    limit: int = 320,
     mode: str = "auto",
     lookback: int = 60,
     include_series: bool = False,
 ) -> Dict[str, Any]:
     p = str(period or "d").strip().lower()
     p = p if p in _C.KLINE_PERIODS else "d"
-    lim, lb = max(120, min(500, int(limit or 240))), max(30, min(120, int(lookback or 60)))
+    lim, lb = max(120, min(500, int(limit or 320))), max(30, min(120, int(lookback or 60)))
     norm_mode = mode if mode in ("auto", "ma_only", "box_channel") else "auto"
     sim_replay, sim_scope, q = _C._is_sim_replay(ctx), _C._sim_scope(ctx, "stream"), getattr(ctx, "quotes", None)
     cache_key = (id(ctx), id(q), str(ts_code).strip().upper(), p, lim, norm_mode, lb, bool(include_series), sim_scope)
