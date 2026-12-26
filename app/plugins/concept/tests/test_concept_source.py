@@ -16,8 +16,6 @@
   · `sector_names` 直接传 dict（不再 monkeypatch sqlite / 不建临时库）；
   · `name_to_code` 传固定映射（不再 mock `common.names.code_of`）；
   · 中文注释保留；本文件不产生任何真实 IO 之外的写入（只写 tmp_path）。
-
-注意：本文件**未运行验证**（交付环境无 shell）。
 """
 
 from __future__ import annotations

@@ -14,6 +14,7 @@ import { createThemeEngine } from './themes/engine.js';
 import { initStockHoverCard } from './shell_hover_card.js';
 import { createSimShellBridge } from './shell_sim.js';
 import { initShellAi } from './shell_ai.js';
+import { initShellAiConcept } from './shell_ai_concept.js';
 import { initShellAiDrawer } from './shell_ai_drawer.js';
 import { initShellLedger } from './shell_ledger.js';
 import { initShellNewsBanner } from './shell_news_banner.js';
@@ -253,6 +254,7 @@ bindKlineBridge(); bindCardJump(); bindCtxMenu();
 const isReplay = () => simBridge.isReplay(), isOffHours = () => isOffTradingHours(state);
 const hoverCardCtl = initStockHoverCard({ noteModeOn, segPills, attachSegPill: shellFx.attachSegPill });
 const shellAiCtl = initShellAi({ openSettings, closeSettings, selectCard, findCardByPlugin, doRestart, toast, state });
+const shellAiConceptCtl = initShellAiConcept({ openHostSettings: () => shellAiCtl.openSettings(), doRestart, toast });
 shellAiDrawerCtl = initShellAiDrawer({ openSettings: () => shellAiCtl.openSettings(), toast });
 const shellLedgerCtl = initShellLedger({ openSettings: () => shellAiCtl.openSettings(), closeSettings, toast });
 const newsBannerCtl = initShellNewsBanner({ state, selectCard, openSettings, toast, isReplay, isOffHours });
@@ -287,7 +289,7 @@ window.addEventListener('load', () => { if (!themeEngine.isCatalogLoaded()) buil
 startStatusLoop({ state, refreshStatus });
 window.addEventListener('beforeunload', () => {
   stopRefreshTimer(); keepAlive.flushAll(); stopStatusLoop(state);
-  [evaBattle, shellFx, hoverCardCtl, shellAiCtl, shellAiDrawerCtl, shellLedgerCtl, newsBannerCtl, dragonBannerCtl, simBridge].forEach((c) => c?.destroy?.());
+  [evaBattle, shellFx, hoverCardCtl, shellAiCtl, shellAiConceptCtl, shellAiDrawerCtl, shellLedgerCtl, newsBannerCtl, dragonBannerCtl, simBridge].forEach((c) => c?.destroy?.());
 });
 loadCaliber().catch((e) => console.warn('[shell] 口径状态读取失败', e));
 boot().catch((e) => { console.error('[shell] 启动失败', e); showBanner('启动失败：' + e.message); });

@@ -19,6 +19,7 @@ const SHELL_HTML = '<header class="cp-hero pv-card card">'
   + '<div class="cp-hero-r"><div class="cp-layout-seg" role="group" aria-label="布局模式" data-k="layoutSeg"><button type="button" class="cp-seg-btn active" data-cplayout="split" aria-pressed="true">分栏</button><button type="button" class="cp-seg-btn" data-cplayout="grid" aria-pressed="false">网格</button></div>'
   + '<span class="cp-upd" data-k="upd">总表更新 <b>—</b></span>'
   + '<div class="cp-search"><input type="search" data-k="input" placeholder="检索题材 / 产业链 / 标的 / 板块…" aria-label="检索题材图谱、产业链或标的" autocomplete="off" /><button type="button" class="cp-search-clr" data-cpact="clear-q" title="清空搜索" hidden>×</button></div>'
+  + '<button type="button" class="cp-btn is-primary" data-cpact="open-ai-master" title="免 API Key 一键更新概念追踪总表或复制契约提示词">✨ 更新概念追踪</button>'
   + '<button type="button" class="cp-btn" data-cpact="reload">刷新</button></div></header>'
   + '<div class="cp-err" data-k="status" hidden></div><div class="cp-toolbar pv-card card" data-k="toolbar"></div>'
   + '<div class="cp-body" data-k="body"><div class="cp-split" data-k="split"><div class="cp-master" data-k="master" role="listbox" aria-label="题材图谱列表"></div><section class="cp-detail pv-card card" data-k="detail" aria-live="polite"></section></div></div>'
@@ -106,7 +107,8 @@ export default {
       };
       const renderMissingMaster = (title, detailText) => {
         el.toolbar.hidden = true;
-        const html = guideHtml(title, detailText, '题材图谱 · 产业链追踪只读 夏天-activity/概念追踪/（区分于「板块 → 概念」层的同花顺 390 概念资金异动榜），不写文件；补好后点右上「刷新」。');
+        const html = guideHtml(title, detailText, '题材图谱 · 产业链追踪只读 夏天-activity/概念追踪/（区分于「板块 → 概念」层的同花顺 390 概念资金异动榜），不写文件；可点右上「✨ 更新概念追踪」通过内置契约生成。')
+          + '<div style="margin-top:10px"><button type="button" class="cp-btn is-primary" data-cpact="open-ai-master">✨ 打开概念追踪 AI 更新工坊</button></div>';
         if (S.html.err !== html) { S.html.err = html; el.body.innerHTML = html; }
       };
       const applyIncomingArgs = (rawArgs, data) => {
@@ -177,6 +179,13 @@ export default {
         'clear-q': () => { S.q = ''; S.jumpNote = ''; el.input.value = ''; render(); el.input.focus(); },
         'clear-filter': () => { S.q = ''; S.filter = 'all'; S.jumpNote = ''; el.input.value = ''; render(); },
         'retry-detail': (actEl) => { const slug = actEl.getAttribute('data-slug'); if (slug) ensureDetailLoaded(slug, { force: true }); },
+        'open-ai-master': () => {
+          if (typeof CustomEvent === 'function' && typeof document !== 'undefined') document.dispatchEvent(new CustomEvent('panel:open-ai-concept', { detail: { mode: 'master' }, bubbles: true, cancelable: true }));
+        },
+        'open-ai-card': (actEl) => {
+          const slug = actEl.getAttribute('data-slug') || '';
+          if (typeof CustomEvent === 'function' && typeof document !== 'undefined') document.dispatchEvent(new CustomEvent('panel:open-ai-concept', { detail: { mode: 'card', conceptName: slug }, bubbles: true, cancelable: true }));
+        },
         'open-kline-pool': () => {
           const pool = Array.isArray(S.detailPool) ? S.detailPool : [];
           if (pool.length && typeof CustomEvent === 'function' && typeof document !== 'undefined') document.dispatchEvent(new CustomEvent('panel:open-kline', { detail: { code: pool[0].code, name: pool[0].name, list: pool.length >= 2 ? pool : null, forceMode: 'compare', forcePeriod: 'd' }, bubbles: true, cancelable: true }));
@@ -218,12 +227,15 @@ export default {
         if (cardEl) { ev.preventDefault(); selectByKey(cardEl.getAttribute('data-cpselect'), cardEl); }
       });
       el.input.addEventListener('input', () => { S.q = String(el.input.value || ''); el.master.scrollTop = 0; render(); });
+      S.onConceptUpdated = () => { if (S.alive && !S.loading) load({ resetDetail: true }); };
+      if (typeof document !== 'undefined') document.addEventListener('panel:concept-updated', S.onConceptUpdated);
       await load();
     },
     async unmount() {
       const S = this._cp;
       if (!S) return;
       S.alive = false;
+      if (S.onConceptUpdated && typeof document !== 'undefined') document.removeEventListener('panel:concept-updated', S.onConceptUpdated);
       if (S.ro) { try { S.ro.disconnect(); } catch { /* ignore */ } S.ro = null; }
       if (S.detailCache) S.detailCache.clear();
       S.html = Object.create(null);

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""concept 插件：概念追踪 Tab（root 挂载 `/api/concept.json`）。"""
+"""concept 插件：概念追踪 Tab（root 挂载 `/api/concept.json`，纯只读）。"""
 from __future__ import annotations
 
 import json
@@ -10,12 +10,17 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query
 
 from app.core import paths as core_paths
+from app.core.contract import register_hook
 from app.shared.codes import suffix_of
 from app.shared.plugin_kit import load_sibling_module
 
 source, render = (load_sibling_module(__file__, __package__ or "", "concept", m) for m in ("source", "render"))
 PLUGIN_ID, TEXT_DIR_NAME, BOARD_DB, NAMES_JSON = "concept", "concept_tracking", "ths_board.db", "stock_names"
-_NAME_CODE_ALIASES = {"宇树科技": "688836.SH", "新能源车": "399417.SZ", "创业板指": "399006.SZ", "创业板": "395004.SZ", "数据要素": "399418.SZ", "中银证券": "601696.SH"}
+_NAME_CODE_ALIASES = {
+    "宇树科技": "688836.SH", "新能源车": "399417.SZ", "创业板指": "399006.SZ",
+    "创业板": "395004.SZ", "数据要素": "399418.SZ", "中银证券": "601696.SH",
+}
+_DEFAULT_NAME_CODE_ALIASES = _NAME_CODE_ALIASES
 _CHAIN_SPLIT, _TEMP_NAME_RE, _A_SHARE_TS = re.compile(r"[/、]"), re.compile(r"^(?:XD|XR|DR|N|C)(?=[\u4e00-\u9fff0-9A-Za-z])"), re.compile(r"^([0236]\d{5})\.(SH|SZ|BJ)$")
 _NORM_FULLWIDTH = {**{ord(c): ord(c) - 0xFEE0 for c in "ＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰＱＲＳＴＵＶＷＸＹＺａｂｃｄｅｆｇｈｉｊｋｌｍｎｏｐｑｒｓｔｕｖｗｘｙｚ０１２３４５６７８９"}, 0x3000: 0x20}
 
@@ -23,7 +28,21 @@ _norm_name = lambda name: re.sub(r"\s+", "", str(name or "").translate(_NORM_FUL
 _ts_code = lambda code6: f"{c}.{suffix_of(c) or 'SZ'}" if (c := str(code6 or "").strip()) else ""
 _code_of_stock = lambda name, n2c: code if (nm := str(name or "").strip()) and (code := n2c(nm) or "") and _A_SHARE_TS.match(code) else ""
 
-def _name_table(ctx: Any) -> dict[str, Any]:
+
+def _resolve_ext_config(ctx: Any) -> dict[str, Any]:
+    concept_root = None
+    if callable(td := getattr(ctx, "text_dir", None)):
+        try:
+            concept_root = td(TEXT_DIR_NAME)
+        except Exception:  # noqa: BLE001
+            concept_root = None
+    ext = source.load_external_config(concept_root)
+    aliases = dict(_DEFAULT_NAME_CODE_ALIASES)
+    aliases.update(ext.get("name_code_aliases") or {})
+    return {"slug_sector_map": ext.get("slug_sector_map") or getattr(source, "_SLUG_SECTOR_MAP", {}), "name_code_aliases": aliases}
+
+
+def _name_table(ctx: Any, extra_aliases: dict[str, str] | None = None) -> dict[str, Any]:
     names, surface, doc = {}, {}, None
     if callable(reader := getattr(ctx, "json_read", None)):
         try:
@@ -43,19 +62,27 @@ def _name_table(ctx: Any) -> dict[str, Any]:
                 surface.pop(sk, None) if ((ps := surface.get(sk)) is not None and ps != ts) else surface.setdefault(sk, ts)
         for key in ambiguous:
             names.pop(key, None)
-    for alias, ts in _NAME_CODE_ALIASES.items():
+    eff_aliases = _DEFAULT_NAME_CODE_ALIASES if extra_aliases is None else extra_aliases
+    for alias, ts in eff_aliases.items():
         names.setdefault(_norm_name(alias), ts)
     return {"names": names, "surface": surface}
 
-_name_to_code_map = lambda ctx: _name_table(ctx)["names"]
+
+def _name_to_code_map(ctx: Any) -> dict[str, str]:
+    ext = _resolve_ext_config(ctx)
+    return _name_table(ctx, ext["name_code_aliases"])["names"]
+
 
 def _make_name_to_code(names: dict[str, str], surface: dict[str, str] | None = None):
     surf = surface or {}
+
     def resolve(name: Any) -> str:
         if not (key := _norm_name(name)):
             return ""
         return names[key] if key in names else (hits.pop() if (surf and len(hits := {c for s, c in surf.items() if key.startswith(s)}) == 1) else "")
+
     return resolve
+
 
 def _backfill_chain_codes(payload: dict[str, Any], name_to_code=None) -> dict[str, Any]:
     if not callable(name_to_code):
@@ -68,6 +95,7 @@ def _backfill_chain_codes(payload: dict[str, Any], name_to_code=None) -> dict[st
     except Exception:  # noqa: BLE001
         pass
     return payload
+
 
 def _sector_names(ctx: Any) -> dict[str, str]:
     names: dict[str, str] = {}
@@ -87,13 +115,15 @@ def _sector_names(ctx: Any) -> dict[str, str]:
         conn.close()
     return names
 
+
 def _concept_guide(why: str | None = None) -> str:
     base = core_paths.text_dir(TEXT_DIR_NAME) or (core_paths.SUMMER_DIR / "概念追踪")
     return "\n".join(([f"原因：{why}"] if why else []) + [
         f"缺文件：{source.MASTER_NAME} —— 概念页的唯一数据源（活跃/观察池/链位/已归档都从这里读）",
         f"放这里：{base / source.MASTER_NAME}",
-        "怎么生成：python tools/seed_demo.py 一键铺一份自洽的演示数据（复盘 MD + 概念总表）；正式内容照仓库 docs/ 下的复盘/概念 MD 结构说明写",
+        "怎么生成：点击本卡右上角「✨ 更新概念追踪」通过内置只读契约（examples/agent_skills/battle-panel/references/concept-tracker.md）生成并原子落盘。",
     ])
+
 
 def _load_mainline_by_code(ctx: Any) -> dict[str, dict[str, Any]]:
     doc = None
@@ -120,6 +150,7 @@ def _load_mainline_by_code(ctx: Any) -> dict[str, dict[str, Any]]:
         }
         for code, r in raw_map.items() if isinstance(r, dict)
     }
+
 
 def _load_event_by_slug(ctx: Any) -> dict[str, dict[str, Any]]:
     try:
@@ -155,13 +186,15 @@ def _load_event_by_slug(ctx: Any) -> dict[str, dict[str, Any]]:
             out[slug] = rec
     return out
 
+
 def build_concept_index(ctx: Any) -> dict[str, Any]:
-    table = _name_table(ctx)
+    ext = _resolve_ext_config(ctx)
+    table = _name_table(ctx, ext["name_code_aliases"])
     resolve = _make_name_to_code(table["names"], table["surface"])
     raw = source.load_index(ctx.text_dir(TEXT_DIR_NAME), _sector_names(ctx), resolve)
     if raw.get("ok") is False:
         return dict(raw, guide=_concept_guide(str(raw.get("error") or "")))
-    ml_map, ev_map, slug_sec = _load_mainline_by_code(ctx), _load_event_by_slug(ctx), getattr(source, "_SLUG_SECTOR_MAP", {})
+    ml_map, ev_map, slug_sec = _load_mainline_by_code(ctx), _load_event_by_slug(ctx), ext["slug_sector_map"]
     ev_of = lambda x: ev_map.get(x.get("slug") or "") or ev_map.get(x.get("name") or "")
     pcode_of = lambda a: ((s[0].get("code") if (s := a.get("sectors_list") or []) and isinstance(s[0], dict) else "") or slug_sec.get(a.get("slug") or "", ""))
     return _backfill_chain_codes({
@@ -172,14 +205,20 @@ def build_concept_index(ctx: Any) -> dict[str, Any]:
         "chain": [dict(c) for c in (raw.get("chain") or [])],
     }, resolve)
 
+
 def build_concept_detail(ctx: Any, slug: str) -> dict[str, Any]:
     r = source.load_detail(slug, ctx.text_dir(TEXT_DIR_NAME))
     if not r.get("ok"):
         raise HTTPException(status_code=404, detail=r.get("error") or "概念概况缺失")
-    return {"ok": True, "slug": r["slug"], "html": render.md_to_html(r["md"], _make_name_to_code(_name_table(ctx)["names"]))}
+    ext = _resolve_ext_config(ctx)
+    table = _name_table(ctx, ext["name_code_aliases"])
+    return {"ok": True, "slug": r["slug"], "html": render.md_to_html(r["md"], _make_name_to_code(table["names"]))}
+
 
 def register(ctx: Any) -> APIRouter:
+    register_hook("concept.reset_cache", source.reset_cache)
     router = APIRouter()
+
     @router.get("/concept.json")
     def concept(slug: str | None = Query(default=None)) -> dict[str, Any]:
         try:
@@ -190,4 +229,5 @@ def register(ctx: Any) -> APIRouter:
             raise HTTPException(status_code=503, detail=f"概念知识库不可用：{e}\n{_concept_guide()}")
         except Exception as e:  # noqa: BLE001
             raise HTTPException(status_code=500, detail=f"概念数据读取失败：{e}")
+
     return router

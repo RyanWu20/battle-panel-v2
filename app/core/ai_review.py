@@ -405,10 +405,11 @@ def _bridge_paths() -> tuple[Path, Path, Path, Path]:
 
 
 def _after_commit_hooks(res: dict[str, Any]) -> None:
-    if str(res.get("status") or "").upper() == "COMMITTED" and res.get("task_type") == "daily_review":
-        if callable(inv := get_hook("review.invalidate_scan")):
-            with contextlib.suppress(Exception):
-                inv()
+    if str(res.get("status") or "").upper() != "COMMITTED":
+        return
+    hk = "review.invalidate_scan" if res.get("task_type") == "daily_review" else ("concept.reset_cache" if res.get("task_type") in ("concept_master", "concept_card") else "")
+    if hk and callable(inv := get_hook(hk)):
+        with contextlib.suppress(Exception): inv()
 
 
 def get_hosts_snapshot() -> dict[str, Any]:
@@ -465,6 +466,9 @@ def _build_run_prompt(task_type: str, tier: int, body: dict[str, Any]) -> tuple[
         from app.core import ai_ask  # noqa: PLC0415
         _, meta = ai_ask.build_ask_bundle(ask_payload)
         return date_raw, target_id or str(ask_payload.get("code") or ask_payload.get("uid") or meta.get("target_label") or "ask"), (f"{meta['copy_prompt']}\n\n补充要求：{extra}" if extra else str(meta["copy_prompt"]))
+    if task_type in ("concept_master", "concept_card"):
+        from app.core import ai_concept  # noqa: PLC0415
+        return ai_concept.build_concept_run_prompt(task_type, tier, body)
     return date_raw, target_id, extra
 
 

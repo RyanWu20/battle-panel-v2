@@ -216,3 +216,89 @@ def test_canonical_review_contract_single_source_and_thin_onboarding(tmp_path: P
     for lbl in ("原因：", "缺文件：", "放这里：", "怎么生成："):
         assert lbl in guide
     assert "✨ AI 复盘 / 提示词" in guide and "仓库 docs/" not in guide
+
+
+def test_ai_concept_prompt_and_bridge_commit_gate(tmp_path: Path, monkeypatch) -> None:
+    ws, _data, _out = _seed_ai_ws(tmp_path, monkeypatch)
+    cdir = ws / "夏天-activity" / "概念追踪"
+    (cdir / "光通信CPO").mkdir(parents=True, exist_ok=True)
+    (cdir / "固态电池").mkdir(parents=True, exist_ok=True)
+    (cdir / "光通信CPO" / "概况.md").write_text("# 光通信CPO\n\n## 1. 概念定义\n光互连。\n", encoding="utf-8")
+    (cdir / "固态电池" / "概况.md").write_text("# 固态电池\n\n## 1. 概念定义\n固态。\n", encoding="utf-8")
+
+    valid_master = (
+        "# 概念与催化总表\n\n> 最后更新：2026-12-14\n\n"
+        "## 活跃概念\n\n"
+        "| 概念 | 当前阶段 | 逻辑 | 持续性 | 最近更新 | 下一个验证节点 | 核心标的 |\n"
+        "|---|---|---|---|---|---|---|\n"
+        "| [光通信CPO](./光通信CPO/概况.md) | **主升·放量(3d)** | 1.6T光互连 | 中期 | 2026-12-14 | 订单公告 | 中际旭创 |\n\n"
+        "## 观察池\n\n"
+        "| 方向 | 参照板块 | 多空 | 待验证 |\n"
+        "|---|---|---|---|\n"
+        "| 国产算力 | 华为昇腾 886058.TI | 空 | 招标落地 |\n\n"
+        "## 产业链链位映射\n\n"
+        "| 概念 | 上游 | 本环节 | 下游 |\n"
+        "|---|---|---|---|\n"
+        "| 光通信CPO | 光芯片 | 光模块 | 算力中心 |\n\n"
+        "## 已归档\n\n"
+        "| 概念 | 说明 |\n"
+        "|---|---|\n"
+        "| [固态电池](./固态电池/概况.md) | 破位归档 |\n"
+    )
+    (cdir / "概念与催化总表.md").write_text(valid_master, encoding="utf-8")
+
+    reset_calls: list[int] = []
+    saved_hook = contract._HOOKS.get("concept.reset_cache")  # noqa: SLF001
+    contract._HOOKS["concept.reset_cache"] = lambda: reset_calls.append(1)  # noqa: SLF001
+    app = create_app(plugins_dir=tmp_path / "empty_plugins", web_dir=paths.WEB_DIR)
+    try:
+        with TestClient(app) as client:
+            rp_m = client.get("/api/ai/concept/prompt", params={"mode": "master", "date": "2026-12-14"})
+            assert rp_m.status_code == 200
+            bm = rp_m.json()
+            assert bm["ok"] is True and bm["task_type"] == "concept_master"
+            assert bm["digest_bytes"] <= 15000
+            assert "concept-tracker.md" in bm["agent_prompt"]
+
+            rp_c = client.get("/api/ai/concept/prompt", params={"mode": "card", "concept_name": "光通信CPO", "date": "2026-12-14"})
+            assert rp_c.status_code == 200 and rp_c.json()["task_type"] == "concept_card"
+
+            # Sim Replay 双盲态严格拦截
+            tok = sim_clock.set_sim_context(sim_clock.SimContext(mode="replay", as_of_date="20261214", as_of_time="10:30:00", blind=True))
+            try:
+                assert client.get("/api/ai/concept/prompt").status_code == 409
+            finally:
+                sim_clock.reset_sim_context(tok)
+
+            # 1) concept_master 走 workbuddy 提交：先验证漏掉『多空』被拦截，再验证合法四表落盘并触发 concept.reset_cache
+            run_r = client.post("/api/ai/runs", json={"task_type": "concept_master", "requested_host": "workbuddy", "date": "2026-12-14"}).json()
+            out_p = Path(run_r["output_path"])
+            bad_md = valid_master.replace("| 方向 | 参照板块 | 多空 | 待验证 |", "| 方向 | 参照板块 | AMV | 待验证 |")
+            out_p.write_text(bad_md, encoding="utf-8")
+            r_bad = client.post(f"/api/ai/runs/{run_r['run_id']}/commit", json={"force_overwrite": True})
+            assert r_bad.status_code == 400 and r_bad.json()["error_code"] == "CONTRACT_VIOLATION"
+
+            good_md = valid_master.replace("**主升·放量(3d)**", "**分歧·换手(4d)**")
+            out_p.write_text(good_md, encoding="utf-8")
+            r_ok = client.post(f"/api/ai/runs/{run_r['run_id']}/commit", json={"force_overwrite": True})
+            assert r_ok.status_code == 200 and r_ok.json()["status"] == "COMMITTED"
+            assert "分歧·换手(4d)" in (cdir / "概念与催化总表.md").read_text(encoding="utf-8")
+            assert len(reset_calls) >= 1
+
+            # 2) concept_card 走 web_ai（豆包复制提示词 + BP-RUN 信封）提交
+            rc = client.post("/api/ai/runs", json={"task_type": "concept_card", "requested_host": "web_ai", "concept_name": "光通信CPO", "date": "2026-12-14"}).json()
+            env = rc["envelope"]
+            good_card = (
+                "# 光通信CPO\n\n## 1. 一句话定位\n光互连。\n\n## 2. 产业链链位\n光模块。\n\n"
+                "## 3. 当前阶段\n> 📅 **2026-12-14**：**分歧(4d)**\n\n"
+                "## 4. 时间线\n- **2026-12-14**：新订单（信源：巨潮资讯 公告 2026-088）\n\n"
+                "## 5. 核心标的池\n- 中际旭创\n"
+            )
+            rc_ok = client.post(f"/api/ai/runs/{rc['run_id']}/commit", json={"pasted_text": f"{env}\n{good_card}\n{env}", "force_overwrite": True})
+            assert rc_ok.status_code == 200 and rc_ok.json()["status"] == "COMMITTED"
+    finally:
+        if saved_hook is None:
+            contract._HOOKS.pop("concept.reset_cache", None)  # noqa: SLF001
+        else:
+            contract._HOOKS["concept.reset_cache"] = saved_hook  # noqa: SLF001
+

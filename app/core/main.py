@@ -192,7 +192,7 @@ def create_app(plugins_dir: Path | str | None = None, web_dir: Path | str | None
                     return JSONResponse({"error": "csrf_referer_rejected", "referer": referer[:120]}, status_code=403)
         return await call_next(request)
 
-    from app.core import ai_ask, ai_mcp, ai_review, contract as _contract, live_quotes as _lq, news_scheduler as _ns, notify, prewarm as _prewarm, quotes_protocol as _qp, real_ledger  # noqa: PLC0415
+    from app.core import ai_ask, ai_concept, ai_mcp, ai_review, contract as _contract, live_quotes as _lq, news_scheduler as _ns, notify, prewarm as _prewarm, quotes_protocol as _qp, real_ledger  # noqa: PLC0415
 
     _qp.clear_provider_hooks(_contract._HOOKS)
     register_hook("real_ledger.for_code", real_ledger.get_code_snapshot)
@@ -359,6 +359,12 @@ def create_app(plugins_dir: Path | str | None = None, web_dir: Path | str | None
     def ai_review_prompt(date: str = "") -> JSONResponse:
         if ai_ask.is_blind_replay(): return JSONResponse({"ok": False, "error": "sim_blind_blocked", "detail": "双盲训练模式禁止读取实盘复盘包"}, status_code=409)
         try: return JSONResponse(ai_review.build_review_prompt_bundle(date or None))
+        except Exception as exc: return _err_resp(str(exc))  # noqa: BLE001
+
+    @app.get("/api/ai/concept/prompt")
+    def ai_concept_prompt(mode: str = "master", concept_name: str = "", date: str = "") -> JSONResponse:
+        if ai_ask.is_blind_replay(): return JSONResponse({"ok": False, "error": "sim_blind_blocked", "detail": "双盲训练模式禁止读取实盘概念追踪包"}, status_code=409)
+        try: return JSONResponse(ai_concept.build_concept_prompt_bundle(mode=mode, concept_name=concept_name, date=date or None))
         except Exception as exc: return _err_resp(str(exc))  # noqa: BLE001
 
     app.include_router(ai_ask.router)

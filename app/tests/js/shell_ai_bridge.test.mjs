@@ -10,7 +10,7 @@ const read = (f) => readFileSync(join(WEB, f), 'utf-8');
 
 test('shell AI frontend files contain no retired API-key endpoints', () => {
   const retired = ['/api/ai/config', '/api/ai/test', '/api/ai/models', '/api/ai/recognize', '/api/ai/review/generate', '/api/ai/ask/stream'];
-  for (const name of ['shell.html', 'shell_ai.js', 'shell_ai_settings.js', 'shell_ai_drawer.js', 'shell_ledger.js']) {
+  for (const name of ['shell.html', 'shell_ai.js', 'shell_ai_concept.js', 'shell_ai_settings.js', 'shell_ai_drawer.js', 'shell_ledger.js']) {
     const src = read(name);
     for (const ep of retired) {
       assert.equal(src.includes(ep), false, `${name} must not reference retired endpoint ${ep}`);
@@ -49,4 +49,12 @@ test('shell AI bridge wires new host/run endpoints, review event, and theme guar
   assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b/);
   assert.doesNotMatch(css, /\b(?:rgba?|hsla?)\s*\(/);
   assert.equal(css.includes('::-webkit-scrollbar'), false);
+
+  const conceptAi = read('shell_ai_concept.js');
+  assert.match(conceptAi, /\/api\/ai\/concept\/prompt/);
+  assert.match(conceptAi, /concept_master/);
+  assert.match(conceptAi, /concept_card/);
+  assert.match(conceptAi, /panel:concept-updated/);
+  assert.doesNotMatch(conceptAi, /#[0-9a-fA-F]{3,8}\b/);
+  assert.doesNotMatch(conceptAi, /\b(?:rgba?|hsla?)\s*\(/);
 });

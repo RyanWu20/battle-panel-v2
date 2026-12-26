@@ -41,7 +41,7 @@ export function markdownBodyHtml(slug, detailEntry) {
     : ent.status === 'error'
       ? `<div class="cp-state-box"><div class="cp-empty">${esc(ent.httpStatus === 404 ? '概念跟踪笔记不可用（无 概况.md）' : '概念跟踪笔记加载失败')}：${esc(ent.error || '未知错误')}</div><button type="button" class="cp-btn is-primary" data-cpact="retry-detail" data-slug="${esc(slug)}">重试加载</button></div>`
       : '<div class="cp-md">' + (ent.html || '<p class="cp-empty">暂无正文内容</p>') + '</div>';
-  return `<section class="cp-notes-wrap"><div class="cp-notes-hd"><span class="cp-notes-t">概念跟踪笔记</span><span class="cp-notes-sub">${esc(slug)}/概况.md</span></div>${body}</section>`;
+  return `<section class="cp-notes-wrap"><div class="cp-notes-hd"><span class="cp-notes-t">概念跟踪笔记</span><span class="cp-notes-sub">${esc(slug)}/概况.md <button type="button" class="cp-btn" data-cpact="open-ai-card" data-slug="${esc(slug)}" title="更新或重构该单概念概况卡（支持全宿主含豆包网页端）">✨ 更新本卡</button></span></div>${body}</section>`;
 }
 
 const kv = (label, valHtml, cls = '') => `<div class="cp-det-kv${cls ? ' ' + cls : ''}"><span>${label}</span><b>${valHtml}</b></div>`;
