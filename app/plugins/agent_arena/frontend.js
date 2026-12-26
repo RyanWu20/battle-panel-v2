@@ -16,6 +16,7 @@ import { handleModalSkinPickClick } from './frontend/pixel_avatar.js?v=0.9.2';
 import { bootCompanionOverlay } from './frontend/companion_overlay.js?v=0.9.2';
 import { renderPendingInvitesBar, stopInvitePoller, handleInviteAction, submitRecruitInviteForm, startRotateTokenHandshake } from './frontend/invite_handshake.js?v=0.9.2';
 import { drawReplayCharts, stopReplayTimer, seekReplayCursor, handleReplayCanvasHover, handleReplayCanvasClick, handleReplayAction } from './frontend/campaign_replay_player.js?v=0.9.2';
+import { handleHostGuardAction } from './frontend/host_guard.js?v=0.9.2';
 
 const VALID_TABS = new Set(['live', 'campaign', 'perf', 'derby']);
 
@@ -42,9 +43,9 @@ export default {
       const reqTab = String(ctx?.card?.args?.tab || '');
       this._tab = VALID_TABS.has(reqTab) ? reqTab : 'live';
       this._derbyScope = 'campaign'; this._derbyWindow = ''; this._cfFilter = 'all';
-      this._benchMode = 'both'; this._discFilter = 'all'; this._hoverIdx = -1;
+      this._benchMode = 'both'; this._discFilter = 'all'; this._hoverIdx = -1; this._hostTier = 'full_local';
       this._chartModel = null; this._derbyChartModel = null; this._modal = null;
-      this._ghost = readGhostPref(); this._showCoachLog = false;
+      this._ghost = readGhostPref(); this._showCoachLog = false; this._folds = new Set();
       this._fishDelta = 0; this._woodfishDelta = 0;
       this._stampBatches = new Map(); this._popTimers = new Set();
       this._checkinTimer = null; this._polling = false;
@@ -128,19 +129,10 @@ export default {
       return await fn();
     },
 
-    _stopCheckinPoll() {
-      if (this._checkinTimer) {
-        clearInterval(this._checkinTimer);
-        this._checkinTimer = null;
-      }
-    },
+    _stopCheckinPoll() { if (this._checkinTimer) { clearInterval(this._checkinTimer); this._checkinTimer = null; } },
 
     _syncCheckinPoll() {
-      const pending = this._state?.seat?.status === 'PENDING_CHECKIN';
-      if (!pending) {
-        this._stopCheckinPoll();
-        return;
-      }
+      if (this._state?.seat?.status !== 'PENDING_CHECKIN') { this._stopCheckinPoll(); return; }
       if (this._checkinTimer) return;
       this._checkinTimer = setInterval(async () => {
         if (this._unmounted || this._polling || document.visibilityState !== 'visible') return;
@@ -148,13 +140,8 @@ export default {
         try {
           const prevStatus = this._state?.seat?.status;
           await this._loadAll(true);
-          if (prevStatus === 'PENDING_CHECKIN' && this._state?.seat?.status === 'ONLINE') {
-            emitToast(`🟢 ${this._state.seat.name} 已报到上线就位！`);
-            this._stopCheckinPoll();
-          }
-        } finally {
-          this._polling = false;
-        }
+          if (prevStatus === 'PENDING_CHECKIN' && this._state?.seat?.status === 'ONLINE') { emitToast(`🟢 ${this._state.seat.name} 已报到上线就位！`); this._stopCheckinPoll(); }
+        } finally { this._polling = false; }
       }, 3000);
     },
 
@@ -204,33 +191,13 @@ export default {
         if (stage) stage.scrollTop = prevTop;
         return;
       }
-      const modalHtml = `<div class="aa-modal-scrim"${this._modal ? '' : ' hidden'}>${renderModal(this._modal, this._state)}</div>`;
+      const modalHtml = `<div class="aa-modal-scrim"${this._modal ? '' : ' hidden'}>${renderModal(this._modal, this._state, { hostTier: this._hostTier })}</div>`;
       const spUid = this._spectate?.getState?.()?.replayUid || '';
       let bodyHtml = '';
-      if (this._tab === 'campaign') {
-        bodyHtml = renderCampaignWorkspace(this._state, this._campaigns, spUid, this._campReplay);
-      } else if (this._tab === 'perf') {
-        bodyHtml = renderPerformanceWorkspace(this._state, this._perf, { benchMode: this._benchMode, discFilter: this._discFilter, hoverIdx: this._hoverIdx, evolution: this._evolution });
-      } else if (this._tab === 'derby') {
-        bodyHtml = renderDerbyWorkspace(this._state, this._derby, { derbyScope: this._derbyScope, benchMode: this._benchMode, cfFilter: this._cfFilter, hoverIdx: this._hoverIdx, spectateUid: spUid });
-      } else {
-        bodyHtml = `
-          ${renderActiveCampaignBanner(this._state, spUid)}
-          <div class="aa-grid">
-            <div class="aa-col">
-              ${renderPetSoulCard(this._state)}
-              ${renderSniperCard(this._state)}
-            </div>
-            <div class="aa-col">
-              ${renderHomeworkCard(this._state, this._homework, {
-                showCoachLog: this._showCoachLog,
-                fishDelta: this._fishDelta,
-                woodfishDelta: this._woodfishDelta,
-              })}
-            </div>
-          </div>
-        `;
-      }
+      if (this._tab === 'campaign') bodyHtml = renderCampaignWorkspace(this._state, this._campaigns, spUid, this._campReplay);
+      else if (this._tab === 'perf') bodyHtml = renderPerformanceWorkspace(this._state, this._perf, { benchMode: this._benchMode, discFilter: this._discFilter, hoverIdx: this._hoverIdx, evolution: this._evolution });
+      else if (this._tab === 'derby') bodyHtml = renderDerbyWorkspace(this._state, this._derby, { derbyScope: this._derbyScope, benchMode: this._benchMode, cfFilter: this._cfFilter, hoverIdx: this._hoverIdx, spectateUid: spUid });
+      else bodyHtml = `${renderActiveCampaignBanner(this._state, spUid)}<div class="aa-grid"><div class="aa-col">${renderPetSoulCard(this._state)}${renderSniperCard(this._state, { hostTier: this._hostTier })}</div><div class="aa-col">${renderHomeworkCard(this._state, this._homework, { showCoachLog: this._showCoachLog, folds: this._folds, fishDelta: this._fishDelta, woodfishDelta: this._woodfishDelta })}</div></div>`;
       this._view.innerHTML = `
         ${renderTopbar(this._state)}
         ${renderPendingInvitesBar(this._state)}
@@ -247,13 +214,13 @@ export default {
     _patchHandshakeDom() {
       if (!this._view || this._unmounted || this._modal?.kind !== 'spectate-handshake') return;
       const scrim = this._view.querySelector('.aa-modal-scrim');
-      if (scrim) scrim.innerHTML = renderModal(this._modal, this._state);
+      if (scrim) scrim.innerHTML = renderModal(this._modal, this._state, { hostTier: this._hostTier });
     },
 
     _patchInviteDom() {
       if (!this._view || this._unmounted || this._modal?.kind !== 'invite-handshake') return;
       const scrim = this._view.querySelector('.aa-modal-scrim');
-      if (scrim) scrim.innerHTML = renderModal(this._modal, this._state);
+      if (scrim) scrim.innerHTML = renderModal(this._modal, this._state, { hostTier: this._hostTier });
     },
 
     async _launchSpectateFromPoll(poll, autoJumpCard = 'intraday.main') {
@@ -350,25 +317,30 @@ export default {
 
     async _handleChange(ev) {
       const deskCb = ev.target?.closest?.('[data-aa-desk-toggle]');
-      if (deskCb) {
-        const aid = deskCb.getAttribute('data-aa-desk-toggle') || '', on = Boolean(deskCb.checked);
-        const sName = (this._state?.seats || []).find((s) => s.agent_id === aid)?.name || aid;
-        await this._ctx.api.post(`/seats/${encodeURIComponent(aid)}/desktop`, { enabled: on });
-        await this._loadAll(true);
-        emitToast(on ? `🐾 已在桌面常驻显示「${sName}」` : `🔇 已取消「${sName}」桌面常驻`);
-        return;
-      }
-      const repCodeSel = ev.target?.closest?.('[data-aa-rep-code-filter]');
-      if (repCodeSel && this._campReplay) { this._campReplay.filterCode = String(repCodeSel.value || 'all'); this._render(); return; }
-      const winSel = ev.target?.closest?.('[data-aa-derby-win]');
-      if (winSel) { this._derbyWindow = String(winSel.value || ''); await this._loadDerby(); this._render(); return; }
-      const tcRadio = ev.target?.closest?.('[data-aa-profile-form] input[name="theme_color"]');
-      if (tcRadio && this._modal?.kind === 'profile') {
-        const form = tcRadio.closest('form');
-        const rowsTxt = String(form?.querySelector('[name="avatar_rows"]')?.value || '').trim();
-        this._modal.draftColor = tcRadio.value;
-        if (rowsTxt) this._modal.draftRows = rowsTxt.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-        this._render();
+      try {
+        if (deskCb) {
+          const aid = deskCb.getAttribute('data-aa-desk-toggle') || '', on = Boolean(deskCb.checked);
+          const sName = (this._state?.seats || []).find((s) => s.agent_id === aid)?.name || aid;
+          await this._ctx.api.post(`/seats/${encodeURIComponent(aid)}/desktop`, { enabled: on });
+          await this._loadAll(true);
+          emitToast(on ? `🐾 已在桌面常驻显示「${sName}」` : `🔇 已取消「${sName}」桌面常驻`);
+          return;
+        }
+        const repCodeSel = ev.target?.closest?.('[data-aa-rep-code-filter]');
+        if (repCodeSel && this._campReplay) { this._campReplay.filterCode = String(repCodeSel.value || 'all'); this._render(); return; }
+        const winSel = ev.target?.closest?.('[data-aa-derby-win]');
+        if (winSel) { this._derbyWindow = String(winSel.value || ''); await this._loadDerby(); this._render(); return; }
+        const tcRadio = ev.target?.closest?.('[data-aa-profile-form] input[name="theme_color"]');
+        if (tcRadio && this._modal?.kind === 'profile') {
+          const form = tcRadio.closest('form');
+          const rowsTxt = String(form?.querySelector('[name="avatar_rows"]')?.value || '').trim();
+          this._modal.draftColor = tcRadio.value;
+          if (rowsTxt) this._modal.draftRows = rowsTxt.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+          this._render();
+        }
+      } catch (err) {
+        if (deskCb) deskCb.checked = !deskCb.checked;
+        emitToast(`操作失败：${err?.message || err}`);
       }
     },
 
@@ -419,6 +391,7 @@ export default {
       const actBtn = ev.target?.closest?.('[data-aa-act]');
       if (!actBtn) return;
       const act = actBtn.getAttribute('data-aa-act');
+      if (handleHostGuardAction(this, act, actBtn, emitToast)) return;
       if (await handleInviteAction(this, act, actBtn)) return;
       if (await handleReplayAction(this, act, actBtn)) return;
       if (act === 'switch-tab') {
@@ -492,6 +465,7 @@ export default {
         }
         return;
       }
+      if (act === 'toggle-fold') { const k = actBtn.getAttribute('data-aa-fold') || '', on = !this._folds.has(k); if (on) this._folds.add(k); else this._folds.delete(k); actBtn.closest('[data-aa-fold-box]')?.classList.toggle('is-open', on); actBtn.setAttribute('aria-expanded', String(on)); return; }
       if (act === 'toggle-coach-log') {
         this._showCoachLog = !this._showCoachLog;
         this._patchHomeworkTail();

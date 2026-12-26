@@ -1,4 +1,4 @@
-// 概念追踪 · 右侧详情分栏（元数据 / 成分股迷你卡 / 产业链流向 / MD 跟踪笔记 + K 线股池透传）
+// 题材图谱 · 产业链追踪 · 右侧详情分栏（元数据 / 产业链上下游流向 / 成分股多股并列 / MD 跟踪笔记 + K 线股池透传）
 import {
   buildConceptStockPool, chainStatusMap, collectStocksFromHtml, detailItems, esc,
   findMatchingChain, findMatchingConceptMeta, heatInfo, splitWatchTitle, watchBiasInfo,
@@ -31,7 +31,7 @@ export function chainFlowHtml(chainItem, statusBadge) {
     const items = detailItems(detail, raw);
     return `<div class="cp-flow-step ${cls}"><div class="cp-flow-l">${label}</div><div class="cp-flow-chips">${items.length ? chainChipsHtml(items, '点击看 K 线') : '<span class="cp-empty-chip">—</span>'}</div></div>`;
   };
-  return `<section class="cp-det-sec"><div class="cp-det-sec-hd"><span class="cp-det-sec-t"><span>产业链映射</span>${statusBadge ? `<span class="cp-badge ${esc(statusBadge.cls)}">${esc(statusBadge.txt)}</span>` : ''}</span><span class="cp-cnt-stat">上游 → 本环节 → 下游</span></div><div class="cp-flow">${step('上游', chainItem.up, 'up', chainItem.up_detail)}<div class="cp-flow-arrow">→</div>${step('本环节', chainItem.mid, 'mid', chainItem.mid_detail)}<div class="cp-flow-arrow">→</div>${step('下游', chainItem.down, 'down', chainItem.down_detail)}</div></section>`;
+  return `<section class="cp-det-sec" data-k="chain-flow"><div class="cp-det-sec-hd"><span class="cp-det-sec-t"><span>产业链映射</span>${statusBadge ? `<span class="cp-badge ${esc(statusBadge.cls)}">${esc(statusBadge.txt)}</span>` : ''}</span><span class="cp-cnt-stat">上游 → 中游（本环节） → 下游</span></div><div class="cp-flow">${step('上游', chainItem.up, 'up', chainItem.up_detail)}<div class="cp-flow-arrow">→</div>${step('中游 · 本环节', chainItem.mid, 'mid', chainItem.mid_detail)}<div class="cp-flow-arrow">→</div>${step('下游', chainItem.down, 'down', chainItem.down_detail)}</div></section>`;
 }
 
 export function markdownBodyHtml(slug, detailEntry) {
@@ -54,7 +54,7 @@ function headerSectionHtml(view, item, data) {
     const mlText = ml ? `${ml.grade || '—'} 级 · ${ml.score != null ? Number(ml.score).toFixed(1) : '—'} 分${ml.amv_state ? ' · AMV ' + ml.amv_state : ''}${ml.lifecycle ? ' · ' + ml.lifecycle : ''}${ml.crowd_warn ? ' · 高位拥挤' : ''}` : '';
     const evText = ev ? `${ev.status || '—'} · 最近 ${ev.last || '—'}${ev.days_ago != null ? `（${ev.days_ago}天前）` : ''} · ${ev.node_count || 0} 节点` : '';
     return head(item.name, `<span class="cp-badge ${hi.cls}">${esc(item.stage_short || item.stage || '—')}</span>${ml ? mainlineBadgeHtml(ml) : ''}${ev ? eventBadgeHtml(ev) : ''}<span class="cp-cnt-pill">更新 ${esc(item.updated || '—')}</span>`,
-      `<div class="cp-heat-row"><span class="cp-heat-lbl">${esc(hi.label)}</span><div class="cp-heat-track"><div class="cp-heat-fill ${hi.cls}" style="width:${hi.pct}%"></div></div>${secs ? `<div class="cp-mcard-chips">${secs}</div>` : ''}</div><div class="cp-det-meta-grid">${kv('逻辑类型', esc(item.logic || '—'))}${kv('持续性', esc(item.duration || '—'))}${kv('下一验证节点', esc(item.next_node || '—'), 'is-warn')}${ml ? kv(`0AMV 主线雷达（${esc(ml.name || ml.code)}）`, esc(mlText)) : ''}${ev ? kv('关联事件时间轴', `${esc(evText)} <button type="button" class="cp-ev-link" data-open-event="${esc(ev.id)}">查看时间轴 →</button>`) : ''}</div>`);
+      `<div class="cp-heat-row"><span class="cp-heat-lbl">${esc(hi.label)}</span><div class="cp-heat-track"><div class="cp-heat-fill ${hi.cls}" style="transform:scaleX(${Math.max(0, Math.min(1, Number(hi.pct || 0) / 100)).toFixed(3)})"></div></div>${secs ? `<div class="cp-mcard-chips">${secs}</div>` : ''}</div><div class="cp-det-meta-grid">${kv('逻辑类型', esc(item.logic || '—'))}${kv('持续性', esc(item.duration || '—'))}${kv('下一验证节点', esc(item.next_node || '—'), 'is-warn')}${ml ? kv(`0AMV 主线雷达（${esc(ml.name || ml.code)}）`, esc(mlText)) : ''}${ev ? kv('关联事件时间轴', `${esc(evText)} <button type="button" class="cp-ev-link" data-open-event="${esc(ev.id)}">查看时间轴 →</button>`) : ''}</div>`);
   }
   if (view === 'watch') {
     const bi = watchBiasInfo(item), { title, note } = splitWatchTitle(item.name);
@@ -71,12 +71,12 @@ function headerSectionHtml(view, item, data) {
 }
 
 export function detailPaneHtml(S, selectedItem, detailEntry) {
-  if (!selectedItem) return '<div class="cp-state-box"><div class="cp-empty">请在左侧选择概念卡查看详细跟踪笔记与成分股。</div></div>';
+  if (!selectedItem) return '<div class="cp-state-box"><div class="cp-empty">请在左侧选择题材卡，查看上游/中游/下游产业链映射、多股并列看盘与概念跟踪笔记。</div></div>';
   const d = S.data || {}, view = S.view, pool = buildConceptStockPool(view, selectedItem, d);
   const unresolved = view === 'active' ? ((Array.isArray(selectedItem.targets_detail) ? selectedItem.targets_detail : []).filter((t) => t && t.name && !t.code).map((t) => t.name)) : [];
   const chainItem = view === 'chain' ? selectedItem : findMatchingChain(selectedItem, d);
   const chainBadge = chainItem ? chainStatusMap(d).get(String(chainItem.name || '').trim()) : null;
-  return headerSectionHtml(view, selectedItem, d) + constituentSectionHtml(pool, unresolved) + (chainItem ? chainFlowHtml(chainItem, chainBadge) : '') + markdownBodyHtml(resolveSelectedSlug(view, selectedItem, d), detailEntry);
+  return headerSectionHtml(view, selectedItem, d) + (chainItem ? chainFlowHtml(chainItem, chainBadge) : '') + constituentSectionHtml(pool, unresolved) + markdownBodyHtml(resolveSelectedSlug(view, selectedItem, d), detailEntry);
 }
 
 export function syncConceptKlineLists(root, S, filtered, selectedItem) {

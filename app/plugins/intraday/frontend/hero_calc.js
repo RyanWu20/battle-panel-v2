@@ -6,13 +6,13 @@ export const FULL_PLOT_H = HERO_H - HERO_MT - HERO_MB, LEFT_PRICE_H = FULL_PLOT_
 export const MIN_RANGE_SPAN = 0.4, RANGE_PAD_RATIO = 0.10, ASHARE_SLOTS = 241;
 export const ASIAN_START_MIN = 480, ASIAN_END_MIN = 900, ASIAN_SPAN_MIN = 420, ASHARE_OPEN_MIN = 570;
 
+export const AMV_ALL_CODE = 'AMV_ALL';
 export const HERO_ASHARE_SPECS = [
-  ['880008.SH', '全A', 'var(--accent)', true], ['000016.SH', '上证50', 'var(--mf-orange)', false],
-  ['000300.SH', '沪深300', 'var(--cyan-300)', true], ['000905.SH', '中证500', 'var(--purple-300)', false],
-  ['399006.SZ', '创业板', 'var(--up)', false], ['000688.SH', '科创板', 'var(--warn)', false],
-].map(([ts, name, tone, defaultOn]) => ({ ts, name, tone, defaultOn }));
-export const ASIAN_SPECS = [['^N225', '日本', 'var(--up)'], ['^KS11', '韩国', 'var(--cyan-300)'], ['NQ=F', '纳指期货', 'var(--mf-orange)']].map(([code, name, tone]) => ({ code, name, tone }));
-export const US_SPECS = [['^IXIC', '纳斯达克', 'var(--accent)'], ['^GSPC', '标普500', 'var(--cyan-300)'], ['^DJI', '道琼斯', 'var(--purple-300)']].map(([code, name, tone]) => ({ code, name, tone }));
+  ['880008.SH', '全A', 'var(--chart-1)', true],
+  ['AMV_ALL', '全A活跃', 'var(--chart-2)', true],
+].map(([ts, name, tone, defaultOn]) => ({ ts, name, tone, defaultOn, virtual: ts === AMV_ALL_CODE }));
+export const ASIAN_SPECS = [['^N225', '日本', 'var(--up)'], ['^KS11', '韩国', 'var(--cyan-300)'], ['NQ=F', '纳指期货', 'var(--chart-2)']].map(([code, name, tone]) => ({ code, name, tone }));
+export const US_SPECS = [['^IXIC', '纳斯达克', 'var(--chart-1)'], ['^GSPC', '标普500', 'var(--cyan-300)'], ['^DJI', '道琼斯', 'var(--chart-3)']].map(([code, name, tone]) => ({ code, name, tone }));
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const pad2 = (n) => (n < 10 ? '0' : '') + n;
@@ -75,6 +75,21 @@ export function slotLinePath(vals, range, plotL, plotW, plotT, plotH) {
   return d.trim();
 }
 
+export function slotAreaPath(vals, range, plotL, plotW, plotT, plotH, baseY) {
+  const arr = vals || [], n = arr.length;
+  if (n < 2) return '';
+  const floorY = baseY != null ? baseY : plotT + plotH;
+  const segs = [];
+  let run = [];
+  for (let i = 0; i < n; i += 1) {
+    const v = finite(arr[i]);
+    if (v == null) { if (run.length >= 2) segs.push(run); run = []; continue; }
+    run.push([slotX(i, n, plotL, plotW), yAtRange(v, range, plotT, plotH)]);
+  }
+  if (run.length >= 2) segs.push(run);
+  return segs.map((pts) => `M${pts.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L')}L${pts[pts.length - 1][0].toFixed(1)} ${floorY.toFixed(1)}L${pts[0][0].toFixed(1)} ${floorY.toFixed(1)}Z`).join(' ');
+}
+
 export function asianPointsPath(points, range, plotL, plotW, plotT, plotH) {
   const arr = points || [];
   if (arr.length < 2) return '';
@@ -116,4 +131,26 @@ export function heroVolBars(primarySeries, secondarySeries, basePrimary, plotL, 
   }
   const curCum = finite(s.lastCum), bVal = base ? finite(base[s.filled > 0 ? s.filled - 1 : 0]) : null;
   return { up: up.join(' '), down: down.join(' '), ratio: (curCum != null && bVal != null && bVal > 0) ? Math.round((curCum / bVal) * 100) / 100 : null };
+}
+
+export function buildAmvAllSeries(summary, slots) {
+  if (!summary?.ok || !Array.isArray(summary.all_series)) return null;
+  const bySlot = new Map();
+  summary.all_series.forEach((pt) => {
+    const v = pt ? finite(pt.all) : null;
+    if (v == null || !pt.t) return;
+    const mapped = timeToAShareSlot(pt.t, slots);
+    if (mapped.slot >= 0 && mapped.slot < ASHARE_SLOTS) bySlot.set(mapped.slot, v);
+  });
+  const pts = Array.from(bySlot.entries()).sort((a, b) => a[0] - b[0]).map(([slot, v]) => ({ slot, v }));
+  if (!pts.length) return null;
+  const pcts = new Array(ASHARE_SLOTS).fill(null);
+  for (let k = 0; k < pts.length; k += 1) {
+    pcts[pts[k].slot] = pts[k].v;
+    if (k + 1 < pts.length) {
+      const a = pts[k], b = pts[k + 1], span = b.slot - a.slot;
+      for (let s = a.slot + 1; s < b.slot; s += 1) pcts[s] = a.v + ((b.v - a.v) * (s - a.slot)) / span;
+    }
+  }
+  return { ok: true, virtual: true, date: String(summary.date || ''), pct: pcts, lastPct: pts[pts.length - 1].v, filled: pts.length };
 }

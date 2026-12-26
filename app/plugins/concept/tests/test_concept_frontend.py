@@ -134,6 +134,13 @@ def test_style_injected_once_and_idempotent() -> None:
     assert "concept-card-css" in css_src
     assert "doc.getElementById(CONCEPT_STYLE_ID)" in css_src, "样式注入必须做 id 判重"
     assert not re.search(r"\.card\s*\{", css_src), "不得改写 shell 的 .card 规则"
+    assert "scrollbar-color" not in css_src, "不得私写 scrollbar-color，需继承全站 base_craft.css --sb-thumb"
+    assert "transition:width" not in css_src.replace(" ", ""), ".cp-heat-fill 严禁对 width 做过渡"
+    assert "transform-origin:left center" in css_src and "transition:transform" in css_src
+    assert ".cp-body{container-type:inline-size" in css_src
+    assert "@container (max-width:960px)" in css_src and ".cp-split{" in css_src and ".cp-flow{" in css_src
+    for rem_s in re.findall(r"font-size:\s*([0-9.]+)rem", css_src):
+        assert float(rem_s) >= 0.6875, f"concept 存在低于 0.6875rem(11px) 的超微字号: {rem_s}rem"
 
 
 # ---------------------------------------------------------------- 写盘 / 依赖 / 端点
@@ -195,6 +202,10 @@ def test_views_and_master_detail_markers() -> None:
         "_klineList",
         "data-open-kline",
         "data-open-amv",
+        "题材图谱 · 产业链追踪",
+        'data-k="scope"',
+        'data-k="chain-flow"',
+        "resolveIncomingConceptArgs",
     ):
         assert marker in all_src, "缺少主从视图/交互契约标识：%s" % marker
 

@@ -9,7 +9,7 @@ from urllib.parse import urlencode, urlsplit
 
 import httpx
 
-from tools.agent_arena import market_overview_ops as _mkt_ops
+from tools.agent_arena import auction_ops as _auc_ops, market_overview_ops as _mkt_ops
 from tools.agent_arena.auth import ArenaError, ArenaValidationError
 from tools.agent_arena.wake_context_pack import format_daily_bars_compact
 from tools.agent_arena.style_profiles import (
@@ -21,6 +21,26 @@ from tools.agent_arena.style_profiles import (
 
 DEFAULT_PANEL_URL = "http://127.0.0.1:8810"
 DEFAULT_CACHE_TTL_S = 4.0
+_SESSION_CLOCK_LOCK = threading.Lock()
+_SESSION_CLOCKS: dict[str, str] = {}
+
+
+def _fmt_clock_tag(sim_date: Any = "", sim_time: Any = "") -> str:
+    d8 = "".join(ch for ch in str(sim_date or "") if ch.isdigit())[:8]
+    tm = str(sim_time or "").strip()
+    return f"{d8}@{tm}" if (d8 or tm) else ""
+
+
+def register_session_clock(sim_session: str | None, sim_date: Any = "", sim_time: Any = "") -> None:
+    if (sid := str(sim_session or "").strip()) and (tag := _fmt_clock_tag(sim_date, sim_time)):
+        with _SESSION_CLOCK_LOCK:
+            _SESSION_CLOCKS[sid] = tag
+
+
+def clear_session_clock(sim_session: str | None) -> None:
+    if sid := str(sim_session or "").strip():
+        with _SESSION_CLOCK_LOCK:
+            _SESSION_CLOCKS.pop(sid, None)
 
 
 def sanitize_http_base(raw: Any, fallback: str) -> str:
@@ -38,16 +58,7 @@ def sanitize_http_base(raw: Any, fallback: str) -> str:
         return fallback
     return val
 
-_TIME_KEYS_DEFAULT: tuple[str, ...] = (
-    "source_ts",
-    "ts",
-    "date",
-    "trade_date",
-    "rq",
-    "t",
-    "time",
-    "day_index",
-)
+_TIME_KEYS_DEFAULT: tuple[str, ...] = ("source_ts", "ts", "date", "trade_date", "rq", "t", "time", "day_index")
 
 
 def normalize_ts_code(raw: str | None) -> str:
@@ -125,7 +136,7 @@ def normalize_time_series(
     }
 
 
-def _infer_quote_fresh(q5: dict[str, Any], *, sim_date: str | None = None) -> tuple[bool, str]:
+def _infer_quote_fresh(q5: dict[str, Any], *, sim_date: str | None = None, now_dt: datetime | None = None) -> tuple[bool, str]:
     """盘口新鲜度判定；回放态（sim_date 非空或 source=sim:replay）与模拟日比对，不拿现实日期判旧。"""
     if not isinstance(q5, dict) or not q5.get("last"):
         return False, "quote_unavailable"
@@ -151,7 +162,8 @@ def _infer_quote_fresh(q5: dict[str, Any], *, sim_date: str | None = None) -> tu
             return True, "replay_quote_date"
         if "sim:replay" in src:
             return True, "replay_quote"
-        if asof_d8 and asof_d8 < datetime.now(timezone(timedelta(hours=8))).strftime("%Y%m%d"):
+        _now = now_dt or datetime.now(timezone(timedelta(hours=8)))
+        if asof_d8 and asof_d8 < _now.strftime("%Y%m%d"):
             return False, "stale_quote_date"
         return True, "live_or_cached_depth"
     return False, "missing_depth_and_quote_time"
@@ -191,6 +203,9 @@ class PanelClient:
         self._cache_lock = threading.Lock()
         self._cache: dict[str, tuple[float, Any]] = {}
 
+    def set_session_clock(self, sim_session: str | None, sim_date: Any = "", sim_time: Any = "") -> None:
+        register_session_clock(sim_session, sim_date, sim_time)
+
     def close(self) -> None:
         if self._owns_client:
             self._client.close()
@@ -204,6 +219,7 @@ class PanelClient:
         if not sid:
             return
         prefix = f"{sid}|"
+        clear_session_clock(sid)
         with self._cache_lock:
             for k in [k for k in self._cache if k.startswith(prefix)]:
                 self._cache.pop(k, None)
@@ -225,7 +241,12 @@ class PanelClient:
         sid = str(sim_session or "").strip()
         scope = sid or "live"
         tag = str(cache_tag or "").strip()
-        cache_key = f"{scope}|{tag + '|' if tag else ''}{method}:{path}?{urlencode(sorted(clean_params.items()))}" if use_cache else ""
+        clk = ""
+        if sid and use_cache:
+            with _SESSION_CLOCK_LOCK:
+                clk = _SESSION_CLOCKS.get(sid, "")
+        eff_tag = "" if (clk and tag == clk) else tag
+        cache_key = f"{scope}|{clk + '|' if clk else ''}{eff_tag + '|' if eff_tag else ''}{method}:{path}?{urlencode(sorted(clean_params.items()))}" if use_cache else ""
         if use_cache and self.cache_ttl_s > 0:
             now_m = time.monotonic()
             with self._cache_lock:
@@ -285,35 +306,36 @@ class PanelClient:
     # ------------------------------------------------------------ 只读情报端点
 
     def get_market_overview(
-        self, *, sim_session: str | None = None, compact: bool = True, sections: list[str] | None = None, sim_day: str = "",
+        self, *, sim_session: str | None = None, compact: bool = True, sections: list[str] | None = None, sim_day: str = "", sim_time: str = "",
     ) -> dict[str, Any]:
+        if sim_session and (sim_day or sim_time):
+            self.set_session_clock(sim_session, sim_day, sim_time)
+        eff_day = f"{sim_day}@{sim_time}".strip("@") if sim_time else sim_day
         return _mkt_ops.build_market_overview(
-            self, sim_session=sim_session, compact=compact, sections=sections, sim_day=sim_day,
+            self, sim_session=sim_session, compact=compact, sections=sections, sim_day=eff_day,
             normalize_series_fn=normalize_time_series,
         )
 
     def get_sector_leaders(
-        self,
-        *,
-        level: str = "L2",
-        top_n: int = 8,
-        sector_code: str | None = None,
-        style_profile: str = "balanced",
-        sim_session: str | None = None,
-        compact: bool = True,
+        self, *, level: str = "L2", top_n: int = 8, sector_code: str | None = None, style_profile: str = "balanced",
+        sim_session: str | None = None, compact: bool = True, sim_date: str = "", sim_time: str = "",
     ) -> dict[str, Any]:
+        if sim_session and (sim_date or sim_time):
+            self.set_session_clock(sim_session, sim_date, sim_time)
         return _mkt_ops.build_sector_leaders(
             self, level=level, top_n=top_n, sector_code=sector_code, style_profile=style_profile,
-            sim_session=sim_session, compact=compact, normalize_series_fn=normalize_time_series,
+            sim_session=sim_session, compact=compact, sim_date=sim_date, sim_time=sim_time,
+            normalize_series_fn=normalize_time_series,
         )
 
-    def get_stock_brief(self, ts_code: str, *, daily_limit: int = DEFAULT_DAILY_BARS, include_news: bool = False, style_profile: str = "balanced", sim_session: str | None = None, compact: bool = True, sections: list[str] | None = None, max_trade_date: str = "", max_source_ts: int = 0, sim_date: str = "") -> dict[str, Any]:
+    def get_stock_brief(self, ts_code: str, *, daily_limit: int = DEFAULT_DAILY_BARS, include_news: bool = False, style_profile: str = "balanced", sim_session: str | None = None, compact: bool = True, sections: list[str] | None = None, max_trade_date: str = "", max_source_ts: int = 0, sim_date: str = "", sim_time: str = "", now_dt: datetime | None = None) -> dict[str, Any]:
         ts = normalize_ts_code(ts_code)
         if not ts:
             raise ArenaValidationError(f"非法证券代码: {ts_code!r}")
-        req_dl = int(daily_limit or DEFAULT_DAILY_BARS)
-        eff_dl = min(req_dl, 10) if (compact and req_dl >= 30) else req_dl
-        lim = max(5, min(MAX_DAILY_BARS, eff_dl))
+        if sim_session and (sim_date or sim_time):
+            self.set_session_clock(sim_session, sim_date, sim_time)
+        req_dl = DEFAULT_DAILY_BARS if daily_limit is None else int(daily_limit)
+        lim = max(5, min(MAX_DAILY_BARS, req_dl))
         want = {("bars" if s == "daily_bars" else ("quote5" if s == "quote" else s)) for raw in (sections or []) if (s := str(raw).strip().lower())}
         do_bars = not want or "bars" in want
         do_q5 = not want or "quote5" in want
@@ -340,21 +362,53 @@ class PanelClient:
             ]
             news_series = normalize_time_series(n_rows, limit=n_lim)
 
-        bars_series = normalize_time_series(bars_doc.get("bars") if isinstance(bars_doc.get("bars"), list) else [], limit=lim)
-        fresh, fresh_reason = _infer_quote_fresh(q5_doc, sim_date=sim_date or None) if do_q5 else (False, "skipped")
+        cur_sh = now_dt or datetime.now(timezone(timedelta(hours=8)))
+        today_d8, cur_hm = cur_sh.strftime("%Y%m%d"), cur_sh.strftime("%H:%M")
+        raw_bars = bars_doc.get("bars") if isinstance(bars_doc.get("bars"), list) else []
+        if sim_session is None and raw_bars and cur_sh.weekday() < 5 and cur_hm < "09:30":
+            def _is_preopen_zero_bar(b: Any) -> bool:
+                if not isinstance(b, dict):
+                    return False
+                bd8 = "".join(ch for ch in str(b.get("date") or b.get("trade_date") or b.get("rq") or b.get("time") or "") if ch.isdigit())[:8]
+                if not bd8 or bd8 < today_d8:
+                    return False
+                v_raw = b.get("volume") if b.get("volume") is not None else b.get("vol")
+                try:
+                    return float(v_raw or 0.0) <= 0.0
+                except (TypeError, ValueError):
+                    return False
+            raw_bars = [b for b in raw_bars if not _is_preopen_zero_bar(b)]
+        bars_series = normalize_time_series(raw_bars, limit=lim)
+        fresh, fresh_reason = _infer_quote_fresh(q5_doc, sim_date=sim_date or None, now_dt=cur_sh) if do_q5 else (False, "skipped")
         if fresh and sim_session is None and isinstance(q5_doc, dict) and "fresh" not in q5_doc:
-            _n = datetime.now(timezone(timedelta(hours=8))); _hm = _n.hour * 60 + _n.minute
-            if _n.weekday() >= 5 or not ((555 <= _hm <= 695) or (775 <= _hm <= 905)): fresh, fresh_reason = False, "off_hours_cached_quote"
-        quote_view = {
-            "ts_code": ts, "last": q5_doc.get("last"), "pre_close": q5_doc.get("pre_close"), "change_pct": q5_doc.get("change_pct"),
-            "high": q5_doc.get("high"), "low": q5_doc.get("low"), "limit_up": q5_doc.get("limit_up"), "limit_down": q5_doc.get("limit_down"),
-            "quote_time": q5_doc.get("quote_time"), "asof": q5_doc.get("asof"),
-            "asks": (q5_doc.get("asks") or [])[: (3 if compact else 5)],
-            "bids": (q5_doc.get("bids") or [])[: (3 if compact else 5)],
-            "stats": q5_doc.get("stats") or {},
-            "ticks": [] if compact else (q5_doc.get("ticks") or [])[:MAX_TICKS_LIMIT],
-            "fresh": fresh, "freshness_reason": fresh_reason,
-        }
+            _hm = cur_sh.hour * 60 + cur_sh.minute
+            if cur_sh.weekday() >= 5 or not ((555 <= _hm <= 695) or (775 <= _hm <= 905)): fresh, fresh_reason = False, "off_hours_cached_quote"
+        qt_match = re.search(r"(\d{2}:\d{2})", str(q5_doc.get("quote_time") or "")) if isinstance(q5_doc, dict) else None
+        qt_hm = qt_match.group(1) if qt_match else (cur_hm if (sim_session is None and cur_sh.weekday() < 5) else "")
+        is_breadth_idx = ts in _auc_ops.BREADTH_INDEX_CODES
+        is_auction_breadth = bool(sim_session is None and do_q5 and is_breadth_idx and ("09:15" <= qt_hm < "09:30"))
+        if is_auction_breadth:
+            fresh, fresh_reason = False, "auction_breadth_unsettled"
+        if is_breadth_idx and do_q5:
+            quote_view = _auc_ops.format_breadth_index_quote(
+                ts, q5_doc if isinstance(q5_doc, dict) else {}, bars_series,
+                is_auction_breadth=is_auction_breadth, fresh=fresh, fresh_reason=fresh_reason,
+                cur_sh=cur_sh, sim_date=sim_date,
+            )
+        else:
+            quote_view = {
+                "ts_code": ts, "last": None if is_auction_breadth else q5_doc.get("last"), "pre_close": q5_doc.get("pre_close"),
+                "change_pct": None if is_auction_breadth else q5_doc.get("change_pct"),
+                "high": None if is_auction_breadth else q5_doc.get("high"),
+                "low": None if is_auction_breadth else q5_doc.get("low"),
+                "limit_up": q5_doc.get("limit_up"), "limit_down": q5_doc.get("limit_down"),
+                "quote_time": q5_doc.get("quote_time"), "asof": q5_doc.get("asof"),
+                "asks": (q5_doc.get("asks") or [])[: (3 if compact else 5)],
+                "bids": (q5_doc.get("bids") or [])[: (3 if compact else 5)],
+                "stats": q5_doc.get("stats") or {},
+                "ticks": [] if compact else (q5_doc.get("ticks") or [])[:MAX_TICKS_LIMIT],
+                "fresh": fresh, "freshness_reason": fresh_reason,
+            }
         sections_viewed = [s for s, flag in (("bars", do_bars), ("quote5", do_q5)) if flag]
         if do_f10 and not f10_doc.get("_error"):
             sections_viewed.append("f10")
@@ -375,12 +429,24 @@ class PanelClient:
         }
         if compact:
             out["compact"] = True
+        if is_breadth_idx:
+            out["quote_kind"] = "breadth_index"
+            if do_q5 and quote_view.get("breadth"):
+                out["breadth"] = quote_view["breadth"]
+        truncated = bool(do_bars and (lim < req_dl or len(raw_bars) > lim))
         if lim != req_dl:
             out["daily_limit_requested"], out["daily_limit_effective"], out["daily_limit_clamped"] = req_dl, lim, True
         if do_q5:
             out["quote"] = quote_view
         if do_bars:
-            out["daily_bars"] = format_daily_bars_compact(bars_series) if compact else bars_series
+            out["bars_truncated"] = truncated
+            out["bars_vol_unit"] = str(bars_doc.get("vol_unit") or "shares")
+            comp_bars = format_daily_bars_compact(bars_series)
+            out["daily_bars"] = (
+                {**comp_bars, "count": len(comp_bars["rows"]), "bars_truncated": truncated}
+                if compact
+                else {**bars_series, "cols": comp_bars["cols"], "rows": comp_bars["rows"], "bars_truncated": truncated}
+            )
         if do_f10:
             out["f10"] = f10_out
         if do_chips:
@@ -388,6 +454,15 @@ class PanelClient:
         if do_news:
             out["news"] = news_series
         return out
+
+    def get_auction_snapshot(
+        self, ts_codes: list[str], *, date: str = "", sim_session: str | None = None,
+        sim_date: str = "", sim_time: str = "", now_dt: datetime | None = None,
+    ) -> dict[str, Any]:
+        return _auc_ops.build_auction_snapshot(
+            self, ts_codes, normalize_code_fn=normalize_ts_code, date=date,
+            sim_session=sim_session, sim_date=sim_date, sim_time=sim_time, now_dt=now_dt,
+        )
 
     def get_news_brief(
         self,
@@ -437,32 +512,17 @@ class PanelClient:
     # ------------------------------------------------------------ sim 宇宙 & 交易端点
 
     def ensure_live_universe(
-        self,
-        sim_uid: str,
-        name: str,
-        *,
-        agent_id: str = "",
-        initial_cash: float = 500000.0,
+        self, sim_uid: str, name: str, *, agent_id: str = "", initial_cash: float = 500000.0,
     ) -> dict[str, Any]:
         existing = self._request_json("GET", f"/api/p/sim/universe/{sim_uid}", allow_404=True)
         if isinstance(existing, dict) and isinstance(existing.get("universe"), dict):
             return existing["universe"]
-        created = self._request_json(
-            "POST",
-            "/api/p/sim/universes",
-            json_body={
-                "uid": sim_uid,
-                "name": f"Arena·{name}",
-                "mode": "live_paper",
-                "initial_cash": float(initial_cash),
-                "meta": {"arena_agent_id": agent_id} if agent_id else None,
-                "set_active": False,
-            },
-        )
+        body = {"uid": sim_uid, "name": f"Arena·{name}", "mode": "live_paper", "initial_cash": float(initial_cash), "meta": {"arena_agent_id": agent_id} if agent_id else None, "set_active": False}
+        created = self._request_json("POST", "/api/p/sim/universes", json_body=body)
         return created.get("universe") or created
 
-    def get_universe_detail(self, sim_uid: str, *, sim_session: str | None = None) -> dict[str, Any]:
-        return self.request_json("GET", f"/api/p/sim/universe/{sim_uid}", sim_session=sim_session)
+    def get_universe_detail(self, sim_uid: str, *, sim_session: str | None = None, timeout_s: float | None = None) -> dict[str, Any]:
+        return self.request_json("GET", f"/api/p/sim/universe/{sim_uid}", sim_session=sim_session, timeout_s=timeout_s)
 
     def preview_order(self, sim_uid: str, payload: dict[str, Any], *, sim_session: str | None = None) -> dict[str, Any]:
         return self.request_json("POST", f"/api/p/sim/universe/{sim_uid}/order/preview", json_body=payload, sim_session=sim_session)
@@ -487,35 +547,15 @@ class PanelClient:
 
     # ------------------------------------------------------------ Dojo 双盲端点
 
-    def dojo_start(self, payload: dict[str, Any]) -> dict[str, Any]:
-        res = self._request_json("POST", "/api/p/sim/dojo/start", json_body=payload)
-        if isinstance(res, dict) and isinstance(res.get("session"), dict):
-            res = {**res, "session": _normalize_dojo_view(res["session"])}
-        return res
+    def _dojo_call(self, method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        res = self._request_json(method, path, **({"json_body": payload} if payload is not None else {}))
+        return {**res, "session": _normalize_dojo_view(res["session"])} if (isinstance(res, dict) and isinstance(res.get("session"), dict)) else res
 
-    def dojo_get(self, dojo_uid: str) -> dict[str, Any]:
-        res = self._request_json("GET", f"/api/p/sim/dojo/{dojo_uid}")
-        if isinstance(res, dict) and isinstance(res.get("session"), dict):
-            res = {**res, "session": _normalize_dojo_view(res["session"])}
-        return res
-
-    def dojo_step(self, dojo_uid: str, payload: dict[str, Any]) -> dict[str, Any]:
-        res = self._request_json("POST", f"/api/p/sim/dojo/{dojo_uid}/step", json_body=payload)
-        if isinstance(res, dict) and isinstance(res.get("session"), dict):
-            res = {**res, "session": _normalize_dojo_view(res["session"])}
-        return res
-
-    def dojo_order(self, dojo_uid: str, payload: dict[str, Any]) -> dict[str, Any]:
-        res = self._request_json("POST", f"/api/p/sim/dojo/{dojo_uid}/order", json_body=payload)
-        if isinstance(res, dict) and isinstance(res.get("session"), dict):
-            res = {**res, "session": _normalize_dojo_view(res["session"])}
-        return res
-
-    def dojo_reveal(self, dojo_uid: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
-        res = self._request_json("POST", f"/api/p/sim/dojo/{dojo_uid}/reveal", json_body=payload or {})
-        if isinstance(res, dict) and isinstance(res.get("session"), dict):
-            res = {**res, "session": _normalize_dojo_view(res["session"])}
-        return res
+    def dojo_start(self, payload: dict[str, Any]) -> dict[str, Any]: return self._dojo_call("POST", "/api/p/sim/dojo/start", payload)
+    def dojo_get(self, dojo_uid: str) -> dict[str, Any]: return self._dojo_call("GET", f"/api/p/sim/dojo/{dojo_uid}")
+    def dojo_step(self, dojo_uid: str, payload: dict[str, Any]) -> dict[str, Any]: return self._dojo_call("POST", f"/api/p/sim/dojo/{dojo_uid}/step", payload)
+    def dojo_order(self, dojo_uid: str, payload: dict[str, Any]) -> dict[str, Any]: return self._dojo_call("POST", f"/api/p/sim/dojo/{dojo_uid}/order", payload)
+    def dojo_reveal(self, dojo_uid: str, payload: dict[str, Any] | None = None) -> dict[str, Any]: return self._dojo_call("POST", f"/api/p/sim/dojo/{dojo_uid}/reveal", payload or {})
 
     def get_seat_evolution(self, agent_id: str, *, scope: str = "live", window_days: int = 20, today_date: str = "") -> dict[str, Any]:
         params: dict[str, Any] = {"scope": scope, "window_days": int(window_days)}

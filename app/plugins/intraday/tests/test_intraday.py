@@ -179,7 +179,8 @@ def test_manifest_read_only() -> None:
     m = validate_manifest(_manifest(), PLUGIN_DIR)
     assert m.data_write == (), "v1 插件 data.write 必须为空"
     assert m.state_write == () and m.misc_write == ()
-    assert m.data_read == () and m.json_read == () and m.lib_read == ()
+    assert m.data_read == () and m.json_read == ("stock_names",) and m.lib_read == ()
+    assert "stock_names" in core_paths.READABLE_JSON
     # 0.1.5（标注 58）：冰点卡要叠全A 880008 日涨跌背景层，quotes 由 False 改 True。
     #   取数仍走 core 持有的 eltdx 单例（ctx.quotes.daily_bars），插件自己不连行情源、
     #   不落盘、不做全市场循环；feed / paper / ops_run 保持关闭。
@@ -192,7 +193,7 @@ def test_manifest_read_only() -> None:
 def test_register_returns_router() -> None:
     router = backend.register(FakeCtx())
     assert isinstance(router, APIRouter)
-    assert sorted(r.path for r in router.routes) == ["/global-indices", "/health", "/index-series", "/penetration", "/penetration-intraday", "/summary"]
+    assert sorted(r.path for r in router.routes) == ["/breadth-dist", "/global-indices", "/health", "/index-series", "/penetration", "/penetration-intraday", "/summary"]
 
 
 def test_health_shape() -> None:
@@ -286,6 +287,25 @@ def test_summary_nan_treated_as_missing() -> None:
     assert body["all_series"][0]["all"] is None, "nan 当缺值，不写进序列"
     assert body["first_all"] == 0.0, "first_all 取首个有效点（跳过 nan）"
     assert body["leaders"][0]["rel"] == pytest.approx(1.0)
+
+
+def test_summary_idx_amv_series_legacy_and_populated() -> None:
+    legacy = _client(FakeCtx({"amv_live_sector_track": TRACK_DOC})).get("/api/p/intraday/summary").json()
+    assert legacy["idx_amv_series"] == {"ts": [], "codes": {}}
+
+    doc = {"dates": {"20261224": [
+        {"ts": "2026-12-24 09:00:00", "all": 0.1, "boards": {}, "idx_amv": {"000300.SH": 9.9}},
+        {"ts": "2026-12-24 09:30:00", "all": 0.2, "boards": {}, "idx_amv": {"ALL": 0.2, "000300.SH": 0.45, "000852.SH": float("nan")}},
+        {"ts": "2026-12-24 09:31:00", "all": 0.3, "boards": {}, "idx_amv": {"ALL": 0.3, "000300.SH": 0.55, "880823.SH": -0.25}},
+        {"ts": "2026-12-24 15:30:00", "all": 0.4, "boards": {}, "idx_amv": {"000300.SH": -9.9}},
+    ]}}
+    body = _client(FakeCtx({"amv_live_sector_track": doc})).get("/api/p/intraday/summary").json()
+    ias = body["idx_amv_series"]
+    assert ias["ts"] == ["09:30", "09:31"]
+    assert "ALL" not in ias["codes"]
+    assert "000852.SH" not in ias["codes"]
+    assert ias["codes"]["000300.SH"] == [0.45, 0.55]
+    assert ias["codes"]["880823.SH"] == [None, -0.25]
 
 
 # ---------------------------------------------------------------- 4. 静态禁令
@@ -470,7 +490,7 @@ def test_trace_card_and_amv_summary_removed() -> None:
         assert fn not in src_all, "残留函数 %s 应已清理" % fn
     # 顶部吸顶悬浮 3 分组导航：顶栏 → 状态 → 工作台（组1含冰点/Hero/3×3矩阵/持仓）→ 来源行
     assert "wrap.append(top, status, workbenchHost, src)" in src, "块序应为 顶栏 → 状态 → 吸顶工作台 → 来源"
-    assert "index: [secPanic, secHero, secQuotes, secHold]" in src, "默认分组应为 冰点置顶 → Hero → 3×3 矩阵 → 持仓"
+    assert "index: [macroTop, secHero, secDpStrip, secQuotes, secHold]" in src, "默认分组应为 冰点/成交额置顶 → Hero → 宽基ETF分时监控 → 指数矩阵 → 持仓"
 
 
 def test_sector_click_goes_to_research() -> None:
@@ -498,7 +518,7 @@ def test_sector_click_goes_to_research() -> None:
         "st-goto 分支要 return，别接着去钉住"
     # 编排：两个模块共用一个 pickBoard
     fe = _js()
-    assert "const pickBoard = (code) =>" in fe
+    assert "const pickBoard = (code" in fe
     assert "sector.createState(wrap, sectorBody, { pickBoard" in fe
     assert "pickBoard: pickBoard" in fe
 

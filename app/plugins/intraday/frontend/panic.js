@@ -4,7 +4,7 @@ import { esc, num, clsIt as cls, dShort } from './format.js';
 export const PANIC_CLS = { '极冰': 'ice', '冰点': 'cold', '正常': 'normal', '乐观': 'warm', '过热': 'hot' };
 const ICE_THRESHOLD = 10;
 const ICE_COLD_MAX = 25, PANIC_VIEW_KEY = 'it_panic_view', PANIC_DAYS = 60, GAP_MIN = 3;
-const W = 600, H = 150, T = 10, B = 20, IH = H - T - B;
+const W = 640, H = 186, T = 8, B = 18, IH = H - T - B, L_TREND = 30, R_TREND = 22;
 const VOL_MARK = { forecast: '预估', actual: '实际', up_day: '上涨日不计入', no_amount: '无数据', thin_sample: '样本不足' };
 const VOL_KIND = { forecast: '预估', actual: '实际' };
 
@@ -37,7 +37,7 @@ const gradLayer = (id, tone, ops, area, y0, L, R, zeroOp) =>
 function panicChart(p, allA) {
   const pts = trendPts(p);
   if (pts.length < 2) return '<p class="it-muted">趋势序列不足（需 ≥2 个交易日）</p>';
-  const L = 40, R = 26, iw = W - L - R, n = pts.length, last = pts[n - 1], X = (i) => L + iw * i / (n - 1);
+  const L = L_TREND, R = R_TREND, iw = W - L - R, n = pts.length, last = pts[n - 1], X = (i) => L + iw * i / (n - 1);
   const LDC = (x) => (x.q_limit_down_count == null ? null : 100 - x.q_limit_down_count);
   const line = (fn) => pts.map((pt, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)} ${yPct(fn(pt) ?? 0).toFixed(1)}`).join(' ');
   const amap = Object.create(null);
@@ -57,10 +57,10 @@ function panicChart(p, allA) {
   return `<div class="it-pc-wrap"><svg class="it-pchart" viewBox="0 0 ${W} ${H}" role="img" aria-label="恐慌广度与跌停家数分位（已反向）近 ${n} 个交易日趋势（单轴 0–100，低值=恐慌），叠全A 880008 日涨跌幅">`
     + axisSvg(L, R, [[L, '', esc(dShort(pts[0].date))], [W - R, 'end', esc(dShort(last.date))]])
     + refLine(L, R, 10, 'var(--dim)', '0.5', true) + refLine(L, R, 90, 'var(--dim)', '0.5', true) + allALayer
-    + `<path d="${line(LDC)}" fill="none" stroke="var(--accent)" stroke-opacity="0.9" stroke-width="1.2"/><path d="${line((x) => x.value)}" fill="none" stroke="var(--dim)" stroke-width="1.7"/>${iceDots}`
-    + (lastLdc != null ? `<circle cx="${X(n - 1).toFixed(1)}" cy="${yPct(lastLdc).toFixed(1)}" r="2.4" fill="var(--accent)"><title>${esc(last.date)} 跌停家数分位 ${num(last.q_limit_down_count, 1)}（反向画为 ${num(lastLdc, 1)}）</title></circle>` : '')
-    + `<circle cx="${X(n - 1).toFixed(1)}" cy="${yPct(last.value).toFixed(1)}" r="2.6" fill="var(--dim)"><title>${esc(last.date)} 恐慌广度 ${num(last.value, 2)}</title></circle>`
-    + `<g class="it-pc-cur" style="display:none"><line x1="0" y1="${T}" x2="0" y2="${T + IH}" stroke="var(--fg)" stroke-opacity="0.5" stroke-width="1" stroke-dasharray="3 3"/><circle r="3.2" fill="var(--dim)" stroke="var(--card)" stroke-width="1"/><circle r="2.8" fill="var(--accent)"/><circle r="3" fill="var(--up)"/></g>`
+    + `<path d="${line(LDC)}" fill="none" stroke="var(--chart-2)" stroke-dasharray="4 2.5" stroke-opacity="0.92" stroke-width="1.35"/><path d="${line((x) => x.value)}" fill="none" stroke="var(--chart-1)" stroke-width="1.85"/>${iceDots}`
+    + (lastLdc != null ? `<circle cx="${X(n - 1).toFixed(1)}" cy="${yPct(lastLdc).toFixed(1)}" r="2.4" fill="var(--chart-2)"><title>${esc(last.date)} 跌停家数分位 ${num(last.q_limit_down_count, 1)}（反向画为 ${num(lastLdc, 1)}）</title></circle>` : '')
+    + `<circle cx="${X(n - 1).toFixed(1)}" cy="${yPct(last.value).toFixed(1)}" r="2.6" fill="var(--chart-1)"><title>${esc(last.date)} 恐慌广度 ${num(last.value, 2)}</title></circle>`
+    + `<g class="it-pc-cur" style="display:none"><line x1="0" y1="${T}" x2="0" y2="${T + IH}" stroke="var(--fg)" stroke-opacity="0.5" stroke-width="1" stroke-dasharray="3 3"/><circle r="3.2" fill="var(--chart-1)" stroke="var(--card)" stroke-width="1"/><circle r="2.8" fill="var(--chart-2)"/><circle r="3" fill="var(--up)"/></g>`
     + `</svg><div class="it-pc-tip" hidden></div></div>`;
 }
 
@@ -121,7 +121,7 @@ export function bindPanicCursor(host, p, allA, br) {
   const pts = trendPts(p);
   if (!svg || !tip || !g || svg.dataset.cur === '1' || pts.length < 2) return;
   svg.dataset.cur = '1';
-  const L = 40, R = 26, iw = W - L - R, n = pts.length, X = (i) => L + iw * i / (n - 1), amap = Object.create(null);
+  const L = L_TREND, R = R_TREND, iw = W - L - R, n = pts.length, X = (i) => L + iw * i / (n - 1), amap = Object.create(null);
   for (const row of (allA?.rows || [])) if (row?.date) amap[String(row.date)] = row;
   const pcts = pts.map((pt) => amap[String(pt.date)]?.pct).filter((v) => v != null).map(Number);
   const M = pcts.length >= 2 ? Math.max(2, Math.ceil(Math.max(...pcts.map(Math.abs)))) : null;
@@ -192,7 +192,7 @@ function panicTodayChart(p) {
     + `<div class="it-pd-wrap"><svg class="it-pchart it-pdchart" viewBox="0 0 ${W} ${H}" role="img" aria-label="当日恐慌广度走势与当日全A中位（面积）——每分钟一点，低值=恐慌">`
     + allALayer + axisSvg(L, R, [[L, 'start', '09:30'], [X('11:30').toFixed(1), 'middle', '11:30/13:00'], [W - R, 'end', '15:00']])
     + refLine(L, R, ICE_THRESHOLD, 'var(--danger)', '0.55', false) + refLine(L, R, ICE_COLD_MAX, 'var(--warn)', '0.55', false) + refLine(L, R, 90, 'var(--dim)', '0.55', false)
-    + `<path d="${path}" fill="none" stroke="var(--dim)" stroke-width="1.7"/>${last ? `<circle cx="${last.px}" cy="${last.py}" r="2.8" fill="var(--danger)"><title>${esc(last.t)} 恐慌 ${num(last.v, 1)}</title></circle>` : ''}${pctAxis}`
+    + `<path d="${path}" fill="none" stroke="var(--chart-1)" stroke-width="1.85"/>${last ? `<circle cx="${last.px}" cy="${last.py}" r="2.8" fill="var(--danger)"><title>${esc(last.t)} 恐慌 ${num(last.v, 1)}</title></circle>` : ''}${pctAxis}`
     + `<g class="it-pd-cur" style="display:none"><line x1="0" y1="${T}" x2="0" y2="${H - B}" stroke="var(--fg)" stroke-opacity="0.35" stroke-width="1" stroke-dasharray="3 3"/><circle cx="0" cy="0" r="3" fill="var(--fg)" stroke="var(--card)" stroke-width="1.2"/></g></svg><div class="it-pc-tip" hidden></div></div>`
     + `<div class="it-pday-foot">开盘 ${read(valid[0] || null)} ｜ 最高 ${read(hiPt)} ｜ 最低 ${read(loPt)} ｜ 全A中位 ${allATxt} ｜ 参考线：极冰 &lt;${ICE_THRESHOLD}、冰点 ${ICE_COLD_MAX}、过热 90</div></div>`;
 }
@@ -205,7 +205,7 @@ function panicBoxHtml(p, allA) {
   const allAPct = allARow?.pct != null ? Number(allARow.pct) : null;
   return `<div class="it-pchart-box" title="点击切换：当日的冰点情况"><div class="it-pchart-legend"><span class="it-lg"><i class="lg-panic"></i>恐慌广度</span><span class="it-lg"><i class="lg-ldc"></i>跌停家数分位（反向）</span>`
     + (allAPct == null ? '' : `<span class="it-lg"><i class="lg-alla" style="background:var(--${allAPct >= 0 ? 'up' : 'down'})"></i>全A 880008 <b style="color:var(--${allAPct >= 0 ? 'up' : 'down'})">${sgnPct(allAPct)}</b>（面积=累计）</span>`)
-    + `<span class="it-lg"><i class="lg-ice"></i>冰点（&lt;${ICE_THRESHOLD}）</span><span>两线同向：低值=恐慌</span><span>参考线 10 / 90</span><span>近 ${trendPts(p).length} 个交易日</span></div>${panicChart(p, allA)}</div>`;
+    + `<span class="it-lg"><i class="lg-ice"></i>冰点（&lt;${ICE_THRESHOLD}）</span><span>两线同向：低值=恐慌</span><span>参考线 10 / 90</span></div>${panicChart(p, allA)}</div>`;
 }
 
 export function panicHtml(p, allA) {

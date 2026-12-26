@@ -1,17 +1,18 @@
 // 选股卡单元格格式化、口径判定、浮层锚定与迷你走势 SVG（复用 /web/shared/format.js）
-import { esc, num as _toNum, fmtNum, pct as _fmtPct, errText } from '/web/shared/format.js';
+import { esc, num as _toNum, fmtNum, pct as _fmtPct, errText, normalizeStockCode } from '/web/shared/format.js';
 import { LS_LIVE, LS_MODE, LS_VIEW, LIVE_GROUPS } from './css.js';
-import { pcScoreOf } from './perfect_chart.js';
+import { pcScoreOf, v6TrapInfo } from './perfect_chart.js';
+import { trackingOfRow } from './history.js';
 
-export { esc, errText };
+export { esc, errText, normalizeStockCode };
 
 const REGIME_CLS = { 多: 'up', 偏多: 'warn', 空: 'down', 偏空: 'cool' };
 const WAVE_SHORT = { 1: '1波', 2: '2波', 3: '3波' };
 const WAVE_PILL = { 1: { cls: 'good', txt: '1波建仓' }, 2: { cls: 'core', txt: '2波鱼身' }, 3: { cls: 'warn', txt: '3波鱼尾' } };
 const CON_SRC_TEXT = { ml: '主线同源概念', role: '龙头/中军所属概念', hot: '近期活跃概念（已过滤泛标签）' };
-const CORE_HIGHLIGHTS = new Set(['流畅中军', '板块核心']), RIGHT_SIDE_GROUPS = new Set(['B2', 'B3', '砖形图', '单针', '动能']);
+const CORE_HIGHLIGHTS = new Set(['流畅中军', '板块核心']), RIGHT_SIDE_GROUPS = new Set(['B2', 'B3', '砖形图', '单针', '动能', 'BRICK', 'NEEDLE']);
 
-export const STRAT_GROUP_MAP = { B1: 'B1', B2: 'B2', B3: 'B3', '砖形图': 'BRICK', '单针': 'NEEDLE' };
+export const STRAT_GROUP_MAP = { B1: 'B1', B2: 'B2', B3: 'B3', BRICK: 'BRICK', NEEDLE: 'NEEDLE', '砖形图': 'BRICK', '单针': 'NEEDLE' };
 export const isNum = (v) => _toNum(v) !== null;
 export const num = (v, d = 2) => fmtNum(v, d, '—');
 export const pct = (v) => _fmtPct(v, 2, '—');
@@ -19,9 +20,12 @@ export const clsOf = (v) => (Number(v) > 0 ? 'up' : (Number(v) < 0 ? 'down' : ''
 export const now = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
 export const code6Of = (r) => (r && (r.code6 || String(r.code || '').split('.')[0])) || '';
 export const hhmmss = () => new Date().toTimeString().slice(0, 8);
-export const stratKeyOfGroup = (groupKey) => STRAT_GROUP_MAP[groupKey] || '';
+export const stratKeyOfGroup = (groupKey) => {
+  const raw = String(groupKey || ''), k = raw.startsWith('pc:') ? raw.slice(3) : raw;
+  return STRAT_GROUP_MAP[k] || '';
+};
 export const isST = (name) => /^\*?ST/i.test(String(name || '').replace(/\s+/g, ''));
-export const readMode = () => { try { return localStorage.getItem(LS_MODE) === 'etf' ? 'etf' : 'stock'; } catch (e) { return 'stock'; } };
+export const readMode = () => { try { const m = localStorage.getItem(LS_MODE); return (m === 'etf' || m === 'pc') ? m : 'stock'; } catch (e) { return 'stock'; } };
 export const readViewMode = () => { try { return localStorage.getItem(LS_VIEW) === 'list' ? 'list' : 'card'; } catch (e) { return 'card'; } };
 export const numCell = (v, nd, colored) => (v == null || v === '' || isNaN(v) ? '<span class="mut">—</span>' : `<span class="${colored ? clsOf(v) : ''}">${colored && Number(v) > 0 ? '+' : ''}${Number(v).toFixed(nd)}</span>`);
 
@@ -36,22 +40,38 @@ export function readLiveScope() {
   catch (e) { /* ignore */ }
   return LIVE_GROUPS.slice();
 }
+const supportsCssAnchor = () => {
+  try { return typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('position-area: block-end'); }
+  catch (e) { return false; }
+};
 export function mountAnchoredMenu(m, anchorEl, y, onClose, ignoreEl) {
   document.body.append(m);
-  const vw = (typeof window !== 'undefined' && window.innerWidth) || 1280, vh = (typeof window !== 'undefined' && window.innerHeight) || 800;
-  const mw = m.offsetWidth || 240, mh = m.offsetHeight || 280;
-  let left = Number(anchorEl) || 8, top = Number(y) || 8;
-  if (anchorEl && typeof anchorEl.getBoundingClientRect === 'function') {
-    const r = anchorEl.getBoundingClientRect();
-    left = (r.right || 320) - mw; top = (r.bottom || 48) + 6;
-    if (top + mh > vh - 8 && r.top - mh - 6 >= 8) top = r.top - mh - 6;
+  const hasAnchorEl = !!(anchorEl && typeof anchorEl.getBoundingClientRect === 'function');
+  if (hasAnchorEl && typeof anchorEl.setAttribute === 'function' && supportsCssAnchor()) {
+    document.querySelectorAll('[data-sel-anchor="menu"]').forEach((n) => n.removeAttribute('data-sel-anchor'));
+    anchorEl.setAttribute('data-sel-anchor', 'menu');
+    m.setAttribute('data-css-anchored', '1');
+  } else {
+    const vw = (typeof window !== 'undefined' && window.innerWidth) || 1280, vh = (typeof window !== 'undefined' && window.innerHeight) || 800;
+    const mw = m.offsetWidth || 240, mh = m.offsetHeight || 280;
+    let left = Number(anchorEl) || 8, top = Number(y) || 8;
+    if (hasAnchorEl) {
+      const r = anchorEl.getBoundingClientRect();
+      left = (r.right || 320) - mw; top = (r.bottom || 48) + 6;
+      if (top + mh > vh - 8 && r.top - mh - 6 >= 8) top = r.top - mh - 6;
+    }
+    Object.assign(m.style, { left: `${Math.max(8, Math.min(left, vw - mw - 8))}px`, top: `${Math.max(8, Math.min(top, vh - mh - 8))}px` });
   }
-  Object.assign(m.style, { left: `${Math.max(8, Math.min(left, vw - mw - 8))}px`, top: `${Math.max(8, Math.min(top, vh - mh - 8))}px` });
   const onOut = (ev) => { if (!m.contains(ev.target) && !(ignoreEl && ignoreEl.contains(ev.target))) onClose(); };
   const onKey = (ev) => { if (ev.key === 'Escape') onClose(); };
   document.addEventListener('keydown', onKey, true);
   const timer = setTimeout(() => { if (m.isConnected) document.addEventListener('mousedown', onOut, true); }, 0);
-  return () => { clearTimeout(timer); if (m.isConnected) m.remove(); document.removeEventListener('mousedown', onOut, true); document.removeEventListener('keydown', onKey, true); };
+  return () => {
+    clearTimeout(timer);
+    if (hasAnchorEl && typeof anchorEl.removeAttribute === 'function' && anchorEl.getAttribute('data-sel-anchor') === 'menu') anchorEl.removeAttribute('data-sel-anchor');
+    if (m.isConnected) m.remove();
+    document.removeEventListener('mousedown', onOut, true); document.removeEventListener('keydown', onKey, true);
+  };
 }
 export function lastSparkVal(r, key) {
   const arr = r && r.spark && r.spark[key];
@@ -61,7 +81,7 @@ export function lastSparkVal(r, key) {
 }
 export function priceOf(r, S) {
   const lq = S && S.livePct && S.livePct[r.code];
-  for (const v of [lq && lq.last, r && r.price, r && r.close]) if (isNum(v)) return Number(v);
+  for (const v of [lq && lq.last, r && r.curr_price, r && r.price, r && r.close]) if (isNum(v)) return Number(v);
   return lastSparkVal(r, 'close');
 }
 export const turnoverOf = (r) => { for (const v of (r ? [r.turnover, r.turnover_rate, r.turn] : [])) if (isNum(v)) return Number(v); return null; };
@@ -87,6 +107,8 @@ export function sortVal(r, key, S) {
   if (key === 'hint_tier') { const h = (S && S.hints && S.hints.state === 'ok') ? S.hints.map[code6Of(r)] : null; return h ? Number(h[0]) * 1000 + (r._ds != null ? Number(r._ds) : 0) : null; }
   if (key === 'dscore') return effectiveDscore(r, S);
   if (key === 'pc_match') return pcScoreOf(r, S);
+  if (key === 'since_pct') return trackingOfRow(r, S).sincePct;
+  if (key === 'entry_price') return trackingOfRow(r, S).entryPrice;
   const lq = S && S.livePct && S.livePct[r.code];
   if (key === 'pct' && lq && lq.pct != null) return lq.pct;
   if (key === 'pct_5m') return (lq && lq.pct_5m != null) ? lq.pct_5m : r.pct_5m;
@@ -138,11 +160,12 @@ export function scoreInfo(r, S) {
   if (S && S.zgClean === false && grade !== 'S' && Number(eff) >= 65 && ['B', 'C', 'D'].includes(grade)) grade = 'A';
   return { score: Number(eff), grade };
 }
+export const scoreBarScale = (score) => (score != null && isFinite(Number(score)) ? (Math.max(4, Math.min(100, Math.round(Number(score)))) / 100).toFixed(2) : '0');
 export const dsCell = (r, S) => { const { score, grade } = scoreInfo(r, S); return score == null ? '—' : `<b>${score.toFixed(1)}</b>${grade ? `<i class="sel-dsg g-${esc(grade)}">${esc(grade)}</i>` : ''}`; };
 export function readHints(j) {
   return (j && !j.__error && j.available && j.map)
-    ? { state: 'ok', map: j.map, cleanCaps: (j.clean_caps && typeof j.clean_caps === 'object') ? j.clean_caps : {}, v7Shadow: (j.v7_shadow && typeof j.v7_shadow === 'object') ? j.v7_shadow : {}, asof: j.asof || null, stale: !!j.stale, reason: '' }
-    : { state: 'none', map: {}, cleanCaps: {}, v7Shadow: {}, asof: null, stale: false, reason: (j && (j.__error || j.reason)) || '' };
+    ? { state: 'ok', map: j.map, cleanCaps: (j.clean_caps && typeof j.clean_caps === 'object') ? j.clean_caps : {}, v7Shadow: (j.v7_shadow && typeof j.v7_shadow === 'object') ? j.v7_shadow : {}, mlGrades: (j.mainline_grades && typeof j.mainline_grades === 'object') ? j.mainline_grades : {}, asof: j.asof || null, stale: !!j.stale, reason: '' }
+    : { state: 'none', map: {}, cleanCaps: {}, v7Shadow: {}, mlGrades: {}, asof: null, stale: false, reason: (j && (j.__error || j.reason)) || '' };
 }
 export const readScore = (j) => (j && !j.__error && j.available && j.map)
   ? { state: 'ok', map: j.map, tags: j.tags || {}, caliber: j.caliber || '', asof: j.asof || null, stale: !!j.stale, reason: '' }
@@ -173,7 +196,7 @@ export function zgTags(r) {
 export function gapWarnBadge(r, pctVal) {
   if (!r || pctVal == null || pctVal === '' || !isFinite(Number(pctVal))) return '';
   const g = r.group || '', prim = (Array.isArray(r.zg_strats) && r.zg_strats[0]) || '';
-  return ((['B2', 'B3', '砖形图', '单针'].includes(g) || (g === '精选Top30' && prim && prim !== 'B1')) && Math.abs(Number(pctVal)) > 4.0)
+  return ((['B2', 'B3', '砖形图', '单针', 'BRICK', 'NEEDLE'].includes(g) || (g === '精选Top30' && prim && prim !== 'B1')) && Math.abs(Number(pctVal)) > 4.0)
     ? '<span class="sel-zg gap" title="开盘/实时涨跌超±4%：历史实测平均亏-7%~-9%，按纪律放弃不追">超4%弃</span>' : '';
 }
 export function conceptTip(con) {
@@ -198,26 +221,29 @@ export function sectorCell(sec, ml, con, tc) {
   return hasCon ? `${topHtml}<div class="sel-sec-con${con.src === 'ml' || con.src === 'role' ? ' is-ml' : ''}" title="${esc(conceptTip(con))}"><span class="sel-con-nm">${esc(con.n)}</span>${mlOnCon ? mlTag : ''}</div>` : topHtml;
 }
 export function hintCell(r, S) {
-  const h = (S && S.hints && S.hints.state === 'ok') ? S.hints.map[code6Of(r)] : null;
-  const ntypeBroken = !!(r.defense && r.defense.ntype_broken && RIGHT_SIDE_GROUPS.has(S && S.group));
+  const h = (S && S.hints && S.hints.state === 'ok') ? S.hints.map[code6Of(r)] : null, trap = v6TrapInfo(r, S);
+  const gRaw = String((S && S.group) || ''), gBase = gRaw.startsWith('pc:') ? gRaw.slice(3) : gRaw;
+  const ntypeBroken = !!(r.defense && r.defense.ntype_broken && RIGHT_SIDE_GROUPS.has(gBase));
   const hasRs = !!(r && isNum(r.rs_u40_20d));
   const rsNum = hasRs ? Number(r.rs_u40_20d) : null, rsWeak = hasRs && (r.rs_u40_ok === false || rsNum < 0);
   const rsChip = hasRs ? { cls: rsWeak ? 'warn' : 'rs', txt: `${rsWeak ? '跑输 ' : '跑赢 '}${rsNum >= 0 ? '+' : ''}${rsNum.toFixed(1)}%` } : null;
   const chips = [];
+  if (trap) chips.push({ cls: 'bad is-trap', txt: '⚠ 好看的陷阱' });
   const render = (fb) => (chips.length ? `<div class="sel-hints">${chips.map((c) => `<span class="sel-htag ${c.cls}">${esc(c.txt)}</span>`).join('')}</div>` : `<span class="mut">${fb}</span>`);
   if (!h) { if (ntypeBroken) chips.push({ cls: 'warn', txt: '结构已破' }); if (rsChip) chips.push(rsChip); return render('—'); }
   const alerts = Array.isArray(h[2]) ? h[2] : [], wave = Number(h[1] || 0), highs = Array.isArray(h[3]) ? h[3] : [];
-  const hasBad = alerts.some((a) => a && a[0] === 'bad');
-  for (const a of alerts) { if (chips.length >= 2) break; if (a && a[1]) chips.push({ cls: a[0] === 'bad' ? 'bad' : 'warn', txt: a[1] }); }
-  if (ntypeBroken && chips.length < 2) chips.push({ cls: 'warn', txt: '结构已破' });
+  const hasBad = !!trap || alerts.some((a) => a && a[0] === 'bad'), cap = trap ? 3 : 2;
+  for (const a of alerts) { if (chips.length >= cap) break; if (a && a[1]) chips.push({ cls: a[0] === 'bad' ? 'bad' : 'warn', txt: a[1] }); }
+  if (ntypeBroken && chips.length < cap) chips.push({ cls: 'warn', txt: '结构已破' });
   if (rsWeak && chips.length < 3) chips.push(rsChip);
   if (wave && WAVE_PILL[wave] && chips.length < 3) chips.push(WAVE_PILL[wave]);
   if (!hasBad) for (const hl of highs) { if (chips.length >= 3) break; if (hl) chips.push({ cls: CORE_HIGHLIGHTS.has(hl) ? 'core' : 'good', txt: hl }); }
-  if (rsChip && !rsWeak) chips.push(rsChip);
+  if (rsChip && !rsWeak && !trap) chips.push(rsChip);
   return render('平稳观察');
 }
 export function hintTip(r, S) {
-  const h = (S && S.hints && S.hints.state === 'ok') ? S.hints.map[code6Of(r)] : null, parts = [], d = r.defense;
+  const h = (S && S.hints && S.hints.state === 'ok') ? S.hints.map[code6Of(r)] : null, parts = [], d = r.defense, trap = v6TrapInfo(r, S);
+  if (trap) parts.push(`⚠ 好看的陷阱：纯量价形态匹配度 ${trap.score.toFixed(1)}%，但触发 v6 硬排雷红灯（${trap.reasons.join('、')}），严防高位出货/恶庄陷阱`);
   if (h) { if (h[4]) parts.push(h[4]); if (h[7] != null) parts.push(`板块核心分 ${Number(h[7]).toFixed(1)}${h[8] ? `（板块第${h[8]}名）` : ''}`); }
   if (r && isNum(r.rs_u40_20d)) { const n = Number(r.rs_u40_20d), wk = r.rs_u40_ok === false || n < 0; parts.push(`20日相对U40均值 ${wk ? '' : '+'}${n.toFixed(1)}%（${wk ? '跑输均值，不入精纯Tier-1' : '跑赢均值≥0%，F6达标'}）`); }
   if (d) { const t = d.distance_pct, lb = d.label || d.kind || '防线'; if (d.status === 'broken_all' || (t != null && Number(t) < 0)) parts.push(`止损参考：全破 ${pct(t)}`); else if (t != null) parts.push(`止损参考：${lb} ${pct(t)}`); }

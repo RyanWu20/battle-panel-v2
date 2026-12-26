@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Query
 
 from app.core import paths as _paths
 from app.shared.arena_call_grader import grade_due_calls
+from app.shared.arena_qfq import load_qfq_bars_from_track_pool
 from app.shared.arena_evolution_math import (
     build_daily_regime_series,
     build_position_episodes,
@@ -29,28 +30,25 @@ _PERF = load_sibling_module(__file__, __package__ or "", "agent_arena", "perform
 _STORE = load_sibling_module(__file__, __package__ or "", "agent_arena", "store")
 
 
-def _load_kline_bars(ctx: Any, codes: list[str], *, min_date: str = "") -> dict[str, list[dict[str, Any]]]:
-    clean = sorted({str(c or "").strip().upper() for c in codes if c})
-    if not clean or ctx is None or not hasattr(ctx, "db_read"):
+def _load_kline_bars(ctx: Any, codes: list[str], *, min_date: str = "", anchor_date: str = "") -> dict[str, list[dict[str, Any]]]:
+    return load_qfq_bars_from_track_pool(ctx, codes, min_date=min_date, anchor_date=anchor_date)
+
+
+def _load_call_intraday_bars(ctx: Any, journal_rows: list[dict[str, Any]], eff_today: str) -> dict[str, list[dict[str, Any]]]:
+    quotes_mod = getattr(ctx, "quotes", None) if ctx is not None else None
+    if quotes_mod is None or not eff_today:
         return {}
+    syms: set[str] = set()
+    for j in (journal_rows or [])[-4:]:
+        if isinstance(j, dict) and norm_d8(j.get("trade_date") or j.get("ts")) < eff_today:
+            for c in (j.get("tomorrow_calls") or []):
+                if isinstance(c, dict) and (sym := str(c.get("symbol") or c.get("ts_code") or "").strip().upper()):
+                    syms.add(sym)
     out: dict[str, list[dict[str, Any]]] = {}
-    with contextlib.suppress(Exception):
-        conn = ctx.db_read("track_pool.db")
-        try:
-            ph = ",".join("?" for _ in clean)
-            params: list[Any] = list(clean)
-            sql = f"SELECT ts_code, trade_date, open, high, low, close, vol, amount FROM kline WHERE ts_code IN ({ph})"
-            if min_date:
-                sql += " AND trade_date >= ?"
-                params.append(norm_d8(min_date))
-            sql += " ORDER BY ts_code, trade_date ASC"
-            for r in conn.execute(sql, params).fetchall():
-                out.setdefault(str(r[0]).upper(), []).append({
-                    "ts_code": str(r[0]).upper(), "trade_date": norm_d8(r[1]),
-                    "open": r[2], "high": r[3], "low": r[4], "close": r[5], "vol": r[6], "amount": r[7],
-                })
-        finally:
-            conn.close()
+    for sym in sorted(syms):
+        rows = _ALPHA._load_minute_bars_cached(quotes_mod, sym, eff_today)  # noqa: SLF001
+        if rows:
+            out[sym] = [{"time": hm, "low": px, "price": px} for hm, px, _ in rows]
     return out
 
 
@@ -160,6 +158,17 @@ def build_evolution_report(
     execs, decs, eq_pts = _collect_scope_sim_files(store, seat, sim_dir, clean_scope)
     events = store.read_events(aid, limit=0)
     playbooks = _load_seat_playbooks(store, aid)
+    tag_ov_doc = _STORE.read_json_safe(store.agent_dir(aid) / "playbook_tag_overrides.json", None)
+    tag_overrides = [x for x in (tag_ov_doc.get("overrides") or []) if isinstance(x, dict)] if isinstance(tag_ov_doc, dict) else []
+    stop_ov_doc = _STORE.read_json_safe(store.agent_dir(aid) / "position_plan_overrides.json", None)
+    stop_overrides = dict(stop_ov_doc.get("positions") or {}) if isinstance(stop_ov_doc, dict) and isinstance(stop_ov_doc.get("positions"), dict) else {}
+    live_uid_s = str(seat.get("sim_uid") or f"arena_{aid}")
+    live_state = _STORE.read_json_safe(sim_dir / "universes" / live_uid_s / "state.json", None)
+    pos_qty_map = {
+        str(k).upper(): int(v.get("qty") or 0)
+        for k, v in (((live_state or {}).get("positions") or {}).items() if isinstance(live_state, dict) else ())
+        if isinstance(v, dict) and int(v.get("qty") or 0) > 0
+    }
     journal_rows = _load_seat_journal(store, aid, limit=60)
     changelog = _load_seat_changelog(store, aid, limit=30)
     wake_rules = store.load_wake_rules(aid)
@@ -192,11 +201,31 @@ def build_evolution_report(
             if isinstance(c, dict) and (c.get("symbol") or c.get("ts_code")):
                 codes.add(str(c.get("symbol") or c.get("ts_code")).upper())
 
-    bars_by_code = _load_kline_bars(ctx, list(codes))
+    bars_by_code = _load_kline_bars(ctx, list(codes), anchor_date=eff_today)
     price_fn = _make_price_fn(bars_by_code)
 
-    episodes = build_position_episodes(execs, decs, price_series_fn=price_fn, daily_regime_map=daily_regime)
+    episodes = build_position_episodes(
+        execs, decs, price_series_fn=price_fn, daily_regime_map=daily_regime,
+        registered_playbooks=playbooks, tag_overrides=tag_overrides, stop_overrides=stop_overrides,
+    )
+    open_playbook_counts: dict[str, int] = {}
+    for code_op, qty_op in pos_qty_map.items():
+        if qty_op <= 0:
+            continue
+        code_execs = [e for e in execs if isinstance(e, dict) and str(e.get("ts_code") or "").upper() == code_op and str(e.get("side") or "").upper() == "BUY"]
+        if code_execs:
+            last_buy = code_execs[-1]
+            pb_open = str(last_buy.get("playbook_id") or "").strip()
+            if not pb_open:
+                for ov in reversed(tag_overrides):
+                    if (ov.get("order_id") and ov.get("order_id") == last_buy.get("order_id")) or (ov.get("exec_id") and ov.get("exec_id") == last_buy.get("exec_id")) or (str(ov.get("ts_code") or "").upper() == code_op and (not ov.get("trade_date") or norm_d8(ov.get("trade_date")) == norm_d8(last_buy.get("trade_date")))):
+                        pb_open = str(ov.get("playbook_id") or "").strip()
+                        break
+            if pb_open:
+                open_playbook_counts[pb_open] = open_playbook_counts.get(pb_open, 0) + 1
     pb_stats = compute_playbook_regime_stats(episodes, playbooks, today_macro_regime=today_macro, min_mature_samples=5)
+    for row_pb in pb_stats:
+        row_pb["open_positions_count"] = open_playbook_counts.get(str(row_pb.get("playbook_id") or ""), 0)
     bench_alpha = compute_regime_benchmark_alpha(eq_pts, daily_regime, window_days=win)
     pass_audit = compute_clean_move_pass_audit(events, playbooks, daily_regime, price_series_fn=price_fn)
     unfilled = compute_unfilled_limit_stats(decs, execs, price_series_fn=price_fn)
@@ -208,12 +237,23 @@ def build_evolution_report(
         c = str(ep.get("excursion_cause") or "other")
         causes[c] = causes.get(c, 0) + 1
     buy_decs = [d for d in decs if isinstance(d, dict) and str(d.get("action") or "").upper() == "BUY"]
-    untagged_cnt = sum(1 for d in buy_decs if str(d.get("logic_tag") or "").strip() in ("", "未标注", "未标记", "1-3d", "3-5d", "1-2w"))
+    ov_oids = {str(ov.get("order_id") or "").strip() for ov in tag_overrides if ov.get("order_id")}
+    untagged_cnt = sum(
+        1 for d in buy_decs
+        if not str(d.get("playbook_id") or "").strip()
+        and str(d.get("order_id") or "").strip() not in ov_oids
+        and str(d.get("logic_tag") or "").strip() in ("", "未标注", "未标记", "1-3d", "3-5d", "1-2w")
+    )
     untagged_rate = round(untagged_cnt / len(buy_decs) * 100.0, 1) if buy_decs else 0.0
 
-    day_orders = [d for d in decs if isinstance(d, dict) and norm_d8(d.get("trade_date")) == eff_today and str(d.get("action") or "").upper() in ("BUY", "SELL")]
-    day_execs = [e for e in execs if isinstance(e, dict) and norm_d8(e.get("trade_date")) == eff_today]
-    graded_calls = grade_due_calls(journal_rows, today_date8=eff_today, bars_by_code=bars_by_code, day_orders=day_orders, day_executions=day_execs)
+    day_orders = [d for d in decs if isinstance(d, dict) and str(d.get("action") or "").upper() in ("BUY", "SELL")]
+    day_execs = [e for e in execs if isinstance(e, dict)]
+    intraday_map = _load_call_intraday_bars(ctx, journal_rows, eff_today)
+    graded_calls = grade_due_calls(
+        journal_rows, today_date8=eff_today, bars_by_code=bars_by_code,
+        day_orders=day_orders, day_executions=day_execs,
+        intraday_by_code=intraday_map, positions_qty_by_code=pos_qty_map,
+    )
 
     disc_sum = _DISC.build_discipline_audit(ctx, store, seat, sim_base_dir=sim_dir, events=events)["summary"]
     report: dict[str, Any] = {

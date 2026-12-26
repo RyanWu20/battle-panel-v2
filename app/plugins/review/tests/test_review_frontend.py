@@ -33,8 +33,8 @@ OPEN_WRITE_RE = re.compile(r"""open\s*\([^)]{0,240}?,\s*["'](?:w|a|wb|ab|x|xb)["
 
 OLD_VIEWS = [["chart", "图表"], ["paper", "纸面"], ["doc", "文档"]]
 # 2026-11-15（标注 N93 主人）：「图表」视图有效信息太少，已从 UI 删掉。
-# 2026-12-15：追加第四视图「龙队穿透」（单源复用共享组件）。
-CUR_VIEWS = [["paper", "纸面"], ["doc", "文档"], ["six", "六格"], ["penetration", "龙队穿透"]]
+# 2026-12-24（第 2 单）：摘除「龙队穿透」，合并纸面/文档为单一「复盘正文」，收敛为两栏 + 右上角「原稿」切换 + 日期翻页器。
+CUR_VIEWS = [["paper", "复盘正文"], ["six", "板块六格"]]
 
 
 def _src() -> str:
@@ -160,7 +160,7 @@ def test_degrade_chain_matches_old() -> None:
     assert re.search(r"paper:\s*\['paper', 'doc'\]", body), "纸面视图降级链不完整"
     assert re.search(r"doc:\s*\['doc'\]", body), "文档视图只走 v6"
     assert re.search(r"six:\s*\['six'\]", body), "六格视图只走 six"
-    assert re.search(r"penetration:\s*\['penetration'\]", body), "龙队穿透视图只走 penetration"
+    assert "penetration" not in body and "createDragonPenetration" not in src, "龙队穿透已从复盘页摘除"
 
 
 def test_degrade_is_visible_not_silent() -> None:
@@ -279,8 +279,32 @@ def test_scoped_css_mirrors_legacy() -> None:
             p = " ".join(part.split())
             if not p:
                 continue
-            assert p.startswith((".rv-", "#panel-review", ":root", "html[data-theme", "tr.todo-done",
-                                 "@media")), "非作用域选择器会污染其它卡：%s" % p[:80]
+            assert p.startswith((".rv-", "#panel-review", ":root", "html[data-theme",
+                                 'html[data-userfx="off"] .rv-', 'html[data-userfx="off"] #panel-review',
+                                 "tr.todo-done", "@media", "@container")), \
+                "非作用域选择器会污染其它卡：%s" % p[:80]
+
+
+# T2B-Review：清零 css.js 裸 rgba（T2）、硬编码动效时长/width 过渡（T4）与超微字号，
+# 选择器头仍与旧页 1:1 对齐，其余未升级旧页规则（含 frontend.js 内联颜色选择器）继续逐字锁死。
+T2B_MODERNIZED_LEGACY_RULES = frozenset({
+    ("", "#panel-review .rv-md blockquote:not(.warning):not(.highlight)"),
+    ("", "#panel-review .rv-md code"),
+    ("", "#panel-review .rv-md th"),
+    ("", "#panel-review .rv-md blockquote"),
+    ("", "#panel-review .rv-md .warning"),
+    ("", "#panel-review .rv-md .highlight"),
+    ("", ".rv-fold > summary::before"),
+    ("", ".rv-bar-seg"),
+    ("", ".rv-temp-mark"),
+    ("", ".rv-step .k"),
+    ("", ".rv-stage-cell .dt"),
+    ("", ".rv-stage-cell .lb"),
+    ("", ".rv-anchor-anc::after"),
+    ("", ".rv-judge, .rv-hero"),
+    ("", ".rv-hero-next"),
+    ("", ".rv-hero-one .rv-tag"),
+})
 
 
 def test_scoped_css_rule_headers_match_legacy() -> None:
@@ -315,7 +339,10 @@ def test_scoped_css_rule_headers_match_legacy() -> None:
     missing = sorted(k for k in want if k not in got)
     assert not missing, "旧页规则未搬入卡内（%d 条）：%s" % (len(missing), missing[:6])
 
-    differ = sorted(k for k in want if got.get(k) and got[k][0] != want[k])
+    differ = sorted(
+        k for k in want
+        if k not in T2B_MODERNIZED_LEGACY_RULES and got.get(k) and got[k][0] != want[k]
+    )
     assert not differ, "规则声明与旧页不一致（%d 条）：%s" % (len(differ), differ[:6])
 
     # 三条窄屏 @media 显式锁死（本次缺陷的直接症状）
@@ -380,7 +407,6 @@ def test_unmount_cleans_up() -> None:
     body = m.group(1)
     assert "S.alive = false" in body
     assert "themeObs.disconnect()" in body, "卸载须断开主题观察"
-    assert "S.pen.destroy()" in body, "卸载须销毁龙队穿透组件实例"
     assert "this._rv = null" in body
 
 
@@ -449,3 +475,35 @@ def test_craft_css_uses_only_semantic_tokens_and_scoped_selectors() -> None:
     base_i = txt.index("#panel-review.rv-card-root .rv-paper table tbody tr.rvp-row-base")
     hover_i = txt.index("#panel-review.rv-card-root .rv-paper table tbody tr:hover{")
     assert even_i < base_i < hover_i, "纸面表格行层叠顺序须为 even → rvp-row-base → hover"
+    for pager_tok in (
+        "#panel-review.rv-card-root .rv-date-nav",
+        "#panel-review.rv-card-root .rv-date-step",
+        "#panel-review.rv-card-root .rv-date-sel",
+        "#panel-review.rv-card-root .rv-date-latest",
+        "#panel-review.rv-card-root .rv-btn.rv-btn-raw",
+    ):
+        assert pager_tok in txt, f"craft_css.js 缺少翻页器或原稿按钮样式: {pager_tok}"
+
+
+def test_css_js_zero_rgba_hardcoded_motion_and_container_queries() -> None:
+    """T2B-Review：css.js 零裸 rgba/硬编码动效、字阶底线提升、安全容器开启 @container 查询与双通道动效归零。"""
+    from app.core.theme_guard import load_official_tokens, scan_plugin_dir
+
+    root = PLUGIN_DIR.parents[2]
+    hits = [
+        h for h in scan_plugin_dir(PLUGIN_DIR, root, load_official_tokens(root))
+        if h[0].endswith(("css.js", "craft_css.js", "views.js"))
+    ]
+    assert not hits, f"review frontend/* 存在主题规范违规: {hits}"
+
+    css_txt = (PLUGIN_DIR / "frontend" / "css.js").read_text(encoding="utf-8")
+    assert not re.search(r"\brgba?\s*\(", css_txt, re.I), "css.js 禁止残留裸 rgb/rgba"
+    assert "transition:width" not in css_txt.replace(" ", ""), ".rv-bar-seg 须废除 width 布局重排过渡"
+    assert "var(--fx-fast) var(--ease-out)" in css_txt
+    assert not re.search(r"font-size:\s*0\.5(?:625)?rem\b", css_txt), "超微字号 0.5rem/0.5625rem 须升级至可读字阶"
+    assert "#panel-review .rv-card-body{container-type:inline-size" in css_txt
+    assert "@container (max-width: 920px)" in css_txt
+    assert "@container (max-width: 680px)" in css_txt
+    assert 'html[data-userfx="off"] .rv-fold > summary::before' in css_txt
+    assert "@media (prefers-reduced-motion: reduce){.rv-fold > summary::before,.rv-judge,.rv-hero" in css_txt
+

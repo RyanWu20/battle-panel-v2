@@ -14,6 +14,8 @@ from tools.agent_arena.storage import now_str
 VALID_WAKE_RULE_TYPES: tuple[str, ...] = (
     "price_above",
     "price_below",
+    "auction_price_above",
+    "auction_price_below",
     "pct_change",
     "volume_spike",
     "sector_move",
@@ -21,7 +23,7 @@ VALID_WAKE_RULE_TYPES: tuple[str, ...] = (
 )
 
 _F10_CLAIM_RE = re.compile(
-    r"(?i)(\bROE\b|\bPE\b|\bPB\b|\bPS\b|\bPEG\b|\bEPS\b|\bF10\b|"
+    r"(?i)((?<![A-Za-z0-9_])(?:ROE|PE|PB|PEG|EPS|F10|PS(?!\s*[:：]))(?![A-Za-z0-9_])|"
     r"市盈率|市净率|净利率|毛利率|净利润|营收同比|业绩预告|财务指标|基本面估值|股东户数|北向持股)"
 )
 _NEWS_CLAIM_RE = re.compile(r"(公告|快讯|中标|减持计划|业绩快报|突发消息|利好消息)")
@@ -58,6 +60,13 @@ class ToolTraceRecorder:
         key = (str(agent_id), int(session_epoch))
         with self._lock:
             buf = self._traces.setdefault(key, [])
+            if entry["tool"] == "replay_inline_pulse":
+                prev = next((r for r in buf if r.get("tool") == "replay_inline_pulse"), None)
+                if prev is not None:
+                    prev["ts"] = entry["ts"]
+                    prev["ts_codes"] = list(dict.fromkeys([*(prev.get("ts_codes") or []), *entry["ts_codes"]]))
+                    prev["sections"] = list(dict.fromkeys([*(prev.get("sections") or []), *entry["sections"]]))
+                    return copy.deepcopy(prev)
             buf.append(entry)
             if len(buf) > self.max_per_session:
                 self._traces[key] = buf[-self.max_per_session:]
@@ -106,11 +115,11 @@ def validate_place_order(
     ts_code: str,
     side: str,
     thesis: str,
-    stop_loss_1r: float | None,
+    stop_loss_1r: float | None = None,
     horizon: str,
     qty: int | None = None,
     position_pct: float | None = None,
-    order_type: str = "limit",
+    order_type: str | None = None,
     price: float | None = None,
     rejected_candidates: list[dict[str, Any]] | None = None,
     require_rejected_candidates: bool = False,
@@ -133,11 +142,29 @@ def validate_place_order(
             error_code="invalid_side",
             details={"fix_hint": "买入请传 side='BUY'，卖出请传 side='SELL'。"},
         )
-    otype = str(order_type or "limit").strip().lower()
+    raw_ot = str(order_type or "").strip().lower()
+    has_pos_price = False
+    if price is not None:
+        try:
+            px_num = float(price)
+        except (TypeError, ValueError):
+            raise ArenaValidationError(
+                f"非法委托价 price={price!r}：必须为大于 0 的数字",
+                error_code="INVALID_PRICE",
+                details={"fix_hint": "限价单请传入大于 0 的 price；市价单请省略 price 或传 order_type='market'。"},
+            ) from None
+        if px_num <= 0:
+            raise ArenaValidationError(
+                f"INVALID_PRICE: 限价单必须指定正委托价（收到 price={price!r}）",
+                error_code="INVALID_PRICE",
+                details={"fix_hint": "委托价 price 必须大于 0；若想按现价即时撮合请去掉 price 并传 order_type='market'（或省略 order_type）。"},
+            )
+        has_pos_price = True
+    otype = raw_ot or ("limit" if has_pos_price else "market")
     if otype not in ("limit", "market"):
         raise ArenaValidationError(
             f"非法委托方式 order_type: {order_type!r}（仅允许 limit / market）",
-            details={"fix_hint": "限价单传 order_type='limit' 并配 price，市价单传 order_type='market'。"},
+            details={"fix_hint": "限价单传 order_type='limit' 并配 price，市价单传 order_type='market'（或省略 order_type 自动按是否带正 price 推断）。"},
         )
     if position_pct is not None:
         pct_v = float(position_pct)
@@ -174,13 +201,17 @@ def validate_place_order(
             error_code="missing_horizon",
             details={"fix_hint": "请传入预期周期，如 '1-3d'、'5d'、'2w' 或卖出时传 'exit'。"},
         )
-    if stop_loss_1r is None or float(stop_loss_1r) <= 0:
-        raise ArenaValidationError(
-            "白盒铁律：stop_loss_1r（事前 1R 止损价）必须为正数",
-            error_code="missing_stop_loss_1r",
-            details={"fix_hint": "买入请传严格低于买入价的事前 1R 逻辑失效位（会在 K 线同图画出止损虚线）。"},
-        )
-    sl_val = round(float(stop_loss_1r), 4)
+    sl_val: float | None = None
+    if side_u == "BUY":
+        if stop_loss_1r is None or float(stop_loss_1r) <= 0:
+            raise ArenaValidationError(
+                "白盒铁律：stop_loss_1r（事前 1R 止损价）必须为正数",
+                error_code="missing_stop_loss_1r",
+                details={"fix_hint": "买入请传严格低于买入价的事前 1R 逻辑失效位（会在 K 线同图画出止损虚线）。"},
+            )
+        sl_val = round(float(stop_loss_1r), 4)
+    elif stop_loss_1r is not None and float(stop_loss_1r) > 0:
+        sl_val = round(float(stop_loss_1r), 4)
 
     norm_rej = validate_rejected_candidates(
         rejected_candidates,
@@ -240,13 +271,19 @@ def validate_place_order(
                         error_code="SLIPPAGE_EXCEEDED",
                     )
 
+    if eff_otype == "limit" and eff_price is None:
+        raise ArenaValidationError(
+            "INVALID_PRICE: 限价单必须指定正委托价（price > 0）。",
+            error_code="INVALID_PRICE",
+            details={"fix_hint": "显式传 order_type='limit' 时必须提供大于 0 的 price；若想按市价即时撮合请传 order_type='market' 或省略 order_type。"},
+        )
     if eff_otype == "limit" and eff_price is not None:
         if lim_up is not None and eff_price > lim_up + 1e-6:
             raise ArenaValidationError(f"PRICE_OUT_OF_LIMIT: 限价 {eff_price} 超过涨停价 {lim_up}。", error_code="PRICE_OUT_OF_LIMIT", details={"price": eff_price, "limit_up": lim_up, "limit_down": lim_dn, "fix_hint": f"请将委托价调整至 [{lim_dn or 0}, {lim_up}] 涨跌停区间内。"})
         if lim_dn is not None and eff_price < lim_dn - 1e-6:
             raise ArenaValidationError(f"PRICE_OUT_OF_LIMIT: 限价 {eff_price} 低于跌停价 {lim_dn}。", error_code="PRICE_OUT_OF_LIMIT", details={"price": eff_price, "limit_up": lim_up, "limit_down": lim_dn, "fix_hint": f"请将委托价调整至 [{lim_dn}, {lim_up or ''}] 涨跌停区间内。"})
     ref_px = eff_price or last_px
-    if side_u == "BUY" and ref_px is not None and sl_val >= ref_px:
+    if side_u == "BUY" and sl_val is not None and ref_px is not None and sl_val >= ref_px:
         raise ArenaValidationError(
             f"买单 1R 止损价 ({sl_val}) 必须严格低于参考买入价 ({ref_px})",
             error_code="invalid_stop_loss_1r",
@@ -292,51 +329,69 @@ def check_evidence_fingerprint(
             "tool_call_trace": trace_records[-15:],
         }
     inspected_code = False
-    viewed_f10 = False
-    viewed_news = False
-    viewed_chips = False
-    if isinstance(inline_pushed, dict) and ts and ts in inline_pushed:
-        inspected_code = True
-        p_secs = {str(s).lower() for s in (inline_pushed.get(ts) or [])}
-        if "f10" in p_secs: viewed_f10 = True
-        if "chips" in p_secs: viewed_chips = True
-        if "news" in p_secs: viewed_news = True
-    for rec in trace_records:
-        codes = rec.get("ts_codes") or []
-        secs = set(rec.get("sections") or [])
-        tool = str(rec.get("tool") or "")
-        if ts and ts in codes:
-            if tool in ("get_stock_brief", "compare_stocks", "get_backtest_bars", "wake_inline_push"):
+    code_secs: dict[str, set[str]] = {}
+    all_secs: set[str] = set()
+    global_news = False
+    if isinstance(inline_pushed, dict):
+        for p_c, raw_ps in inline_pushed.items():
+            nc = normalize_ts_code(p_c)
+            if not nc:
+                continue
+            ps = {str(s).lower() for s in (raw_ps or [])}
+            code_secs.setdefault(nc, set()).update(ps)
+            all_secs.update(ps)
+            if nc == ts:
                 inspected_code = True
-            if "f10" in secs:
-                viewed_f10 = True
-            if "chips" in secs:
-                viewed_chips = True
-            if "news" in secs:
-                viewed_news = True
+    for rec in trace_records:
+        codes = [normalize_ts_code(c) for c in (rec.get("ts_codes") or []) if normalize_ts_code(c)]
+        secs = {str(s).lower() for s in (rec.get("sections") or [])}
+        tool = str(rec.get("tool") or "")
+        for c_item in codes:
+            code_secs.setdefault(c_item, set()).update(secs)
+            all_secs.update(secs)
+            if c_item == ts and tool in ("get_stock_brief", "compare_stocks", "get_backtest_bars", "wake_inline_push", "replay_inline_pulse"):
+                inspected_code = True
         if tool == "get_news_brief":
-            viewed_news = True
+            global_news = True
+
+    t_secs = code_secs.get(ts, set())
+    viewed_f10, viewed_chips, viewed_news = ("f10" in t_secs), ("chips" in t_secs), ("news" in t_secs or global_news)
 
     flags: list[str] = []
     details: list[str] = []
+    unscouted = False
     if str(side).upper() == "BUY" and ts and not inspected_code:
-        flags.append("HALLUCINATED_REASON")
-        details.append(f"未先调用 get_stock_brief/compare_stocks 侦查 {ts} 即发起买入")
-    if _F10_CLAIM_RE.search(text_all) and not viewed_f10:
+        if allow_external_evidence:
+            unscouted = True
+            details.append(f"未使用本机侦查工具查询 {ts}（可能依赖外部信息源/主人清单，仅留痕不记幻觉）")
+        else:
+            flags.append("HALLUCINATED_REASON")
+            details.append(f"未先调用 get_stock_brief/compare_stocks 侦查 {ts} 即发起买入")
+
+    thesis_s = str(thesis or "")
+    rej_pairs = [
+        (str(r.get("reason") or ""), code_secs.get(rc, set()) if (rc := normalize_ts_code(str(r.get("ts_code") or r.get("code") or ""))) else all_secs)
+        for r in (rejected_candidates or []) if isinstance(r, dict)
+    ]
+    f10_miss = (_F10_CLAIM_RE.search(thesis_s) and not viewed_f10) or any(_F10_CLAIM_RE.search(txt) and "f10" not in rs for txt, rs in rej_pairs)
+    news_miss = (_NEWS_CLAIM_RE.search(thesis_s) and not viewed_news) or any(_NEWS_CLAIM_RE.search(txt) and not ("news" in rs or global_news) for txt, rs in rej_pairs)
+    chips_miss = (_CHIPS_CLAIM_RE.search(thesis_s) and not viewed_chips) or any(_CHIPS_CLAIM_RE.search(txt) and "chips" not in rs for txt, rs in rej_pairs)
+    if f10_miss:
         if "HALLUCINATED_REASON" not in flags:
             flags.append("HALLUCINATED_REASON")
-        details.append("论据引用 ROE/PE/PB/财务/F10 指标，但本回合未查该标的 F10（或受流派屏蔽）")
-    if _NEWS_CLAIM_RE.search(text_all) and not viewed_news:
+        details.append("论据引用 ROE/PE/PB/财务/F10 指标，但本回合未查对应标的 F10（或受流派屏蔽）")
+    if news_miss:
         if "HALLUCINATED_REASON" not in flags:
             flags.append("HALLUCINATED_REASON")
-        details.append("论据引用公告/快讯/消息面，但本回合未查该标的快讯")
-    if _CHIPS_CLAIM_RE.search(text_all) and not viewed_chips:
+        details.append("论据引用公告/快讯/消息面，但本回合未查对应标的快讯")
+    if chips_miss:
         if "HALLUCINATED_REASON" not in flags:
             flags.append("HALLUCINATED_REASON")
-        details.append("论据引用筹码峰/获利盘，但本回合未查筹码分布")
+        details.append("论据引用筹码峰/获利盘，但本回合未查对应标的筹码分布")
 
     return {
         "hallucinated": bool(flags),
+        "unscouted_symbol": unscouted,
         "flags": flags,
         "details": details,
         "tool_call_trace": trace_records[-15:],
@@ -371,7 +426,7 @@ def validate_wake_rules(rules: list[dict[str, Any]]) -> list[dict[str, Any]]:
             raise ArenaValidationError(f"rules[{idx}] 非法 type={rtype!r}（允许 {VALID_WAKE_RULE_TYPES}）")
         rid = str(r.get("rule_id") or f"rule_{idx + 1}").strip()
         ts = normalize_ts_code(str(r.get("ts_code") or "")) if r.get("ts_code") else ""
-        if rtype in ("price_above", "price_below", "pct_change", "volume_spike") and not ts:
+        if rtype in ("price_above", "price_below", "auction_price_above", "auction_price_below", "pct_change", "volume_spike") and not ts:
             raise ArenaValidationError(f"rules[{idx}] ({rtype}) 必须指定合法 ts_code")
         if rtype == "schedule_time" and not str(r.get("at") or "").strip():
             raise ArenaValidationError(f"rules[{idx}] (schedule_time) 必须指定 at（如 '14:40'）")
@@ -424,5 +479,7 @@ def validate_wake_rules(rules: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 row["attach_sections"] = norm_as
         if r.get("one_shot"):
             row["one_shot"] = True
+        if "adjust_for_corp_action" in r and r.get("adjust_for_corp_action") is not None:
+            row["adjust_for_corp_action"] = bool(r.get("adjust_for_corp_action"))
         cleaned.append(row)
     return cleaned

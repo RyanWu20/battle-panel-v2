@@ -84,7 +84,7 @@ def test_frontend_wiring() -> None:
     assert "import * as indexgrid from './frontend/indexgrid.js?v=0.2.0';" in src
     assert "indexgrid.createState(gridHost" in src
     assert "indexgrid.bind(S.grid);" in src
-    assert "indexgrid.load(S.grid, S.intraday && S.intraday.market_quotes)" in src, \
+    assert "indexgrid.load(S.grid, S.intraday && S.intraday.market_quotes, force)" in src, \
         "码表与 KPI 小卡同源（market_quotes），不另立一份指数清单"
     assert "indexgrid.unbind(S.grid);" in src, "unmount 必须解绑（否则旧实例还在发请求）"
     ver = json.loads(PLUGIN_JSON.read_text(encoding="utf-8"))["version"]
@@ -230,3 +230,16 @@ def test_frontend_passes_tool_host() -> None:
     src = FRONTEND.read_text(encoding="utf-8")
     assert "ig-toolhost" in src, "标题栏要留一个工具条宿主"
     assert "toolHost: secQuotes.querySelector('.ig-toolhost')" in src
+
+
+def test_idx_amv_slot_series_merge_and_gap_bridge(pure: dict) -> None:
+    a = pure["idxAmv"]
+    assert a["slot0"] == 0.2
+    assert a["slot120"] == 0.6, "12:00 午休时间应钳制到槽位 120（覆盖 11:30）"
+    assert a["slot240"] == 0.9
+    assert a["mismatchNull"] is True
+    assert a["missingNull"] is True
+    assert a["mergedPreservesHist"] is True
+    assert a["mergedOverlaysLive"] is True
+    assert a["smallGapSingleM"] is True
+    assert a["largeGapSplitM"] is True

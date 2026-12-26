@@ -15,7 +15,7 @@ from starlette.routing import Route
 if TYPE_CHECKING:
     from fastmcp import FastMCP
 
-from tools.agent_arena.auth import ArenaAuthError, ArenaError, ArenaValidationError, AuthManager
+from tools.agent_arena.auth import ArenaAuthError, ArenaError, ArenaValidationError, AuthManager, is_write_tool_call
 from tools.agent_arena.hana_wake import auto_bind_calling_session
 from tools.agent_arena.invites_gateway import mark_invite_bootstrapped
 from tools.agent_arena.mcp_evolution_tools import EVOLUTION_TOOL_NAMES, register_evolution_tools
@@ -106,6 +106,8 @@ def _allowed_tool_params(service: ArenaService, tool_name: str) -> set[str]:
 
 
 def dispatch_tool_call(service: ArenaService, tool_name: str, token: str, kwargs: dict[str, Any]) -> dict[str, Any]:
+    if is_write_tool_call(tool_name, kwargs):
+        service.auth.assert_token_write_allowed(token, tool_name, kwargs)
     if tool_name not in ALL_TOOL_NAMES:
         raise ArenaError(f"未知工具: {tool_name}", status_code=404, error_code="unknown_tool")
     allowed = _allowed_tool_params(service, tool_name)
@@ -173,7 +175,7 @@ def build_mcp_server(service: ArenaService, *, default_token: str | None = None)
         mcp_port: int = DEFAULT_MCP_PORT,
         token: str | None = None,
     ) -> dict[str, Any]:
-        """按需获取纯协议武器说明书与可落盘文件（topic: overview / a_share_rules / execution_modes / cond_orders / wake_and_pulses / strategy_charter / skill_md / python_sdk / all_files）。"""
+        """按需获取纯协议武器说明书与可落盘文件（topic: overview / a_share_rules / execution_modes / cancel_and_tif / cond_orders / wake_and_pulses / playbooks_and_evolution / strategy_charter / seat_profile / skill_md / python_sdk / all_files）。"""
         return _run("get_arena_manual", token, topic=topic, mcp_port=mcp_port)
 
     @mcp.tool()
@@ -234,12 +236,14 @@ def build_mcp_server(service: ArenaService, *, default_token: str | None = None)
     @mcp.tool()
     def arena_resume(
         client_type: str | None = None, current_epoch: int | None = None,
-        bind_tag: str = "", caller_cwd: str = "", note: str = "", token: str | None = None,
+        bind_tag: str = "", caller_cwd: str = "", note: str = "",
+        idempotent: bool = False, force_rebind: bool = False, force_new_epoch: bool = False, token: str | None = None,
     ) -> dict[str, Any]:
-        """跨会话灵魂接续（递增 session_epoch 并自动将后台唤醒换绑至当前新会话；同会话仅重读状态请传 current_epoch）。"""
+        """会话状态接续（同绑定会话或 idempotent=True 默认幂等刷新不递增 session_epoch；切换新会话或传 force_rebind=True/force_new_epoch=True 时换绑并递增代次）。"""
         return _run(
-            "arena_resume", token, client_type=client_type,
-            current_epoch=current_epoch, bind_tag=bind_tag, caller_cwd=caller_cwd, note=note,
+            "arena_resume", token, client_type=client_type, current_epoch=current_epoch,
+            bind_tag=bind_tag, caller_cwd=caller_cwd, note=note,
+            idempotent=idempotent, force_rebind=force_rebind, force_new_epoch=force_new_epoch,
         )
 
     @mcp.tool()
@@ -260,7 +264,7 @@ def build_mcp_server(service: ArenaService, *, default_token: str | None = None)
         headline: str = "", details: str = "", trade_date: str = "", session_epoch: int | None = None,
         session_id: str = "", archive_scans: bool | None = None, keep_recent_scans: int = 20, token: str | None = None,
     ) -> dict[str, Any]:
-        """晚间/周度唯一必选原子写接口：一次提交对外 card（headline/summary/details/focus_stocks）、对内小本本 journal（note/tomorrow_calls）与可选 next_wake_rules。"""
+        """晚间/周度唯一必选原子写接口：提交 card={headline(≤60字), summary(必填,≤220字/≤3行), details, focus_stocks(≤2)}、journal={note(str), tomorrow_calls(≤2项: target_trade_date, symbol, playbook_id, invalidation_price>0, planned_action∈['BUY','ADD','TRIM_OR_EXIT','WATCH_ONLY'], trigger_cond对象仅含数值键 price_gte/price_lte/min_vol_ratio 且至少含 price_gte 或 price_lte 之一, 可选 allow_next_day_hold)} 与可选 next_wake_rules。注意：次日硬判卷仅按数值 trigger_cond 与 OHLCV 判定，不校验 AMV/情绪环境或 playbook 文本规则；环境未满足时请提交 WATCH_ONLY。"""
         return _run("arena_save_debrief", token, summary=summary, headline=headline, details=details, kind=kind, focus_stocks=focus_stocks, card=card, journal=journal, next_wake_rules=next_wake_rules, clear_wake_rules=clear_wake_rules, trade_date=trade_date, session_epoch=session_epoch, session_id=session_id, archive_scans=archive_scans, keep_recent_scans=keep_recent_scans)
 
     # ---------------- B. 只读情报侦查 ----------------
@@ -277,7 +281,7 @@ def build_mcp_server(service: ArenaService, *, default_token: str | None = None)
 
     @mcp.tool()
     def get_stock_brief(ts_code: str, daily_limit: int = 15, include_news: bool = False, compact: bool = True, sections: list[str] | None = None, replay_uid: str | None = None, thought: str = "", token: str | None = None) -> dict[str, Any]:
-        """单只标的量价日线、五档盘口、F10、筹码与快讯（默认 compact=True CSV 日线、daily_limit=15、include_news=False）。"""
+        """单只标的量价日线、五档盘口、F10、筹码与快讯（默认 compact=True、daily_limit=15，显式传入按单调上限 5..500 执行并在截断时置 bars_truncated=True；两种模式 daily_bars 均稳定包含 cols/rows/latest，compact=False 额外保留 items）。"""
         return _run("get_stock_brief", token, ts_code=ts_code, daily_limit=daily_limit, include_news=include_news, compact=compact, sections=sections, replay_uid=replay_uid, thought=thought)
 
     @mcp.tool()
@@ -300,7 +304,7 @@ def build_mcp_server(service: ArenaService, *, default_token: str | None = None)
         replay_uid: str | None = None,
         token: str | None = None,
     ) -> dict[str, Any]:
-        """只读拉取严格截断于 end_date（零未来函数泄露）的历史 K 线（支持 1~20 只代码，period: d/w/m/1m/5d_1m，最高 500 根），供外部 Agent 私有回测策略。"""
+        """只读拉取严格截断于 end_date（零未来函数泄露、价格统一使用前复权 qfq）的历史 K 线（支持 1~20 只代码，period: d/w/m/1m/5d_1m，最高 500 根），供外部 Agent 私有回测策略。"""
         return _run(
             "get_backtest_bars", token, ts_codes=ts_codes, end_date=end_date,
             period=period, limit=limit, adjust=adjust, replay_uid=replay_uid,
@@ -316,16 +320,16 @@ def build_mcp_server(service: ArenaService, *, default_token: str | None = None)
     @mcp.tool()
     def place_order(
         session_epoch: int,
-        ts_code: str, side: str, thesis: str, stop_loss_1r: float, horizon: str,
-        hypothesis_tag: str = "", qty: int | None = None, position_pct: float | None = None,
-        order_type: str = "limit", price: float | None = None,
+        ts_code: str, side: str, thesis: str, horizon: str, stop_loss_1r: float | None = None,
+        playbook_id: str = "", hypothesis_tag: str = "", qty: int | None = None, position_pct: float | None = None,
+        order_type: str = "", price: float | None = None,
         rejected_candidates: list[dict[str, Any]] | None = None, max_slippage_pct: float | None = None,
         allow_stale_limit: bool = False, force_override: bool = False, override_reason: str = "",
         replay_uid: str | None = None, thought: str = "", client_role: str = "main",
         client_order_id: str = "", evidence_source: str = "", token: str | None = None,
     ) -> dict[str, Any]:
-        """白盒下单到专属模拟宇宙（必填 thesis/stop_loss_1r/horizon，建议传 hypothesis_tag 招式ID；伴生脚本传 client_role='script' 与 client_order_id）。"""
-        return _run("place_order", token, session_epoch=session_epoch, ts_code=ts_code, side=side, thesis=thesis, stop_loss_1r=stop_loss_1r, horizon=horizon, hypothesis_tag=hypothesis_tag, qty=qty, position_pct=position_pct, order_type=order_type, price=price, rejected_candidates=rejected_candidates, max_slippage_pct=max_slippage_pct, allow_stale_limit=allow_stale_limit, force_override=force_override, override_reason=override_reason, replay_uid=replay_uid, thought=thought, client_role=client_role, client_order_id=client_order_id, evidence_source=evidence_source)
+        """白盒下单到专属模拟宇宙（必填 thesis/horizon；买单 BUY 必填正数 stop_loss_1r，卖单 SELL 可免填；order_type 未传时带正 price 自动按 'limit'、未传 price 自动按 'market'；已注册招式传 playbook_id，未注册推荐传简短 hypothesis_tag(≤40字，按 playbook_id→hypothesis_tag→horizon→'未标注' 回退)；伴生脚本传 client_role='script'）。"""
+        return _run("place_order", token, session_epoch=session_epoch, ts_code=ts_code, side=side, thesis=thesis, stop_loss_1r=stop_loss_1r, horizon=horizon, playbook_id=playbook_id, hypothesis_tag=hypothesis_tag, qty=qty, position_pct=position_pct, order_type=order_type, price=price, rejected_candidates=rejected_candidates, max_slippage_pct=max_slippage_pct, allow_stale_limit=allow_stale_limit, force_override=force_override, override_reason=override_reason, replay_uid=replay_uid, thought=thought, client_role=client_role, client_order_id=client_order_id, evidence_source=evidence_source)
 
     @mcp.tool()
     def cancel_order(
@@ -359,17 +363,19 @@ def build_mcp_server(service: ArenaService, *, default_token: str | None = None)
         valid_until: str | None = None,
         cond_id: str = "",
         note: str = "",
+        sync_position_stop_loss_1r: bool = False,
         replay_uid: str | None = None,
         thought: str = "",
         client_role: str = "main",
         token: str | None = None,
     ) -> dict[str, Any]:
-        """查询/新增/撤销 sim 本地条件单（0-Token 快反射止损/止盈层；伴生脚本可传 client_role='script'）。"""
+        """查询/新增/撤销条件单及同步持仓 1R（action: list/add/cancel/update_stop_1r；cond_type 仅限 stop_loss/take_profit/breakout_buy/trailing_sell/ma5_break 5 类；trailing_sell 必填百分数 trail_pct=0.5~30.0，如 3.0 代表回撤 3%，勿传小数 0.03；首日 T+1 锁仓可预挂 QUEUED_T1，次日解锁自动转 ACTIVE）。"""
         return _run(
             "manage_cond_order", token, action=action, session_epoch=session_epoch,
             ts_code=ts_code, cond_type=cond_type, side=side, qty=qty,
             trigger_price=trigger_price, trail_pct=trail_pct, order_type=order_type,
             limit_price=limit_price, valid_until=valid_until, cond_id=cond_id, note=note,
+            sync_position_stop_loss_1r=sync_position_stop_loss_1r,
             replay_uid=replay_uid, thought=thought, client_role=client_role,
         )
 
@@ -390,71 +396,38 @@ def build_mcp_server(service: ArenaService, *, default_token: str | None = None)
 
     @mcp.tool()
     def dojo_start_blind(
-        session_epoch: int,
-        scenario: str = "mainline_seat",
-        target_days: int | None = None,
-        initial_cash: float = 500000.0,
-        seed: int | None = None,
-        token: str | None = None,
+        session_epoch: int, scenario: str = "mainline_seat", target_days: int | None = None,
+        initial_cash: float = 500000.0, seed: int | None = None, compact: bool = True, token: str | None = None,
     ) -> dict[str, Any]:
-        """发起双盲道场快测（mainline_seat / high_fade / mistake_retest / random_blind 等）。"""
-        return _run(
-            "dojo_start_blind", token, session_epoch=session_epoch, scenario=scenario,
-            target_days=target_days, initial_cash=initial_cash, seed=seed,
-        )
+        """发起双盲道场快测（mainline_seat / high_fade / mistake_retest / random_blind 等；默认 compact=True 给紧凑 CSV 历史窗口）。"""
+        return _run("dojo_start_blind", token, session_epoch=session_epoch, scenario=scenario, target_days=target_days, initial_cash=initial_cash, seed=seed, compact=compact)
 
     @mcp.tool()
     def dojo_step(
-        session_epoch: int,
-        dojo_uid: str,
-        step: str = "1d",
-        minutes: int | None = None,
-        target_time: str | None = None,
-        pass_action: bool = False,
-        allocations: dict[str, float] | None = None,
-        reason: str = "",
-        token: str | None = None,
+        session_epoch: int, dojo_uid: str, step: str = "1d", minutes: int | None = None,
+        target_time: str | None = None, pass_action: bool = False, allocations: dict[str, float] | None = None,
+        reason: str = "", compact: bool = True, token: str | None = None,
     ) -> dict[str, Any]:
-        """推进本人双盲道场局（支持 PASS 空仓或主线多票快进）。"""
-        return _run(
-            "dojo_step", token, session_epoch=session_epoch, dojo_uid=dojo_uid, step=step,
-            minutes=minutes, target_time=target_time, pass_action=pass_action,
-            allocations=allocations, reason=reason,
-        )
+        """推进本人双盲道场局（默认 compact=True 仅回传增量尾部 K 线，免除每步 240 根字典重传）。"""
+        return _run("dojo_step", token, session_epoch=session_epoch, dojo_uid=dojo_uid, step=step, minutes=minutes, target_time=target_time, pass_action=pass_action, allocations=allocations, reason=reason, compact=compact)
 
     @mcp.tool()
     def dojo_order(
-        session_epoch: int,
-        dojo_uid: str,
-        side: str = "BUY",
-        thesis: str = "",
-        stop_loss_1r: float | None = None,
-        candidate_id: str | None = None,
-        qty: int | None = None,
-        position_pct: float | None = None,
-        weight: float | None = None,
-        order_type: str = "market",
-        price: float | None = None,
-        rejected_candidates: list[dict[str, Any]] | None = None,
-        token: str | None = None,
+        session_epoch: int, dojo_uid: str, side: str = "BUY", thesis: str = "", stop_loss_1r: float | None = None,
+        candidate_id: str | None = None, qty: int | None = None, position_pct: float | None = None,
+        weight: float | None = None, order_type: str = "market", price: float | None = None,
+        rejected_candidates: list[dict[str, Any]] | None = None, compact: bool = True, token: str | None = None,
     ) -> dict[str, Any]:
-        """在本人双盲道场局下单或分配主线卡位权重。"""
-        return _run(
-            "dojo_order", token, session_epoch=session_epoch, dojo_uid=dojo_uid, side=side,
-            thesis=thesis, stop_loss_1r=stop_loss_1r, candidate_id=candidate_id, qty=qty,
-            position_pct=position_pct, weight=weight, order_type=order_type, price=price,
-            rejected_candidates=rejected_candidates,
-        )
+        """在本人双盲道场局下单或分配主线卡位权重（默认 compact=True 增量裁剪会话）。"""
+        return _run("dojo_order", token, session_epoch=session_epoch, dojo_uid=dojo_uid, side=side, thesis=thesis, stop_loss_1r=stop_loss_1r, candidate_id=candidate_id, qty=qty, position_pct=position_pct, weight=weight, order_type=order_type, price=price, rejected_candidates=rejected_candidates, compact=compact)
 
     @mcp.tool()
     def dojo_reveal(
-        session_epoch: int,
-        dojo_uid: str,
-        allocations: dict[str, float] | None = None,
-        token: str | None = None,
+        session_epoch: int, dojo_uid: str, allocations: dict[str, float] | None = None,
+        compact: bool = True, token: str | None = None,
     ) -> dict[str, Any]:
-        """破壁揭晓本人双盲道场局，获取评分与复盘报告。"""
-        return _run("dojo_reveal", token, session_epoch=session_epoch, dojo_uid=dojo_uid, allocations=allocations)
+        """破壁揭晓本人双盲道场局，获取评分与复盘报告（默认 compact=True）。"""
+        return _run("dojo_reveal", token, session_epoch=session_epoch, dojo_uid=dojo_uid, allocations=allocations, compact=compact)
 
     # ---------------- E. 全景时光机战役（7 工具）与自主进化工具 ----------------
     register_replay_tools(mcp, _run)
@@ -493,18 +466,25 @@ def _make_http_handlers(service: ArenaService):
             req_skill_dir, skill_dir_ok = validate_skill_dir(body.get("skill_dir"))
             if not skill_dir_ok:
                 return JSONResponse({"ok": False, "error": "invalid_skill_dir", "message": "skill_dir 非法：拒绝包含 .. 或越界的路径"}, status_code=400)
+            req_seat_dir, seat_dir_ok = validate_skill_dir(body.get("seat_dir"), require_abs=True)
+            if not seat_dir_ok:
+                return JSONResponse({"ok": False, "error": "invalid_seat_dir", "message": "seat_dir 非法：须为绝对路径且不含 .. 或特殊字符"}, status_code=400)
+            seat_only = bool(body.get("seat_only", False))
             req_bind_tag = str(body.get("bind_tag") or "").strip()[:96]
             req_cwd = str(body.get("cwd") or "").strip()[:260]
             other_sids = {str((o.get("bound_session") or {}).get("session_id") or "").strip() for o in (service.storage.list_seats() or []) if isinstance(o, dict) and str(o.get("agent_id") or "").lower() != seat["agent_id"] and str(o.get("status") or "") != "PAUSED" and str((o.get("bound_session") or {}).get("state") or "BOUND").upper() != "LOST"} - {""}
             bound_sess = auto_bind_calling_session(
                 seat["agent_id"], seat.get("name") or "", bind_tag=req_bind_tag, caller_cwd=req_cwd, exclude_session_ids=other_sids,
             )
+            eff_seat_dir = req_seat_dir or service.storage.seat_dir(seat["agent_id"]).as_posix()
             if seat.get("_is_pending_invite") and seat.get("_pending_invite_id"):
-                seat = mark_invite_bootstrapped(service.storage, str(seat["_pending_invite_id"]), skill_dir=req_skill_dir, bound_session=bound_sess)
-            elif req_skill_dir or bound_sess is not None:
+                seat = mark_invite_bootstrapped(service.storage, str(seat["_pending_invite_id"]), skill_dir=req_skill_dir, seat_dir=eff_seat_dir, bound_session=bound_sess)
+            elif req_skill_dir or req_seat_dir or bound_sess is not None:
                 def _upd(s: dict[str, Any]) -> None:
                     if req_skill_dir:
                         s["skill_dir"] = req_skill_dir
+                    if req_seat_dir:
+                        s["seat_dir"] = req_seat_dir
                     if bound_sess is not None:
                         s["bound_session"] = bound_sess
                         s["wake_transport"] = "bound_session"
@@ -512,7 +492,7 @@ def _make_http_handlers(service: ArenaService):
             host_hdr = str(request.headers.get("host") or f"{DEFAULT_MCP_HOST}:{DEFAULT_MCP_PORT}").strip()
             scheme = str(request.url.scheme or "http")
             http_base = sanitize_http_base(body.get("http_base"), f"{scheme}://{host_hdr}".rstrip("/"))
-            bundle = build_bootstrap_bundle(seat, http_base=http_base, raw_token=tok)
+            bundle = build_bootstrap_bundle(seat, http_base=http_base, raw_token=tok, seat_only=seat_only, base_dir=service.storage.base_dir)
             shash = str(bundle.get("skill_bundle_hash") or "")
             if shash and not seat.get("_is_pending_invite") and seat.get("agent_id"):
                 service.storage.mutate_seat(

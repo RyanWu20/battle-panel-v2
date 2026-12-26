@@ -124,7 +124,7 @@ await new Promise((r) => setTimeout(r, 40));
 // 验证外盘 sim_sealed 温柔提示且无红错
 const rFootText = (host.querySelector('[data-hero-ft="R"]') || {{}}).textContent || '';
 const heroGlobalErr = card._it.hero.globalErr;
-const hs300PctFrame1 = card._it.hero.aSeries['000300.SH'] ? card._it.hero.aSeries['000300.SH'].lastPct : null;
+const hs300PctFrame1 = card._it.hero.aSeries['880008.SH'] ? card._it.hero.aSeries['880008.SH'].lastPct : null;
 const firstCell = host.querySelector('.ig-cell');
 const cellCtx = firstCell ? {{
   ctx: firstCell.getAttribute('data-ctx'),
@@ -145,7 +145,7 @@ const callsBeforeTick = calls.length;
 frame = 2;
 await card.onSimClockChange({{ dateChanged: false, revealChanged: false }});
 const tickCalls = calls.slice(callsBeforeTick);
-const hs300PctFrame2 = card._it.hero.aSeries['000300.SH'] ? card._it.hero.aSeries['000300.SH'].lastPct : null;
+const hs300PctFrame2 = card._it.hero.aSeries['880008.SH'] ? card._it.hero.aSeries['880008.SH'].lastPct : null;
 const panicValAfterTick = card._it.panic ? card._it.panic.value : null;
 const activeTabBtn = host.querySelector('[data-wb-tab][aria-selected="true"]');
 const activeTabAfterTick = activeTabBtn ? activeTabBtn.getAttribute('data-wb-tab') : '';
@@ -190,7 +190,7 @@ console.log(JSON.stringify({{
     assert "回放态已封存外盘" in out["rFootText"]
     assert out["heroGlobalErr"] == ""
     assert out["hs300PctFrame1"] is not None and out["hs300PctFrame2"] is not None
-    assert out["hs300PctFrame2"] != out["hs300PctFrame1"], "第 2 帧起共享指数 000300.SH 必须同步更新"
+    assert out["hs300PctFrame2"] != out["hs300PctFrame1"], "第 2 帧起共享指数 880008.SH 必须同步更新"
     assert out["panicValAfterTick"] == 32, "同日推进必须静默刷新 /api/panic 更新恐慌读数"
     assert out["cellCtx"] and out["cellCtx"]["ctx"] == "stock" and out["cellCtx"]["code"] and out["cellCtx"]["name"]
     assert out["keptKBarsOnSameDay"] is True
@@ -354,17 +354,23 @@ const card = mod.default.cards[0];
 const host = document.getElementById('host');
 await card.mount(host, {{ api }});
 
-// 1. 切入「龙队穿透」子 Tab，首次加载 09:35
+// 1. 切入「龙队穿透」子 Tab：默认直落「历史穿透」，再切「盘中追踪」首次加载 09:35
 host.querySelector('[data-wb-tab="penetration"]').click();
 await new Promise((r) => setTimeout(r, 30));
-const callsAfterOpen = penCalls.length;
-const textAt0935 = host.textContent || '';
+const defaultIsHistory = histCalls.length >= 1;
+const penBaseBeforeLive = penCalls.length;
+const liveBtn = host.querySelector('[data-dp-track="live"]');
+if (liveBtn) liveBtn.click();
+await new Promise((r) => setTimeout(r, 30));
+const callsAfterOpen = penCalls.length - penBaseBeforeLive;
+const textAt0935 = host.querySelector('[data-wb-panel="penetration"]')?.textContent || '';
 
 // 2. 同日步进到 09:40：必须自动刷新且不带 force=1、不闪烁占位文案
+const beforeTick0940 = penCalls.length;
 simTime = '09:40:00';
 await card.onSimClockChange({{ dateChanged: false, revealChanged: false }});
-const callsAfterTick = penCalls.slice(callsAfterOpen);
-const textAt0940 = host.textContent || '';
+const callsAfterTick = penCalls.slice(beforeTick0940);
+const textAt0940 = host.querySelector('[data-wb-panel="penetration"]')?.textContent || '';
 
 // 3. 切走至「板块轨迹」后步进到 09:45：不发多余请求；切回「龙队穿透」自动追平 09:45
 host.querySelector('[data-wb-tab="sector"]').click();
@@ -376,9 +382,10 @@ const callsDuringHidden = penCalls.length - beforeHiddenTick;
 host.querySelector('[data-wb-tab="penetration"]').click();
 await new Promise((r) => setTimeout(r, 30));
 const callsAfterReturn = penCalls.length - beforeHiddenTick;
-const textAt0945 = host.textContent || '';
+const textAt0945 = host.querySelector('[data-wb-panel="penetration"]')?.textContent || '';
 
 // 4. 换日后切至「历史穿透」：应重拉历史接口（不留旧日缓存）
+const histBeforeDateChange = histCalls.length;
 simDate = '20261205';
 simTime = '09:35:00';
 await card.onSimClockChange({{ dateChanged: true, revealChanged: false }});
@@ -388,6 +395,7 @@ await new Promise((r) => setTimeout(r, 30));
 
 await card.unmount();
 console.log(JSON.stringify({{
+  defaultIsHistory,
   callsAfterOpen,
   tickPenCalls: callsAfterTick,
   has0935: textAt0935.includes('09:35'),
@@ -395,10 +403,11 @@ console.log(JSON.stringify({{
   callsDuringHidden,
   callsAfterReturn,
   has0945: textAt0945.includes('09:45'),
-  histCallsCount: histCalls.length,
+  histCallsCount: histCalls.length - histBeforeDateChange,
 }}));
 """
     out = _run_node(script)
+    assert out["defaultIsHistory"] is True, "龙队穿透独立 Tab 默认应直落「历史穿透」"
     assert out["callsAfterOpen"] == 1
     assert out["has0935"] is True
     assert out["tickPenCalls"] == ["/api/p/intraday/penetration-intraday"], "同日推进应自动静默刷新且不附带 force=1"

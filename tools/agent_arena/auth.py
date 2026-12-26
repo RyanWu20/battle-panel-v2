@@ -21,6 +21,56 @@ from tools.agent_arena.storage import (
 )
 
 VALID_STYLE_PROFILES: tuple[str, ...] = ("balanced", "short_term", "value")
+VALID_SEAT_SCOPES: tuple[str, ...] = ("full_trade", "readonly_companion")
+DEFAULT_SEAT_SCOPE = "full_trade"
+READONLY_ALWAYS_BLOCKED_TOOLS: frozenset[str] = frozenset({
+    "place_order",
+    "cancel_order",
+    "record_pass",
+    "set_wake_rules",
+    "dojo_order",
+    "arena_save_debrief",
+    "reset_cash",
+    "reset_account",
+    "reset_universe",
+})
+
+
+def normalize_seat_scope(raw: Any) -> str:
+    val = str(raw or DEFAULT_SEAT_SCOPE).strip().lower()
+    if val not in VALID_SEAT_SCOPES:
+        raise ArenaValidationError(f"不支持的 scope: {raw!r}（可选 {VALID_SEAT_SCOPES}）", error_code="invalid_scope")
+    return val
+
+
+def is_write_tool_call(tool_name: str, kwargs: dict[str, Any] | None = None) -> bool:
+    tn = str(tool_name or "").strip()
+    if tn in READONLY_ALWAYS_BLOCKED_TOOLS or tn.startswith("reset_"):
+        return True
+    kw = kwargs if isinstance(kwargs, dict) else {}
+    if tn == "manage_cond_order":
+        return str(kw.get("action") or "").strip().lower() != "list"
+    if tn == "manage_playbooks":
+        return str(kw.get("action") or "list").strip().lower() != "list"
+    if tn == "arena_onboard":
+        return str(kw.get("action") or "status").strip().lower() != "status"
+    if tn == "update_pet_profile":
+        return any(kw.get(k) not in (None, "") for k in ("theme_color", "avatar", "chibi_skin", "name"))
+    return False
+
+
+def assert_write_scope(seat: dict[str, Any], *, action_label: str = "交易或状态写操作") -> None:
+    if str(seat.get("scope") or DEFAULT_SEAT_SCOPE).strip().lower() == "readonly_companion":
+        aid = str(seat.get("agent_id") or "")
+        raise ArenaForbiddenError(
+            f"席位 {aid} 当前为只读陪看模式（scope='readonly_companion'），网关已拦截写操作：{action_label}。",
+            error_code="READONLY_COMPANION_FORBIDDEN",
+            details={
+                "scope": "readonly_companion",
+                "blocked_action": action_label,
+                "fix_hint": "该席位仅允许只读行情/持仓查询；如需交易请由主人在面板切换为 full_trade 权限。",
+            },
+        )
 
 
 class ArenaError(Exception):
@@ -61,15 +111,21 @@ class ArenaForbiddenError(ArenaError):
 
 class ArenaEpochConflictError(ArenaError):
     def __init__(self, *, provided: int | None, current: int) -> None:
+        is_higher = provided is not None and provided > current
+        err_code = "epoch_invalid" if is_higher else "session_superseded"
+        msg = (
+            f"写操作被拒：传入 session_epoch 大于当前有效代次（provided_epoch={provided}, current_epoch={current}），请直接改用 session_epoch={current} 重试（无需重新 resume）。"
+            if is_higher
+            else f"写操作被拒：传入 session_epoch 已落后于当前有效代次（provided_epoch={provided}, current_epoch={current}），请改用 session_epoch={current} 重试。"
+        )
         super().__init__(
-            f"写操作被拒：当前席位已由新会话接管（provided_epoch={provided}, current_epoch={current}），"
-            "请调用 arena_resume() 接管或仅执行只读查询。",
+            msg,
             status_code=409,
-            error_code="session_superseded",
+            error_code=err_code,
             details={
                 "provided_epoch": provided,
                 "current_epoch": current,
-                "fix_hint": "若你是主对话窗口请调用 arena_resume() 获取最新 session_epoch；若你是后台伴生 Python 脚本，请在写操作中传 client_role='script' 免受聊天窗口切换代次影响。",
+                "fix_hint": f"请改用 session_epoch={current} 重试（无需重新调用 arena_resume()，避免误自增代次）；若你是后台伴生脚本请传 client_role='script'。",
             },
         )
 
@@ -162,6 +218,7 @@ class AuthManager:
         theme_color: str = "",
         avatar: Any = None,
         onboarding_mode: str = "standard",
+        scope: str = DEFAULT_SEAT_SCOPE,
     ) -> tuple[dict[str, Any], str]:
         aid = validate_agent_id(agent_id)
         style = str(style_profile or "balanced").strip().lower()
@@ -173,6 +230,7 @@ class AuthManager:
         ob_mode = str(onboarding_mode or "standard").strip().lower()
         if ob_mode not in ("novice", "standard", "autonomous"):
             raise ArenaValidationError(f"不支持的 onboarding_mode: {onboarding_mode!r}（可选 ('novice', 'standard', 'autonomous')）")
+        norm_scope = normalize_seat_scope(scope)
         existing = self.storage.list_seats()
         if any(s.get("agent_id") == aid for s in existing):
             raise ArenaValidationError(f"席位已存在: {aid}")
@@ -189,6 +247,8 @@ class AuthManager:
             "name": str(name or aid).strip() or aid,
             "style_profile": style,
             "onboarding_mode": ob_mode,
+            "scope": norm_scope,
+            "seat_dir": self.storage.seat_dir(aid).as_posix(),
             "theme_color": chosen_color,
             "avatar": norm_av,
             "sim_uid": f"arena_{aid}",
@@ -315,7 +375,35 @@ class AuthManager:
 
         return self.storage.mutate_seat(matched_id, _touch)
 
+    def set_seat_scope(self, agent_id: str, scope: str) -> dict[str, Any]:
+        aid = validate_agent_id(agent_id)
+        norm_scope = normalize_seat_scope(scope)
+        try:
+            return self.storage.mutate_seat(aid, lambda s: s.__setitem__("scope", norm_scope))
+        except KeyError as exc:
+            raise ArenaValidationError(str(exc)) from None
+
+    def assert_token_write_allowed(self, raw_token: str | None, tool_name: str, kwargs: dict[str, Any] | None = None) -> None:
+        if not is_write_tool_call(tool_name, kwargs):
+            return
+        tok = str(raw_token or "").strip()
+        if not tok:
+            return
+        for seat in self.storage.list_seats():
+            if verify_token_hash(tok, str(seat.get("token_hash") or "")):
+                assert_write_scope(seat, action_label=tool_name)
+                return
+        from tools.agent_arena.invites_gateway import authenticate_pending_invite  # noqa: PLC0415
+
+        try:
+            pending = authenticate_pending_invite(self.storage, tok, allow_pending=True)
+        except ArenaError:
+            return
+        if pending is not None:
+            assert_write_scope(pending, action_label=tool_name)
+
     def require_write_epoch(self, seat: dict[str, Any], session_epoch: int | None, *, client_role: str = "main") -> int:
+        assert_write_scope(seat)
         current = int(seat.get("session_epoch") or 0)
         if current < 1:
             raise ArenaValidationError(

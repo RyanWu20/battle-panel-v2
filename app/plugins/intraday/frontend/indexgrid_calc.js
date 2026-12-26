@@ -147,3 +147,87 @@ export function applyOrder(codes, order) {
   const ord = Array.isArray(order) ? order : [], rank = (ts) => { const i = ord.indexOf(ts); return i < 0 ? Number.MAX_SAFE_INTEGER : i; };
   return (codes || []).map((c, i) => ({ c, i })).sort((a, b) => (rank(a.c.ts) - rank(b.c.ts)) || (a.i - b.i)).map((x) => x.c);
 }
+
+export function timeToSlot(hhmmStr, slots) {
+  const s = String(hhmmStr || '').trim().slice(0, 5);
+  const m = /^(\d{2}):(\d{2})$/.exec(s);
+  if (!m) return -1;
+  const arr = (Array.isArray(slots) && slots.length) ? slots : null;
+  if (arr) {
+    const exact = arr.indexOf(s);
+    if (exact >= 0) return exact;
+  }
+  const mins = Number(m[1]) * 60 + Number(m[2]);
+  if (mins < 570 || mins > 900) return -1;
+  if (mins <= 690) return mins - 570;
+  if (mins <= 780) return arr ? Math.min(120, arr.length - 1) : 120;
+  const idx = 120 + (mins - 780);
+  return arr ? (idx < arr.length ? idx : arr.length - 1) : (idx < SLOT_N ? idx : SLOT_N - 1);
+}
+
+export function buildAmvSlotSeries(summary, code, slots, dayDate8 = '') {
+  if (!summary?.ok || !code) return null;
+  const box = summary.idx_amv_series;
+  if (!box || !Array.isArray(box.ts) || !box.codes || typeof box.codes !== 'object') return null;
+  const dA = String(dayDate8 || '').replace(/\D/g, '').slice(0, 8);
+  const dB = String(summary.date || '').replace(/\D/g, '').slice(0, 8);
+  if (dA && dB && dA !== dB) return null;
+  const vals = box.codes[String(code).trim().toUpperCase()];
+  if (!Array.isArray(vals) || !vals.length) return null;
+  const n = (Array.isArray(slots) && slots.length) ? slots.length : SLOT_N;
+  const out = new Array(n).fill(null);
+  let count = 0;
+  const len = Math.min(box.ts.length, vals.length);
+  for (let i = 0; i < len; i += 1) {
+    const v = finite(vals[i]);
+    if (v == null) continue;
+    const idx = timeToSlot(box.ts[i], slots);
+    if (idx >= 0 && idx < n) { out[idx] = v; count += 1; }
+  }
+  return count > 0 ? out : null;
+}
+
+export function mergeAmvSeries(histArr, liveArr, n = SLOT_N) {
+  const len = Math.max(0, Number(n) || SLOT_N);
+  if (!len) return null;
+  const out = new Array(len).fill(null);
+  let count = 0;
+  if (Array.isArray(histArr)) {
+    for (let i = 0; i < Math.min(len, histArr.length); i += 1) {
+      const v = finite(histArr[i]);
+      if (v != null) { out[i] = v; count += 1; }
+    }
+  }
+  if (Array.isArray(liveArr)) {
+    for (let i = 0; i < Math.min(len, liveArr.length); i += 1) {
+      const v = finite(liveArr[i]);
+      if (v != null) { if (out[i] == null) count += 1; out[i] = v; }
+    }
+  }
+  return count > 0 ? out : null;
+}
+
+export function amvOverlayPath(pts, half, h = PRICE_H, w = VIEW_W, maxGap = 10) {
+  const arr = pts || [], n = arr.length;
+  if (n < 2) return '';
+  const span = half > 0 ? half : MIN_HALF_PCT;
+  const gapLim = (typeof maxGap === 'number' && maxGap >= 0) ? maxGap : 10;
+  let d = '', count = 0, lastIdx = -1;
+  for (let i = 0; i < n; i += 1) {
+    const v = finite(arr[i]);
+    if (v == null) continue;
+    const pen = lastIdx >= 0 && (i - lastIdx) <= gapLim;
+    d += `${pen ? 'L' : 'M'}${xOf(i, n, w).toFixed(1)} ${yOf(v, span, h).toFixed(1)} `;
+    lastIdx = i;
+    count += 1;
+  }
+  return count >= 2 ? d.trim() : '';
+}
+
+export function amvDotPoint(slotIdx, val, half, h = PRICE_H, n = SLOT_N, w = VIEW_W) {
+  const v = finite(val);
+  if (v == null) return null;
+  const span = half > 0 ? half : MIN_HALF_PCT;
+  const idx = Math.max(0, Math.min(Math.max(1, n - 1), Math.round(slotIdx || 0)));
+  return { x: xOf(idx, n, w), y: yOf(v, span, h) };
+}
