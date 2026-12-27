@@ -15,9 +15,10 @@ async function reqJson(method, url, body, { timeoutMs = TIMEOUT_FAST_MS, signal 
     signal.addEventListener('abort', onExtAbort, { once: true });
   }
   const timer = timeoutMs > 0 ? setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs) : null;
-  const opts = method === 'POST'
-    ? { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}), signal: ctrl.signal }
-    : { headers: { Accept: 'application/json' }, signal: ctrl.signal };
+  const hasBody = method === 'POST' || method === 'PUT' || method === 'PATCH';
+  const opts = hasBody
+    ? { method, headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}), signal: ctrl.signal }
+    : { method, headers: { Accept: 'application/json' }, signal: ctrl.signal };
   try {
     const res = await fetch(url, opts), txt = await res.text();
     let data = null, isJson = false;
@@ -33,7 +34,7 @@ async function reqJson(method, url, body, { timeoutMs = TIMEOUT_FAST_MS, signal 
 }
 
 export function initShellAiConcept({ openHostSettings, doRestart, toast }) {
-  let hostsSnap = { hosts: [], by_id: {}, active_host_id: 'web_ai', preferred_host: '', recommended_host: 'web_ai' };
+  let hostsSnap = { hosts: [], ui_hosts: [], by_id: {}, active_host_id: 'clipboard::web_default', preferred_host: '', recommended_host: 'clipboard::web_default' };
   let modal = null, bundle = null, loadState = 'idle', loadError = null, activeTab = 'workshop';
   let mode = 'master', conceptName = '', extraNote = '', forceOverwrite = false, busyDispatch = false;
   let selectedHostId = '', activeRun = null, statusMsg = '', statusKind = '', pasteOpen = false, pasteDraft = '';
@@ -42,8 +43,9 @@ export function initShellAiConcept({ openHostSettings, doRestart, toast }) {
   const say = (m) => toast?.(m);
   const stopPoll = () => { pollToken += 1; if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; } };
   const isHostAllowed = (h) => !!h && (mode === 'card' || Number(h.tier || 3) <= 2);
+  const rosterHosts = () => (Array.isArray(hostsSnap.ui_hosts) && hostsSnap.ui_hosts.length ? hostsSnap.ui_hosts : (Array.isArray(hostsSnap.hosts) ? hostsSnap.hosts : []));
   const curHostObj = () => {
-    const hosts = Array.isArray(hostsSnap.hosts) ? hostsSnap.hosts : [];
+    const hosts = rosterHosts();
     const hit = hosts.find((h) => h.id === selectedHostId && h.available && isHostAllowed(h));
     if (hit) return hit;
     return hosts.find((h) => h.available && isHostAllowed(h)) || hosts.find((h) => isHostAllowed(h)) || null;
@@ -53,7 +55,7 @@ export function initShellAiConcept({ openHostSettings, doRestart, toast }) {
   };
 
   const renderHostBar = () => {
-    const hosts = Array.isArray(hostsSnap.hosts) ? hostsSnap.hosts : [];
+    const hosts = rosterHosts();
     if (!hosts.length) return '';
     const cur = curHostObj();
     if (cur && cur.id !== selectedHostId) selectedHostId = cur.id;
@@ -74,7 +76,7 @@ export function initShellAiConcept({ openHostSettings, doRestart, toast }) {
       : '';
     return `<div class="air-hostbar"><div class="air-seg" role="group" aria-label="更新范围">`
       + `<button type="button" class="air-seg-b${mode === 'master' ? ' active' : ''}" data-aic-mode="master">📊 全量总表周更（Tier 1/2）</button>`
-      + `<button type="button" class="air-seg-b${mode === 'card' ? ' active' : ''}" data-aic-mode="card">🗂 单概念概况卡（全宿主含豆包）</button>`
+      + `<button type="button" class="air-seg-b${mode === 'card' ? ' active' : ''}" data-aic-mode="card">🗂 单概念概况卡（全宿主含网页端）</button>`
       + `</div></div>${cardPicker}`;
   };
 
@@ -111,7 +113,7 @@ export function initShellAiConcept({ openHostSettings, doRestart, toast }) {
         + `${isActive ? '<button type="button" class="btn danger" data-aic="cancel-run">⏹ 停止监听</button>' : ''}</div>`
         + `${watchCmd ? `<pre class="air-pre">${esc(watchCmd)}</pre>` : ''}`;
     } else {
-      const hasCb = activeRun?.host_id === 'web_ai' && activeRun?.clipboard_prompt;
+      const hasCb = Boolean(activeRun?.clipboard_prompt) || activeRun?.status === 'WAITING_PASTE';
       const pasteBox = pasteOpen ? `<div class="air-paste-box"><label class="air-lbl" for="aic-paste-in">粘贴网页端完整回复（含首尾 BP-RUN 信封）：</label><textarea id="aic-paste-in" class="rl-ta" rows="5" placeholder="Ctrl+V 粘贴完整回复…">${esc(pasteDraft)}</textarea><div class="air-ops"><button type="button" class="btn primary" data-aic="submit-paste">✓ 校验信封与章节并落盘</button><button type="button" class="btn" data-aic="toggle-paste">收起</button></div></div>` : '';
       actionBlock = `<div class="air-hint">剪贴板闭环（单概念卡）：内置前复权量化切片与防串台 <code>BP-RUN</code> 信封，生成后一键粘贴即完成溯源校验与原子落盘。</div>`
         + `<div class="air-ops"><button type="button" class="btn primary" data-aic="dispatch"${busyDispatch ? ' disabled' : ''}>📋 生成并复制完整提示词（含 BP-RUN 信封）</button>`
@@ -250,7 +252,7 @@ export function initShellAiConcept({ openHostSettings, doRestart, toast }) {
     if (seq !== openSeq || signal.aborted) return;
     if (hRes.status === 'fulfilled') {
       hostsSnap = hRes.value;
-      if (!selectedHostId) selectedHostId = hostsSnap.preferred_host || hostsSnap.active_host_id || hostsSnap.recommended_host || 'web_ai';
+      if (!selectedHostId) selectedHostId = hostsSnap.preferred_host || hostsSnap.active_host_id || hostsSnap.recommended_host || 'clipboard::web_default';
     }
     if (pRes.status === 'fulfilled') {
       bundle = pRes.value;

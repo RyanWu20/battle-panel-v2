@@ -111,6 +111,11 @@ def test_bridge_hosts_select_locator_and_replay_guards(tmp_path: Path, monkeypat
         try:
             assert client.get("/api/ai/review/prompt").status_code == 409
             assert client.post("/api/ai/hosts/select", json={"host_id": "web_ai"}).status_code == 409
+            assert client.post("/api/ai/hosts/pair/init", json={}).status_code == 409
+            assert client.post("/api/ai/hosts/pair/claim", json={}).status_code == 409
+            assert client.post("/api/ai/hosts/pair/confirm", json={}).status_code == 409
+            assert client.post("/api/ai/hosts/pair/clipboard", json={}).status_code == 409
+            assert client.delete("/api/ai/hosts/hermes::quant_v1").status_code == 409
             assert client.post("/api/ai/runs", json={"task_type": "daily_review"}).status_code == 409
             assert client.post("/api/ai/runs/x/commit", json={}).status_code == 409
             assert client.post("/api/ai/runs/x/cancel").status_code == 409
@@ -301,4 +306,64 @@ def test_ai_concept_prompt_and_bridge_commit_gate(tmp_path: Path, monkeypatch) -
             contract._HOOKS.pop("concept.reset_cache", None)  # noqa: SLF001
         else:
             contract._HOOKS["concept.reset_cache"] = saved_hook  # noqa: SLF001
+
+
+def test_dynamic_host_pairing_http_clipboard_unbind_and_shadow_routes(tmp_path: Path, monkeypatch) -> None:
+    import re
+    from tools import shadow_check
+
+    _seed_ai_ws(tmp_path, monkeypatch)
+    app = create_app(plugins_dir=tmp_path / "empty_plugins", web_dir=paths.WEB_DIR)
+    with TestClient(app) as client:
+        # OpenAPI routes must be declared in shadow_check.DECLARED_NEW_ROUTES
+        oas_paths = set((client.get("/openapi.json").json().get("paths") or {}).keys())
+        ai_paths = {p for p in oas_paths if p.startswith("/api/ai/")}
+        assert ai_paths.issubset(set(shadow_check.DECLARED_NEW_ROUTES.keys()))
+
+        # 1) Two-step HTTP pairing: init -> claim (yellow) -> replay rejected -> confirm (green)
+        r_init = client.post("/api/ai/hosts/pair/init", json={})
+        assert r_init.status_code == 200
+        init_doc = r_init.json()
+        m_tok = re.search(r"bp_pair_[A-Za-z0-9_-]{16,}", init_doc["prompt_text"])
+        assert m_tok is not None
+        tok = m_tok.group(0)
+
+        r_claim = client.post("/api/ai/hosts/pair/claim", json={"pair_token": tok, "host_name": "Hermes", "sub_agent_name": "quant_v1"})
+        assert r_claim.status_code == 200 and r_claim.json()["status"] == "CONNECTING"
+        assert client.post("/api/ai/hosts/pair/claim", json={"pair_token": tok, "host_name": "Hermes"}).status_code == 400
+
+        # Unsafe HTTP port (panel self port 8810 even with spoofed body panel_port, or public URL) rejected with 400
+        c_doc = r_claim.json()
+        r_spoof_port = client.post("/api/ai/hosts/pair/confirm", json={
+            "pair_id": c_doc["pair_id"], "handshake_nonce": c_doc["handshake_nonce"],
+            "panel_port": 9999, "call_mode": "http", "transport": {"http_url": "http://127.0.0.1:8810/api/ai/runs"},
+        })
+        assert r_spoof_port.status_code == 400 and r_spoof_port.json()["error_code"] == "UNSAFE_HTTP_ENDPOINT"
+        r_bad_url = client.post("/api/ai/hosts/pair/confirm", json={
+            "pair_id": c_doc["pair_id"], "handshake_nonce": c_doc["handshake_nonce"],
+            "call_mode": "http", "transport": {"http_url": "https://evil.example.com/hook"},
+        })
+        assert r_bad_url.status_code == 400 and r_bad_url.json()["error_code"] == "UNSAFE_HTTP_ENDPOINT"
+
+        r_conf = client.post("/api/ai/hosts/pair/confirm", json={
+            "pair_id": c_doc["pair_id"], "handshake_nonce": c_doc["handshake_nonce"],
+            "display_name": "Hermes · 量化一号", "call_mode": "file-semi-auto",
+        })
+        assert r_conf.status_code == 200 and r_conf.json()["status"] == "MOUNTED"
+        assert r_conf.json()["agent_key"] == "hermes::quant_v1"
+
+        # 2) Clipboard pairing forces call_mode="clipboard" even if JSON payload claims "cli"
+        r_init2 = client.post("/api/ai/hosts/pair/init").json()
+        tok2 = re.search(r"bp_pair_[A-Za-z0-9_-]{16,}", r_init2["prompt_text"]).group(0)  # type: ignore[union-attr]
+        r_cb = client.post("/api/ai/hosts/pair/clipboard", json={
+            "pasted_text": f'<!-- BP-PAIR:{tok2} -->{{"host_name":"WebBot","sub_agent_name":"chat","call_mode":"cli","transport":{{"cli_bin":"cmd.exe"}}}}<!-- /BP-PAIR -->',
+        })
+        assert r_cb.status_code == 200 and r_cb.json()["host"]["call_mode"] == "clipboard" and r_cb.json()["host"]["tier"] == 3
+
+        # 3) Builtin clipboard::web_default delete refused with 400; custom agent delete succeeds
+        r_prot = client.delete("/api/ai/hosts/clipboard::web_default")
+        assert r_prot.status_code == 400 and r_prot.json()["error_code"] == "BUILTIN_HOST_PROTECTED"
+
+        r_del = client.delete("/api/ai/hosts/hermes::quant_v1")
+        assert r_del.status_code == 200 and "hermes::quant_v1" not in r_del.json()["by_id"]
 

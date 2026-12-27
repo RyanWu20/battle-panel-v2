@@ -61,7 +61,7 @@ DECLARED_NEW_ROUTES: dict[str, str] = {
     **_prefixed("/api/p/score/", ("hints_map", "left_div", "sector_map", "strategy_map"), "六维打分映射/背离只读接口（score，2026-12-08）"),
     **_prefixed("/api/p/sector/", ("card", "spark", "intraday", "track", "track_backfill_status", "mainline", "mainline_v3", "migration_panel", "validity_60d"), "板块迷你卡/轨迹/0AMV 主线/分位迁移/近60日效度只读接口（sector）"),
     **_prefixed("/api/themes", ("", "/import", "/{pack_id}"), "开源主题包发现/导入/移除接口（core，2026-12-11）"),
-    **_prefixed("/api/ai/", ("hosts", "hosts/select", "runs", "runs/{run_id}", "runs/{run_id}/commit", "runs/{run_id}/cancel", "review/prompt", "concept/prompt", "ask/prompts", "ask/prompt"), "无 API 宿主桥接/工单/复盘与概念追踪提示词/随手问只读快照接口（core，2026-12-26）"),
+    **_prefixed("/api/ai/", ("hosts", "hosts/select", "hosts/pair/init", "hosts/pair/claim", "hosts/pair/confirm", "hosts/pair/clipboard", "hosts/{agent_key}", "runs", "runs/{run_id}", "runs/{run_id}/commit", "runs/{run_id}/cancel", "review/prompt", "concept/prompt", "ask/prompts", "ask/prompt"), "无 API 宿主桥接/动态自注册/工单/复盘与概念追踪提示词/随手问只读快照接口（core，2026-12-27）"),
     **_prefixed("/api/real_ledger", ("", "/parse", "/import", "/delete", "/batch_watchlist"), "只读真实账本查询/解析/导入/同步接口（core，2026-12-14）"),
     **_prefixed("/api/p/kline/", ("sparks", "dna/{ts_code}", "tianyan/{ts_code}", "overview/{ts_code}", "skeleton/{ts_code}"), "K 线迷你线/Stock-DNA/主力持仓/概览/自适应操盘骨架接口（kline）"),
     **_prefixed("/api/p/watchlist/", ("enriched", "state", "search", "add", "remove", "move", "reorder", "group/add", "group/rename", "group/remove", "group/reorder"), "自选池列表/检索/增删移排接口（watchlist）"),

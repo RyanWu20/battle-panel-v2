@@ -23,7 +23,9 @@ ASSET_PREFIXES: tuple[str, ...] = ("frontend/", "assets/")
 _SIM_BLOCKED_CONTROL_PATHS: frozenset[str] = frozenset({
     "/api/notify/enqueue", "/api/notify/test", "/api/news/ingest",
     "/api/shell/run-script", "/api/shell/restart",
-    "/api/ai/hosts/select", "/api/ai/runs", "/api/themes/import",
+    "/api/ai/hosts/select", "/api/ai/hosts/pair/init", "/api/ai/hosts/pair/claim",
+    "/api/ai/hosts/pair/confirm", "/api/ai/hosts/pair/clipboard",
+    "/api/ai/runs", "/api/themes/import",
 })
 QMT312_DIR = paths.WS / "envs" / "qmt312"
 
@@ -301,7 +303,7 @@ def create_app(plugins_dir: Path | str | None = None, web_dir: Path | str | None
         res.setdefault("status", "queued" if res.get("ok") else "failed")
         return JSONResponse(res)
 
-    _BRIDGE_STATUS = {"RUN_NOT_FOUND": 404, "SLOT_BUSY": 409, "CONFLICT": 409, "FORMAL_REVIEW_EXISTS": 409, "CONTENT_SHRINK_GUARD": 409, "HOST_UNAVAILABLE": 503}
+    _BRIDGE_STATUS = {"RUN_NOT_FOUND": 404, "AGENT_NOT_FOUND": 404, "SLOT_BUSY": 409, "CONFLICT": 409, "FORMAL_REVIEW_EXISTS": 409, "CONTENT_SHRINK_GUARD": 409, "HOST_UNAVAILABLE": 503}
 
     async def _bridge_call(fn: Any, *args: Any, ro_msg: str | None = None, block_blind: bool = False) -> JSONResponse:
         if ro_msg and sim_clock.is_replay(): return _sim_ro_resp(ro_msg)
@@ -329,21 +331,43 @@ def create_app(plugins_dir: Path | str | None = None, web_dir: Path | str | None
         async def _ep(request: Request) -> JSONResponse: return await _run_json_post(request, fn, ro_msg, to_thread=to_thread)
         return _ep
 
+    def _srv_port(req: Request) -> int | None:
+        srv = req.scope.get("server")
+        return int(srv[1]) if isinstance(srv, (tuple, list)) and len(srv) >= 2 and srv[0] != "testserver" and srv[1] else (int(req.url.port) if req.url.port else None)
+
+    async def _bridge_json_post(request: Request, fn: Any, ro_msg: str, *, pass_port: bool = False, optional_body: bool = False) -> JSONResponse:
+        if sim_clock.is_replay(): return _sim_ro_resp(ro_msg)
+        body, err = (dict(await _json_opt(request) or {}), None) if optional_body else await _json_dict(request)
+        if err is not None or body is None: return err or _err_resp("需要 JSON 对象")
+        return await (_bridge_call(fn, body, _srv_port(request)) if pass_port else _bridge_call(fn, body))
+
     @app.get("/api/ai/hosts")
     async def ai_hosts_get() -> JSONResponse: return await _bridge_call(ai_review.get_hosts_snapshot)
 
     @app.post("/api/ai/hosts/select")
-    async def ai_hosts_select(request: Request) -> JSONResponse:
-        if sim_clock.is_replay(): return _sim_ro_resp("回放态禁止修改 AI 宿主偏好")
-        body, err = await _json_dict(request)
-        return err if err is not None else await _bridge_call(ai_review.select_host_and_locator, body)
+    async def ai_hosts_select(request: Request) -> JSONResponse: return await _bridge_json_post(request, ai_review.select_host_and_locator, "回放态禁止修改 AI 宿主偏好")
+
+    @app.post("/api/ai/hosts/pair/init")
+    async def ai_hosts_pair_init(request: Request) -> JSONResponse: return await _bridge_json_post(request, ai_review.init_host_pairing, "回放态禁止初始化 AI 宿主配对", pass_port=True, optional_body=True)
+
+    @app.post("/api/ai/hosts/pair/claim")
+    async def ai_hosts_pair_claim(request: Request) -> JSONResponse: return await _bridge_json_post(request, ai_review.claim_host_pairing, "回放态禁止申请接入 AI 宿主")
+
+    @app.post("/api/ai/hosts/pair/confirm")
+    async def ai_hosts_pair_confirm(request: Request) -> JSONResponse: return await _bridge_json_post(request, ai_review.confirm_host_pairing, "回放态禁止确认挂载 AI 宿主", pass_port=True)
+
+    @app.post("/api/ai/hosts/pair/clipboard")
+    async def ai_hosts_pair_clipboard(request: Request) -> JSONResponse: return await _bridge_json_post(request, ai_review.clipboard_host_pairing, "回放态禁止剪贴板挂载 AI 宿主")
+
+    @app.delete("/api/ai/hosts/{agent_key:path}")
+    async def ai_hosts_delete(agent_key: str) -> JSONResponse: return await _bridge_call(ai_review.delete_registered_host, agent_key, ro_msg="回放态禁止解绑 AI 宿主")
 
     @app.post("/api/ai/runs")
     async def ai_runs_create(request: Request) -> JSONResponse:
         if ai_ask.is_blind_replay(): return JSONResponse({"ok": False, "error": "sim_blind_blocked", "detail": "双盲训练模式禁止调用 AI，避免剧透历史走势"}, status_code=409)
         if sim_clock.is_replay(): return _sim_ro_resp("回放态禁止派发 AI 工单")
         body, err = await _json_dict(request)
-        return err if err is not None else await _bridge_call(ai_review.dispatch_bridge_run, body)
+        return err if err is not None else await _bridge_call(ai_review.dispatch_bridge_run, body, _srv_port(request))
 
     @app.get("/api/ai/runs/{run_id}")
     async def ai_runs_get(run_id: str) -> JSONResponse: return await _bridge_call(ai_review.poll_bridge_run, run_id)
@@ -512,7 +536,7 @@ def create_app(plugins_dir: Path | str | None = None, web_dir: Path | str | None
         if sim_ctx is None or sim_ctx.mode != "replay":
             return await call_next(request)
         norm_path = path.rstrip("/")
-        if norm_path in _SIM_BLOCKED_CONTROL_PATHS or (request.method in {"POST", "PUT", "DELETE", "PATCH"} and norm_path.startswith("/api/ai/runs/")):
+        if norm_path in _SIM_BLOCKED_CONTROL_PATHS or (request.method in {"POST", "PUT", "DELETE", "PATCH"} and (norm_path.startswith("/api/ai/runs/") or norm_path.startswith("/api/ai/hosts/"))):
             return _sim_ro_resp("回放态禁止触发实盘控制面操作")
         tok = sim_clock.set_sim_context(sim_ctx)
         try:
