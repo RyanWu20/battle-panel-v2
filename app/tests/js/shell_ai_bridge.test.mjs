@@ -92,3 +92,29 @@ test('hostStatusMeta maps yellow CONNECTING, gray EXPIRED, and green MOUNTED sta
   assert.equal(greenHttp.cls, 'is-ok');
   assert.match(greenHttp.text, /HTTP/);
 });
+
+test('groupHostRoster collapses multi-subagent hosts into 1 card with primary selection', async () => {
+  const { groupHostRoster } = await import('../../web/shell_ai_settings.js');
+  const hosts = [
+    { id: 'hana::agent-1', host_name: 'HANA', sub_agent_name: 'agent-1', locator_host: 'hana', status: 'MOUNTED', available: true },
+    { id: 'hana::hanako', host_name: 'HANA', sub_agent_name: 'hanako', locator_host: 'hana', status: 'MOUNTED', available: true },
+    { id: 'hana::data', host_name: 'HANA', sub_agent_name: 'data', locator_host: 'hana', status: 'MOUNTED', available: true },
+    { id: 'hermes::alpha', host_name: 'Hermes', sub_agent_name: 'alpha', status: 'MOUNTED', available: true },
+    { id: 'hermes::beta', host_name: 'Hermes', sub_agent_name: 'beta', status: 'MOUNTED', available: true },
+    { id: 'clipboard::web_default', host_name: '网页端', sub_agent_name: 'web_default', status: 'MOUNTED', available: true },
+  ];
+  const def = groupHostRoster(hosts);
+  assert.equal(def.length, 3);
+  assert.equal(def[0].key, 'hana');
+  assert.equal(def[0].multi, true);
+  assert.equal(def[0].primary.id, 'hana::hanako');
+  assert.equal(def[0].siblings.length, 2);
+  assert.equal(def[1].key, 'hermes');
+  assert.equal(def[1].multi, true);
+  assert.equal(def[1].primary.id, 'hermes::alpha');
+  assert.equal(def[2].multi, false);
+
+  const custom = groupHostRoster(hosts, { primaryByGroup: { hana: 'hana::data', hermes: 'hermes::beta' } });
+  assert.equal(custom[0].primary.id, 'hana::data');
+  assert.equal(custom[1].primary.id, 'hermes::beta');
+});
