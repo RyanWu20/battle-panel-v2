@@ -15,7 +15,7 @@ from tools.agent_bridge._common import (
     resolve_runtime_port, resolve_workspace_dir, to_posix_path,
 )
 from tools.agent_bridge.commit import commit_run_output, compute_file_sha256, format_bp_envelope
-from tools.agent_bridge.hosts import read_hana_server_info, resolve_active_host
+from tools.agent_bridge.hosts import HANA_PROBE_TIMEOUT_S, read_hana_server_info, resolve_active_host
 from tools.agent_bridge.policies import check_host_admission, get_task_policy, resolve_task_target
 from tools.agent_bridge.registry import validate_loopback_http_url
 
@@ -253,7 +253,7 @@ class HanaAdapter:
         req_fn, headers = http_request or _default_http_request, {"Authorization": f"Bearer {info['token']}"}
         poll_ok, is_streaming, messages_count = False, True, 0
         try:
-            s_resp = req_fn("GET", f"{info['base_url']}/api/sessions?namespace=all", headers=headers, timeout=4.0)
+            s_resp = req_fn("GET", f"{info['base_url']}/api/sessions?namespace=all", headers=headers, timeout=HANA_PROBE_TIMEOUT_S)
             if int(getattr(s_resp, "status_code", 0)) == 200:
                 s_raw = s_resp.json()
                 s_list = s_raw if isinstance(s_raw, list) else (s_raw.get("sessions") if isinstance(s_raw, dict) else [])
@@ -265,7 +265,7 @@ class HanaAdapter:
         except Exception:  # noqa: BLE001
             poll_ok = False
         with contextlib.suppress(Exception):
-            m_resp = req_fn("GET", f"{info['base_url']}/api/sessions/messages?sessionId={quote(sid)}", headers=headers, timeout=4.0)
+            m_resp = req_fn("GET", f"{info['base_url']}/api/sessions/messages?sessionId={quote(sid)}", headers=headers, timeout=HANA_PROBE_TIMEOUT_S)
             if int(getattr(m_resp, "status_code", 0)) == 200:
                 m_raw = m_resp.json()
                 m_list = m_raw if isinstance(m_raw, list) else (m_raw.get("messages") if isinstance(m_raw, dict) else [])

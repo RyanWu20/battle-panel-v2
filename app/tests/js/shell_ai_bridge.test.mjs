@@ -52,6 +52,8 @@ test('shell AI bridge wires new host/run endpoints, review event, and theme guar
   assert.match(drawer, /\/api\/ai\/ask\/prompt/);
   assert.match(drawer, /snapshot_preview/);
   assert.match(drawer, /data-open-kline/);
+  assert.equal(drawer.includes('一键复制含实时快照提示词'), false);
+  assert.match(drawer, /data-aid="copy-prompt"[^>]*>📋 提示词</);
 
   const ledger = read('shell_ledger.js');
   assert.match(ledger, /复制提示词给外部 AI 识图/);

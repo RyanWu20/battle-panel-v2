@@ -79,7 +79,7 @@ export function initShellAiDrawer({ openSettings, toast }) {
   function renderBody() {
     if (!els) return;
     const hostLabel = metaState.activeHost?.label || '';
-    const snapCard = curPromptText ? `<div class="aid-snap-card"><div class="aid-snap-ops"><button type="button" class="aid-btn is-primary" data-aid="copy-prompt">📋 一键复制含实时快照提示词（去豆包/宿主直接看答案）</button>${hasTier1() ? `<button type="button" class="aid-btn" data-aid="run-host"${running ? ' disabled' : ''}>✨ 通过 ${esc(hostLabel)} 后台直答</button>` : '<button type="button" class="aid-btn" data-aid="settings">⚙ 选定宿主</button>'}</div>${renderEntityChips()}${curSnapshot ? `<details class="aid-snap-fold"><summary>预览已打包事实快照（${curSnapshot.length} 字）</summary><pre class="aid-snap-pre">${esc(curSnapshot)}</pre></details>` : ''}</div>` : '';
+    const snapCard = curPromptText ? `<div class="aid-snap-card"><div class="aid-snap-ops">${hasTier1() ? `<button type="button" class="aid-btn is-primary" data-aid="run-host"${running ? ' disabled' : ''}>✨ 通过 ${esc(hostLabel)} 后台直答</button>` : '<button type="button" class="aid-btn is-primary" data-aid="settings">⚙ 选定宿主</button>'}</div>${renderEntityChips()}${curSnapshot ? `<details class="aid-snap-fold"><summary>预览已打包事实快照（${curSnapshot.length} 字）</summary><pre class="aid-snap-pre">${esc(curSnapshot)}</pre></details>` : ''}</div>` : '';
     const turnHtml = turns.map((t) => {
       if (t.role === 'user') return `<div class="aid-msg is-user">${esc(t.text)}</div>`;
       if (t.err) return `<div class="aid-msg is-err"><div>${esc(t.err)}</div><div class="aid-err-ops"><button type="button" class="aid-btn" data-aid="copy-prompt">📋 复制含数据提示词</button><button type="button" class="aid-btn" data-aid="settings">⚙ 宿主设置</button></div></div>`;
@@ -129,7 +129,7 @@ export function initShellAiDrawer({ openSettings, toast }) {
 
   async function runTier1Ask(userQuery) {
     if (!curReq || !hasTier1() || running) return;
-    stopPoll(); const tok = pollToken; running = true; syncControls();
+    stopPoll(); const tok = pollToken, startedAt = Date.now(); running = true; syncControls();
     if (userQuery) turns.push({ role: 'user', text: userQuery });
     const aiTurn = { role: 'assistant', text: '', err: '', status: `正在派发至 ${metaState.activeHost.label}…`, doneMeta: '' };
     turns.push(aiTurn); renderBody();
@@ -151,7 +151,7 @@ export function initShellAiDrawer({ openSettings, toast }) {
           const st = String(stDoc.status || '').toUpperCase();
           if (st === 'DONE' || st === 'COMMITTED') { aiTurn.text = String(stDoc.content || '已完成。'); aiTurn.doneMeta = `${metaState.activeHost?.label || stDoc.host_id} · 完成`; running = false; activeRunId = ''; syncControls(); return renderBody(); }
           if (['FAILED', 'CANCELLED', 'EXPIRED', 'CONFLICT'].includes(st)) { aiTurn.err = stDoc.error || `任务状态：${st}`; running = false; activeRunId = ''; syncControls(); return renderBody(); }
-          aiTurn.status = `⏳ ${metaState.activeHost?.label || '宿主'} 正在分析快照…`; renderBody(); pollTimer = setTimeout(poll, 1200);
+          aiTurn.status = `⏳ ${metaState.activeHost?.label || '宿主'} 后台分析快照中（已 ${Math.max(1, Math.round((Date.now() - startedAt) / 1000))}s）…`; renderBody(); pollTimer = setTimeout(poll, 1200);
         } catch (e) { if (tok !== pollToken) return; aiTurn.err = `轮询失败：${e?.message || String(e)}`; running = false; activeRunId = ''; syncControls(); renderBody(); }
       };
       if (data.status === 'DONE' && data.content) { aiTurn.text = String(data.content); aiTurn.doneMeta = `${metaState.activeHost?.label || ''} · 完成`; running = false; activeRunId = ''; syncControls(); renderBody(); }
