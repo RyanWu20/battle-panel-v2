@@ -258,7 +258,7 @@ def test_manifest_and_card_match() -> None:
     assert data["data"]["text"] == ["concept_tracking", "event_ledger"]
     assert data["data"]["panel"] == ["amv_mainline_v3_latest", "amv_mainline_latest"]
     assert data["data"]["json"] == ["stock_names"]
-    assert data["data"]["read"] == ["ths_board.db"]
+    assert data["data"]["read"] == ["ths_board.db", "track_pool.db", "amv_board.db"]
     assert data["data"]["write"] == []
 
     src = _entry_src()

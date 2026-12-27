@@ -33,7 +33,7 @@ export default {
       const api = ctx.api, initArgs = (ctx && ctx.card && ctx.card.args) || {};
       const hasInitArgs = !!(initArgs && typeof initArgs === 'object' && Object.keys(initArgs).length);
       const S = {
-        alive: true, loading: false, view: 'active', layout: 'split', filter: 'all', q: '', jumpNote: '',
+        alive: true, loading: false, view: 'active', layout: 'split', filter: 'all', pitFilter: 'mainchain', q: '', jumpNote: '',
         data: null, selectedKey: '', pendingArgs: hasInitArgs ? { ...initArgs } : null,
         detailCache: new Map(), detailSeq: 0, detailPool: [], html: Object.create(null), el: {}, ro: null,
       };
@@ -68,9 +68,12 @@ export default {
         if (!force && cached && (cached.status === 'ok' || cached.status === 'loading')) return;
         const seq = ++S.detailSeq; S.detailCache.set(slug, { status: 'loading' }); renderDetailOnly();
         try {
-          const d = await api.get('/api/concept.json?slug=' + encodeURIComponent(slug));
+          const simObj = typeof window !== 'undefined' ? window.__v2SimShell : null;
+          const simDate = (simObj && typeof simObj.isReplay === 'function' && simObj.isReplay()) ? String(simObj.state?.()?.date || '') : '';
+          const d = await api.get('/api/concept.json?slug=' + encodeURIComponent(slug) + (simDate ? '&asof=' + encodeURIComponent(simDate) : ''));
           if (!S.alive) return;
-          S.detailCache.set(slug, (!d || d.ok === false) ? { status: 'error', httpStatus: 0, error: (d && d.error) || '未知错误' } : { status: 'ok', html: d.html || '' });
+          const pitTiers = (d && d.pit_tiers && (d.pit_tiers.available || d.pit_tiers.fail_closed)) ? d.pit_tiers : null;
+          S.detailCache.set(slug, (!d || d.ok === false) ? { status: 'error', httpStatus: 0, error: (d && d.error) || '未知错误' } : { status: 'ok', html: d.html || '', pitTiers });
         } catch (e) {
           if (!S.alive) return;
           S.detailCache.set(slug, { status: 'error', httpStatus: (e && e.status) || 0, error: errText(e) });
@@ -218,8 +221,23 @@ export default {
         }
         const fchip = t.closest('[data-cpfilter]');
         if (fchip) { const next = fchip.getAttribute('data-cpfilter') || 'all'; if (next !== S.filter) { S.filter = next; el.master.scrollTop = 0; render(); } return; }
+        const pitCap = t.closest('[data-cppit]');
+        if (pitCap) {
+          const nextPit = pitCap.getAttribute('data-cppit') || 'mainchain';
+          S.pitFilter = (S.pitFilter === nextPit && nextPit !== 'mainchain') ? 'mainchain' : nextPit;
+          renderDetailOnly();
+          return;
+        }
         const cardEl = t.closest('.cp-mcard[data-cpselect]');
         if (cardEl) selectByKey(cardEl.getAttribute('data-cpselect'), cardEl);
+      });
+      wrap.addEventListener('contextmenu', (ev) => {
+        const pitCap = ev.target && ev.target.closest ? ev.target.closest('[data-cppit]') : null;
+        if (!pitCap) return;
+        ev.preventDefault();
+        const k = pitCap.getAttribute('data-cppit') || 'mainchain';
+        S.pitFilter = (S.pitFilter === k) ? (k === 'mainchain' ? 'all' : 'mainchain') : k;
+        renderDetailOnly();
       });
       el.master.addEventListener('keydown', (ev) => {
         if ((ev.key !== 'Enter' && ev.key !== ' ') || !ev.target || !ev.target.closest || ev.target.closest('[data-open-kline],[data-open-amv]')) return;
@@ -242,5 +260,6 @@ export default {
       this._cp = null;
     },
     async refresh() { const S = this._cp; if (S && S.alive && !S.loading) await S.load({ resetDetail: true }); },
+    async onSimClockChange() { const S = this._cp; if (S && S.alive) await S.load({ resetDetail: true }); },
   }],
 };

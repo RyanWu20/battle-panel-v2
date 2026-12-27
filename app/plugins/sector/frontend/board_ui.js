@@ -126,9 +126,11 @@ export function paintStFilter(c, lists, allPoolRows) {
   const countFor = (fk) => sampleRows.filter((r) => passRkFilter(r, fk, mlMap, fmMap, '')).length;
 
   const mkBtn = (label, cnt, active, onCls, tip, key) => {
+    const toggle = () => { c.mlTableFilter = (key === 'all' || c.mlTableFilter === key) ? 'all' : key; c.rkPage = 0; c._render(); };
     const b = el('button', {
       type: 'button', class: 'sec-qbtn' + (active ? ' ' + onCls : ''), 'data-rk-filter': key, 'aria-pressed': String(active), title: tip,
-      onclick: () => { c.mlTableFilter = (key === 'all' || c.mlTableFilter === key) ? 'all' : key; c.rkPage = 0; c._render(); },
+      onclick: toggle,
+      oncontextmenu: (ev) => { ev.preventDefault(); toggle(); },
     });
     b.append(document.createTextNode(label)); if (hasSample) b.append(el('span', { class: 'qn' }, String(cnt))); return b;
   };
@@ -140,6 +142,9 @@ export function paintStFilter(c, lists, allPoolRows) {
     mkBtn('暗中吸筹', countFor('diverge_in'), c.mlTableFilter === 'diverge_in', 'on-div', '活跃市值涨幅 > 0 且跑赢板块真实指数涨幅 ≥ 1.2pp', 'diverge_in'),
   );
   if (hasMl) c.stSeg.append(mkBtn('剔走坏', countFor('no_broken'), c.mlTableFilter === 'no_broken', 'on-warn', '一键剔除 C 级走坏/退潮出池板块', 'no_broken'));
+  if (sampleRows.some((r) => fmMap[r.code]?.v3?.s_dual != null || fmMap[r.code]?.v3?.ex_top1_yi != null)) {
+    c.stSeg.append(mkBtn('主升黄金区', countFor('golden_zone'), c.mlTableFilter === 'golden_zone', 'on-bull', '0AMV≥75 × 双锚未过热 × 去首位主力净额>0 且广度达标（左/右键均可点亮或熄灭）', 'golden_zone'));
+  }
   if (c.mlTableFilter !== 'all' || c.rkQuery || c.drillL1) {
     c.stSeg.append(el('button', {
       type: 'button', class: 'sec-qbtn is-reset', 'data-rk-reset': '1', title: '清空当前快筛、大类与关键词，恢复全榜单',

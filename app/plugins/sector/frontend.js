@@ -7,6 +7,7 @@ import { injectCardCss } from './frontend/legacy.css.js';
 import { ensureMlCss } from './frontend/mainline_view.js';
 import { ensureSectorV2Css } from './frontend/sector_v2_css.js';
 import { ensureRankingCss } from './frontend/ranking_css.js';
+import { ensureSectorV3Css, resolveV3Info } from './frontend/sector_v3_cells.js';
 import { MIG_LEVELS } from './frontend/migration_view.js';
 import {
   buildCardDom, paintControls, paintStFilter, syncSliders, renderDir,
@@ -14,7 +15,7 @@ import {
 } from './frontend/board_ui.js';
 
 export function openDetailStandalone(o) {
-  injectCardCss(document); ensureMlCss(document); ensureRankingCss(document);
+  injectCardCss(document); ensureMlCss(document); ensureRankingCss(document); ensureSectorV3Css(document);
   return openDetail(o);
 }
 
@@ -23,7 +24,7 @@ const LEVEL_SHORT = { L2: '二级', L3: '三级', CONCEPT: '概念' };
 const PERIODS = [1, 3, 5, 10, 20];
 const RECENT_DAYS = 80;
 const FLOW_CACHE_TTL_MS = 60000, RR_CACHE_TTL_MS = 300000;
-const SORT_KEYS = new Set(['rank', 'score', 'weight', 'amv_pct', 'real_pct', 'main']);
+const SORT_KEYS = new Set(['rank', 'score', 'weight', 'amv_pct', 'real_pct', 'main', 's_dual', 'ex_top1']);
 const VIEWS = [{ v: 'mainline', t: '主线雷达' }, { v: 'migration', t: '分位迁移' }, { v: 'table', t: '全量排行' }];
 const normView = (v) => ((v === 'quad' || v === 'grid' || v === 'migration') ? 'migration' : (v === 'table' ? 'table' : 'mainline'));
 const normBoardName = (s) => String(s || '').replace(/[\s\u3000]+/g, '').replace(/\uff08/g, '(').replace(/\uff09/g, ')').replace(/[\u2160-\u216b]+$/, '');
@@ -46,7 +47,7 @@ const card = {
     if (isSimReplay()) this.view = 'table';
     const rawArgView = ctx?.card?.args?.view ? String(ctx.card.args.view) : '';
     if (rawArgView) this.view = normView(rawArgView);
-    injectCardCss(document); ensureMlCss(document); ensureSectorV2Css(document); ensureRankingCss(document);
+    injectCardCss(document); ensureMlCss(document); ensureSectorV2Css(document); ensureRankingCss(document); ensureSectorV3Css(document);
     if (!document.getElementById('sector-hm-css')) document.head.appendChild(el('style', { id: 'sector-hm-css' }, HM_CSS));
     this._build();
     this._onThemeChange = () => { if (!this.destroyed && (this.view === 'migration' || this.view === 'quad')) this._render(); };
@@ -191,17 +192,28 @@ const card = {
     if (!this._flowCache) this._flowCache = new Map();
     const hit = this._flowCache.get(key);
     if (hit && (Date.now() - hit.ts) < FLOW_CACHE_TTL_MS) { this.flowMap = hit.map; this.flowMeta = hit.meta; return; }
-    let d = null;
-    try {
-      const q = '/board_flow?period=' + period + '&level=' + encodeURIComponent(lv) + (date ? '&date=' + encodeURIComponent(date) : '');
-      d = await this._api(q);
-    } catch { /* ignore */ }
+    const q = '/board_flow?period=' + period + '&level=' + encodeURIComponent(lv) + (date ? '&date=' + encodeURIComponent(date) : '');
+    const qMig = '/migration_panel?level=' + encodeURIComponent(lv) + '&win=' + Math.max(2, Math.min(20, period)) + (date ? '&date=' + encodeURIComponent(date) : '');
+    const [d, migDoc] = await Promise.all([
+      this._api(q).catch(() => null),
+      this._api(qMig).catch(() => null),
+    ]);
     if (this.destroyed || (seq != null && seq !== this._seq) || (this._cacheEpoch || 0) !== epoch || this.level !== lv) return;
+    const migMap = {};
+    if (Array.isArray(migDoc?.rows)) {
+      for (const mr of migDoc.rows) if (mr?.code) migMap[mr.code] = mr;
+    }
     const map = {};
     if (d && !d.error) {
       const fc = d.flow_calc || {}, fm = d.flow_main || {}, md = d.main_days || {}, rp = d.real_pct || {}, ap = d.amv_pct || {}, dv = d.diverge || {}, bl = d.bull || {}, st = d.st || {};
-      for (const k of new Set([...Object.keys(fc), ...Object.keys(bl), ...Object.keys(rp), ...Object.keys(st)])) {
-        map[k] = { net: fc[k], main: fm[k], main_days: md[k], real_pct: rp[k], amv_pct: ap[k], diverge: dv[k], bull: bl[k], st: st[k] };
+      const ex1 = d.flow_ex_top1_yi || {}, ex3 = d.flow_ex_top1_3d_yi || {}, br = d.inflow_breadth_pct || {}, fsrc = d.flow_source_map || {}, trap = d.is_single_leader_trap || {}, t1s = d.top1_share_pct || {};
+      for (const k of new Set([...Object.keys(fc), ...Object.keys(bl), ...Object.keys(rp), ...Object.keys(st), ...Object.keys(migMap)])) {
+        const bfV3 = (ex1[k] != null || fsrc[k]) ? {
+          ex_top1_yi: ex1[k], ex_top1_3d_yi: ex3[k], inflow_breadth_pct: br[k],
+          flow_source: fsrc[k], single_leader_trap: trap[k], is_single_leader_trap: trap[k], top1_share_pct: t1s[k],
+        } : null;
+        const v3 = resolveV3Info(migMap[k], bfV3);
+        map[k] = { net: fc[k], main: fm[k], main_days: md[k], real_pct: rp[k], amv_pct: ap[k], diverge: dv[k], bull: bl[k], st: st[k], v3: Object.keys(v3).length ? v3 : null };
       }
     }
     const flowMeta = (d && !d.error && d.real_pct_live) ? { live: true, date: d.real_pct_date || '', phase: d.live_phase || '', asof: d.real_pct_asof || '' } : null;

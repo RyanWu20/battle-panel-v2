@@ -63,18 +63,20 @@ export const RANKING_CSS = `
 .sector-card .rk-title{display:flex;align-items:center;gap:0.4375rem;flex-wrap:wrap;font-family:var(--font-ui);font-size:0.875rem;font-weight:700;color:var(--fg-strong)}
 .sector-card .rk-sub{font-family:var(--font-mono);font-size:0.6875rem;color:var(--dim);font-variant-numeric:tabular-nums}
 
-.sector-card .rk-tbl-wrap{overflow-x:auto;min-width:0}
+.sector-card .rk-tbl-wrap{overflow:visible;min-width:0}
 .sector-card .rk-tbl{width:100%;border-collapse:collapse;table-layout:fixed;font-family:var(--font-ui);font-size:0.8125rem;font-variant-numeric:tabular-nums}
-.sector-card .rk-tbl col.col-rk{width:3.4rem}
+.sector-card .rk-tbl col.col-rk{width:2.9rem}
 .sector-card .rk-tbl col.col-nm{width:auto}
-.sector-card .rk-tbl col.col-sc{width:2.85rem}
-.sector-card .rk-tbl col.col-wt{width:3.35rem}
-.sector-card .rk-tbl col.col-dl{width:4.05rem}
-.sector-card .rk-tbl col.col-ap{width:3.8rem}
+.sector-card .rk-tbl col.col-sc{width:2.55rem}
+.sector-card .rk-tbl col.col-wt{width:3.25rem}
+.sector-card .rk-tbl col.col-dl{width:3.75rem}
+.sector-card .rk-tbl col.col-ap{width:3.9rem}
 .sector-card .rk-tbl col.col-rl{width:3.8rem}
-.sector-card .rk-tbl col.col-mn{width:4.55rem}
-.sector-card .rk-tbl col.col-act{width:3.45rem}
-.sector-card .rk-tbl th{padding:0.4rem 0.3125rem;text-align:right;font-family:var(--font-ui);font-size:0.6875rem;font-weight:600;color:var(--dim);background:var(--table-head-bg);border-bottom:1px solid var(--line);white-space:nowrap;user-select:none;overflow:hidden;text-overflow:ellipsis}
+.sector-card .rk-tbl col.col-cw{width:6.15rem}
+.sector-card .rk-tbl col.col-ex{width:7.45rem}
+.sector-card .rk-tbl col.col-mn{width:4.85rem}
+.sector-card .rk-tbl col.col-act{width:3.0rem}
+.sector-card .rk-tbl th{position:sticky;top:0;z-index:2;padding:0.4rem 0.25rem;text-align:right;font-family:var(--font-ui);font-size:0.6875rem;font-weight:600;color:var(--dim);background:var(--table-head-bg);border-bottom:1px solid var(--line);white-space:nowrap;user-select:none;overflow:hidden;text-overflow:ellipsis}
 .sector-card .rk-tbl th.col-rk,.sector-card .rk-tbl th.col-nm,.sector-card .rk-tbl td.col-rk,.sector-card .rk-tbl td.col-nm{text-align:left}
 .sector-card .rk-tbl th.col-act,.sector-card .rk-tbl td.col-act{text-align:center}
 .sector-card .rk-tbl th.is-sort{cursor:pointer;transition:color var(--fx-fast) var(--ease-out),background var(--fx-fast) var(--ease-out)}
@@ -107,6 +109,7 @@ export const RANKING_CSS = `
 }
 @container (max-width:1079px){
   .sector-card .rk-workbench{grid-template-columns:minmax(0,1fr)}
+  .sector-card .rk-tbl-wrap{overflow-x:auto}
   .sector-card .rk-detail-dock.has-inline-host{display:none}
   .sector-card .rk-inline-row.is-open{display:table-row}
 }

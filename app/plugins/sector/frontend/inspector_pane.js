@@ -5,6 +5,9 @@ import {
   LV_TAG, SCALE_A, ensureScore, attachScore, getScoreState, ensurePerfectChart, attachPerfectChart,
   getPerfectChartState, isSnapAllowedForDate, conceptMatchesFor, pcStampHtml,
 } from './detail_render.js';
+import {
+  ensureSectorV3Css, resolveV3Info, crowdBadgeEl, exTop1BadgesEl, renderInspectorV3Kpis,
+} from './sector_v3_cells.js';
 
 const LC_CN = {
   EMERGING: ['lc-emerging', '起势萌芽'], MAIN_UP: ['lc-main_up', '主升发酵'],
@@ -102,6 +105,7 @@ function renderDiffusionAudit(sel, sr, ct, subLabel) {
   addKv('去头广度（剔除前3龙头）', `<span>${esc(exBreadth)}</span>`, '剔除前3大贡献股后的后排成分上涨占比；>=55%代表真扩散而非独苗绑架');
   addKv('有效出力股 (1/HHI) / 参与数', `<span>${esc(effN)}</span> <span style="color:var(--dim)">/</span> <span>${esc(nCalc)}</span>`, '1/HHI 衡量实际发力股票等效只数；数值越接近参与成分数，合力越扎实');
   addKv('4因子拥挤分 / Top1单股占比', `<span class="${d.crowd_warn ? 'up' : ''}">${esc(crowdTxt)}</span> <span style="color:var(--dim)">/</span> <span>${esc(top1Txt)}</span>`, '4因子拥挤灯亮或 Top1 单股贡献 >45% 时警惕冲高派发与独苗补跌');
+  renderInspectorV3Kpis(g, resolveV3Info(ct?.v3, d));
   sec.append(g);
   return sec;
 }
@@ -233,6 +237,7 @@ function renderRoleTable(sel, memRows, subLabel, subScoped, allowScoreSnap, allo
 }
 
 export function renderInspectorPane(c, sel) {
+  ensureSectorV3Css(typeof document !== 'undefined' ? document : null);
   const pane = el('aside', { class: 'sec-isp', 'data-sec-inspector': '1', 'aria-label': '板块解剖舱' });
   if (!sel?.data) {
     pane.append(el('div', { class: 'rb-empty' }, '点击左侧任一赛道或板块行，在此同屏透视量价脉冲与四角色核心标的'));
@@ -259,6 +264,10 @@ export function renderInspectorPane(c, sel) {
     if (d.bull != null) tRow.append(el('span', { class: `dk ${d.bull ? 'bull' : 'bear'}` }, d.bull ? '双轨多' : '双轨空'));
     if (d.rank != null) tRow.append(el('span', { class: 'isp-days' }, `排名 #${d.rank}${d.score != null ? ` · 迁移 ${d.score}` : ''}`));
   }
+  const ispCw = crowdBadgeEl(d, true);
+  if (ispCw) tRow.append(ispCw);
+  const ispEx = exTop1BadgesEl(d, { showProxy: false });
+  if (ispEx) tRow.append(ispEx);
 
   const acts = el('span', { class: 'isp-hd-acts' });
   const paintHeaderActs = (curSub) => {

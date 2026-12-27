@@ -1,5 +1,6 @@
 // sector 工作台 v2.0 · 顶栏右侧 [近60日效度] 零穿越 PIT 滚动检验滑出抽屉（<= 240 行，纯 Token）
 import { el, esc, seg } from './board.js';
+import { ensureSectorV3Css, renderGoldenZoneCompareEl } from './sector_v3_cells.js';
 
 const HORIZON_ITEMS = [
   { v: 1, t: '1日' },
@@ -101,6 +102,7 @@ async function loadAndPaintValidity(c, host) {
 }
 
 function paintValidityDom(c, host, doc) {
+  ensureSectorV3Css(typeof document !== 'undefined' ? document : null);
   host.textContent = '';
   const hd = el('div', { class: 'svd-hd' });
   const titleBox = el('div', { class: 'svd-title' });
@@ -150,5 +152,7 @@ function paintValidityDom(c, host, doc) {
     + `<thead><tr><th>白盒规则（每日最多 Top 5 等权）</th><th>信号日</th><th>可评日（PIT闭合）</th><th>${hzKey}日组合均值</th><th>${hzKey}日行业均值</th><th>超额 (pp)</th><th>正超额占比</th></tr></thead>`
     + `<tbody>${rowsHtml}</tbody></table>`;
   host.append(wrap);
+  const gzEl = renderGoldenZoneCompareEl(doc.golden_zone_compare);
+  if (gzEl) host.append(gzEl);
   host.append(el('div', { class: 'svd-foot' }, `口径声明：${doc.disclaimer || '仅采用成分稳定的同花顺二/三级行业与 board_flow.pct 因果序列回算，剔除静态概念后视偏差；未扣交易滑点，供监控近期市场轮动风格（追强 vs 潜伏 vs 避坑）参考'}`));
 }
