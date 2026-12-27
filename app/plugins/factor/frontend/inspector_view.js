@@ -1,5 +1,9 @@
-// factor 工作台 V1.5 · 右栏 42%（我的菜篮子 + 相生相克导购 + 三道菜/黑暗料理出锅台 + 折叠硬核营养表 · <= 380 行）
-import { analyzeBasketClient, resolveIngredient } from './market_meta.js';
+// factor 工作台 V1.6 · 右栏 42%（双层角色合成篮 + 手动合成按钮 + 原位合成微剧场 + 翻牌三方案 + 体检曲线 · <= 340 行）
+import {
+  DEFAULT_MARKET_GATES, PET_QUIPS, ROLE_META, THEATER_STEPS,
+  analyzeBasketClient, resolveIngredient,
+} from './market_meta.js';
+import { renderArenaInspector } from './arena_view.js';
 import { esc } from './workbench_view.js';
 
 const SLOT_LABELS = [
@@ -24,11 +28,8 @@ function buildPolyline(series, minV, maxV, w, h, padX, padY) {
 }
 
 function renderNavSvg(curves, qTerm) {
-  const qNavs = curves?.q_navs || [];
-  const exNav = curves?.excess_nav || [];
-  if (!qNavs.length || !exNav.length) {
-    return `<div class="fw-dim" style="padding:1rem;text-align:center">该存档配方未附带逐日分层净值曲线</div>`;
-  }
+  const qNavs = curves?.q_navs || [], exNav = curves?.excess_nav || [];
+  if (!qNavs.length || !exNav.length) return `<div class="fw-dim" style="padding:1rem;text-align:center">该存档配方未附带逐日分层净值曲线</div>`;
   const q1 = qNavs[0] || [], q3 = qNavs[2] || [], q5 = qNavs[qNavs.length - 1] || [];
   const allVals = [...q1, ...q3, ...q5, ...exNav, 1.0].filter((v) => isFinite(v));
   const minV = Math.min(...allVals) * 0.992, maxV = Math.max(...allVals) * 1.008;
@@ -51,15 +52,11 @@ function renderNavSvg(curves, qTerm) {
 }
 
 function renderRegimeIcBars(dish, catalog) {
-  const regMap = dish?.metrics?.regime_ic || {};
-  const enabledSet = new Set(dish?.enabled_regimes || []);
-  const regs = catalog?.regimes || [];
+  const regMap = dish?.metrics?.regime_ic || {}, enabledSet = new Set(dish?.enabled_regimes || []), regs = catalog?.regimes || [];
   const maxIc = Math.max(0.05, ...Object.values(regMap).map((v) => Math.abs(Number(v?.ic_mean) || 0)));
   return `<div class="fw-bar-list">${regs.map((r) => {
-    const info = regMap[r.id];
-    const ic = Number(info?.ic_mean) || 0;
-    const wPct = Math.min(100, Math.round((Math.abs(ic) / maxIc) * 100));
-    const on = enabledSet.has(r.id);
+    const info = regMap[r.id], ic = Number(info?.ic_mean) || 0;
+    const wPct = Math.min(100, Math.round((Math.abs(ic) / maxIc) * 100)), on = enabledSet.has(r.id);
     return `<div class="fw-bar-row" style="${on ? '' : 'opacity:0.48'}">
       <span>${on ? '●' : '○'} ${esc(r.label)}</span>
       <div class="fw-bar-track"><i class="fw-bar-fill ${ic >= 0 ? 'is-up' : 'is-down'}" style="width:${info ? wPct : 0}%"></i></div>
@@ -73,8 +70,7 @@ function renderDecayAndAudit(dish) {
   const maxD = Math.max(0.05, ...Object.values(dec).map((v) => Math.abs(Number(v) || 0)));
   return `<div class="fw-bar-list">
     ${['1', '5', '10', '20'].map((h) => {
-      const v = Number(dec[h]) || 0;
-      const wPct = Math.min(100, Math.round((Math.abs(v) / maxD) * 100));
+      const v = Number(dec[h]) || 0, wPct = Math.min(100, Math.round((Math.abs(v) / maxD) * 100));
       return `<div class="fw-bar-row">
         <span>拿 ${h} 天效度</span>
         <div class="fw-bar-track"><i class="fw-bar-fill ${v >= 0 ? 'is-up' : 'is-down'}" style="width:${wPct}%"></i></div>
@@ -99,9 +95,8 @@ function normalizeDishes(st) {
   return [{
     dish_id: 'legacy_fast', title: `⚡ 短线合成 · 拿${ev.horizon_days || 5}天`, subtitle: '按当前条件回测',
     pack_id: ev.pack_id, dish_factors: Object.keys(ev.weights || {}), horizon_days: ev.horizon_days || 5,
-    enabled_regimes: ev.enabled_regimes || st.enabledRegimes,
-    enabled_regime_labels: ev.enabled_regimes || [], sample_days: nDays,
-    grade: isPass ? 'SIGNATURE' : (ev.status_gate === 'WARN_OVERFIT' ? 'OVERFIT_SUSPECT' : 'DARK_CUISINE'),
+    enabled_regimes: ev.enabled_regimes || st.enabledRegimes, enabled_regime_labels: ev.enabled_regimes || [],
+    sample_days: nDays, grade: isPass ? 'SIGNATURE' : (ev.status_gate === 'WARN_OVERFIT' ? 'OVERFIT_SUSPECT' : 'DARK_CUISINE'),
     status_gate: isPass ? 'PASS' : (ev.status_gate || 'FAIL'),
     badge_text: isPass ? '🏆 招牌好配方' : (ev.status_gate === 'WARN_OVERFIT' ? '⚠️ 疑似凑巧 · 未过校验' : '💥 合成失败'),
     guard_badge: `${isPass ? '✓' : '⚠️'} 有效样本 N=${nDays}天 · 防过拟合置信 ${conf}%`,
@@ -112,86 +107,114 @@ function normalizeDishes(st) {
 }
 
 export function buildDefaultHypothesis(st) {
-  const fmap = new Map(((st.catalog?.factors) || []).map((f) => {
-    const it = resolveIngredient(f);
-    return [it.factor_id, it];
-  }));
+  const fmap = new Map(((st.catalog?.factors) || []).map((f) => { const it = resolveIngredient(f); return [it.factor_id, it]; }));
+  const gmap = new Map(((st.catalog?.market_gates) || DEFAULT_MARKET_GATES).map((g) => [g.gate_id, g.name]));
   const dishes = normalizeDishes(st);
   const dish = dishes.find((d) => d.dish_id === st.activeDishId) || dishes[0];
-  const fIds = dish?.dish_factors?.length ? dish.dish_factors : (st.selectedFactors || []);
+  const fIds = (!st.basketDirty && dish?.dish_factors?.length) ? dish.dish_factors : (st.selectedFactors || []);
   const names = fIds.slice(0, 3).map((id) => fmap.get(id)?.ingredient_name || fmap.get(id)?.cn_name || id);
   if (!names.length) return '';
-  const hDays = dish?.horizon_days || st.horizonDays || 5;
-  const regs = dish?.enabled_regime_labels?.length
-    ? dish.enabled_regime_labels.slice(0, 3)
-    : ((st.catalog?.regimes) || []).filter((r) => (st.enabledRegimes || []).includes(r.id)).map((r) => r.label).slice(0, 3);
-  return `在${regs.join('/')}行情下，用【${names.join(' + ')}】组合选股，T+1开盘拿${hDays}天扣费后具备稳健正超额。`;
+  const hDays = (!st.basketDirty && dish?.horizon_days) ? dish.horizon_days : (st.horizonDays || 5);
+  const gIds = (!st.basketDirty && dish?.selected_gates) ? dish.selected_gates : (st.selectedGates || []);
+  const gatePrefix = gIds.length ? `在【${gIds.map((g) => gmap.get(g) || g).join('+')}】大盘总闸门下，` : '在全市场多空轮动行情下，';
+  return `${gatePrefix}用【${names.join(' + ')}】组合选股，T+1开盘拿${hDays}天扣费后具备稳健正超额。`;
+}
+
+function renderSynthesisTheater(st, fmap, gmap) {
+  const gatePills = (st.selectedGates || []).map((gid) => `<span class="fw-tag is-warn">🚦 ${esc(gmap.get(gid) || gid)}</span>`).join('');
+  const facPills = (st.selectedFactors || []).map((fid) => {
+    const rk = st.factorRoles?.[fid] || 'score';
+    return `<span class="fw-tag is-fresh">${ROLE_META[rk]?.icon || '🎯'} ${esc(fmap.get(fid)?.ingredient_name || fid)}</span>`;
+  }).join('');
+  const stepIdx = Math.min(THEATER_STEPS.length - 1, Number(st.theaterStep) || 0);
+  const quip = PET_QUIPS[st.ownerPet] || PET_QUIPS['鲸鱼娘'];
+  return `<div class="fw-theater" role="status" aria-live="polite">
+    <div class="fw-th-core">⚗️ 合成炉运转中 · 正在把 ${(st.selectedFactors || []).length} 项选股基因与 ${(st.selectedGates || []).length} 道大盘锁熔成 3 套方案…</div>
+    <div class="fw-ctrl-row" style="justify-content:center">${gatePills}${facPills}</div>
+    <div style="display:flex;flex-direction:column;gap:0.25rem">
+      ${THEATER_STEPS.map((txt, idx) => `<div class="fw-th-step${idx === stepIdx ? ' is-act' : ''}">
+        <span>${idx < stepIdx ? '✓' : (idx === stepIdx ? '⏳' : '○')}</span><span>${esc(txt)}</span>
+      </div>`).join('')}
+    </div>
+    <div class="fw-th-quip"><b>🐾 ${esc(st.ownerPet || '鲸鱼娘')}：</b>${esc(quip)}</div>
+  </div>`;
 }
 
 export function renderInspectorPane(st) {
-  const cat = st.catalog || {};
-  const pets = cat.pets || [];
-  const inReplay = !!cat.is_replay;
-  const fmap = new Map((cat.factors || []).map((f) => {
-    const it = resolveIngredient(f);
-    return [it.factor_id, it];
-  }));
-  const basketNotes = (st.cookResult?.basket_notes?.length && !st.evaluating)
+  if (st.mode === 'arena') return renderArenaInspector(st, esc);
+  const cat = st.catalog || {}, pets = cat.pets || [], inReplay = !!cat.is_replay;
+  const fmap = new Map((cat.factors || []).map((f) => { const it = resolveIngredient(f); return [it.factor_id, it]; }));
+  const gmap = new Map(((cat.market_gates) || DEFAULT_MARKET_GATES).map((g) => [g.gate_id, g.name]));
+  const selFactors = st.selectedFactors || [], selGates = st.selectedGates || [];
+  const basketNotes = (!st.basketDirty && st.cookResult?.basket_notes?.length && !st.evaluating)
     ? st.cookResult.basket_notes
-    : analyzeBasketClient(st.selectedFactors, cat.factors);
+    : analyzeBasketClient(selFactors, cat.factors, selGates, st.factorRoles);
 
   const basketHtml = `<div class="fw-basket">
     <div class="fw-ctrl-row" style="justify-content:space-between">
-      <b style="color:var(--fg-strong)">🧺 已选条件篮（${(st.selectedFactors || []).length}/5 项 · 推荐 ≤3 项）</b>
+      <b style="color:var(--fg-strong)">🧺 我的双层合成篮（选完手动点合成，零自动跑算力浪费）</b>
       <div class="fw-ctrl-row">
         <button type="button" class="fw-chip" data-fw-act="preset-basket">🎲 换一组推荐</button>
-        ${(st.selectedFactors || []).length ? `<button type="button" class="fw-chip" data-fw-act="clear-basket">清空</button>` : ''}
+        ${(selFactors.length || selGates.length) ? `<button type="button" class="fw-chip" data-fw-act="clear-basket">清空</button>` : ''}
       </div>
     </div>
-    ${(st.selectedFactors || []).length ? `<div class="fw-ctrl-row">${st.selectedFactors.map((id) => {
-      const it = fmap.get(id);
-      return `<button type="button" class="fw-bchip" data-fw-rm="${esc(id)}" title="点击移出篮子">${esc(it?.ingredient_name || id)} <span>×</span></button>`;
-    }).join('')}</div>` : ''}
+    <div class="fw-blayer">
+      <span class="fw-dim" style="font-size:0.6875rem">🚦 第1层 · 开仓大盘总闸门（${selGates.length ? `已加 ${selGates.length}/3 道锁` : '未加锁 = 全天候每天测试'}）</span>
+      ${selGates.length ? `<div class="fw-ctrl-row">${selGates.map((gid) => `<span class="fw-bitem is-gate-pill"><button type="button" class="fw-bchip" data-fw-rm-gate="${esc(gid)}" title="移除该大盘总闸门">🚦 ${esc(gmap.get(gid) || gid)} <span>×</span></button></span>`).join('')}</div>` : ''}
+    </div>
+    <div class="fw-blayer">
+      <span class="fw-dim" style="font-size:0.6875rem">🎯 第2层 · 选股条件（${selFactors.length}/5 项 · 点左侧角标可切换「🎯打分 / 🚪门槛 / 🛡️排雷」）</span>
+      ${selFactors.length ? `<div class="fw-ctrl-row">${selFactors.map((id) => {
+        const it = fmap.get(id), rk = st.factorRoles?.[id] || 'score', rm = ROLE_META[rk] || ROLE_META.score;
+        return `<span class="fw-bitem">
+          <button type="button" class="fw-role-btn" data-fw-role="${esc(id)}" title="${esc(rm.tip)}">${rm.icon}${esc(rm.label)}</button>
+          <button type="button" class="fw-bchip" data-fw-rm="${esc(id)}" title="点击移出篮子">${esc(it?.ingredient_name || id)} <span>×</span></button>
+        </span>`;
+      }).join('')}</div>` : ''}
+    </div>
     ${basketNotes.map((n) => `<div class="fw-note ${n.level === 'warn' ? 'is-warn' : (n.level === 'ok' ? 'is-ok' : '')}">${n.level === 'warn' ? '⚠️ ' : (n.level === 'ok' ? '✓ ' : '💡 ')}${esc(n.text)}</div>`).join('')}
+    <div class="fw-ctrl-row">
+      <button type="button" class="fw-btn is-cta${st.basketDirty ? ' is-dirty' : ''}" data-fw-act="cook-now" ${st.evaluating || !selFactors.length ? 'disabled' : ''}>
+        ${st.evaluating ? '⚗️ 正在开炉合成 3 套方案…' : (st.cookResult && st.basketDirty ? '🧪 篮子已改 · 点击重新合成 3 套方案' : '🧪 开始合成 3 套方案')}
+      </button>
+      <button type="button" class="fw-btn" data-fw-act="goto-arena" title="把这套策略拉去跟 B2/B1/砖形图做分环境比武">🧭 环境擂台比武</button>
+    </div>
   </div>`;
+
+  if (st.evaluating) {
+    return `<aside class="fw-card fw-dock">${basketHtml}${renderSynthesisTheater(st, fmap, gmap)}</aside>`;
+  }
 
   const dishes = normalizeDishes(st);
   if (!dishes.length) {
     return `<aside class="fw-card fw-dock">${basketHtml}
       <div class="fw-dim" style="padding:1.25rem 0.75rem;text-align:center">
-        ${st.evaluating ? '正在同时合成「短线快做 / 波段慢拿 / 挑天特调」3 套方案并做防过拟合检验…' : '从左侧点选条件放进篮子后自动合成，或点上方「🎲 换一组推荐」试试现成组合。'}
+        篮子已就绪！点上方<b>「🧪 开始合成 3 套方案」</b>才会启动 242 日 PIT 回测与防过拟合校验（随便增删积木不会偷跑浪费性能，也不会虚耗试错次数）。
       </div>
     </aside>`;
   }
 
   const activeDish = dishes.find((d) => d.dish_id === st.activeDishId) || dishes.find((d) => d.dish_id === st.cookResult?.recommended_dish_id) || dishes[0];
   const m = activeDish.metrics || {};
-  const activeFactors = activeDish?.dish_factors?.length ? activeDish.dish_factors : (st.selectedFactors || []);
+  const activeFactors = activeDish?.dish_factors?.length ? activeDish.dish_factors : selFactors;
   const curPet = pets.find((p) => p.pet_name === st.ownerPet) || pets[0] || null;
-  const outsideFams = curPet
-    ? activeFactors.map((id) => fmap.get(id)?.family).filter((fam) => fam && !(curPet.allowed_families || []).includes(fam))
-    : [];
-  const forbiddenHits = curPet
-    ? activeFactors.filter((id) => (curPet.forbidden_factors || []).includes(id)).map((id) => fmap.get(id)?.ingredient_name || id)
-    : [];
+  const outsideFams = curPet ? activeFactors.map((id) => fmap.get(id)?.family).filter((fam) => fam && !(curPet.allowed_families || []).includes(fam)) : [];
+  const forbiddenHits = curPet ? activeFactors.filter((id) => (curPet.forbidden_factors || []).includes(id)).map((id) => fmap.get(id)?.ingredient_name || id) : [];
   const overCap3 = activeFactors.length > 3;
+  const staleBasket = Boolean(st.basketDirty && activeDish.dish_id !== 'saved_pack');
   const blockedByDishGuard = !activeDish.guard_passed || activeDish.grade !== 'SIGNATURE';
   const matchedNames = (st.cookResult?.matched_pets || []).map((p) => p.pet_name);
 
   const dishesHtml = `<div class="fw-dish-list">
     <div class="fw-ctrl-row" style="justify-content:space-between">
-      <b style="color:var(--fg-strong)">🧪 合成方案结果${st.evaluating ? '（重新合成中…）' : `（耗时 ${st.cookResult?.elapsed_ms ?? st.evalResult?.elapsed_ms ?? '—'}ms）`}</b>
-      <button type="button" class="fw-chip" data-fw-act="cook-now" ${st.evaluating ? 'disabled' : ''}>重新合成</button>
+      <b style="color:var(--fg-strong)">🧪 合成方案结果（耗时 ${st.cookResult?.elapsed_ms ?? st.evalResult?.elapsed_ms ?? '—'}ms）</b>
+      ${staleBasket ? '<span class="fw-tag is-warn">篮子已修改 · 待点上方重新合成</span>' : ''}
     </div>
-    ${dishes.map((d) => {
-      const dm = d.metrics || {};
-      const ex = Number(dm.ann_excess_return || 0) * 100;
-      const dd = Number(dm.excess_max_dd || 0) * 100;
+    ${dishes.map((d, idx) => {
+      const dm = d.metrics || {}, ex = Number(dm.ann_excess_return || 0) * 100, dd = Number(dm.excess_max_dd || 0) * 100;
       const sel = d.dish_id === activeDish.dish_id;
-      const fireTxt = d.dish_id === 'weather_special' && d.enabled_regime_labels?.length
-        ? `仅在 [${d.enabled_regime_labels.join('/')}] 触发`
-        : d.subtitle;
-      return `<article class="fw-dish${sel ? ' is-sel' : ''}" data-fw-dish="${esc(d.dish_id)}">
+      const fireTxt = d.dish_id === 'weather_special' && d.enabled_regime_labels?.length ? `仅在 [${d.enabled_regime_labels.join('/')}] 触发` : d.subtitle;
+      return `<article class="fw-dish${sel ? ' is-sel' : ''}${st.justRevealed ? ' is-flip' : ''}" data-fw-stagger="${idx}" data-fw-dish="${esc(d.dish_id)}">
         <div class="fw-dish-hd">
           <b>${esc(d.title)} <span class="fw-dim" style="font-weight:400;font-size:0.6875rem">· ${esc(fireTxt)}</span></b>
           <span class="fw-stamp" data-grade="${esc(d.grade)}">${esc(d.badge_text)}</span>
@@ -207,7 +230,6 @@ export function renderInspectorPane(st) {
     }).join('')}
   </div>`;
 
-  const mdText = String(activeDish.pet_card_md || '');
   const nutritionOpen = !!st.showNutrition || !!st.evalResult;
   const nutritionHtml = `<div class="fw-viz-box">
     <div class="fw-ctrl-row" style="justify-content:space-between">
@@ -222,7 +244,7 @@ export function renderInspectorPane(st) {
       ].map((t) => `<button type="button" class="fw-chip${st.vizTab === t.id ? ' is-on' : ''}" data-fw-viz="${t.id}">${esc(t.label)}</button>`).join('')}
     </div>
     ${st.vizTab === 'regime' ? renderRegimeIcBars(activeDish, cat) : (st.vizTab === 'decay' ? renderDecayAndAudit(activeDish) : renderNavSvg(activeDish.curves, activeDish.q_terminal_returns))}
-    <pre class="fw-md-pre">${esc(mdText)}</pre>` : ''}
+    <pre class="fw-md-pre">${esc(String(activeDish.pet_card_md || ''))}</pre>` : ''}
   </div>`;
 
   return `<aside class="fw-card fw-dock">
@@ -244,12 +266,12 @@ export function renderInspectorPane(st) {
       <div class="fw-form-row">
         <input type="text" class="fw-inp" data-fw-hypo maxlength="280" placeholder="一句话记录这套配方的赚钱逻辑（≤280字）" value="${esc(st.hypothesis || buildDefaultHypothesis(st))}"/>
       </div>
-      ${(outsideFams.length || forbiddenHits.length || overCap3 || blockedByDishGuard) ? `<div class="fw-warn" style="font-size:0.6875rem">
-        ${blockedByDishGuard ? '当前选中方案未达招牌过关标准（属于合成失败、薄样本或未过防过拟合校验），不可存入私房配方或送去宠物试训；' : ''}${overCap3 ? '宠物单套配方最多只收 3 项条件；' : ''}${outsideFams.length ? `${esc(curPet?.pet_name)} 不适配 [${esc([...new Set(outsideFams)].join(', '))}] 维度；` : ''}${forbiddenHits.length ? `${esc(curPet?.pet_name)} 禁用 [${esc(forbiddenHits.join('、'))}] 条件。` : ''}
+      ${(staleBasket || outsideFams.length || forbiddenHits.length || overCap3 || blockedByDishGuard) ? `<div class="fw-warn" style="font-size:0.6875rem">
+        ${staleBasket ? '篮子条件已改动，请先点上方「重新合成 3 套方案」刷新校验结果；' : ''}${blockedByDishGuard ? '当前选中方案未达招牌过关标准（属于合成失败、薄样本或未过防过拟合校验），不可存入私房配方或送去宠物试训；' : ''}${overCap3 ? '宠物单套配方最多只收 3 项条件；' : ''}${outsideFams.length ? `${esc(curPet?.pet_name)} 不适配 [${esc([...new Set(outsideFams)].join(', '))}] 维度；` : ''}${forbiddenHits.length ? `${esc(curPet?.pet_name)} 禁用 [${esc(forbiddenHits.join('、'))}] 条件。` : ''}
       </div>` : ''}
       <div class="fw-form-row" style="justify-content:flex-end">
-        <button type="button" class="fw-btn is-pri" data-fw-act="pack-fpack" ${inReplay || st.savingPack || blockedByDishGuard ? 'disabled' : ''}>${st.savingPack ? '保存中…' : '📦 存入私房配方'}</button>
-        <button type="button" class="fw-btn is-ok" data-fw-act="send-dojo" ${inReplay || st.sendingDojo || overCap3 || outsideFams.length > 0 || forbiddenHits.length > 0 || blockedByDishGuard ? 'disabled' : ''} title="送入顺风/震荡/逆风 3 场历史盲测考场试训">${st.sendingDojo ? '道场盲测中…' : `🐾 送给${esc(st.ownerPet)}盲测`}</button>
+        <button type="button" class="fw-btn is-pri" data-fw-act="pack-fpack" ${inReplay || st.savingPack || staleBasket || blockedByDishGuard ? 'disabled' : ''}>${st.savingPack ? '保存中…' : '📦 存入私房配方'}</button>
+        <button type="button" class="fw-btn is-ok" data-fw-act="send-dojo" ${inReplay || st.sendingDojo || staleBasket || overCap3 || outsideFams.length > 0 || forbiddenHits.length > 0 || blockedByDishGuard ? 'disabled' : ''} title="送入顺风/震荡/逆风 3 场历史盲测考场试训">${st.sendingDojo ? '道场盲测中…' : `🐾 送给${esc(st.ownerPet)}盲测`}</button>
       </div>
     </div>
     ${nutritionHtml}

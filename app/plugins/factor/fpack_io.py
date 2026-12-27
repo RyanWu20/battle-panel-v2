@@ -14,12 +14,21 @@ MAX_PET_CARD_BYTES = 1536
 BARE_TICKER_RE = re.compile(r"(?<!\d)(?:00\d{4}|30\d{4}|60\d{4}|68\d{4})(?:\.(?:SZ|SH))?(?!\d)")
 
 
-def compute_formula_hash(weights: Dict[str, float], neutralize_mode: str, horizon_days: int) -> str:
-    canonical = json.dumps(
-        {"w": sorted(weights.items()), "neut": neutralize_mode, "h": horizon_days},
-        ensure_ascii=False,
-        separators=(",", ":"),
-    )
+def compute_formula_hash(
+    weights: Dict[str, float],
+    neutralize_mode: str,
+    horizon_days: int,
+    factor_roles: Optional[Dict[str, str]] = None,
+    selected_gates: Optional[Sequence[str]] = None,
+) -> str:
+    payload: Dict[str, object] = {"w": sorted(weights.items()), "neut": neutralize_mode, "h": horizon_days}
+    clean_r = {k: v for k, v in (factor_roles or {}).items() if v in ("filter", "veto")}
+    clean_g = sorted(dict.fromkeys(selected_gates or ()))
+    if clean_r:
+        payload["roles"] = sorted(clean_r.items())
+    if clean_g:
+        payload["gates"] = clean_g
+    canonical = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
 
@@ -36,11 +45,24 @@ def render_pet_card_md(
     muted_regimes: Sequence[str],
     owner_pet: Optional[str] = None,
     slot: Optional[str] = None,
+    factor_roles: Optional[Dict[str, str]] = None,
+    selected_gates: Optional[Sequence[str]] = None,
 ) -> str:
     """Render ultra-compact <= 1.5 KB Markdown tactical card with zero bare stock codes."""
-    terms = [f"{w:+.2f}*{name}" for name, w in weights.items()]
+    roles = factor_roles if factor_roles is not None else (metrics.get("factor_roles") if isinstance(metrics.get("factor_roles"), dict) else {})
+    gates = list(selected_gates) if selected_gates is not None else (list(metrics.get("selected_gates") or []) if isinstance(metrics.get("selected_gates"), list) else [])
+    terms: List[str] = []
+    for name, w in weights.items():
+        rk = (roles or {}).get(name, "score")
+        if rk == "filter":
+            terms.append(f"门槛(前35%):{name}")
+        elif rk == "veto":
+            terms.append(f"排雷(剔后20%):{name}")
+        else:
+            terms.append(f"{w:+.2f}*{name}")
     formula_str = " ".join(terms) if terms else "N/A"
     owner_tag = f" | 归属: {owner_pet}({slot})" if owner_pet else ""
+    mkt_gate_str = f" | 大盘总闸门:[{','.join(gates)}](未满足日空仓)" if gates else ""
 
     reg_ic = metrics.get("regime_ic", {})
     reg_highlights: List[str] = []
@@ -66,7 +88,7 @@ def render_pet_card_md(
             f"分层单调性={float(metrics.get('monotonicity', 0.0)):+.2f} | "
             f"库内最高共线={float(metrics.get('max_zoo_corr', 0.0)):.2f}"
         ),
-        f"情绪v2.1闸门: 开启[{','.join(enabled_regimes)}] | 静默[{','.join(muted_regimes) or '无'}] | 切片IC: {reg_summary}",
+        f"情绪v2.1闸门: 开启[{','.join(enabled_regimes)}] | 静默[{','.join(muted_regimes) or '无'}]{mkt_gate_str} | 切片IC: {reg_summary}",
         "实战红线: T+1开盘一字涨停严禁排板追单；跌停封死计入延期卖出损耗；所属板块60日拥挤度>95分位时主动减半仓。",
     ]
     text = "\n".join(lines) + "\n"
@@ -101,10 +123,20 @@ def write_fpack(
     slot: Optional[str] = None,
     make_zip: bool = True,
     created_ts14: str = "",
+    factor_roles: Optional[Dict[str, str]] = None,
+    selected_gates: Optional[Sequence[str]] = None,
 ) -> Path:
     """Materialize a complete, PIT-fingerprinted `.fpack` folder (and optional `.fpack.zip`)."""
     pack_dir = Path(out_dir) / f"{pack_id}.fpack"
     pack_dir.mkdir(parents=True, exist_ok=True)
+    clean_roles = {
+        str(k): str(v)
+        for k, v in ((factor_roles if factor_roles is not None else metrics.get("factor_roles")) or {}).items()
+        if v in ("filter", "veto")
+    }
+    clean_gates = [
+        str(g) for g in ((selected_gates if selected_gates is not None else metrics.get("selected_gates")) or ()) if g
+    ]
 
     ic_ok = abs(float(metrics.get("ic_mean", 0.0))) >= 0.03
     icir_ok = abs(float(metrics.get("icir_ann", 0.0))) >= 0.50
@@ -119,7 +151,7 @@ def write_fpack(
     else:
         status_gate = "FAIL"
 
-    f_hash = compute_formula_hash(weights, neutralize_mode, horizon_days)
+    f_hash = compute_formula_hash(weights, neutralize_mode, horizon_days, clean_roles, clean_gates)
     cost_rt = float(metrics.get("cost_round_trip_bps", 18.0))
     prev_ts = ""
     if (pack_dir / "manifest.json").is_file():
@@ -167,6 +199,7 @@ def write_fpack(
             "source": "emotion_v2_1_decide_v2",
             "enabled_states": list(enabled_regimes),
             "muted_states": list(muted_regimes),
+            "market_gates": clean_gates,
         },
         "consumers": {
             "kline_subchart_ready": signal_matrix is not None,
@@ -188,17 +221,20 @@ def write_fpack(
         muted_regimes=muted_regimes,
         owner_pet=owner_pet,
         slot=slot,
+        factor_roles=clean_roles,
+        selected_gates=clean_gates,
     )
 
     (pack_dir / "manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
     )
+    rules_doc: Dict[str, object] = {"neutralize_mode": neutralize_mode, "horizon_days": horizon_days, "weights": weights}
+    if clean_roles:
+        rules_doc["factor_roles"] = clean_roles
+    if clean_gates:
+        rules_doc["selected_gates"] = clean_gates
     (pack_dir / "weights_or_rules.json").write_text(
-        json.dumps(
-            {"neutralize_mode": neutralize_mode, "horizon_days": horizon_days, "weights": weights},
-            ensure_ascii=False,
-            indent=2,
-        ),
+        json.dumps(rules_doc, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
     serializable_metrics = {

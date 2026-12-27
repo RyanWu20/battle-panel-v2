@@ -43,7 +43,9 @@
     "json": [
       "stock_names"
     ],
-    "lib": [],
+    "lib": [
+      "amv_regime"
+    ],
     "quotes": false,
     "write": [],
     "outputs": [

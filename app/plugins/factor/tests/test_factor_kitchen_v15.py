@@ -250,3 +250,149 @@ def test_weather_special_pure_oos_isolation_and_no_fpack_laundering(
     assert w_flip["metrics"]["ann_excess_return"] < 0.0
     assert w_flip["grade"] == "DARK_CUISINE" and "盲测翻车" in w_flip["badge_text"]
     assert w_flip["guard_passed"] is False
+
+
+def test_v16_market_gates_factor_roles_arena_and_replay_isolation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import json as _json
+
+    _store._MEM_CUBE_CACHE.clear()
+    _store._CLEAN_FAC_CACHE.clear()
+    _backend._CATALOG_IC_CACHE.clear()
+    client, ctx, dates_d8, codes = _e2e._make_isolated_client(tmp_path / "v16_arena", monkeypatch)
+
+    # 1. SimReplay zero-disk-write guarantee on BOTH /cook (with gates+roles) and /arena
+    mid_d8 = dates_d8[120]
+    with use_sim_context(SimContext(mode="replay", session_id="s_v16_ro", as_of_date=mid_d8, as_of_time="15:00:00", daily_watermark=mid_d8)):
+        rc = client.post("/api/p/factor/cook", json={
+            "factors": ["dl_dist_to_fast", "vol_atr_norm_14"],
+            "selected_gates": ["gate_amv_non_bear"],
+            "factor_roles": {"vol_atr_norm_14": "veto"},
+        }).json()
+        assert rc["ok"] is True and rc["is_replay"] is True
+        ra = client.post("/api/p/factor/arena", json={
+            "strategy_source": "basket",
+            "factors": ["dl_dist_to_fast", "vol_atr_norm_14"],
+            "factor_roles": {"vol_atr_norm_14": "filter"},
+            "peer_benchmark_id": "peer_b2",
+            "horizon_days": 5,
+        }).json()
+        assert ra["ok"] is True and ra["is_replay"] is True and ra["arena_kind"] == "HISTORICAL_PK"
+    written = [p for p in Path(ctx.data_dir).rglob("*") if p.is_file()] if Path(ctx.data_dir).exists() else []
+    assert written == [], f"SimReplay leaked files to disk: {written}"
+
+    # 2. Catalog exposes 32 stock factors (with unlock_guide on unavailable) + 10 market_gates + 5 peers
+    cat = client.get("/api/p/factor/catalog").json()
+    assert len(cat["factors"]) == 32
+    assert len(cat["market_gates"]) == 10
+    assert cat["gate_stall"]["id"] == "market_gate"
+    assert len(cat["peers_catalog"]) == 5
+    locked_factors = [f for f in cat["factors"] if not f["available"]]
+    assert len(locked_factors) >= 1
+    for lf in locked_factors:
+        ug = lf["unlock_guide"]
+        assert isinstance(ug, dict) and ug.get("badge") and ug.get("artifact") and ug.get("steps")
+
+    # 3. /cook & /eval_fast trial penalty parity when selected_gates & factor_roles are active
+    g_cook = client.post("/api/p/factor/cook", json={
+        "factors": ["dl_quadrant_score", "vol_atr_norm_14", "fund_roe_ttm"],
+        "selected_gates": ["gate_amv_bull", "gate_amv_non_bear"],
+        "factor_roles": {"vol_atr_norm_14": "filter", "fund_roe_ttm": "veto"},
+    }).json()
+    assert g_cook["ok"] is True
+    assert g_cook["selected_gates"] == ["gate_amv_bull", "gate_amv_non_bear"]
+    assert g_cook["factor_roles"] == {"vol_atr_norm_14": "filter", "fund_roe_ttm": "veto"}
+    g_fast = next(d for d in g_cook["dishes"] if d["dish_id"] == "fast_stir")
+    ev_g = client.post("/api/p/factor/eval_fast", json={
+        "factors": g_fast["dish_factors"],
+        "selected_gates": g_fast["selected_gates"],
+        "factor_roles": g_fast["factor_roles"],
+        "horizon_days": 5,
+        "recipe_mode": "fast_stir",
+    }).json()
+    assert ev_g["metrics"]["n_trials"] == g_fast["metrics"]["n_trials"]
+    assert abs(ev_g["metrics"]["ann_excess_return"] - g_fast["metrics"]["ann_excess_return"]) < 1e-6
+
+    # 4. Strategy Arena: basket PK, builtin_peer PK, dated custom_signals PK, and undated SNAPSHOT_DIAGNOSIS guard
+    pk_basket = client.post("/api/p/factor/arena", json={
+        "strategy_source": "basket",
+        "factors": ["dl_dist_to_fast", "vol_atr_norm_14"],
+        "factor_roles": {"vol_atr_norm_14": "veto"},
+        "peer_benchmark_id": "peer_b2",
+        "horizon_days": 5,
+    }).json()
+    assert pk_basket["arena_kind"] == "HISTORICAL_PK"
+    assert [z["zone_id"] for z in pk_basket["amv_zones"]] == ["amv_bull", "amv_chop", "amv_bear"]
+    assert len(pk_basket["sentiment_slices"]) == 4
+    dl = pk_basket["discipline_ledger"]
+    assert len(dl["recommended_gates"]) >= 1
+    assert not _io.BARE_TICKER_RE.search(_json.dumps(pk_basket, ensure_ascii=False))
+
+    # Undated stock picks (< 5 dates) MUST refuse fake historical backtest -> SNAPSHOT_DIAGNOSIS with zero bare codes!
+    undated_txt = "\n".join(c[:6] for c in codes[:6])
+    snap_diag = client.post("/api/p/factor/arena", json={
+        "strategy_source": "custom_signals",
+        "custom_signals_text": undated_txt,
+        "horizon_days": 5,
+    }).json()
+    assert snap_diag["ok"] is True and snap_diag["arena_kind"] == "SNAPSHOT_DIAGNOSIS"
+    assert snap_diag["matched_stocks"] == 6
+    assert not _io.BARE_TICKER_RE.search(_json.dumps(snap_diag, ensure_ascii=False))
+
+    # Dated historical picks (>= 5 distinct dates) run full HISTORICAL_PK
+    dated_lines = [f"{dates_d8[20 + k * 8]} {codes[k % 5]}" for k in range(8)]
+    pk_custom = client.post("/api/p/factor/arena", json={
+        "strategy_source": "custom_signals",
+        "custom_signals_text": "\n".join(dated_lines),
+        "peer_benchmark_id": "peer_brick",
+        "horizon_days": 5,
+    }).json()
+    assert pk_custom["ok"] is True and pk_custom["arena_kind"] == "HISTORICAL_PK"
+    assert not _io.BARE_TICKER_RE.search(_json.dumps(pk_custom, ensure_ascii=False))
+
+    # 5. P1-1 Full-chain contract proof: saved .fpack & exported live pet_card.md MUST preserve
+    # `factor_roles` (`门槛(前35%)`/`排雷(剔后20%)`, NEVER `+0.00*`) and `selected_gates` in `weights_or_rules.json` & `pet_card.md`!
+    _bridge = _load_sibling(_ANCHOR, "app.plugins.factor", "factor", "pet_bridge")
+    cube_v16 = _store.get_or_build_cube(ctx, asof="")
+    out_fdir = Path(ctx.data_dir) / "fpacks"
+    metrics_p1 = {
+        "valid_days": 120, "ic_mean": 0.058, "icir_ann": 1.55, "nw_t_stat": 3.4,
+        "ann_excess_return": 0.19, "excess_max_dd": -0.05, "dsr": 0.96, "n_trials": 3,
+        "monotonicity": 0.9, "max_zoo_corr": 0.25, "cost_round_trip_bps": 18.0,
+        "factor_roles": {"vol_atr_norm_14": "veto", "fund_roe_ttm": "filter"},
+        "selected_gates": ["gate_amv_non_bear"],
+    }
+    c_d8 = cube_v16["cutoff_d8"]
+    _io.write_fpack(
+        out_fdir, "fp_26m12d25_roles", cube_v16["cutoff_iso"], 5, "ind_and_size", True,
+        {"dl_dist_to_fast": 1.0, "vol_atr_norm_14": 0.0, "fund_roe_ttm": 0.0},
+        metrics_p1, list(_reg.EMOTION_V2_REGIMES), [],
+        q_navs=np.ones((5, 10)), bench_nav=np.ones(10), excess_nav=np.ones(10),
+        owner_pet="鲸鱼娘", slot="size_multiplier", make_zip=False, created_ts14=f"{c_d8}213000",
+    )
+    p_dir = out_fdir / "fp_26m12d25_roles.fpack"
+    saved_rules = _json.loads((p_dir / "weights_or_rules.json").read_text(encoding="utf-8"))
+    assert saved_rules["factor_roles"] == {"vol_atr_norm_14": "veto", "fund_roe_ttm": "filter"}
+    assert saved_rules["selected_gates"] == ["gate_amv_non_bear"]
+    saved_md = (p_dir / "pet_card.md").read_text(encoding="utf-8")
+    assert "排雷(剔后20%):vol_atr_norm_14" in saved_md
+    assert "门槛(前35%):fund_roe_ttm" in saved_md
+    assert "+0.00*" not in saved_md
+    assert "大盘总闸门:[gate_amv_non_bear]" in saved_md
+
+    ledger, card_meta = _bridge.load_pet_ledger(ctx)
+    c_obj = ledger.submit_hypothesis(
+        "gene_v16roles", "鲸鱼娘", "2026-W52", "post_dojo", "大盘锁与排雷角色全链路一致测试",
+        ["dl_dist_to_fast", "vol_atr_norm_14", "fund_roe_ttm"], ["dual_line", "low_vol", "pit_fundamental"],
+        list(_reg.EMOTION_V2_REGIMES), "fp_26m12d25_roles", slot="size_multiplier",
+    )
+    c_obj.status = "AWAITING_HUMAN_APPROVAL"
+    _bridge.record_card_proposal_meta(card_meta, c_obj, cutoff_d8=c_d8, proposed_ts=f"{c_d8}213000")
+    ledger.approve_for_live("gene_v16roles", human_approved=True)
+    _bridge.record_card_approval_meta(card_meta, c_obj, approved_ts=f"{c_d8}214500")
+    _bridge.save_pet_ledger(ctx, ledger, card_meta)
+    live_prompt_md = _bridge.get_equipped_pet_cards_markdown("whale", c_d8, ctx=ctx)
+    assert "排雷(剔后20%):vol_atr_norm_14" in live_prompt_md
+    assert "大盘总闸门:[gate_amv_non_bear]" in live_prompt_md
+    assert "+0.00*" not in live_prompt_md

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""panel-v2 Quantitative Factor Workbench V1.5 — Thin FastAPI Router (`backend.py`, <= 400 lines)."""
+"""panel-v2 Quantitative Factor Workbench V1.6 — Thin FastAPI Router (`backend.py`, <= 600 lines)."""
 from __future__ import annotations
 
 import contextlib
@@ -22,6 +22,8 @@ _gate = _load_sibling(__file__, __package__ or "", "factor", "pet_evolution_gate
 _store = _load_sibling(__file__, __package__ or "", "factor", "tensor_store")
 _bridge = _load_sibling(__file__, __package__ or "", "factor", "pet_bridge")
 _chef = _load_sibling(__file__, __package__ or "", "factor", "kitchen_chef")
+_gates = _load_sibling(__file__, __package__ or "", "factor", "market_gates")
+_arena = _load_sibling(__file__, __package__ or "", "factor", "strategy_arena")
 
 FACTOR_ZOO_CATALOG, EMOTION_V2_REGIMES = _reg.FACTOR_ZOO_CATALOG, _reg.EMOTION_V2_REGIMES
 EMOTION_REGIME_LABELS, PET_PERSONA_REGISTRY = _reg.EMOTION_REGIME_LABELS, _gate.PET_PERSONA_REGISTRY
@@ -35,10 +37,24 @@ class EvalFastReq(BaseModel):
     combine_mode: Literal["equal", "rank_average", "icir_weighted", "custom"] = "equal"
     custom_weights: Optional[Dict[str, float]] = None
     enabled_regimes: List[str] = Field(default_factory=lambda: list(EMOTION_V2_REGIMES))
+    selected_gates: List[str] = Field(default_factory=list)
+    factor_roles: Dict[str, Literal["score", "filter", "veto"]] = Field(default_factory=dict)
     mainline_only: bool = False
     owner_pet: Optional[str] = None
     slot: Optional[Literal["pool_filter", "wake_trigger", "size_multiplier", "risk_veto"]] = None
     recipe_mode: Literal["standard", "fast_stir", "slow_stew", "weather_special"] = "standard"
+    asof: str = ""
+
+
+class ArenaReq(BaseModel):
+    strategy_source: Literal["basket", "builtin_peer", "custom_signals"] = "basket"
+    factors: List[str] = Field(default_factory=list, max_length=5)
+    factor_roles: Dict[str, Literal["score", "filter", "veto"]] = Field(default_factory=dict)
+    builtin_peer_id: str = "peer_b2"
+    custom_signals_text: str = Field(default="", max_length=40000)
+    peer_benchmark_id: str = "peer_b2"
+    horizon_days: Literal[5, 10, 20] = 5
+    mainline_only: bool = False
     asof: str = ""
 
 
@@ -115,6 +131,8 @@ def _list_visible_fpacks(ctx: Any, eff_d8: str, eff_ts14: str = "") -> List[Dict
                 "status_gate": mf.get("validation", {}).get("status_gate", "FAIL"),
                 "dsr": mf.get("validation", {}).get("dsr", 0.0), "n_trials": mf.get("validation", {}).get("n_trials", 1),
                 "enabled_regimes": mf.get("regime_gate", {}).get("enabled_states", []),
+                "selected_gates": rules.get("selected_gates") or mf.get("regime_gate", {}).get("market_gates") or metrics.get("selected_gates") or [],
+                "factor_roles": rules.get("factor_roles") or metrics.get("factor_roles") or {},
                 "weights": rules.get("weights", {}), "neutralize_mode": rules.get("neutralize_mode", "ind_and_size"),
                 "metrics": metrics, "pet_card_md": pet_md, "has_zip": (fdir / f"{pdir.stem}.fpack.zip").is_file(),
             })
@@ -127,6 +145,11 @@ def _run_evaluation(ctx: Any, req: EvalFastReq, *, n_trials_override: Optional[i
     if not (enabled_regs := [r for r in req.enabled_regimes if r in EMOTION_V2_REGIMES]):
         raise HTTPException(status_code=400, detail="至少需要点亮 1 个情绪 v2.1 市场状态")
     muted_regs = [r for r in EMOTION_V2_REGIMES if r not in enabled_regs]
+    clean_gates: List[str] = []
+    for gid in dict.fromkeys(req.selected_gates):
+        if gid not in _gates.MARKET_GATE_IDS:
+            raise HTTPException(status_code=400, detail=f"未知大盘总闸门 ID: {gid}")
+        clean_gates.append(gid)
 
     clean_factors, uses_fund, neut_set = {}, False, set()
     for fid in dict.fromkeys(req.factors):
@@ -142,15 +165,22 @@ def _run_evaluation(ctx: Any, req: EvalFastReq, *, n_trials_override: Optional[i
     eff_univ = (cube["universe_mask"] & cube["mainline_mask"]) if req.mainline_only else cube["universe_mask"]
     min_stks = 15 if (req.mainline_only or len(cube["codes"]) < 60) else 30
     fwd_full = _store.compute_forward_open_returns(cube["open_prices"], req.horizon_days)
-    comp_sig, weights = _math.combine_factors(
-        clean_factors, eff_univ, mode="equal" if req.combine_mode == "custom" else req.combine_mode,
+    clean_roles = {k: str(v) for k, v in (req.factor_roles or {}).items() if k in clean_factors and v in ("filter", "veto")}
+    comp_sig, weights = _arena.apply_factor_roles(
+        clean_factors, eff_univ, clean_roles,
+        combine_mode="equal" if req.combine_mode == "custom" else req.combine_mode,
         fwd_returns_for_icir=fwd_full if req.combine_mode == "icir_weighted" else None,
         horizon_days=req.horizon_days, custom_weights=req.custom_weights if req.combine_mode == "custom" else None,
     )
+    tape = _gates.get_or_build_market_tape(ctx, cube)
+    mkt_mask_full = _gates.build_combined_gate_mask(tape, clean_gates)
     t_len, is_weather, user_reg_cnt = len(cube["dates"]), (req.recipe_mode == "weather_special"), len(enabled_regs)
     w_disc_days: Optional[int] = None
     if is_weather:
-        enabled_regs, t_mid, w_disc_days = _chef._discover_causal_weather_regimes(comp_sig, cube["open_prices"], eff_univ, cube["regimes"], req.horizon_days, min_stks)
+        enabled_regs, t_mid, w_disc_days = _chef._discover_causal_weather_regimes(
+            comp_sig, cube["open_prices"], eff_univ, cube["regimes"], req.horizon_days, min_stks,
+            mkt_gate_mask=mkt_mask_full if clean_gates else None,
+        )
         muted_regs = [r for r in EMOTION_V2_REGIMES if r not in enabled_regs]
         sl_ev = slice(t_mid, t_len)
     else:
@@ -159,7 +189,7 @@ def _run_evaluation(ctx: Any, req: EvalFastReq, *, n_trials_override: Optional[i
     sig_s, op_s, univ_s = comp_sig[sl_ev], cube["open_prices"][sl_ev], eff_univ[sl_ev]
     cb_s, cs_s, regs_s, dates_s = cube["can_buy_open"][sl_ev], cube["can_sell_open"][sl_ev], cube["regimes"][sl_ev], cube["dates"][sl_ev]
     fwd_h = _store.compute_forward_open_returns(op_s, req.horizon_days)
-    gate_mask = np.array([r in set(enabled_regs) for r in regs_s], dtype=bool)
+    gate_mask = np.array([r in set(enabled_regs) for r in regs_s], dtype=bool) & mkt_mask_full[sl_ev]
     ic_all = _math.evaluate_factor_ic(sig_s, fwd_h, univ_s, horizon_days=req.horizon_days, regime_states=regs_s, min_stocks=min_stks)
     ic_res = _math.evaluate_factor_ic(sig_s, fwd_h, univ_s & gate_mask[:, None], horizon_days=req.horizon_days, min_stocks=min_stks)
     bt_res = _math.simulate_quantile_backtest(sig_s, op_s, univ_s, cb_s, cs_s, horizon_days=req.horizon_days, active_regime_mask=gate_mask, min_stocks=min_stks)
@@ -180,14 +210,15 @@ def _run_evaluation(ctx: Any, req: EvalFastReq, *, n_trials_override: Optional[i
 
     _, eff_ts14, _ = _store.resolve_effective_clock(ctx, req.asof)
     f_key, ml_bit = ",".join(sorted(clean_factors)), int(bool(req.mainline_only))
+    v16_ext = (f"|g:{','.join(sorted(clean_gates))}" if clean_gates else "") + (f"|r:{','.join(f'{k}:{v}' for k, v in sorted(clean_roles.items()))}" if clean_roles else "")
     if is_weather:
-        trial_sig = f"weather|{f_key}|{ml_bit}"
+        trial_sig = f"weather|{f_key}|{ml_bit}{v16_ext}"
     elif req.recipe_mode in ("fast_stir", "slow_stew"):
-        trial_sig = f"{f_key}|{','.join(sorted(r for r in req.enabled_regimes if r in EMOTION_V2_REGIMES))}|{ml_bit}"
+        trial_sig = f"{f_key}|{','.join(sorted(r for r in req.enabled_regimes if r in EMOTION_V2_REGIMES))}|{ml_bit}{v16_ext}"
     else:
-        trial_sig = f"standard|{f_key}|{req.horizon_days}|{','.join(sorted(enabled_regs))}|{ml_bit}"
+        trial_sig = f"standard|{f_key}|{req.horizon_days}|{','.join(sorted(enabled_regs))}|{ml_bit}{v16_ext}"
     raw_trials = n_trials_override if n_trials_override is not None else _bump_trials(ctx, cube["is_replay"], cube["cutoff_d8"], eff_ts14, trial_sig)
-    penalty = _chef.compute_recipe_trial_penalty(req.recipe_mode, user_reg_cnt)
+    penalty = _chef.compute_recipe_trial_penalty(req.recipe_mode, user_reg_cnt, len(clean_gates))
     n_trials = int(raw_trials) + penalty
     active_bt_days = int(np.sum(gate_mask[1:-1])) if len(gate_mask) > 2 else int(ic_res["valid_days"])
     sample_n = min(active_bt_days, int(ic_res["valid_days"])) if int(ic_res["valid_days"]) > 0 else 0
@@ -195,7 +226,7 @@ def _run_evaluation(ctx: Any, req: EvalFastReq, *, n_trials_override: Optional[i
     dsr_full = _gate.compute_deflated_sharpe_ratio(float(bt_res["excess_sharpe"]), max(20, len(bt_res["excess_daily_returns"])), n_trials, skewness=float(bt_res["skewness"]), raw_kurtosis=float(bt_res["raw_kurtosis"]))
     if sample_n < _chef.MIN_SIGNATURE_SAMPLE_DAYS or (is_weather and (w_disc_days is None or w_disc_days < 10)):
         dsr_val = 0.0
-    elif len(enabled_regs) < len(EMOTION_V2_REGIMES) or is_weather:
+    elif bool(clean_gates) or len(enabled_regs) < len(EMOTION_V2_REGIMES) or is_weather:
         act_r = np.asarray(bt_res["excess_daily_returns"], dtype=np.float64)
         act_r = act_r[np.abs(act_r) > 1e-12]
         if len(act_r) >= 5 and float(np.std(act_r, ddof=1)) > 1e-12:
@@ -207,8 +238,8 @@ def _run_evaluation(ctx: Any, req: EvalFastReq, *, n_trials_override: Optional[i
         dsr_val = dsr_full
 
     neut_tag = next(iter(neut_set)) if len(neut_set) == 1 else "ind_and_size"
-    f_hash = _io.compute_formula_hash(weights, neut_tag, req.horizon_days)
-    full_hash = hashlib.sha256(f"{req.recipe_mode}|{f_hash}|{','.join(sorted(enabled_regs))}|{int(bool(req.mainline_only))}".encode("utf-8")).hexdigest()[:12]
+    f_hash = _io.compute_formula_hash(weights, neut_tag, req.horizon_days, clean_roles, clean_gates)
+    full_hash = hashlib.sha256(f"{req.recipe_mode}|{f_hash}|{','.join(sorted(enabled_regs))}|{int(bool(req.mainline_only))}{v16_ext}".encode("utf-8")).hexdigest()[:12]
     pack_id = _safe_pack_id(cube["cutoff_d8"], full_hash)
 
     if req.recipe_mode != "standard":
@@ -227,7 +258,9 @@ def _run_evaluation(ctx: Any, req: EvalFastReq, *, n_trials_override: Optional[i
         status_gate = "PASS" if (sample_ok and ic_ok and icir_ok and ex_ok and corr_ok and dsr_ok) else ("WARN_OVERFIT" if (sample_ok and ic_ok and ex_ok and not dsr_ok) else "FAIL")
 
     metrics: Dict[str, Any] = {
-        "valid_days": int(sample_n), "recipe_mode": req.recipe_mode, "discovery_days": w_disc_days, "ic_mean": round(float(ic_res["ic_mean"]), 5), "ic_std": round(float(ic_res["ic_std"]), 5),
+        "valid_days": int(sample_n), "recipe_mode": req.recipe_mode, "discovery_days": w_disc_days,
+        "selected_gates": clean_gates, "factor_roles": clean_roles,
+        "ic_mean": round(float(ic_res["ic_mean"]), 5), "ic_std": round(float(ic_res["ic_std"]), 5),
         "icir": round(float(ic_res["icir"]), 4), "icir_ann": round(float(ic_res["icir_ann"]), 4), "nw_t_stat": round(float(ic_res["nw_t_stat"]), 3),
         "ic_pos_rate": round(float(ic_res["ic_pos_rate"]), 4), "ann_top_net_return": round(float(bt_res["ann_top_net_return"]), 5),
         "ann_excess_return": round(float(bt_res["ann_excess_return"]), 5), "excess_sharpe": round(float(bt_res["excess_sharpe"]), 4),
@@ -239,16 +272,17 @@ def _run_evaluation(ctx: Any, req: EvalFastReq, *, n_trials_override: Optional[i
     }
     has_pet = req.owner_pet in PET_PERSONA_REGISTRY
     slot = req.slot or (PET_PERSONA_REGISTRY[req.owner_pet].preferred_slot if has_pet else "pool_filter")
-    pet_md = _io.render_pet_card_md(pack_id, "local_fast", status_gate, cube["cutoff_iso"], req.horizon_days, metrics["cost_round_trip_bps"], weights, metrics, enabled_regs, muted_regs, owner_pet=req.owner_pet if has_pet else None, slot=slot if has_pet else None)
+    pet_md = _io.render_pet_card_md(pack_id, "local_fast", status_gate, cube["cutoff_iso"], req.horizon_days, metrics["cost_round_trip_bps"], weights, metrics, enabled_regs, muted_regs, owner_pet=req.owner_pet if has_pet else None, slot=slot if has_pet else None, factor_roles=clean_roles, selected_gates=clean_gates)
     return {
-        "cube": cube, "comp_sig": comp_sig[sl_ev], "bt_res": bt_res, "uses_fund": uses_fund, "neut_tag": neut_tag, "enabled_regs": enabled_regs, "muted_regs": muted_regs, "slot": slot, "dates_eval": dates_s,
+        "cube": cube, "comp_sig": comp_sig[sl_ev], "bt_res": bt_res, "uses_fund": uses_fund, "neut_tag": neut_tag, "enabled_regs": enabled_regs, "muted_regs": muted_regs, "clean_roles": clean_roles, "clean_gates": clean_gates, "slot": slot, "dates_eval": dates_s,
         "response": {
             "ok": True, "pack_id": pack_id, "asof": cube["cutoff_iso"], "is_replay": cube["is_replay"], "status_gate": status_gate,
             "horizon_days": req.horizon_days, "neutralize_mode": neut_tag, "combine_mode": req.combine_mode, "mainline_only": req.mainline_only,
             "weights": weights, "metrics": metrics, "q_terminal_returns": bt_res["q_terminal_returns"], "tradability_audit": bt_res["tradability_audit"],
             "ic_decay": ic_decay, "redundancy": {"passed": red_res["passed"], "max_abs_corr": red_res["max_abs_corr"], "conflict_factor": red_res["conflict_factor"]},
             "curves": {"dates": [_store.d8_to_iso(d) for d in dates_s[1:-1]], "q_navs": [[round(float(v), 5) for v in row] for row in bt_res["q_navs"]], "bench_nav": [round(float(v), 5) for v in bt_res["bench_nav"]], "excess_nav": [round(float(v), 5) for v in bt_res["excess_nav"]]},
-            "enabled_regimes": enabled_regs, "muted_regimes": muted_regs, "pet_card_md": pet_md, "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+            "enabled_regimes": enabled_regs, "muted_regimes": muted_regs, "selected_gates": clean_gates, "factor_roles": clean_roles,
+            "pet_card_md": pet_md, "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
         },
     }
 
@@ -293,12 +327,15 @@ def register(ctx: Any) -> APIRouter:
         fpacks = _list_visible_fpacks(ctx, cube["cutoff_d8"], eff_ts14)
         pending = sum(1 for c in proj["cards"] if c["status"] == "AWAITING_HUMAN_APPROVAL")
         reg_cnts = {st: sum(1 for r in cube["regimes"] if r == st) for st in EMOTION_V2_REGIMES}
+        tape = _gates.get_or_build_market_tape(ctx, cube)
         return {
             "ok": True, "asof": cube["cutoff_iso"], "asof_d8": cube["cutoff_d8"], "is_replay": cube["is_replay"],
             "universe_summary": {"total_candidates": len(cube["codes"]), "active_on_asof": int(np.sum(cube["universe_mask"][-1])), "mainline_on_asof": int(np.sum(cube["universe_mask"][-1] & cube["mainline_mask"][-1])), "eval_days": t_len, "min_mktcap_yi": 40},
             "current_regime": cube["regimes"][-1] if cube["regimes"] else "STATE_DIVERGE",
             "regimes": [{"id": st, "label": EMOTION_REGIME_LABELS[st], "days": reg_cnts[st]} for st in EMOTION_V2_REGIMES],
             "stalls": list(_chef.MARKET_STALLS),
+            "gate_stall": dict(_gates.MARKET_GATE_STALL), "market_gates": tape["gates_meta"], "current_market": tape["current_summary"],
+            "peers_catalog": list(_arena.PEER_SPECS),
             "factors": factors_out, "pets": pets_out, "counts": {"fpacks": len(fpacks), "pending_approval": pending},
         }
 
@@ -311,8 +348,21 @@ def register(ctx: Any) -> APIRouter:
         try:
             return _chef.cook_basket(
                 ctx, factors=req.factors, enabled_regimes=req.enabled_regimes,
+                selected_gates=req.selected_gates, factor_roles=req.factor_roles,
                 mainline_only=req.mainline_only, owner_pet=req.owner_pet, slot=req.slot,
                 asof=req.asof, bump_trials_fn=_bump_trials, safe_pack_id_fn=_safe_pack_id,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @router.post("/arena")
+    def post_strategy_arena(req: ArenaReq) -> Dict[str, Any]:
+        try:
+            return _arena.run_strategy_arena(
+                ctx, strategy_source=req.strategy_source, factors=req.factors, factor_roles=req.factor_roles,
+                builtin_peer_id=req.builtin_peer_id, custom_signals_text=req.custom_signals_text,
+                peer_benchmark_id=req.peer_benchmark_id, horizon_days=req.horizon_days,
+                mainline_only=req.mainline_only, asof=req.asof,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -334,7 +384,7 @@ def register(ctx: Any) -> APIRouter:
         if req.recipe_mode != "standard" and resp["status_gate"] != "PASS":
             m = resp["metrics"]
             raise HTTPException(status_code=400, detail=f"未达招牌过关门槛（有效样本 N={m['valid_days']}天, DSR={m['dsr']:.2f}），禁止收录为私房招牌配方")
-        zpath = _io.write_fpack(out_dir, resp["pack_id"], cube["cutoff_iso"], req.horizon_days, ev["neut_tag"], ev["uses_fund"], resp["weights"], resp["metrics"], ev["enabled_regs"], ev["muted_regs"], bt["q_navs"], bt["bench_nav"], bt["excess_nav"], signal_matrix=ev["comp_sig"], dates=[_store.d8_to_iso(d) for d in ev["dates_eval"]], owner_pet=req.owner_pet if has_pet else None, slot=ev["slot"] if has_pet else None, make_zip=True, created_ts14=now_ts14)
+        zpath = _io.write_fpack(out_dir, resp["pack_id"], cube["cutoff_iso"], req.horizon_days, ev["neut_tag"], ev["uses_fund"], resp["weights"], resp["metrics"], ev["enabled_regs"], ev["muted_regs"], bt["q_navs"], bt["bench_nav"], bt["excess_nav"], signal_matrix=ev["comp_sig"], dates=[_store.d8_to_iso(d) for d in ev["dates_eval"]], owner_pet=req.owner_pet if has_pet else None, slot=ev["slot"] if has_pet else None, make_zip=True, created_ts14=now_ts14, factor_roles=ev["clean_roles"], selected_gates=ev["clean_gates"])
         _io.validate_fpack_pit(out_dir / f"{resp['pack_id']}.fpack", require_pass_for_sim=False)
         return {"ok": True, "pack_id": resp["pack_id"], "zip_name": zpath.name, "evaluation": resp}
 
@@ -382,7 +432,7 @@ def register(ctx: Any) -> APIRouter:
             card.reject_reason = f"未过防过拟合或有效样本门槛(N={m['valid_days']}天, DSR={m['dsr']:.2f})"
         if card.status == "DOJO_CANDIDATE":
             out_dir = Path(ctx.data_dir) / "fpacks"
-            _io.write_fpack(out_dir, resp["pack_id"], cube["cutoff_iso"], req.horizon_days, ev["neut_tag"], ev["uses_fund"], resp["weights"], {**m, "dsr": card.val_dsr, "n_trials": card.trial_index}, ev["enabled_regs"], ev["muted_regs"], bt["q_navs"], bt["bench_nav"], bt["excess_nav"], signal_matrix=ev["comp_sig"], dates=[_store.d8_to_iso(d) for d in ev["dates_eval"]], owner_pet=req.owner_pet, slot=card.slot, make_zip=True, created_ts14=now_ts14)
+            _io.write_fpack(out_dir, resp["pack_id"], cube["cutoff_iso"], req.horizon_days, ev["neut_tag"], ev["uses_fund"], resp["weights"], {**m, "dsr": card.val_dsr, "n_trials": card.trial_index}, ev["enabled_regs"], ev["muted_regs"], bt["q_navs"], bt["bench_nav"], bt["excess_nav"], signal_matrix=ev["comp_sig"], dates=[_store.d8_to_iso(d) for d in ev["dates_eval"]], owner_pet=req.owner_pet, slot=card.slot, make_zip=True, created_ts14=now_ts14, factor_roles=ev["clean_roles"], selected_gates=ev["clean_gates"])
             _bridge.run_blind_dojo_graduation(ctx, ledger, card_id, out_dir / f"{resp['pack_id']}.fpack", effective_asof=cube["cutoff_d8"])
         _bridge.record_card_proposal_meta(card_meta, ledger.cards[card_id], cutoff_d8=cube["cutoff_d8"], proposed_ts=now_ts14)
         _bridge.save_pet_ledger(ctx, ledger, card_meta)

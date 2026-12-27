@@ -19,6 +19,8 @@ _reg = _load_sibling(__file__, __package__ or "", "factor", "factor_registry")
 _io = _load_sibling(__file__, __package__ or "", "factor", "fpack_io")
 _gate = _load_sibling(__file__, __package__ or "", "factor", "pet_evolution_gate")
 _store = _load_sibling(__file__, __package__ or "", "factor", "tensor_store")
+_gates = _load_sibling(__file__, __package__ or "", "factor", "market_gates")
+_arena = _load_sibling(__file__, __package__ or "", "factor", "strategy_arena")
 
 EMOTION_V2_REGIMES = _reg.EMOTION_V2_REGIMES
 EMOTION_REGIME_LABELS = _reg.EMOTION_REGIME_LABELS
@@ -28,10 +30,11 @@ MIN_SIGNATURE_SAMPLE_DAYS = 60
 WEATHER_TRIAL_PENALTY = 8
 
 
-def compute_recipe_trial_penalty(recipe_mode: str, user_regime_count: int) -> int:
+def compute_recipe_trial_penalty(recipe_mode: str, user_regime_count: int, user_gate_count: int = 0) -> int:
+    g_pen = 2 if user_gate_count > 0 else 0
     if recipe_mode == "weather_special":
-        return WEATHER_TRIAL_PENALTY
-    manual = 2 if user_regime_count < len(EMOTION_V2_REGIMES) else 0
+        return WEATHER_TRIAL_PENALTY + g_pen
+    manual = (2 if user_regime_count < len(EMOTION_V2_REGIMES) else 0) + g_pen
     return (1 + manual) if recipe_mode == "slow_stew" else manual
 
 MARKET_STALLS: Tuple[Dict[str, str], ...] = (
@@ -103,6 +106,7 @@ def enrich_catalog_factor(item: Dict[str, Any]) -> Dict[str, Any]:
         "role_kind": role,
         "freshness_id": fresh_id,
         "freshness_label": fresh_label,
+        "unlock_guide": None if avail else _gates.get_unlock_guide(str(item.get("family") or "")),
     }
 
 
@@ -124,18 +128,26 @@ def diagnose_basket(
     fmap: Dict[str, Any],
     clean_factors: Dict[str, np.ndarray],
     eff_univ: np.ndarray,
+    *,
+    selected_gates: Sequence[str] = (),
+    tape: Optional[Dict[str, Any]] = None,
+    factor_roles: Optional[Dict[str, str]] = None,
 ) -> List[Dict[str, str]]:
     """Return plain-Chinese market basket warnings & pairing guidance."""
     f_list = [f for f in dict.fromkeys(factor_ids) if f in fmap]
     notes: List[Dict[str, str]] = []
+    if tape is not None and selected_gates:
+        notes.extend(_gates.diagnose_market_gates(selected_gates, tape))
     if not f_list:
-        return [{"level": "tip", "text": "篮子还是空的，从左侧挑 1～3 项顺眼的条件放进来就能自动合成回测。"}]
+        return [*notes, {"level": "tip", "text": "篮子还是空的，从左侧挑 1～3 项顺眼的条件放进来，点「开始合成」即可回测。"}]
 
     if len(f_list) > 3:
         notes.append({
             "level": "warn",
             "text": f"条件偏多：篮子里塞了 {len(f_list)} 项条件，凑太多容易变成凑巧过拟合；且宠物试训只收 ≤3 项的精简配方。",
         })
+    if factor_roles and all(factor_roles.get(f, "score") in ("filter", "veto") for f in f_list):
+        notes.append({"level": "tip", "text": "当前条件全部设为了【门槛/排雷】，系统将按综合分位兜底排序；建议留 1 项设为【打分】主轴。"})
 
     # Pairwise empirical overlap (cross-sectional correlation on recent 60 bars)
     tail = slice(max(0, eff_univ.shape[0] - 60), eff_univ.shape[0], 2)
@@ -180,14 +192,17 @@ def _discover_causal_weather_regimes(
     regimes: Sequence[str],
     horizon_days: int,
     min_stocks: int,
+    *,
+    mkt_gate_mask: Optional[np.ndarray] = None,
 ) -> Tuple[List[str], int, int]:
     """Strictly discover favorable regimes on FIRST half `[0..disc_end)` so `[t_mid..T)` is 100% pure OOS."""
     t_len = len(regimes)
     t_mid = max(20, t_len // 2)
     disc_end = max(12, t_mid - horizon_days - 1)
     fwd_disc = _store.compute_forward_open_returns(open_prices[:t_mid], horizon_days)
+    u_disc = (eff_univ[:disc_end] & mkt_gate_mask[:disc_end, None]) if mkt_gate_mask is not None else eff_univ[:disc_end]
     ic_disc = _math.evaluate_factor_ic(
-        comp_sig[:disc_end], fwd_disc[:disc_end], eff_univ[:disc_end],
+        comp_sig[:disc_end], fwd_disc[:disc_end], u_disc,
         horizon_days=horizon_days, regime_states=regimes[:disc_end], min_stocks=min_stocks,
     )
     reg_ic = ic_disc.get("regime_ic") or {}
@@ -333,6 +348,8 @@ def cook_basket(
     *,
     factors: Sequence[str],
     enabled_regimes: Sequence[str],
+    selected_gates: Sequence[str] = (),
+    factor_roles: Optional[Dict[str, str]] = None,
     mainline_only: bool,
     owner_pet: Optional[str],
     slot: Optional[str],
@@ -347,28 +364,40 @@ def cook_basket(
     if not (user_regs := [r for r in enabled_regimes if r in EMOTION_V2_REGIMES]):
         raise ValueError("至少需要保留 1 种开火天气（情绪状态）")
     if not f_list:
-        raise ValueError("菜篮子不能为空，请至少挑 1 样食材")
+        raise ValueError("条件篮不能为空，请至少挑 1 项选股条件")
+    clean_gates: List[str] = []
+    for gid in dict.fromkeys(selected_gates or ()):
+        if gid not in _gates.MARKET_GATE_IDS:
+            raise ValueError(f"未知大盘总闸门 ID: {gid}")
+        clean_gates.append(gid)
 
     clean_factors, uses_fund, neut_set = {}, False, set()
     for fid in f_list:
         if (sp := fmap.get(fid)) is None:
-            raise ValueError(f"未知食材因子 ID: {fid}")
+            raise ValueError(f"未知选股条件 ID: {fid}")
         if fid not in cube["factor_idx"]:
-            raise ValueError(f"食材【{sp.cn_name}】今日未进货：{cube['unavailable'].get(fid, '暂缺数据')}")
+            raise ValueError(f"条件【{sp.cn_name}】尚未挂载：{cube['unavailable'].get(fid, '暂缺数据')}")
         neut_set.add(sp.default_neutralize)
         uses_fund = uses_fund or (sp.tier == "C_PIT_FUNDAMENTAL")
         clean_factors[fid] = _store.get_clean_factor_matrix(cube, fid, sp.default_neutralize, mainline_only=mainline_only)
 
+    clean_roles = {k: str(v) for k, v in (factor_roles or {}).items() if k in clean_factors and v in ("filter", "veto")}
+    tape = _gates.get_or_build_market_tape(ctx, cube)
+    mkt_mask_full = _gates.build_combined_gate_mask(tape, clean_gates)
+    gate_label_map = {g[0]: g[1] for g in _gates.MARKET_GATE_SPECS}
+    gate_labels = [gate_label_map[g] for g in clean_gates]
+
     _, eff_ts14, _ = _store.resolve_effective_clock(ctx, asof)
     f_key, ml_bit = ",".join(sorted(f_list)), int(bool(mainline_only))
-    trial_sig = f"{f_key}|{','.join(sorted(user_regs))}|{ml_bit}"
-    weather_sig = f"weather|{f_key}|{ml_bit}"
+    v16_ext = (f"|g:{','.join(sorted(clean_gates))}" if clean_gates else "") + (f"|r:{','.join(f'{k}:{v}' for k, v in sorted(clean_roles.items()))}" if clean_roles else "")
+    trial_sig = f"{f_key}|{','.join(sorted(user_regs))}|{ml_bit}{v16_ext}"
+    weather_sig = f"weather|{f_key}|{ml_bit}{v16_ext}"
     base_trials = int(bump_trials_fn(ctx, cube["is_replay"], cube["cutoff_d8"], eff_ts14, trial_sig, (weather_sig,)))
 
     eff_univ = (cube["universe_mask"] & cube["mainline_mask"]) if mainline_only else cube["universe_mask"]
     min_stks = 15 if (mainline_only or len(cube["codes"]) < 60) else 30
-    comp_sig, weights = _math.combine_factors(clean_factors, eff_univ, mode="equal")
-    basket_notes = diagnose_basket(f_list, fmap, clean_factors, eff_univ)
+    comp_sig, weights = _arena.apply_factor_roles(clean_factors, eff_univ, clean_roles)
+    basket_notes = diagnose_basket(f_list, fmap, clean_factors, eff_univ, selected_gates=clean_gates, tape=tape, factor_roles=clean_roles)
     matched_pets = match_taster_pets(f_list, fmap)
 
     tail = slice(max(0, len(cube["dates"]) - 60), len(cube["dates"]), 3)
@@ -377,14 +406,16 @@ def cook_basket(
     neut_tag = next(iter(neut_set)) if len(neut_set) == 1 else "ind_and_size"
 
     weather_regs, t_mid, disc_days = _discover_causal_weather_regimes(
-        comp_sig, cube["open_prices"], eff_univ, cube["regimes"], 5, min_stks
+        comp_sig, cube["open_prices"], eff_univ, cube["regimes"], 5, min_stks,
+        mkt_gate_mask=mkt_mask_full if clean_gates else None,
     )
-    t_len = len(cube["dates"])
+    t_len, g_cnt = len(cube["dates"]), len(clean_gates)
+    g_sub = f"（已叠加大盘锁：{'+'.join(gate_labels)}）" if gate_labels else ""
 
     recipe_specs = [
-        ("fast_stir", "⚡ 短线快做版", "T+1 开盘拿 5 天，测短线爆发力", 5, user_regs, base_trials + compute_recipe_trial_penalty("fast_stir", len(user_regs)), slice(0, t_len), None),
-        ("slow_stew", "🛡️ 波段慢拿版", "T+1 开盘拿 20 天，少换手省手续费", 20, user_regs, base_trials + compute_recipe_trial_penalty("slow_stew", len(user_regs)), slice(0, t_len), None),
-        ("weather_special", "🌤️ 挑天特调版", "前半程选顺手行情、仅用后半程未见盲测期计分（含+8次挑天惩罚）", 5, weather_regs, base_trials + compute_recipe_trial_penalty("weather_special", len(user_regs)), slice(t_mid, t_len), disc_days),
+        ("fast_stir", "⚡ 短线快做版", f"T+1 开盘拿 5 天，测短线爆发力{g_sub}", 5, user_regs, base_trials + compute_recipe_trial_penalty("fast_stir", len(user_regs), g_cnt), slice(0, t_len), None),
+        ("slow_stew", "🛡️ 波段慢拿版", f"T+1 开盘拿 20 天，少换手省手续费{g_sub}", 20, user_regs, base_trials + compute_recipe_trial_penalty("slow_stew", len(user_regs), g_cnt), slice(0, t_len), None),
+        ("weather_special", "🌤️ 挑天特调版", f"前半程选顺手行情、仅用后半程未见盲测期计分（含+{compute_recipe_trial_penalty('weather_special', len(user_regs), g_cnt)}次惩罚）", 5, weather_regs, base_trials + compute_recipe_trial_penalty("weather_special", len(user_regs), g_cnt), slice(t_mid, t_len), disc_days),
     ]
 
     has_pet = owner_pet in PET_PERSONA_REGISTRY
@@ -404,7 +435,7 @@ def cook_basket(
             else:
                 ic_decay[str(dh)] = 0.0
         fwd_s = _store.compute_forward_open_returns(op_s, h_days)
-        gate_mask = np.array([r in set(regs) for r in regs_s], dtype=bool)
+        gate_mask = np.array([r in set(regs) for r in regs_s], dtype=bool) & mkt_mask_full[sl_ev]
         ic_all = _math.evaluate_factor_ic(sig_s, fwd_s, univ_s, horizon_days=h_days, regime_states=regs_s, min_stocks=min_stks)
         gated_univ = univ_s & gate_mask[:, None]
         ic_gated = _math.evaluate_factor_ic(sig_s, fwd_s, gated_univ, horizon_days=h_days, min_stocks=min_stks)
@@ -428,7 +459,9 @@ def cook_basket(
         )
         ex_r = np.asarray(bt_res["excess_daily_returns"], dtype=np.float64)
         act_r = ex_r[np.abs(ex_r) > 1e-12]
-        if len(regs) < len(EMOTION_V2_REGIMES) or r_id == "weather_special":
+        if sample_n < MIN_SIGNATURE_SAMPLE_DAYS or (r_id == "weather_special" and (w_disc_days is None or w_disc_days < 10)):
+            dsr_val = 0.0
+        elif bool(clean_gates) or len(regs) < len(EMOTION_V2_REGIMES) or r_id == "weather_special":
             if len(act_r) >= 5 and float(np.std(act_r, ddof=1)) > 1e-12 and sample_n > 0:
                 sr_act = float(np.mean(act_r) / np.std(act_r, ddof=1) * np.sqrt(242.0))
                 dsr_act = _gate.compute_deflated_sharpe_ratio(sr_act, max(20, sample_n), int(n_tr_eff))
@@ -453,12 +486,13 @@ def cook_basket(
             max_corr=float(red_res["max_abs_corr"]),
             disc_days=w_disc_days,
         )
-        f_hash = _io.compute_formula_hash(weights, neut_tag, h_days)
-        full_hash = hashlib.sha256(f"{r_id}|{f_hash}|{','.join(sorted(regs))}|{int(bool(mainline_only))}".encode("utf-8")).hexdigest()[:12]
+        f_hash = _io.compute_formula_hash(weights, neut_tag, h_days, clean_roles, clean_gates)
+        full_hash = hashlib.sha256(f"{r_id}|{f_hash}|{','.join(sorted(regs))}|{int(bool(mainline_only))}{v16_ext}".encode("utf-8")).hexdigest()[:12]
         pack_id = safe_pack_id_fn(cube["cutoff_d8"], full_hash)
         muted_regs = [r for r in EMOTION_V2_REGIMES if r not in set(regs)]
         metrics = {
             "valid_days": int(sample_n), "total_window_days": int(total_seg_days), "recipe_mode": r_id,
+            "selected_gates": clean_gates, "factor_roles": clean_roles,
             "ic_mean": round(float(eff_ic_mean), 5), "ic_std": round(float(ic_gated["ic_std"]), 5),
             "icir": round(float(ic_gated["icir"]), 4), "icir_ann": round(float(eff_icir_ann), 4),
             "nw_t_stat": round(float(ic_gated["nw_t_stat"]), 3), "ic_pos_rate": round(float(ic_gated["ic_pos_rate"]), 4),
@@ -478,10 +512,12 @@ def cook_basket(
             pack_id, "local_fast", verdict["status_gate"], cube["cutoff_iso"], h_days,
             metrics["cost_round_trip_bps"], weights, metrics, regs, muted_regs,
             owner_pet=eff_pet, slot=eff_slot if eff_pet else None,
+            factor_roles=clean_roles, selected_gates=clean_gates,
         )
         dishes.append({
             "dish_id": r_id, "title": r_title, "subtitle": r_sub, "pack_id": pack_id,
-            "dish_factors": f_list, "horizon_days": h_days, "neutralize_mode": neut_tag, "enabled_regimes": regs,
+            "dish_factors": f_list, "factor_roles": clean_roles, "selected_gates": clean_gates, "selected_gate_labels": gate_labels,
+            "horizon_days": h_days, "neutralize_mode": neut_tag, "enabled_regimes": regs,
             "enabled_regime_labels": [EMOTION_REGIME_LABELS.get(r, r) for r in regs],
             "muted_regimes": muted_regs, "sample_days": int(sample_n), "total_days": int(total_seg_days),
             "discovery_days": w_disc_days, **verdict, "weights": weights,
@@ -501,7 +537,8 @@ def cook_basket(
     best = min(dishes, key=lambda d: (rank_order.get(d["grade"], 9), -float(d["metrics"]["ann_excess_return"])))
     return {
         "ok": True, "asof": cube["cutoff_iso"], "is_replay": cube["is_replay"], "mainline_only": mainline_only,
-        "basket_factors": f_list, "basket_notes": basket_notes, "matched_pets": matched_pets,
+        "basket_factors": f_list, "selected_gates": clean_gates, "factor_roles": clean_roles,
+        "basket_notes": basket_notes, "matched_pets": matched_pets,
         "recommended_dish_id": best["dish_id"], "dishes": dishes,
         "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
     }

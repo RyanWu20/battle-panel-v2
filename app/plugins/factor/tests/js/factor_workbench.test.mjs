@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url';
 
 import { FACTOR_CSS } from '../../frontend/css.js';
 import factorPlugin from '../../frontend.js';
-import { FALLBACK_ING, analyzeBasketClient } from '../../frontend/market_meta.js';
-import { renderMasterPane, renderTopbar, toggleRegimeCapsule } from '../../frontend/workbench_view.js';
+import { DEFAULT_MARKET_GATES, FALLBACK_ING, analyzeBasketClient, nextFactorRole } from '../../frontend/market_meta.js';
+import { renderMasterPane, renderTopbar, toggleGateSelection, toggleRegimeCapsule } from '../../frontend/workbench_view.js';
 import { buildDefaultHypothesis, renderInspectorPane } from '../../frontend/inspector_view.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -25,27 +25,28 @@ const BANNED_FOOD_WORDS = [
   '香葱', '老母鸡', '松茸', '党参', '枸杞', '红枣', '莲子',
 ];
 
-test('toggleRegimeCapsule supports left-click focus/restore and right-click mute/unmute with min-1 guard', () => {
+test('toggleGateSelection and toggleRegimeCapsule enforce cap, solo, and restore rules cleanly', () => {
+  const gateIds = DEFAULT_MARKET_GATES.map((g) => g.gate_id);
+  const g1 = toggleGateSelection([], gateIds, 'gate_amv_bull', 'left');
+  assert.deepEqual(g1.next, ['gate_amv_bull']);
+  const gCap = toggleGateSelection(['gate_amv_bull', 'gate_thermo_no_heat', 'gate_idx_ma20'], gateIds, 'gate_idx_macd_water', 'left');
+  assert.equal(gCap.overCap, true);
+  assert.equal(gCap.next.length, 3);
+  const gSolo = toggleGateSelection(['gate_amv_bull', 'gate_idx_ma20'], gateIds, 'gate_panic_turn', 'right');
+  assert.deepEqual(gSolo.next, ['gate_panic_turn']);
+  const gClear = toggleGateSelection(['gate_panic_turn'], gateIds, 'gate_panic_turn', 'right');
+  assert.deepEqual(gClear.next, []);
+
+  assert.equal(nextFactorRole('score'), 'filter');
+  assert.equal(nextFactorRole('filter'), 'veto');
+  assert.equal(nextFactorRole('veto'), 'score');
+
   const solo = toggleRegimeCapsule(ALL_REGIMES, ALL_REGIMES, 'STATE_TREND', 'left');
   assert.deepEqual(solo.next, ['STATE_TREND']);
-  assert.equal(solo.blockedLast, false);
-
-  const restored = toggleRegimeCapsule(solo.next, ALL_REGIMES, 'STATE_TREND', 'left');
-  assert.deepEqual(restored.next, ALL_REGIMES);
-
-  const r1 = toggleRegimeCapsule(ALL_REGIMES, ALL_REGIMES, 'STATE_FREEZE', 'right');
-  assert.equal(r1.next.includes('STATE_FREEZE'), false);
-  assert.equal(r1.next.length, 5);
-
-  const r2 = toggleRegimeCapsule(r1.next, ALL_REGIMES, 'STATE_FREEZE', 'right');
-  assert.deepEqual(r2.next, ALL_REGIMES);
-
-  const lastGuard = toggleRegimeCapsule(['STATE_RECOVERY'], ALL_REGIMES, 'STATE_RECOVERY', 'right');
-  assert.equal(lastGuard.blockedLast, true);
-  assert.deepEqual(lastGuard.next, ['STATE_RECOVERY']);
+  assert.deepEqual(toggleRegimeCapsule(solo.next, ALL_REGIMES, 'STATE_TREND', 'left').next, ALL_REGIMES);
 });
 
-test('market_meta has zero food-name pollution and analyzeBasketClient catches overlap, clash, & >3 overload', () => {
+test('market_meta has zero food-name pollution and analyzeBasketClient catches gate clashes, role tips, & factor overlaps', () => {
   for (const [fid, meta] of Object.entries(FALLBACK_ING)) {
     for (const bad of BANNED_FOOD_WORDS) {
       assert.equal(meta[1].includes(bad), false, `${fid} name polluted with ${bad}`);
@@ -61,39 +62,54 @@ test('market_meta has zero food-name pollution and analyzeBasketClient catches o
   const clashNotes = analyzeBasketClient(
     ['vol_atr_norm_14', 'vol_downside_20d', 'rev_ret_5d', 'mom_ret_20_skip5'],
     catalogFactors,
+    ['gate_amv_bull', 'gate_panic_turn'],
+    { vol_atr_norm_14: 'filter', vol_downside_20d: 'veto', rev_ret_5d: 'filter', mom_ret_20_skip5: 'veto' },
   );
   const joined = clashNotes.map((n) => n.text).join(' ');
+  assert.ok(joined.includes('大盘开关互斥'));
   assert.ok(joined.includes('条件偏多'));
   assert.ok(joined.includes('同类重复'));
   assert.ok(joined.includes('方向打架'));
+  assert.ok(joined.includes('角色提示'));
 
   const balancedNotes = analyzeBasketClient(['vol_atr_norm_14', 'mom_ret_20_skip5'], catalogFactors);
   assert.equal(balancedNotes[0].level, 'ok');
   assert.ok(balancedNotes[0].text.includes('搭配均衡'));
 });
 
-test('Factor Synthesis V1.5 hides unmounted cards by default, disables pack-fpack & send-dojo on non-SIGNATURE, and blocks forbidden_factors', () => {
+test('Factor Workbench V1.6 shows Shelf 5 gates, displays locked cards openly with unlock drawer, renders theater & arena, and enforces SIGNATURE/stale guards', () => {
   const mockState = {
     mode: 'fast',
     vizTab: 'nav',
     showNutrition: true,
-    showUnavailable: false,
+    basketDirty: false,
+    evaluating: false,
+    theaterStep: 1,
+    justRevealed: true,
+    unlockFid: '',
     selectedFactors: ['dl_dist_to_fast', 'vol_atr_norm_14'],
+    selectedGates: ['gate_amv_non_bear'],
+    factorRoles: { vol_atr_norm_14: 'veto' },
     horizonDays: 5,
     mainlineOnly: false,
-    enabledRegimes: ['STATE_RECOVERY', 'STATE_TREND'],
+    enabledRegimes: ALL_REGIMES,
     collapsedTiers: new Set(),
     ownerPet: '鲸鱼娘',
     equipSlot: 'size_multiplier',
     hypothesis: '',
     activeDishId: 'weather_special',
+    arenaSource: 'basket',
+    arenaPeerId: 'peer_b2',
+    arenaHorizon: 5,
     catalog: {
       asof: '2026-12-25',
       is_replay: false,
       current_regime: 'STATE_TREND',
+      current_market: { amv_state: '多', thermo_score: 62.5, l2_breadth_pct: 58.2, panic_score: 61.0, up_count: 3320, above_ma20: true, macd_above_water: true },
       universe_summary: { active_on_asof: 3206, mainline_on_asof: 122 },
       counts: { fpacks: 1, pending_approval: 1 },
       regimes: ALL_REGIMES.map((id, i) => ({ id, label: `行情${i + 1}`, days: 40 })),
+      market_gates: DEFAULT_MARKET_GATES.map((g, i) => ({ ...g, trigger_days: 90 + i, total_days: 242, active_on_asof: i % 2 === 0 })),
       factors: [
         {
           factor_id: 'dl_dist_to_fast', cn_name: '收盘偏离自适应快线', tier: 'A_NATIVE_STRUCTURAL',
@@ -127,6 +143,7 @@ test('Factor Synthesis V1.5 hides unmounted cards by default, disables pack-fpac
         {
           dish_id: 'fast_stir', title: '⚡ 短线快做版', subtitle: 'T+1 开盘拿 5 天',
           pack_id: 'fp_26m12d25_fast', dish_factors: ['dl_dist_to_fast', 'vol_atr_norm_14'],
+          selected_gates: ['gate_amv_non_bear'], factor_roles: { vol_atr_norm_14: 'veto' },
           horizon_days: 5, sample_days: 142,
           grade: 'SIGNATURE', status_gate: 'PASS', badge_text: '🏆 招牌好配方',
           guard_badge: '✓ 有效样本 N=142天(占59%) · 第2次防过拟合校验通过(置信 96%)',
@@ -159,85 +176,100 @@ test('Factor Synthesis V1.5 hides unmounted cards by default, disables pack-fpac
           guard_passed: false, story: '有效样本不足60天，按铁律禁封招牌。',
           enabled_regimes: ['STATE_TREND'],
           enabled_regime_labels: ['行情3'],
-          metrics: {
-            valid_days: 44, ic_mean: 0.072, icir_ann: 1.9, ann_excess_return: 0.28,
-            excess_max_dd: -0.04, dsr: 0.0, n_trials: 10, ann_one_way_turnover: 5.4,
-            regime_ic: { STATE_TREND: { days: 44, ic_mean: 0.072, icir: 0.55 } },
-          },
+          metrics: { valid_days: 44, ic_mean: 0.072, icir_ann: 1.9, ann_excess_return: 0.28, excess_max_dd: -0.04, dsr: 0.0, n_trials: 10 },
           q_terminal_returns: [-0.02, 0.01, 0.03, 0.07, 0.21],
-          tradability_audit: { blocked_buy_ratio: 0.005, delayed_sell_ratio: 0.003, avg_invested_share: 0.22 },
-          ic_decay: { '1': 0.04, '5': 0.072, '10': 0.05, '20': 0.03 },
-          curves: {
-            dates: ['2026-09-01', '2026-12-25'],
-            q_navs: [[1, 0.98], [1, 1.01], [1, 1.03], [1, 1.07], [1, 1.21]],
-            bench_nav: [1, 1.02],
-            excess_nav: [1, 1.19],
-          },
+          tradability_audit: {}, ic_decay: {}, curves: { dates: [], q_navs: [], bench_nav: [], excess_nav: [] },
           pet_card_md: '[战术因子包: fp_26m12d25_weat | 门禁: FAIL]',
         },
       ],
     },
-    petCards: [
-      {
-        card_id: 'gene_whale_ab', owner_pet: '鲸鱼娘', slot: 'size_multiplier',
-        status: 'AWAITING_HUMAN_APPROVAL', hypothesis: '低波回踩正超额',
-        factors: ['dl_dist_to_fast', 'vol_atr_norm_14'], val_ic_mean: 0.048, val_dsr: 0.97,
-        dojo_records: [
-          { campaign_id: 'blind_headwind_c1', equipped_net_exp_bps: 18.5, baseline_net_exp_bps: -4.2, equipped_max_dd: -0.041, baseline_max_dd: -0.089 },
-        ],
+    arenaResult: {
+      arena_kind: 'HISTORICAL_PK',
+      strategy_label: '我的自建合成策略（2项条件）',
+      horizon_days: 5,
+      elapsed_ms: 280.5,
+      amv_zones: [
+        {
+          zone_id: 'amv_bull', zone_title: 'AMV 多头区（增量进攻场）', stamp: '🏆 击败同行 · 主场舒适区', tone: 'good',
+          my: { env_days: 92, active_days: 88, hit_count: 880, mean_excess_pct: 1.42, win_rate_pct: 58.5, crash_rate_pct: 4.1 },
+          role_peer: { peer_id: 'peer_b2', peer_name: 'B2 放量突破', active_days: 85, hit_count: 410, mean_excess_pct: 1.15, win_rate_pct: 55.0, crash_rate_pct: 6.2 },
+          focus_peer: { peer_id: 'peer_b2', peer_name: 'B2 放量突破', active_days: 85, hit_count: 410, mean_excess_pct: 1.15, win_rate_pct: 55.0, crash_rate_pct: 6.2 },
+        },
+      ],
+      sentiment_slices: [
+        { slice_id: 'panic_turn', title: '恐慌杀透右侧拐头', my: { env_days: 18, active_days: 16, mean_excess_pct: 1.85 }, peer_name: 'B1 缩量低吸', peer_mean_excess_pct: 1.32 },
+      ],
+      discipline_ledger: {
+        recommended_gates: ['gate_amv_non_bear', 'gate_thermo_no_heat'],
+        recommended_gate_names: ['全A·AMV非空头区', '避开温度计高潮过热'],
+        unconditional: { active_days: 230, mean_excess_pct: 0.42, crash_rate_pct: 9.8, max_dd_pct: -12.4 },
+        gated: { active_days: 156, mean_excess_pct: 1.18, crash_rate_pct: 4.5, max_dd_pct: -5.6 },
+        oos_unconditional_excess_pct: 0.31,
+        oos_gated_excess_pct: 0.96,
+        oos_active_days: 78,
+        oos_verified: true,
+        summary_text: '焊上环境锁后超额显著提升且暴雷率下降。',
       },
-    ],
+    },
+    petCards: [],
   };
 
   const topHtml = renderTopbar(mockState);
   const masterDefault = renderMasterPane(mockState);
-  const masterShowUnavail = renderMasterPane({ ...mockState, showUnavailable: true });
+  const masterUnlocked = renderMasterPane({ ...mockState, unlockFid: 'twin_exp_ret5' });
   const inspThin = renderInspectorPane(mockState);
   const inspSig = renderInspectorPane({ ...mockState, activeDishId: 'fast_stir' });
-  const inspForbidden = renderInspectorPane({
-    ...mockState,
-    activeDishId: 'fast_stir',
-    cookResult: {
-      ...mockState.cookResult,
-      dishes: [{ ...mockState.cookResult.dishes[0], dish_factors: ['dl_fast_slow_spread', 'vol_atr_norm_14'] }],
-    },
-  });
-  const masterPets = renderMasterPane({ ...mockState, mode: 'pets' });
+  const inspStale = renderInspectorPane({ ...mockState, activeDishId: 'fast_stir', basketDirty: true });
+  const inspTheater = renderInspectorPane({ ...mockState, evaluating: true });
+  const arenaMaster = renderMasterPane({ ...mockState, mode: 'arena' });
+  const arenaInsp = renderInspectorPane({ ...mockState, mode: 'arena' });
   const hypo = buildDefaultHypothesis(mockState);
 
-  assert.ok(topHtml.includes('因子合成台'));
-  assert.ok(masterDefault.includes('贴着快线低吸'));
-  assert.ok(masterDefault.includes('走势平稳低波动'));
-  // Unmounted card hidden by default, shown cleanly when showUnavailable=true without raw .npz in card body
-  assert.equal(masterDefault.includes('相似K线看涨'), false);
-  assert.ok(masterDefault.includes('显示未挂载 (1)'));
-  assert.ok(masterShowUnavail.includes('相似K线看涨'));
-  assert.ok(masterShowUnavail.includes('暂未挂载'));
+  assert.ok(topHtml.includes('策略环境擂台'));
+  assert.ok(masterDefault.includes('大盘与情绪总闸门'));
+  assert.ok(masterDefault.includes('全A·AMV处于多头区'));
+  // V1.6: Unavailable card is openly displayed by default with lock badge; clicking opens inline unlock drawer!
+  assert.ok(masterDefault.includes('相似K线看涨'));
+  assert.ok(masterDefault.includes('待挂载孪生包'));
+  assert.equal(masterDefault.includes('点亮解锁指引'), false);
+  assert.ok(masterUnlocked.includes('点亮解锁指引'));
+  assert.ok(masterUnlocked.includes('twin_mae_ref.npz'));
 
-  // P1-2: BOTH pack-fpack and send-dojo MUST be disabled on THIN_SAMPLE dish!
+  // Two-layer basket + role pill + theater + flip class
+  assert.ok(inspSig.includes('🛡️排雷'));
+  assert.ok(inspSig.includes('is-flip'));
+  assert.ok(inspTheater.includes('合成炉运转中'));
+  assert.ok(inspTheater.includes('鲸鱼娘'));
+
+  // Guards: THIN_SAMPLE AND stale dirty basket MUST disable pack-fpack & send-dojo!
   assert.match(inspThin, /data-fw-act="pack-fpack"[^>]*disabled/);
   assert.match(inspThin, /data-fw-act="send-dojo"[^>]*disabled/);
-  // SIGNATURE dish unlocks both buttons, unless forbidden_factors hits!
   assert.doesNotMatch(inspSig, /data-fw-act="pack-fpack"[^>]*disabled/);
   assert.doesNotMatch(inspSig, /data-fw-act="send-dojo"[^>]*disabled/);
-  assert.match(inspForbidden, /data-fw-act="send-dojo"[^>]*disabled/);
-  assert.ok(inspForbidden.includes('禁用'));
+  assert.match(inspStale, /data-fw-act="pack-fpack"[^>]*disabled/);
+  assert.match(inspStale, /data-fw-act="send-dojo"[^>]*disabled/);
 
-  assert.ok(masterPets.includes('批准挂载实盘'));
-  assert.ok(hypo.includes('贴着快线低吸'));
+  // Arena view & one-click weld lock button + arenaDirty stale lock block
+  const arenaInspDirty = renderInspectorPane({ ...mockState, mode: 'arena', arenaDirty: true });
+  assert.ok(arenaMaster.includes('B2 放量突破'));
+  assert.ok(arenaInsp.includes('管住手增益账单'));
+  assert.ok(arenaInsp.includes('焊上这套环境锁回合成篮'));
+  assert.doesNotMatch(arenaInsp, /data-fw-act="apply-arena-lock"[^>]*disabled/);
+  assert.match(arenaInspDirty, /data-fw-act="apply-arena-lock"[^>]*disabled/);
+  assert.ok(hypo.includes('全A·AMV非空头区'));
 
   const bareTickerRe = /(?<!\d)(?:00\d{4}|30\d{4}|60\d{4}|68\d{4})(?:\.(?:SZ|SH))?(?!\d)/;
-  for (const html of [topHtml, masterDefault, masterShowUnavail, inspThin, inspSig, inspForbidden, masterPets, hypo]) {
+  for (const html of [topHtml, masterDefault, masterUnlocked, inspThin, inspSig, inspStale, inspTheater, arenaMaster, arenaInsp, hypo]) {
     assert.equal(bareTickerRe.test(html), false, 'Rendered HTML leaked a bare 6-digit stock code!');
   }
 });
 
-test('Factor frontend CSS and JS strictly enforce zero bare colors, zero custom scrollbars, and <= 600 lines', () => {
+test('Factor frontend CSS and all 6 JS files enforce zero bare colors, motion shield, zero custom scrollbars, and <= 600 lines', () => {
   assert.equal(/#[0-9a-fA-F]{3,8}\b/.test(FACTOR_CSS), false);
   assert.equal(/\brgba?\s*\(|\bhsla?\s*\(/i.test(FACTOR_CSS), false);
   assert.equal(FACTOR_CSS.includes('::-webkit-scrollbar'), false);
-  assert.ok(FACTOR_CSS.includes('minmax(0,58fr) minmax(0,42fr)'));
-  assert.ok(FACTOR_CSS.includes('1079px'));
+  assert.ok(FACTOR_CSS.includes('html[data-userfx="off"]'));
+  assert.ok(FACTOR_CSS.includes('prefers-reduced-motion:reduce'));
 
   const jsFiles = [
     path.join(PLUGIN_ROOT, 'frontend.js'),
@@ -245,6 +277,7 @@ test('Factor frontend CSS and JS strictly enforce zero bare colors, zero custom 
     path.join(PLUGIN_ROOT, 'frontend/market_meta.js'),
     path.join(PLUGIN_ROOT, 'frontend/workbench_view.js'),
     path.join(PLUGIN_ROOT, 'frontend/inspector_view.js'),
+    path.join(PLUGIN_ROOT, 'frontend/arena_view.js'),
   ];
   for (const fp of jsFiles) {
     const src = fs.readFileSync(fp, 'utf8');
@@ -253,9 +286,10 @@ test('Factor frontend CSS and JS strictly enforce zero bare colors, zero custom 
   }
 });
 
-test('onSimClockChange and _scheduleEval cancel in-flight _runEval and _buildDishPayload preserves dish_factors + recipe_mode', async () => {
+test('Manual synthesis fires ZERO auto-post on mount/edits, cancels in-flight cook on SimReplay clock switch, and welds arena lock cleanly', async () => {
   const card = Object.create(factorPlugin.cards[0]);
   let currentAsof = '2026-12-25';
+  let cookPosts = 0;
   let pendingOldEvalResolve = null;
 
   const host = { innerHTML: '', addEventListener() {} };
@@ -267,13 +301,18 @@ test('onSimClockChange and _scheduleEval cancel in-flight _runEval and _buildDis
             asof: currentAsof,
             is_replay: currentAsof !== '2026-12-25',
             regimes: [{ id: 'STATE_TREND', label: '主升顺风', days: 30 }],
-            factors: [{ factor_id: 'dl_dist_to_fast', cn_name: '收盘偏离自适应快线', tier: 'A_NATIVE_STRUCTURAL', family: 'dual_line', default_neutralize: 'none', available: true }],
+            market_gates: DEFAULT_MARKET_GATES,
+            factors: [
+              { factor_id: 'dl_dist_to_fast', cn_name: '收盘偏离自适应快线', tier: 'A_NATIVE_STRUCTURAL', family: 'dual_line', default_neutralize: 'none', available: true },
+              { factor_id: 'vol_atr_norm_14', cn_name: '14日标准化真实波幅', tier: 'B_CLEAN_PV_5M', family: 'low_vol', default_neutralize: 'ind_and_size', available: true },
+            ],
             pets: [],
           };
         }
         return { items: [], cards: [] };
       },
-      post(_url, _body) {
+      post(url, body) {
+        if (url === '/cook') cookPosts += 1;
         const snapAsof = currentAsof;
         if (snapAsof === '2026-12-25' && !pendingOldEvalResolve) {
           return new Promise((resolve) => { pendingOldEvalResolve = resolve; });
@@ -282,7 +321,8 @@ test('onSimClockChange and _scheduleEval cancel in-flight _runEval and _buildDis
           ok: true, asof: snapAsof, recommended_dish_id: 'fast_stir',
           dishes: [{
             dish_id: 'fast_stir', title: '短线快做版', pack_id: `fp_${snapAsof}`,
-            dish_factors: ['dl_dist_to_fast'], horizon_days: 5, enabled_regimes: ['STATE_TREND'],
+            dish_factors: body.factors, selected_gates: body.selected_gates, factor_roles: body.factor_roles,
+            horizon_days: 5, enabled_regimes: ['STATE_TREND'],
             grade: 'SIGNATURE', status_gate: 'PASS', badge_text: '招牌', guard_badge: 'N=120天', guard_passed: true, story: '过关', metrics: {},
           }],
         });
@@ -290,32 +330,61 @@ test('onSimClockChange and _scheduleEval cancel in-flight _runEval and _buildDis
     },
   };
 
-  const mountPromise = card.mount(host, ctx);
+  await card.mount(host, ctx);
+  // V1.6 hard requirement: mount + basket edits must NOT auto-fire /cook!
+  assert.equal(cookPosts, 0);
+  assert.equal(card.basketDirty, true);
+  card.selectedGates = ['gate_amv_bull'];
+  card.factorRoles = { vol_atr_norm_14: 'filter' };
+  card._markDirty();
+  assert.equal(cookPosts, 0);
+
+  // Explicit manual synthesis click starts in-place theater and posts /cook
+  const manualCook = card._runEval();
   await new Promise((r) => setTimeout(r, 15));
-  assert.equal(typeof pendingOldEvalResolve, 'function');
+  assert.equal(cookPosts, 1);
+  assert.equal(card.evaluating, true);
+  assert.ok(host.innerHTML.includes('合成炉运转中'));
 
-  // Verify _scheduleEval immediately bumps _evalSeq before debounce timer fires
-  const prevEvalSeq = card._evalSeq;
-  card._scheduleEval();
-  assert.ok(card._evalSeq > prevEvalSeq);
-
+  // SimReplay clock change while manual synthesis is in-flight MUST cancel and discard stale future result
   currentAsof = '2026-06-01';
   const clockSwitch = card.onSimClockChange({ dateChanged: true, session: { mode: 'replay' } });
   pendingOldEvalResolve({
     ok: true, asof: '2026-12-25', recommended_dish_id: 'fast_stir',
     dishes: [{ dish_id: 'fast_stir', title: '未来剧透', pack_id: 'fp_LEAK_FUTURE', grade: 'SIGNATURE', status_gate: 'PASS', badge_text: '招牌', guard_badge: 'N=120天', guard_passed: true, story: '剧透', metrics: {} }],
   });
-  await Promise.all([mountPromise, clockSwitch]);
+  await Promise.all([manualCook, clockSwitch]);
 
   assert.equal(card.catalog.asof, '2026-06-01');
+  assert.equal(card.cookResult, null);
+  assert.equal(cookPosts, 1); // replay switch did NOT auto-fire an unrequested /cook!
+
+  // Manual cook on replay clock succeeds with replay asof
+  await card._runEval();
   assert.equal(card.cookResult.asof, '2026-06-01');
-  assert.notEqual(card.cookResult.dishes[0].pack_id, 'fp_LEAK_FUTURE');
+  assert.equal(card.basketDirty, false);
+
+  // Weld arena lock back into basket -> marks dirty, switches to fast mode, zero auto-post (blocked if arenaDirty)
+  card.mode = 'arena';
+  card.arenaResult = { discipline_ledger: { recommended_gates: ['gate_amv_non_bear', 'gate_thermo_no_heat'] } };
+  card.arenaDirty = true;
+  card._applyArenaLock();
+  assert.equal(card.mode, 'arena'); // blocked while arenaDirty!
+  card.arenaDirty = false;
+  card._applyArenaLock();
+  assert.equal(card.mode, 'fast');
+  assert.deepEqual(card.selectedGates, ['gate_amv_non_bear', 'gate_thermo_no_heat']);
+  assert.equal(card.basketDirty, true);
+  assert.equal(cookPosts, 2);
 
   const payload = card._buildDishPayload({
-    dish_id: 'weather_special', dish_factors: ['vol_atr_norm_14'], horizon_days: 5, enabled_regimes: ['STATE_TREND'],
+    dish_id: 'weather_special', dish_factors: ['vol_atr_norm_14'],
+    selected_gates: ['gate_amv_non_bear'], factor_roles: { vol_atr_norm_14: 'veto' },
+    horizon_days: 5, enabled_regimes: ['STATE_TREND'],
   });
   assert.equal(payload.recipe_mode, 'weather_special');
-  assert.deepEqual(payload.factors, ['vol_atr_norm_14']);
+  assert.deepEqual(payload.selected_gates, ['gate_amv_non_bear']);
+  assert.deepEqual(payload.factor_roles, { vol_atr_norm_14: 'veto' });
 
   await card.unmount();
 });

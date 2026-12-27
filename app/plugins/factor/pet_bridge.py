@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""panel-v2 Quantitative Factor Workbench V1 — Pet Arena Read-Only Bridge & Blind Dojo Exam (<= 280 lines)."""
+"""panel-v2 Quantitative Factor Workbench V1.6 — Pet Arena Read-Only Bridge & Blind Dojo Exam (<= 600 lines)."""
 from __future__ import annotations
 
 from dataclasses import asdict
@@ -17,6 +17,8 @@ _math = _load_sibling(__file__, __package__ or "", "factor", "factor_math")
 _io = _load_sibling(__file__, __package__ or "", "factor", "fpack_io")
 _gate = _load_sibling(__file__, __package__ or "", "factor", "pet_evolution_gate")
 _store = _load_sibling(__file__, __package__ or "", "factor", "tensor_store")
+_gates = _load_sibling(__file__, __package__ or "", "factor", "market_gates")
+_arena = _load_sibling(__file__, __package__ or "", "factor", "strategy_arena")
 
 DojoCampaignRecord, PET_PERSONA_REGISTRY = _gate.DojoCampaignRecord, _gate.PET_PERSONA_REGISTRY
 PetEvolutionLedger, TacticalGeneCard = _gate.PetEvolutionLedger, _gate.TacticalGeneCard
@@ -146,9 +148,16 @@ def run_blind_dojo_graduation(ctx: Any, ledger: PetEvolutionLedger, card_id: str
     if cutoff_d8 and eff_d8 and cutoff_d8 > eff_d8:
         raise PermissionError(f"PIT 防穿越拦截: 因子包截止日 {cutoff_d8} 晚于当前水位 {eff_d8}")
 
-    rules_file = Path(pack_dir) / "weights_or_rules.json"
+    rules_file, metrics_file = Path(pack_dir) / "weights_or_rules.json", Path(pack_dir) / "metrics.json"
     rules = json.loads(rules_file.read_text(encoding="utf-8")) if rules_file.is_file() else {}
+    p_metrics = json.loads(metrics_file.read_text(encoding="utf-8")) if metrics_file.is_file() else {}
     weights = {str(k): float(v) for k, v in (rules.get("weights") or {}).items()}
+    raw_roles = rules.get("factor_roles") if isinstance(rules.get("factor_roles"), dict) else (p_metrics.get("factor_roles") or {})
+    raw_gates = rules.get("selected_gates") if isinstance(rules.get("selected_gates"), list) else (
+        manifest.get("regime_gate", {}).get("market_gates") or p_metrics.get("selected_gates") or []
+    )
+    saved_roles = {str(k): str(v) for k, v in raw_roles.items() if v in ("filter", "veto")}
+    saved_gates = [str(g) for g in raw_gates if g in _gates.MARKET_GATE_IDS]
     neut = str(rules.get("neutralize_mode") or "ind_and_size")
     horizon = int(rules.get("horizon_days") or manifest.get("target", {}).get("horizon_days") or 5)
 
@@ -157,7 +166,11 @@ def run_blind_dojo_graduation(ctx: Any, ledger: PetEvolutionLedger, card_id: str
     if not clean_mats:
         raise ValueError("因子包内无当前张量可用因子，无法执行盲测道场考核")
 
-    comp_sig, _ = _math.combine_factors(clean_mats, cube["universe_mask"], mode="equal", custom_weights=weights, horizon_days=horizon)
+    if saved_roles:
+        comp_sig, _ = _arena.apply_factor_roles(clean_mats, cube["universe_mask"], saved_roles, custom_weights=weights, horizon_days=horizon)
+    else:
+        comp_sig, _ = _math.combine_factors(clean_mats, cube["universe_mask"], mode="equal", custom_weights=weights, horizon_days=horizon)
+    mkt_mask = _gates.build_combined_gate_mask(_gates.get_or_build_market_tape(ctx, cube), saved_gates) if saved_gates else None
     card = ledger.cards[card_id]
     enabled_set = set(card.enabled_regimes)
     min_stks = 15 if len(cube["codes"]) < 60 else 30
@@ -166,6 +179,8 @@ def run_blind_dojo_graduation(ctx: Any, ledger: PetEvolutionLedger, card_id: str
 
     for camp_id, sl in _select_three_blind_windows(cube["regimes"], horizon):
         gate_mask = np.array([r in enabled_set for r in cube["regimes"][sl]], dtype=bool)
+        if mkt_mask is not None:
+            gate_mask = gate_mask & mkt_mask[sl]
         bt_eq = _math.simulate_quantile_backtest(
             comp_sig[sl], cube["open_prices"][sl], cube["universe_mask"][sl],
             cube["can_buy_open"][sl], cube["can_sell_open"][sl],
