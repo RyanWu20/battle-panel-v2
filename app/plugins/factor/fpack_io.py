@@ -13,6 +13,7 @@ import numpy as np
 
 MAX_PET_CARD_BYTES = 1536
 BARE_TICKER_RE = re.compile(r"(?<!\d)(?:00\d{4}|30\d{4}|60\d{4}|68\d{4})(?:\.(?:SZ|SH))?(?!\d)")
+STYLE_POOL_PLAIN = {"all": "全池", "dividend": "红利低波", "whitehorse": "绩优白马", "growth": "机构成长", "hotmoney": "游资弹性"}
 
 
 def compute_formula_hash(
@@ -21,6 +22,8 @@ def compute_formula_hash(
     horizon_days: int,
     factor_roles: Optional[Dict[str, str]] = None,
     selected_gates: Optional[Sequence[str]] = None,
+    style_slice: str = "all",
+    style_norm: str = "size_neutral",
 ) -> str:
     payload: Dict[str, object] = {"w": sorted(weights.items()), "neut": neutralize_mode, "h": horizon_days}
     clean_r = {k: v for k, v in (factor_roles or {}).items() if v in ("filter", "veto")}
@@ -29,6 +32,8 @@ def compute_formula_hash(
         payload["roles"] = sorted(clean_r.items())
     if clean_g:
         payload["gates"] = clean_g
+    if style_slice and style_slice != "all":
+        payload["style"] = f"{style_slice}:{style_norm or 'size_neutral'}"
     canonical = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
@@ -48,10 +53,15 @@ def render_pet_card_md(
     slot: Optional[str] = None,
     factor_roles: Optional[Dict[str, str]] = None,
     selected_gates: Optional[Sequence[str]] = None,
+    style_slice: str = "all",
+    style_norm: str = "size_neutral",
 ) -> str:
     """Render ultra-compact <= 1.5 KB Markdown tactical card with zero bare stock codes."""
     roles = factor_roles if factor_roles is not None else (metrics.get("factor_roles") if isinstance(metrics.get("factor_roles"), dict) else {})
     gates = list(selected_gates) if selected_gates is not None else (list(metrics.get("selected_gates") or []) if isinstance(metrics.get("selected_gates"), list) else [])
+    s_slice = style_slice if style_slice != "all" else str(metrics.get("style_slice") or "all")
+    s_norm = style_norm if style_slice != "all" else str(metrics.get("style_norm") or "size_neutral")
+    pool_tag = "PIT市值>=40亿前复权" if s_slice == "all" else f"PIT市值>=40亿·{STYLE_POOL_PLAIN.get(s_slice, s_slice)}({'同盘子比' if s_norm == 'size_neutral' else '原始重仓'})前复权"
     terms: List[str] = []
     for name, w in weights.items():
         rk = (roles or {}).get(name, "score")
@@ -75,7 +85,7 @@ def render_pet_card_md(
 
     lines = [
         f"[战术因子包: {pack_id} | 引擎: {engine_tier} | 门禁: {status_gate}{owner_tag}]",
-        f"数据截止: {cutoff_date} | 股票池: PIT市值>=40亿前复权 | 周期: T+1开盘持{horizon_days}日 | 摩擦: {cost_rt_bps:.1f}bps",
+        f"数据截止: {cutoff_date} | 股票池: {pool_tag} | 周期: T+1开盘持{horizon_days}日 | 摩擦: {cost_rt_bps:.1f}bps",
         f"合成公式: {formula_str}",
         (
             f"样本外表现: RankIC={float(metrics.get('ic_mean', 0.0)):+.4f} "
@@ -126,10 +136,17 @@ def write_fpack(
     created_ts14: str = "",
     factor_roles: Optional[Dict[str, str]] = None,
     selected_gates: Optional[Sequence[str]] = None,
+    style_slice: str = "all",
+    style_norm: str = "size_neutral",
+    mainline_only: bool = False,
 ) -> Path:
     """Materialize a complete, PIT-fingerprinted `.fpack` folder (and optional `.fpack.zip`)."""
     pack_dir = Path(out_dir) / f"{pack_id}.fpack"
     pack_dir.mkdir(parents=True, exist_ok=True)
+    s_slice = style_slice if style_slice != "all" else str(metrics.get("style_slice") or "all")
+    s_norm = style_norm if style_slice != "all" else str(metrics.get("style_norm") or "size_neutral")
+    ml_flag = bool(mainline_only or metrics.get("mainline_only", False))
+    eff_uses_fund = bool(uses_fundamentals or (s_slice != "all"))
     clean_roles = {
         str(k): str(v)
         for k, v in ((factor_roles if factor_roles is not None else metrics.get("factor_roles")) or {}).items()
@@ -168,12 +185,14 @@ def write_fpack(
     else:
         status_gate = "FAIL"
 
-    f_hash = compute_formula_hash(weights, neutralize_mode, horizon_days, clean_roles, clean_gates)
+    f_hash = compute_formula_hash(weights, neutralize_mode, horizon_days, clean_roles, clean_gates, s_slice, s_norm)
     cost_rt = float(metrics.get("cost_round_trip_bps", 18.0))
     prev_ts = ""
     if (pack_dir / "manifest.json").is_file():
         try:
-            prev_ts = str(json.loads((pack_dir / "manifest.json").read_text(encoding="utf-8")).get("pit_fingerprint", {}).get("created_ts14") or "")
+            old_mf = json.loads((pack_dir / "manifest.json").read_text(encoding="utf-8"))
+            if old_mf.get("pit_fingerprint", {}).get("formula_hash") == f_hash and old_mf.get("owner_pet") == owner_pet and old_mf.get("slot") == slot:
+                prev_ts = str(old_mf.get("pit_fingerprint", {}).get("created_ts14") or "")
         except Exception:
             prev_ts = ""
     ts14_clean = "".join(c for c in str(prev_ts or created_ts14 or "") if c.isdigit())[:14]
@@ -184,17 +203,22 @@ def write_fpack(
         "schema_version": "fpack.v1",
         "pack_id": pack_id,
         "engine_tier": engine_tier,
+        "owner_pet": owner_pet,
+        "slot": slot,
         "pit_fingerprint": {
             "dataset_id": "u40_daily_panel",
             "data_cutoff_date": cutoff_date,
             "created_ts14": ts14_clean,
             "price_basis": "arena_qfq",
-            "fundamental_align": "ann_date_plus_1d" if uses_fundamentals else "not_used",
+            "fundamental_align": "ann_date_plus_1d" if eff_uses_fund else "not_used",
             "cross_sectional_hygiene": f"per_date_mad5_{neutralize_mode}_zscore",
             "formula_hash": f_hash,
         },
         "universe": {
             "filter": "pit_mktcap >= 40e8 AND not_st AND not_suspended AND t1_open_tradable",
+            "style_slice": s_slice,
+            "style_norm": s_norm,
+            "mainline_only": ml_flag,
         },
         "target": {
             "horizon_days": int(horizon_days),
@@ -240,6 +264,8 @@ def write_fpack(
         slot=slot,
         factor_roles=clean_roles,
         selected_gates=clean_gates,
+        style_slice=s_slice,
+        style_norm=s_norm,
     )
 
     (pack_dir / "manifest.json").write_text(
@@ -250,6 +276,11 @@ def write_fpack(
         rules_doc["factor_roles"] = clean_roles
     if clean_gates:
         rules_doc["selected_gates"] = clean_gates
+    if s_slice != "all":
+        rules_doc["style_slice"] = s_slice
+        rules_doc["style_norm"] = s_norm
+    if ml_flag:
+        rules_doc["mainline_only"] = True
     (pack_dir / "weights_or_rules.json").write_text(
         json.dumps(rules_doc, ensure_ascii=False, indent=2),
         encoding="utf-8",
@@ -303,6 +334,11 @@ def validate_fpack_pit(pack_dir: Path, require_pass_for_sim: bool = True) -> Dic
         raise ValueError("PIT violation: fundamentals must be aligned on 'ann_date_plus_1d' (never report-period ffill).")
     if manifest.get("target", {}).get("entry_exec") != "open_t+1":
         raise ValueError("Execution violation: A-share entry_exec must be 'open_t+1' (T+1 compliant).")
+    univ_doc = manifest.get("universe") or {}
+    if univ_doc.get("style_slice", "all") not in STYLE_POOL_PLAIN:
+        raise ValueError(f"Universe violation: unsupported style_slice {univ_doc.get('style_slice')!r}.")
+    if univ_doc.get("style_norm", "size_neutral") not in ("size_neutral", "raw_share"):
+        raise ValueError(f"Universe violation: unsupported style_norm {univ_doc.get('style_norm')!r}.")
 
     card_bytes = pet_card_file.read_bytes()
     if len(card_bytes) > MAX_PET_CARD_BYTES:

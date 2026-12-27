@@ -1,10 +1,40 @@
-// factor 工作台 V1.6 · 🧭 策略分环境 × 同行战法公平擂台 PK 视图（左栏对账矩阵 + 右栏管住手增益账单 · <= 600 行）
+// factor 工作台 V1.7 · 🧭 策略分环境 × 同行战法公平擂台 PK 视图 + 五大股性池横评账单（<= 600 行）
 import { DEFAULT_PEERS, ROLE_META, resolveIngredient } from './market_meta.js';
+import { renderStyleSliceBar } from './workbench_view.js';
 
 const fmtPct = (v, digits = 2, signed = true) => {
   const n = Number(v) || 0;
   return `${signed && n >= 0 ? '+' : ''}${n.toFixed(digits)}%`;
 };
+
+export function renderStyleContrastBox(contrast, activeSlice, esc) {
+  const rows = contrast?.rows || [];
+  if (!rows.length) return '';
+  const normTxt = contrast.style_norm === 'raw_share' ? '原始重仓口径' : '同盘子公平口径';
+  const bestId = contrast.best_pool_id || '';
+  return `<div class="fw-basket">
+    <div class="fw-dish-hd">
+      <b style="color:var(--fg-strong)">🧬 同一战法 · 五大股性池横评账单（拿${contrast.horizon_days || 5}天 · ${normTxt}）</b>
+      <span class="fw-dim" style="font-size:0.6875rem">点任意行可切到该池</span>
+    </div>
+    ${contrast.verdict ? `<div class="fw-note ${bestId ? 'is-ok' : ''}">${esc(contrast.verdict)}</div>` : ''}
+    <table class="fw-arena-tbl">
+      <thead><tr><th>股性池(今日)</th><th>出手笔数(天)</th><th>同池胜率</th><th>单笔超额</th><th>1x最大回撤</th></tr></thead>
+      <tbody>${rows.map((r) => {
+        const cur = (activeSlice || 'all') === r.pool_id;
+        const isBest = bestId && bestId === r.pool_id;
+        const ex = Number(r.mean_excess_pct) || 0;
+        return `<tr class="${cur ? 'is-cur-row' : ''}" data-fw-style="${esc(r.pool_id)}" style="cursor:pointer" title="点击切换到【${esc(r.label)}】深入回测">
+          <td><b>${cur ? '▸ ' : ''}${esc(r.label)}${isBest ? ' 🏆' : ''}</b> <span class="fw-dim fw-num">(${r.stock_count_asof ?? 0})</span></td>
+          <td>${r.available === false ? '未同步' : `${r.hit_count ?? 0}笔(${r.active_days ?? 0}天)`}</td>
+          <td>${r.available === false ? '—' : fmtPct(r.win_rate_pct, 1, false)}</td>
+          <td class="${ex > 0 ? 'fw-up' : (ex < 0 ? 'fw-down' : '')}"><b>${r.available === false ? '—' : fmtPct(ex)}</b></td>
+          <td class="fw-down">${r.available === false ? '—' : fmtPct(r.max_dd_1x_mtm_pct, 1, false)}</td>
+        </tr>`;
+      }).join('')}</tbody>
+    </table>
+  </div>`;
+}
 
 export function renderArenaMaster(st, esc) {
   const cat = st.catalog || {};
@@ -16,6 +46,7 @@ export function renderArenaMaster(st, esc) {
   }).join(' + ');
 
   const ctrlHtml = `<div class="fw-ctrl-box">
+    ${renderStyleSliceBar(st, false)}
     <div class="fw-ctrl-row">
       <span class="fw-ctrl-lbl">参赛战法</span>
       ${[
@@ -212,5 +243,6 @@ export function renderArenaInspector(st, esc) {
       </div>
       <button type="button" class="fw-btn is-cta" data-fw-act="apply-arena-lock" ${staleArena ? 'disabled' : ''}>${staleArena ? '⚠️ 参数已变 · 请先重新点击左侧开始比武' : '🔒 焊上这套环境锁回合成篮'}</button>
     </div>
+    ${renderStyleContrastBox(res?.style_contrast, res?.style_slice || st.styleSlice, esc)}
   </aside>`;
 }

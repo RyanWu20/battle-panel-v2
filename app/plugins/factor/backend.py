@@ -24,6 +24,7 @@ _bridge = _load_sibling(__file__, __package__ or "", "factor", "pet_bridge")
 _chef = _load_sibling(__file__, __package__ or "", "factor", "kitchen_chef")
 _gates = _load_sibling(__file__, __package__ or "", "factor", "market_gates")
 _arena = _load_sibling(__file__, __package__ or "", "factor", "strategy_arena")
+_styles = _load_sibling(__file__, __package__ or "", "factor", "style_pools")
 
 FACTOR_ZOO_CATALOG, EMOTION_V2_REGIMES = _reg.FACTOR_ZOO_CATALOG, _reg.EMOTION_V2_REGIMES
 EMOTION_REGIME_LABELS, PET_PERSONA_REGISTRY = _reg.EMOTION_REGIME_LABELS, _gate.PET_PERSONA_REGISTRY
@@ -40,6 +41,8 @@ class EvalFastReq(BaseModel):
     selected_gates: List[str] = Field(default_factory=list)
     factor_roles: Dict[str, Literal["score", "filter", "veto"]] = Field(default_factory=dict)
     mainline_only: bool = False
+    style_slice: Literal["all", "dividend", "whitehorse", "growth", "hotmoney"] = "all"
+    style_norm: Literal["size_neutral", "raw_share"] = "size_neutral"
     owner_pet: Optional[str] = None
     slot: Optional[Literal["pool_filter", "wake_trigger", "size_multiplier", "risk_veto"]] = None
     recipe_mode: Literal["standard", "fast_stir", "slow_stew", "weather_special"] = "standard"
@@ -55,6 +58,8 @@ class ArenaReq(BaseModel):
     peer_benchmark_id: str = "peer_b2"
     horizon_days: Literal[5, 10, 20] = 5
     mainline_only: bool = False
+    style_slice: Literal["all", "dividend", "whitehorse", "growth", "hotmoney"] = "all"
+    style_norm: Literal["size_neutral", "raw_share"] = "size_neutral"
     asof: str = ""
 
 
@@ -133,6 +138,8 @@ def _list_visible_fpacks(ctx: Any, eff_d8: str, eff_ts14: str = "") -> List[Dict
                 "enabled_regimes": mf.get("regime_gate", {}).get("enabled_states", []),
                 "selected_gates": rules.get("selected_gates") or mf.get("regime_gate", {}).get("market_gates") or metrics.get("selected_gates") or [],
                 "factor_roles": rules.get("factor_roles") or metrics.get("factor_roles") or {},
+                "style_slice": rules.get("style_slice") or mf.get("universe", {}).get("style_slice") or metrics.get("style_slice") or "all",
+                "style_norm": rules.get("style_norm") or mf.get("universe", {}).get("style_norm") or metrics.get("style_norm") or "size_neutral",
                 "weights": rules.get("weights", {}), "neutralize_mode": rules.get("neutralize_mode", "ind_and_size"),
                 "metrics": metrics, "pet_card_md": pet_md, "has_zip": (fdir / f"{pdir.stem}.fpack.zip").is_file(),
             })
@@ -151,7 +158,14 @@ def _run_evaluation(ctx: Any, req: EvalFastReq, *, n_trials_override: Optional[i
             raise HTTPException(status_code=400, detail=f"未知大盘总闸门 ID: {gid}")
         clean_gates.append(gid)
 
-    clean_factors, uses_fund, neut_set = {}, False, set()
+    style_data = _styles.get_or_build_style_pools(ctx, cube)
+    try:
+        eff_univ, s_slice, s_norm = _styles.resolve_effective_universe(cube, style_data, mainline_only=req.mainline_only, style_slice=req.style_slice, style_norm=req.style_norm)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    is_sliced, ctag = (s_slice != "all"), f"{req.style_slice}:{req.style_norm}"
+
+    clean_factors, uses_fund, neut_set = {}, is_sliced, set()
     for fid in dict.fromkeys(req.factors):
         if (sp := fmap.get(fid)) is None:
             raise HTTPException(status_code=400, detail=f"未知因子 ID: {fid}")
@@ -160,10 +174,9 @@ def _run_evaluation(ctx: Any, req: EvalFastReq, *, n_trials_override: Optional[i
         eff_n = sp.default_neutralize if req.neutralize_mode == "default" else req.neutralize_mode
         neut_set.add(eff_n)
         uses_fund = uses_fund or (sp.tier == "C_PIT_FUNDAMENTAL")
-        clean_factors[fid] = _store.get_clean_factor_matrix(cube, fid, eff_n, mainline_only=req.mainline_only)
+        clean_factors[fid] = _store.get_clean_factor_matrix(cube, fid, eff_n, mainline_only=req.mainline_only, custom_univ=eff_univ if is_sliced else None, cache_tag=ctag if is_sliced else "")
 
-    eff_univ = (cube["universe_mask"] & cube["mainline_mask"]) if req.mainline_only else cube["universe_mask"]
-    min_stks = 15 if (req.mainline_only or len(cube["codes"]) < 60) else 30
+    min_stks = 10 if (is_sliced or req.mainline_only or len(cube["codes"]) < 60) else 30
     fwd_full = _store.compute_forward_open_returns(cube["open_prices"], req.horizon_days)
     clean_roles = {k: str(v) for k, v in (req.factor_roles or {}).items() if k in clean_factors and v in ("filter", "veto")}
     comp_sig, weights = _arena.apply_factor_roles(
@@ -210,7 +223,7 @@ def _run_evaluation(ctx: Any, req: EvalFastReq, *, n_trials_override: Optional[i
 
     _, eff_ts14, _ = _store.resolve_effective_clock(ctx, req.asof)
     f_key, ml_bit = ",".join(sorted(clean_factors)), int(bool(req.mainline_only))
-    v16_ext = (f"|g:{','.join(sorted(clean_gates))}" if clean_gates else "") + (f"|r:{','.join(f'{k}:{v}' for k, v in sorted(clean_roles.items()))}" if clean_roles else "")
+    v16_ext = (f"|g:{','.join(sorted(clean_gates))}" if clean_gates else "") + (f"|r:{','.join(f'{k}:{v}' for k, v in sorted(clean_roles.items()))}" if clean_roles else "") + (f"|s:{s_slice}:{s_norm}" if is_sliced else "")
     if is_weather:
         trial_sig = f"weather|{f_key}|{ml_bit}{v16_ext}"
     elif req.recipe_mode in ("fast_stir", "slow_stew"):
@@ -218,7 +231,7 @@ def _run_evaluation(ctx: Any, req: EvalFastReq, *, n_trials_override: Optional[i
     else:
         trial_sig = f"standard|{f_key}|{req.horizon_days}|{','.join(sorted(enabled_regs))}|{ml_bit}{v16_ext}"
     raw_trials = n_trials_override if n_trials_override is not None else _bump_trials(ctx, cube["is_replay"], cube["cutoff_d8"], eff_ts14, trial_sig)
-    penalty = _chef.compute_recipe_trial_penalty(req.recipe_mode, user_reg_cnt, len(clean_gates))
+    penalty = _chef.compute_recipe_trial_penalty(req.recipe_mode, user_reg_cnt, len(clean_gates), is_sliced)
     n_trials = int(raw_trials) + penalty
     active_bt_days = int(np.sum(gate_mask[1:-1])) if len(gate_mask) > 2 else int(ic_res["valid_days"])
     sample_n = min(active_bt_days, int(ic_res["valid_days"])) if int(ic_res["valid_days"]) > 0 else 0
@@ -238,7 +251,7 @@ def _run_evaluation(ctx: Any, req: EvalFastReq, *, n_trials_override: Optional[i
         dsr_val = dsr_full
 
     neut_tag = next(iter(neut_set)) if len(neut_set) == 1 else "ind_and_size"
-    f_hash = _io.compute_formula_hash(weights, neut_tag, req.horizon_days, clean_roles, clean_gates)
+    f_hash = _io.compute_formula_hash(weights, neut_tag, req.horizon_days, clean_roles, clean_gates, s_slice, s_norm)
     full_hash = hashlib.sha256(f"{req.recipe_mode}|{f_hash}|{','.join(sorted(enabled_regs))}|{int(bool(req.mainline_only))}{v16_ext}".encode("utf-8")).hexdigest()[:12]
     pack_id = _safe_pack_id(cube["cutoff_d8"], full_hash)
 
@@ -259,7 +272,7 @@ def _run_evaluation(ctx: Any, req: EvalFastReq, *, n_trials_override: Optional[i
 
     metrics: Dict[str, Any] = {
         "valid_days": int(sample_n), "recipe_mode": req.recipe_mode, "discovery_days": w_disc_days,
-        "selected_gates": clean_gates, "factor_roles": clean_roles,
+        "selected_gates": clean_gates, "factor_roles": clean_roles, "style_slice": s_slice, "style_norm": s_norm,
         "ic_mean": round(float(ic_res["ic_mean"]), 5), "ic_std": round(float(ic_res["ic_std"]), 5),
         "icir": round(float(ic_res["icir"]), 4), "icir_ann": round(float(ic_res["icir_ann"]), 4), "nw_t_stat": round(float(ic_res["nw_t_stat"]), 3),
         "ic_pos_rate": round(float(ic_res["ic_pos_rate"]), 4), "ann_top_net_return": round(float(bt_res["ann_top_net_return"]), 5),
@@ -272,12 +285,13 @@ def _run_evaluation(ctx: Any, req: EvalFastReq, *, n_trials_override: Optional[i
     }
     has_pet = req.owner_pet in PET_PERSONA_REGISTRY
     slot = req.slot or (PET_PERSONA_REGISTRY[req.owner_pet].preferred_slot if has_pet else "pool_filter")
-    pet_md = _io.render_pet_card_md(pack_id, "local_fast", status_gate, cube["cutoff_iso"], req.horizon_days, metrics["cost_round_trip_bps"], weights, metrics, enabled_regs, muted_regs, owner_pet=req.owner_pet if has_pet else None, slot=slot if has_pet else None, factor_roles=clean_roles, selected_gates=clean_gates)
+    pet_md = _io.render_pet_card_md(pack_id, "local_fast", status_gate, cube["cutoff_iso"], req.horizon_days, metrics["cost_round_trip_bps"], weights, metrics, enabled_regs, muted_regs, owner_pet=req.owner_pet if has_pet else None, slot=slot if has_pet else None, factor_roles=clean_roles, selected_gates=clean_gates, style_slice=s_slice, style_norm=s_norm)
     return {
-        "cube": cube, "comp_sig": comp_sig[sl_ev], "bt_res": bt_res, "uses_fund": uses_fund, "neut_tag": neut_tag, "enabled_regs": enabled_regs, "muted_regs": muted_regs, "clean_roles": clean_roles, "clean_gates": clean_gates, "slot": slot, "dates_eval": dates_s,
+        "cube": cube, "comp_sig": comp_sig[sl_ev], "bt_res": bt_res, "uses_fund": uses_fund, "neut_tag": neut_tag, "enabled_regs": enabled_regs, "muted_regs": muted_regs, "clean_roles": clean_roles, "clean_gates": clean_gates, "style_slice": s_slice, "style_norm": s_norm, "slot": slot, "dates_eval": dates_s,
         "response": {
             "ok": True, "pack_id": pack_id, "asof": cube["cutoff_iso"], "is_replay": cube["is_replay"], "status_gate": status_gate,
             "horizon_days": req.horizon_days, "neutralize_mode": neut_tag, "combine_mode": req.combine_mode, "mainline_only": req.mainline_only,
+            "style_slice": s_slice, "style_norm": s_norm,
             "weights": weights, "metrics": metrics, "q_terminal_returns": bt_res["q_terminal_returns"], "tradability_audit": bt_res["tradability_audit"],
             "ic_decay": ic_decay, "redundancy": {"passed": red_res["passed"], "max_abs_corr": red_res["max_abs_corr"], "conflict_factor": red_res["conflict_factor"]},
             "curves": {"dates": [_store.d8_to_iso(d) for d in dates_s[1:-1]], "q_navs": [[round(float(v), 5) for v in row] for row in bt_res["q_navs"]], "bench_nav": [round(float(v), 5) for v in bt_res["bench_nav"]], "excess_nav": [round(float(v), 5) for v in bt_res["excess_nav"]]},
@@ -309,6 +323,11 @@ def register(ctx: Any) -> APIRouter:
                 "stalls": list(_chef.MARKET_STALLS),
                 "gate_stall": dict(_gates.MARKET_GATE_STALL), "market_gates": [], "current_market": {},
                 "peers_catalog": list(_arena.PEER_SPECS),
+                "style_ready": False,
+                "style_pools": [{"pool_id": pid, "label": lb, "desc": ds, "available": pid == "all", "active_on_asof": 0, "avg_daily_stocks": 0} for pid, lb, ds in _styles.STYLE_POOL_SPECS],
+                "style_pools_by_norm": {},
+                "style_norms": [{"id": a, "label": b, "desc": c} for a, b, c in _styles.STYLE_NORM_SPECS],
+                "style_unlock_guide": dict(_styles.STYLE_UNLOCK_GUIDE),
                 "factors": factors_empty, "pets": [], "counts": {"fpacks": 0, "pending_approval": 0},
             }
         t_len, in_rep, sl60 = len(cube["dates"]), bool(cube["is_replay"]), slice(max(0, len(cube["dates"]) - 66), len(cube["dates"]))
@@ -346,6 +365,7 @@ def register(ctx: Any) -> APIRouter:
         pending = sum(1 for c in proj["cards"] if c["status"] == "AWAITING_HUMAN_APPROVAL")
         reg_cnts = {st: sum(1 for r in cube["regimes"] if r == st) for st in EMOTION_V2_REGIMES}
         tape = _gates.get_or_build_market_tape(ctx, cube)
+        s_data = _styles.get_or_build_style_pools(ctx, cube, force_rebuild=refresh)
         return {
             "ok": True, "asof": cube["cutoff_iso"], "asof_d8": cube["cutoff_d8"], "is_replay": cube["is_replay"],
             "universe_summary": {"total_candidates": len(cube["codes"]), "active_on_asof": int(np.sum(cube["universe_mask"][-1])), "mainline_on_asof": int(np.sum(cube["universe_mask"][-1] & cube["mainline_mask"][-1])), "eval_days": t_len, "min_mktcap_yi": 40},
@@ -354,6 +374,11 @@ def register(ctx: Any) -> APIRouter:
             "stalls": list(_chef.MARKET_STALLS),
             "gate_stall": dict(_gates.MARKET_GATE_STALL), "market_gates": tape["gates_meta"], "current_market": tape["current_summary"],
             "peers_catalog": list(_arena.PEER_SPECS),
+            "style_ready": s_data["style_ready"],
+            "style_pools": s_data["summary_by_norm"]["size_neutral"],
+            "style_pools_by_norm": s_data["summary_by_norm"],
+            "style_norms": [{"id": a, "label": b, "desc": c} for a, b, c in _styles.STYLE_NORM_SPECS],
+            "style_unlock_guide": s_data["unlock_guide"],
             "factors": factors_out, "pets": pets_out, "counts": {"fpacks": len(fpacks), "pending_approval": pending},
         }
 
@@ -367,7 +392,8 @@ def register(ctx: Any) -> APIRouter:
             return _chef.cook_basket(
                 ctx, factors=req.factors, enabled_regimes=req.enabled_regimes,
                 selected_gates=req.selected_gates, factor_roles=req.factor_roles,
-                mainline_only=req.mainline_only, owner_pet=req.owner_pet, slot=req.slot,
+                mainline_only=req.mainline_only, style_slice=req.style_slice, style_norm=req.style_norm,
+                owner_pet=req.owner_pet, slot=req.slot,
                 asof=req.asof, bump_trials_fn=_bump_trials, safe_pack_id_fn=_safe_pack_id,
             )
         except ValueError as exc:
@@ -380,7 +406,7 @@ def register(ctx: Any) -> APIRouter:
                 ctx, strategy_source=req.strategy_source, factors=req.factors, factor_roles=req.factor_roles,
                 builtin_peer_id=req.builtin_peer_id, custom_signals_text=req.custom_signals_text,
                 peer_benchmark_id=req.peer_benchmark_id, horizon_days=req.horizon_days,
-                mainline_only=req.mainline_only, asof=req.asof,
+                mainline_only=req.mainline_only, style_slice=req.style_slice, style_norm=req.style_norm, asof=req.asof,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -402,7 +428,7 @@ def register(ctx: Any) -> APIRouter:
         if req.recipe_mode != "standard" and resp["status_gate"] != "PASS":
             m = resp["metrics"]
             raise HTTPException(status_code=400, detail=f"未达招牌过关门槛（有效样本 N={m['valid_days']}天, DSR={m['dsr']:.2f}），禁止收录为私房招牌配方")
-        zpath = _io.write_fpack(out_dir, resp["pack_id"], cube["cutoff_iso"], req.horizon_days, ev["neut_tag"], ev["uses_fund"], resp["weights"], resp["metrics"], ev["enabled_regs"], ev["muted_regs"], bt["q_navs"], bt["bench_nav"], bt["excess_nav"], signal_matrix=ev["comp_sig"], dates=[_store.d8_to_iso(d) for d in ev["dates_eval"]], owner_pet=req.owner_pet if has_pet else None, slot=ev["slot"] if has_pet else None, make_zip=True, created_ts14=now_ts14, factor_roles=ev["clean_roles"], selected_gates=ev["clean_gates"])
+        zpath = _io.write_fpack(out_dir, resp["pack_id"], cube["cutoff_iso"], req.horizon_days, ev["neut_tag"], ev["uses_fund"], resp["weights"], resp["metrics"], ev["enabled_regs"], ev["muted_regs"], bt["q_navs"], bt["bench_nav"], bt["excess_nav"], signal_matrix=ev["comp_sig"], dates=[_store.d8_to_iso(d) for d in ev["dates_eval"]], owner_pet=req.owner_pet if has_pet else None, slot=ev["slot"] if has_pet else None, make_zip=True, created_ts14=now_ts14, factor_roles=ev["clean_roles"], selected_gates=ev["clean_gates"], style_slice=ev["style_slice"], style_norm=ev["style_norm"], mainline_only=req.mainline_only)
         _io.validate_fpack_pit(out_dir / f"{resp['pack_id']}.fpack", require_pass_for_sim=False)
         return {"ok": True, "pack_id": resp["pack_id"], "zip_name": zpath.name, "evaluation": resp}
 
@@ -435,8 +461,9 @@ def register(ctx: Any) -> APIRouter:
         card_id = "gene_" + "".join(chr(ord("a") + (int(c, 16) % 26)) for c in h8)
         ev = _run_evaluation(ctx, req, n_trials_override=ledger.cumulative_trials.get(req.owner_pet, 0) + 1)
         resp, cube, bt = ev["response"], ev["cube"], ev["bt_res"]
+        card_pack_id = f"{resp['pack_id']}_{card_id[-6:]}"
         try:
-            card = ledger.submit_hypothesis(card_id, req.owner_pet, iso_wk, req.trigger_source, req.hypothesis, f_list, [fmap[f].family for f in f_list], ev["enabled_regs"], resp["pack_id"], slot=req.slot, now_dt=now_dt, is_trading_day=is_td)
+            card = ledger.submit_hypothesis(card_id, req.owner_pet, iso_wk, req.trigger_source, req.hypothesis, f_list, [fmap[f].family for f in f_list], ev["enabled_regs"], card_pack_id, slot=req.slot, now_dt=now_dt, is_trading_day=is_td)
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except (KeyError, ValueError) as exc:
@@ -450,8 +477,8 @@ def register(ctx: Any) -> APIRouter:
             card.reject_reason = f"未过防过拟合或有效样本门槛(N={m['valid_days']}天, DSR={m['dsr']:.2f})"
         if card.status == "DOJO_CANDIDATE":
             out_dir = Path(ctx.data_dir) / "fpacks"
-            _io.write_fpack(out_dir, resp["pack_id"], cube["cutoff_iso"], req.horizon_days, ev["neut_tag"], ev["uses_fund"], resp["weights"], {**m, "dsr": card.val_dsr, "n_trials": card.trial_index}, ev["enabled_regs"], ev["muted_regs"], bt["q_navs"], bt["bench_nav"], bt["excess_nav"], signal_matrix=ev["comp_sig"], dates=[_store.d8_to_iso(d) for d in ev["dates_eval"]], owner_pet=req.owner_pet, slot=card.slot, make_zip=True, created_ts14=now_ts14, factor_roles=ev["clean_roles"], selected_gates=ev["clean_gates"])
-            _bridge.run_blind_dojo_graduation(ctx, ledger, card_id, out_dir / f"{resp['pack_id']}.fpack", effective_asof=cube["cutoff_d8"])
+            _io.write_fpack(out_dir, card_pack_id, cube["cutoff_iso"], req.horizon_days, ev["neut_tag"], ev["uses_fund"], resp["weights"], {**m, "dsr": card.val_dsr, "n_trials": card.trial_index}, ev["enabled_regs"], ev["muted_regs"], bt["q_navs"], bt["bench_nav"], bt["excess_nav"], signal_matrix=ev["comp_sig"], dates=[_store.d8_to_iso(d) for d in ev["dates_eval"]], owner_pet=req.owner_pet, slot=card.slot, make_zip=True, created_ts14=now_ts14, factor_roles=ev["clean_roles"], selected_gates=ev["clean_gates"], style_slice=ev["style_slice"], style_norm=ev["style_norm"], mainline_only=req.mainline_only)
+            _bridge.run_blind_dojo_graduation(ctx, ledger, card_id, out_dir / f"{card_pack_id}.fpack", effective_asof=cube["cutoff_d8"])
         _bridge.record_card_proposal_meta(card_meta, ledger.cards[card_id], cutoff_d8=cube["cutoff_d8"], proposed_ts=now_ts14)
         _bridge.save_pet_ledger(ctx, ledger, card_meta)
         return {"ok": True, "card": {**asdict(ledger.cards[card_id]), **card_meta[card_id]}, "evaluation": resp}

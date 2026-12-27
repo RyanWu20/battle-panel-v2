@@ -380,11 +380,22 @@ test('Manual synthesis fires ZERO auto-post on mount/edits, cancels in-flight co
   const payload = card._buildDishPayload({
     dish_id: 'weather_special', dish_factors: ['vol_atr_norm_14'],
     selected_gates: ['gate_amv_non_bear'], factor_roles: { vol_atr_norm_14: 'veto' },
+    style_slice: 'growth', style_norm: 'raw_share',
     horizon_days: 5, enabled_regimes: ['STATE_TREND'],
   });
   assert.equal(payload.recipe_mode, 'weather_special');
+  assert.equal(payload.style_slice, 'growth');
+  assert.equal(payload.style_norm, 'raw_share');
   assert.deepEqual(payload.selected_gates, ['gate_amv_non_bear']);
   assert.deepEqual(payload.factor_roles, { vol_atr_norm_14: 'veto' });
+
+  // Style slice bar & 5-pool contrast table render cleanly with zero auto-post on slice change
+  card.styleSlice = 'whitehorse';
+  card._markDirty();
+  assert.equal(cookPosts, 2);
+  assert.ok(host.innerHTML.includes('绩优白马'));
+  assert.ok(host.innerHTML.includes('红利低波'));
+  assert.ok(host.innerHTML.includes('游资弹性'));
 
   await card.unmount();
 });

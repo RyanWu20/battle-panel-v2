@@ -1,7 +1,7 @@
 // factor 工作台 V1.6 · 左栏 58%（🚦大盘总闸门第5栏 + 32项选股条件全展示解锁抽屉 + 环境擂台 + 配方架 + 宠物台 · <= 600 行）
 import {
   CHEF_PRESETS, DEFAULT_GATE_STALL, DEFAULT_MARKET_GATES, DEFAULT_STALLS,
-  nextFactorRole, resolveIngredient,
+  DEFAULT_STYLE_NORMS, DEFAULT_STYLE_POOLS, nextFactorRole, resolveIngredient, resolveStylePools,
 } from './market_meta.js';
 import { renderArenaMaster } from './arena_view.js';
 
@@ -64,6 +64,29 @@ export function renderTopbar(st) {
   </header>`;
 }
 
+export function renderStyleSliceBar(st, showMainlineBtn = true) {
+  const cat = st.catalog || {};
+  const curSlice = st.styleSlice || 'all';
+  const curNorm = st.styleNorm || 'size_neutral';
+  const pools = resolveStylePools(cat, curNorm);
+  const norms = Array.isArray(cat.style_norms) && cat.style_norms.length ? cat.style_norms : DEFAULT_STYLE_NORMS;
+  return `<div class="fw-ctrl-row" style="justify-content:space-between">
+    <div class="fw-ctrl-row">
+      <span class="fw-ctrl-lbl">股性池切片</span>
+      ${pools.map((p) => {
+        const on = curSlice === p.pool_id;
+        const locked = p.pool_id !== 'all' && p.available === false;
+        const cntTxt = p.active_on_asof != null && (p.pool_id === 'all' || !locked) ? ` (${p.active_on_asof})` : '';
+        return `<button type="button" class="fw-chip${on ? ' is-on' : ''}" data-fw-style="${esc(p.pool_id)}" title="${esc(p.desc || '')}${p.pool_id !== 'all' ? '（右键熄灭回全池）' : ''}" aria-pressed="${on}">${locked ? '🔒 ' : ''}${esc(p.label)}<span class="fw-num">${cntTxt}</span></button>`;
+      }).join('')}
+    </div>
+    <div class="fw-ctrl-row">
+      ${norms.map((n) => `<button type="button" class="fw-chip${curNorm === n.id ? ' is-on' : ''}" data-fw-snorm="${esc(n.id)}" title="${esc(n.desc || '')}">${esc(n.label)}</button>`).join('')}
+      ${showMainlineBtn ? `<button type="button" class="fw-chip${st.mainlineOnly ? ' is-on' : ''}" data-fw-act="toggle-mainline" title="只在当天热门主线前排板块里测试选股条件">仅主线板块 (${cat.universe_summary?.mainline_on_asof ?? 0})</button>` : ''}
+    </div>
+  </div>`;
+}
+
 function renderMarketMaster(st) {
   const cat = st.catalog || {};
   const gateStall = cat.gate_stall || DEFAULT_GATE_STALL;
@@ -74,9 +97,9 @@ function renderMarketMaster(st) {
   const gateCollapsed = st.collapsedTiers.has(gateStall.id);
 
   const guideBar = `<div class="fw-ctrl-box">
-    <div class="fw-ctrl-row" style="justify-content:space-between">
-      <span style="font-size:0.75rem;color:var(--fg)">先挑大盘总闸门（不选=全天候）与 1～3 项选股条件进篮子，选完点右侧<b>「🧪 开始合成 3 套方案」</b>才开跑；点带 🔒 的未挂载卡可看 2 步点亮方法。</span>
-      <button type="button" class="fw-chip${st.mainlineOnly ? ' is-on' : ''}" data-fw-act="toggle-mainline" title="只在当天热门主线前排板块里测试选股条件">仅主线板块 (${cat.universe_summary?.mainline_on_asof ?? 0})</button>
+    ${renderStyleSliceBar(st, true)}
+    <div class="fw-ctrl-row">
+      <span class="fw-dim" style="font-size:0.75rem">先选股性池（默认全池）、挑大盘总闸门与 1～3 项选股条件进篮子，点右侧<b style="color:var(--fg-strong)">「🧪 开始合成 3 套方案」</b>才开跑（同时输出五大股性池横评账单）。</span>
     </div>
   </div>`;
 
@@ -163,10 +186,14 @@ function renderFpacksMaster(st) {
       const exPct = (Number(m.ann_excess_return || 0) * 100).toFixed(1), nDays = m.valid_days ?? '—';
       const confPct = Math.round(Number(p.dsr || 0) * 100);
       const passOk = p.status_gate === 'PASS' && Number(m.valid_days ?? 0) >= 60 && Number(p.dsr || 0) >= 0.90;
+      const pStyle = p.style_slice && p.style_slice !== 'all' ? (DEFAULT_STYLE_POOLS.find((s) => s.pool_id === p.style_slice)?.label || p.style_slice) : '';
       return `<article class="fw-pack-item${sel ? ' is-sel' : ''}" data-fw-pack="${esc(p.pack_id)}">
         <div class="fw-ctrl-row" style="justify-content:space-between">
           <b class="fw-num">${esc(p.pack_id)}</b>
-          <span class="fw-tag ${passOk ? 'is-hot' : 'is-warn'}">${passOk ? '🏆 招牌过关' : '🙂 试验存档'}</span>
+          <div class="fw-ctrl-row">
+            ${pStyle ? `<span class="fw-tag is-fresh">${esc(pStyle)}</span>` : ''}
+            <span class="fw-tag ${passOk ? 'is-hot' : 'is-warn'}">${passOk ? '🏆 招牌过关' : '🙂 试验存档'}</span>
+          </div>
         </div>
         <div style="font-size:0.75rem;color:var(--fg-strong)"><b>条件：</b>${esc(ingNames || '自定义组合')}</div>
         <div class="fw-num" style="font-size:0.75rem">拿 ${p.horizon_days} 天 · 扣费年化 <b class="${Number(m.ann_excess_return || 0) >= 0 ? 'fw-up' : 'fw-down'}">${Number(m.ann_excess_return || 0) >= 0 ? '+' : ''}${exPct}%</b></div>
@@ -227,6 +254,16 @@ export function renderMasterPane(st) {
 
 export function bindWorkbenchEvents(card, toast, buildDefaultHypothesis) {
   card.host.addEventListener('contextmenu', (ev) => {
+    const styleBtn = ev.target?.closest?.('[data-fw-style]');
+    if (styleBtn) {
+      ev.preventDefault();
+      const pid = styleBtn.dataset.fwStyle || 'all';
+      card.styleSlice = (card.styleSlice === pid && pid !== 'all') ? 'all' : pid;
+      if (card.arenaResult) card.arenaDirty = true;
+      toast(card.styleSlice === 'all' ? '已恢复全池模式' : `已切换股性池（点开始合成/比武生效）`);
+      card._markDirty();
+      return;
+    }
     const gateBtn = ev.target?.closest?.('[data-fw-gate]');
     if (gateBtn) {
       ev.preventDefault();
@@ -298,6 +335,32 @@ export function bindWorkbenchEvents(card, toast, buildDefaultHypothesis) {
       card.collapsedTiers.has(tid) ? card.collapsedTiers.delete(tid) : card.collapsedTiers.add(tid);
       card._paint(); return;
     }
+    const styleEl = t?.closest?.('[data-fw-style]');
+    if (styleEl) {
+      const pid = styleEl.dataset.fwStyle || 'all';
+      const pools = resolveStylePools(card.catalog, card.styleNorm);
+      const spec = pools.find((p) => p.pool_id === pid);
+      if (pid !== 'all' && (card.catalog?.style_ready === false || spec?.available === false)) {
+        toast(card.catalog?.style_unlock_guide?.steps || '请先同步机构与分红股性库后再切换股性池');
+        return;
+      }
+      if (card.styleSlice !== pid) {
+        card.styleSlice = pid;
+        if (card.arenaResult) card.arenaDirty = true;
+        card._markDirty();
+      }
+      return;
+    }
+    const normEl = t?.closest?.('[data-fw-snorm]');
+    if (normEl) {
+      const nid = normEl.dataset.fwSnorm || 'size_neutral';
+      if (card.styleNorm !== nid) {
+        card.styleNorm = nid;
+        if (card.arenaResult) card.arenaDirty = true;
+        card._markDirty();
+      }
+      return;
+    }
     const arenaSrc = t?.closest?.('[data-fw-arena-src]');
     if (arenaSrc) { card.arenaSource = arenaSrc.dataset.fwArenaSrc; card._markArenaDirty ? card._markArenaDirty() : card._paint(); return; }
     const arenaH = t?.closest?.('[data-fw-arena-h]');
@@ -332,7 +395,10 @@ export function bindWorkbenchEvents(card, toast, buildDefaultHypothesis) {
           dishes: [{
             dish_id: 'saved_pack', title: `📖 已存配方 · ${pk.pack_id}`, subtitle: `T+1 拿 ${pk.horizon_days} 天`,
             pack_id: pk.pack_id, dish_factors: pFactors, factor_roles: pk.factor_roles || pk.metrics?.factor_roles || {},
-            selected_gates: pk.selected_gates || pk.metrics?.selected_gates || [], horizon_days: pk.horizon_days,
+            selected_gates: pk.selected_gates || pk.metrics?.selected_gates || [],
+            style_slice: pk.style_slice || pk.metrics?.style_slice || 'all',
+            style_norm: pk.style_norm || pk.metrics?.style_norm || 'size_neutral',
+            horizon_days: pk.horizon_days,
             enabled_regimes: pk.enabled_regimes || [], enabled_regime_labels: pk.enabled_regimes || [],
             sample_days: nDays, grade: passOk ? 'SIGNATURE' : 'HOMESTYLE', status_gate: passOk ? 'PASS' : 'FAIL',
             badge_text: passOk ? '🏆 已存招牌配方' : '🙂 已存试验配方',

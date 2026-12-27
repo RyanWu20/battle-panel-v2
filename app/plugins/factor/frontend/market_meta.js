@@ -1,4 +1,24 @@
-// factor 工作台 V1.6 · 选股条件/大盘总闸门元数据、角色积木、解锁指引与 0ms 纯前端配伍导购（<= 200 行）
+// factor 工作台 V1.7 · 选股条件/大盘总闸门/四大股性池元数据、角色积木、解锁指引与 0ms 纯前端配伍导购（<= 600 行）
+export const DEFAULT_STYLE_POOLS = [
+  { pool_id: 'all', label: '全池', desc: '全市场可交易池（PIT总市值≥40亿非ST）', available: true },
+  { pool_id: 'dividend', label: '🛡️ 红利低波', desc: '真分红高股息+低波动，险资社保收息防守池', available: true },
+  { pool_id: 'whitehorse', label: '🏛️ 绩优白马', desc: '机构重仓+高ROE厚现金流，成熟核心底仓池', available: true },
+  { pool_id: 'growth', label: '🚀 机构成长', desc: '机构抱团+营收净利高增长，景气趋势主升池', available: true },
+  { pool_id: 'hotmoney', label: '⚡ 游资弹性', desc: '机构持仓轻+换手活跃，游资散户合力进攻池', available: true },
+];
+
+export const DEFAULT_STYLE_NORMS = [
+  { id: 'size_neutral', label: '同盘子比', desc: '在同市值档位内比机构持仓，大中小盘公平入池（推荐）' },
+  { id: 'raw_share', label: '原始重仓', desc: '直接按全市场机构持仓分位切分，偏向传统大市值抱团票' },
+];
+
+export function resolveStylePools(catalog, styleNorm = 'size_neutral') {
+  const byNorm = catalog?.style_pools_by_norm?.[styleNorm];
+  if (Array.isArray(byNorm) && byNorm.length) return byNorm;
+  if (Array.isArray(catalog?.style_pools) && catalog.style_pools.length) return catalog.style_pools;
+  return DEFAULT_STYLE_POOLS;
+}
+
 export const DEFAULT_STALLS = [
   { id: 'main_meat', icon: '', title: '趋势与买点', hint: '决定选股大方向与低吸位置' },
   { id: 'broth_base', icon: '', title: '板块与主力资金', hint: '紧跟热门主线板块与筹码成本线' },

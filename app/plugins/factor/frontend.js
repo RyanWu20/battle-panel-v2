@@ -19,7 +19,7 @@ export default {
         selectedFactors: [], selectedGates: [], factorRoles: {}, unlockFid: '',
         basketDirty: true, theaterStep: 0, justRevealed: false,
         horizonDays: 5, neutralizeMode: 'default', combineMode: 'equal',
-        mainlineOnly: false, enabledRegimes: [], collapsedTiers: new Set(),
+        mainlineOnly: false, styleSlice: 'all', styleNorm: 'size_neutral', enabledRegimes: [], collapsedTiers: new Set(),
         ownerPet: '鲸鱼娘', equipSlot: 'size_multiplier', hypothesis: '', hypothesisDirty: false,
         cookResult: null, evalResult: null, activeDishId: '', activePackId: '', showNutrition: false,
         arenaSource: 'basket', arenaBuiltinId: 'peer_b2', arenaCustomText: '',
@@ -90,6 +90,7 @@ export default {
         ]);
         if (this.destroyed || seq !== this._seq) return;
         this.catalog = cat; this.fpacks = fpRes?.items || []; this.petCards = pcRes?.cards || [];
+        if (cat.style_ready === false && this.styleSlice !== 'all') this.styleSlice = 'all';
         const allRegs = (cat.regimes || []).map((r) => r.id);
         this.enabledRegimes = this.enabledRegimes.filter((r) => allRegs.includes(r));
         if (!this.enabledRegimes.length) this.enabledRegimes = allRegs;
@@ -131,6 +132,7 @@ export default {
         factor_roles: this._cleanFactorRoles(this.selectedFactors),
         horizon_days: this.horizonDays, neutralize_mode: 'default',
         combine_mode: 'equal', enabled_regimes: this.enabledRegimes, mainline_only: this.mainlineOnly,
+        style_slice: this.styleSlice || 'all', style_norm: this.styleNorm || 'size_neutral',
         owner_pet: this.ownerPet, slot: this.equipSlot,
       };
     },
@@ -145,6 +147,8 @@ export default {
         factors: dFactors,
         selected_gates: Array.isArray(dish?.selected_gates) ? dish.selected_gates : (this.selectedGates || []),
         factor_roles: dish?.factor_roles || this._cleanFactorRoles(dFactors),
+        style_slice: dish?.style_slice || this.styleSlice || 'all',
+        style_norm: dish?.style_norm || this.styleNorm || 'size_neutral',
         horizon_days: dish?.horizon_days || 5,
         enabled_regimes: dish?.enabled_regimes?.length ? dish.enabled_regimes : this.enabledRegimes,
         recipe_mode: rMode,
@@ -202,6 +206,7 @@ export default {
           builtin_peer_id: this.arenaBuiltinId, custom_signals_text: this.arenaCustomText || '',
           peer_benchmark_id: this.arenaPeerId, horizon_days: this.arenaHorizon,
           mainline_only: this.mainlineOnly,
+          style_slice: this.styleSlice || 'all', style_norm: this.styleNorm || 'size_neutral',
         });
         if (!this.destroyed && catSeq === this._seq && aseq === this._arenaSeq && (!expAsof || !res?.asof || res.asof === expAsof)) {
           this.arenaResult = res; this.arenaDirty = false;

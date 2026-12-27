@@ -19,6 +19,7 @@ _gate = _load_sibling(__file__, __package__ or "", "factor", "pet_evolution_gate
 _store = _load_sibling(__file__, __package__ or "", "factor", "tensor_store")
 _gates = _load_sibling(__file__, __package__ or "", "factor", "market_gates")
 _arena = _load_sibling(__file__, __package__ or "", "factor", "strategy_arena")
+_styles = _load_sibling(__file__, __package__ or "", "factor", "style_pools")
 
 DojoCampaignRecord, PET_PERSONA_REGISTRY = _gate.DojoCampaignRecord, _gate.PET_PERSONA_REGISTRY
 PetEvolutionLedger, TacticalGeneCard = _gate.PetEvolutionLedger, _gate.TacticalGeneCard
@@ -158,22 +159,32 @@ def run_blind_dojo_graduation(ctx: Any, ledger: PetEvolutionLedger, card_id: str
     )
     saved_roles = {str(k): str(v) for k, v in raw_roles.items() if v in ("filter", "veto")}
     saved_gates = [str(g) for g in raw_gates if g in _gates.MARKET_GATE_IDS]
+    s_slice = str(rules.get("style_slice") or manifest.get("universe", {}).get("style_slice") or p_metrics.get("style_slice") or "all")
+    s_norm = str(rules.get("style_norm") or manifest.get("universe", {}).get("style_norm") or p_metrics.get("style_norm") or "size_neutral")
+    ml_only = bool(rules.get("mainline_only") or manifest.get("universe", {}).get("mainline_only") or p_metrics.get("mainline_only") or False)
     neut = str(rules.get("neutralize_mode") or "ind_and_size")
     horizon = int(rules.get("horizon_days") or manifest.get("target", {}).get("horizon_days") or 5)
 
     cube = _store.get_or_build_cube(ctx, asof=cutoff_d8 or eff_d8)
-    clean_mats = {fid: _store.get_clean_factor_matrix(cube, fid, neut) for fid in weights if fid in cube["factor_idx"]}
+    if s_slice != "all" or ml_only:
+        style_data = _styles.get_or_build_style_pools(ctx, cube)
+        eff_univ, s_slice, s_norm = _styles.resolve_effective_universe(cube, style_data, mainline_only=ml_only, style_slice=s_slice, style_norm=s_norm)
+        ctag = f"{s_slice}:{s_norm}:{int(ml_only)}"
+        clean_mats = {fid: _store.get_clean_factor_matrix(cube, fid, neut, mainline_only=ml_only, custom_univ=eff_univ, cache_tag=ctag) for fid in weights if fid in cube["factor_idx"]}
+    else:
+        eff_univ = cube["universe_mask"]
+        clean_mats = {fid: _store.get_clean_factor_matrix(cube, fid, neut) for fid in weights if fid in cube["factor_idx"]}
     if not clean_mats:
         raise ValueError("因子包内无当前张量可用因子，无法执行盲测道场考核")
 
     if saved_roles:
-        comp_sig, _ = _arena.apply_factor_roles(clean_mats, cube["universe_mask"], saved_roles, custom_weights=weights, horizon_days=horizon)
+        comp_sig, _ = _arena.apply_factor_roles(clean_mats, eff_univ, saved_roles, custom_weights=weights, horizon_days=horizon)
     else:
-        comp_sig, _ = _math.combine_factors(clean_mats, cube["universe_mask"], mode="equal", custom_weights=weights, horizon_days=horizon)
+        comp_sig, _ = _math.combine_factors(clean_mats, eff_univ, mode="equal", custom_weights=weights, horizon_days=horizon)
     mkt_mask = _gates.build_combined_gate_mask(_gates.get_or_build_market_tape(ctx, cube), saved_gates) if saved_gates else None
     card = ledger.cards[card_id]
     enabled_set = set(card.enabled_regimes)
-    min_stks = 15 if len(cube["codes"]) < 60 else 30
+    min_stks = 10 if (s_slice != "all" or len(cube["codes"]) < 60) else 30
     base_fee = (_math.CostConfig().round_trip_bps * 1e-4) / max(1, horizon)
     campaigns: List[DojoCampaignRecord] = []
 
@@ -182,11 +193,11 @@ def run_blind_dojo_graduation(ctx: Any, ledger: PetEvolutionLedger, card_id: str
         if mkt_mask is not None:
             gate_mask = gate_mask & mkt_mask[sl]
         bt_eq = _math.simulate_quantile_backtest(
-            comp_sig[sl], cube["open_prices"][sl], cube["universe_mask"][sl],
+            comp_sig[sl], cube["open_prices"][sl], eff_univ[sl],
             cube["can_buy_open"][sl], cube["can_sell_open"][sl],
             horizon_days=horizon, active_regime_mask=gate_mask, min_stocks=min_stks,
         )
-        op_s, um_s = cube["open_prices"][sl], cube["universe_mask"][sl]
+        op_s, um_s = cube["open_prices"][sl], eff_univ[sl]
         ok_o = (op_s[:-1] > 0) & (op_s[1:] > 0)
         oo = np.zeros_like(op_s[:-1], dtype=np.float64)
         oo[ok_o] = op_s[1:][ok_o] / op_s[:-1][ok_o] - 1.0

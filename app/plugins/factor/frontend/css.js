@@ -133,6 +133,7 @@ export const FACTOR_CSS = `
 .fw-dojo-tbl,.fw-arena-tbl{width:100%;border-collapse:collapse;font-size:0.6875rem;font-family:var(--font-mono);font-variant-numeric:tabular-nums}
 .fw-dojo-tbl th,.fw-dojo-tbl td,.fw-arena-tbl th,.fw-arena-tbl td{padding:0.3125rem 0.375rem;border-bottom:1px solid var(--line-soft);text-align:right}
 .fw-dojo-tbl th:first-child,.fw-dojo-tbl td:first-child,.fw-arena-tbl th:first-child,.fw-arena-tbl td:first-child{text-align:left;font-family:var(--font-ui)}
+.fw-arena-tbl tr.is-cur-row td{background:color-mix(in srgb,var(--accent-bg) 52%,var(--card))}
 
 @container (max-width:1079px){ .fw-grid,.fw-slice-grid{grid-template-columns:minmax(0,1fr)} .fw-dock{position:static} }
 @media (max-width:1079px){ .fw-grid,.fw-slice-grid{grid-template-columns:minmax(0,1fr)} .fw-dock{position:static} }

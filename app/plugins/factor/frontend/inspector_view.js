@@ -1,9 +1,9 @@
-// factor 工作台 V1.6 · 右栏 42%（双层角色合成篮 + 手动合成按钮 + 原位合成微剧场 + 翻牌三方案 + 体检曲线 · <= 340 行）
+// factor 工作台 V1.7 · 右栏 42%（双层角色合成篮 + 股性切片标记 + 原位微剧场 + 翻牌三方案 + 五大股性横评 + 体检曲线 · <= 600 行）
 import {
-  DEFAULT_MARKET_GATES, PET_QUIPS, ROLE_META, THEATER_STEPS,
+  DEFAULT_MARKET_GATES, DEFAULT_STYLE_POOLS, PET_QUIPS, ROLE_META, THEATER_STEPS,
   analyzeBasketClient, resolveIngredient,
 } from './market_meta.js';
-import { renderArenaInspector } from './arena_view.js';
+import { renderArenaInspector, renderStyleContrastBox } from './arena_view.js';
 import { esc } from './workbench_view.js';
 
 const SLOT_LABELS = [
@@ -116,8 +116,11 @@ export function buildDefaultHypothesis(st) {
   if (!names.length) return '';
   const hDays = (!st.basketDirty && dish?.horizon_days) ? dish.horizon_days : (st.horizonDays || 5);
   const gIds = (!st.basketDirty && dish?.selected_gates) ? dish.selected_gates : (st.selectedGates || []);
+  const sId = (!st.basketDirty && dish?.style_slice) ? dish.style_slice : (st.styleSlice || 'all');
+  const sLbl = sId !== 'all' ? (DEFAULT_STYLE_POOLS.find((p) => p.pool_id === sId)?.label || sId) : '';
+  const stylePrefix = sLbl ? `聚焦【${sLbl}】股性池，` : '';
   const gatePrefix = gIds.length ? `在【${gIds.map((g) => gmap.get(g) || g).join('+')}】大盘总闸门下，` : '在全市场多空轮动行情下，';
-  return `${gatePrefix}用【${names.join(' + ')}】组合选股，T+1开盘拿${hDays}天扣费后具备稳健正超额。`;
+  return `${stylePrefix}${gatePrefix}用【${names.join(' + ')}】组合选股，T+1开盘拿${hDays}天扣费后具备稳健正超额。`;
 }
 
 function renderSynthesisTheater(st, fmap, gmap) {
@@ -154,6 +157,7 @@ export function renderInspectorPane(st) {
     <div class="fw-ctrl-row" style="justify-content:space-between">
       <b style="color:var(--fg-strong)">🧺 我的双层合成篮（选完手动点合成，零自动跑算力浪费）</b>
       <div class="fw-ctrl-row">
+        ${(st.styleSlice && st.styleSlice !== 'all') ? `<span class="fw-tag is-fresh">当前池：${esc(DEFAULT_STYLE_POOLS.find((p) => p.pool_id === st.styleSlice)?.label || st.styleSlice)}</span>` : ''}
         <button type="button" class="fw-chip" data-fw-act="preset-basket">🎲 换一组推荐</button>
         ${(selFactors.length || selGates.length) ? `<button type="button" class="fw-chip" data-fw-act="clear-basket">清空</button>` : ''}
       </div>
@@ -250,6 +254,7 @@ export function renderInspectorPane(st) {
   return `<aside class="fw-card fw-dock">
     ${basketHtml}
     ${dishesHtml}
+    ${renderStyleContrastBox(st.cookResult?.style_contrast, st.cookResult?.style_slice || st.styleSlice, esc)}
     <div class="fw-pet-box">
       <div class="fw-ctrl-row" style="justify-content:space-between">
         <b style="font-size:0.75rem;color:var(--fg-strong)">🐾 配方入库与宠物试训：${esc(activeDish.title)}</b>
