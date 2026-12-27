@@ -50,6 +50,7 @@ ORIGINAL_13_NAV_KEYS = [
     "daxiao::daxiao.main",
     "watchlist::watchlist.main",
     "selection::selection.main",
+    "factor::factor.main",
     "review::review.main",
     "dashboard::dashboard.main",
     "agent_arena::agent_arena.main",

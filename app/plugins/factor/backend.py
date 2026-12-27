@@ -292,7 +292,25 @@ def register(ctx: Any) -> APIRouter:
 
     @router.get("/catalog")
     def get_catalog(asof: str = Query(default=""), refresh: bool = Query(default=False)) -> Dict[str, Any]:
-        cube = _store.get_or_build_cube(ctx, asof=asof, force_rebuild=refresh)
+        try:
+            cube = _store.get_or_build_cube(ctx, asof=asof, force_rebuild=refresh)
+        except RuntimeError as exc:
+            if "样本不足" not in str(exc):
+                raise
+            eff_d8, _, in_rep = _store.resolve_effective_clock(ctx, asof)
+            iso = f"{eff_d8[:4]}-{eff_d8[4:6]}-{eff_d8[6:8]}" if len(eff_d8) == 8 else eff_d8
+            factors_empty = [_chef.enrich_catalog_factor({"factor_id": sp.factor_id, "cn_name": sp.cn_name, "tier": sp.tier, "family": sp.family, "direction": sp.direction, "default_neutralize": sp.default_neutralize, "pit_source": sp.pit_source, "description": sp.description, "available": False, "unavailable_reason": str(exc), "ic_60d": 0.0, "icir_60d": 0.0}) for sp in FACTOR_ZOO_CATALOG]
+            return {
+                "ok": True, "degraded": True, "degraded_reason": str(exc),
+                "asof": iso, "asof_d8": eff_d8, "is_replay": in_rep,
+                "universe_summary": {"total_candidates": 0, "active_on_asof": 0, "mainline_on_asof": 0, "eval_days": 0, "min_mktcap_yi": 40},
+                "current_regime": "STATE_DIVERGE",
+                "regimes": [{"id": st, "label": EMOTION_REGIME_LABELS[st], "days": 0} for st in EMOTION_V2_REGIMES],
+                "stalls": list(_chef.MARKET_STALLS),
+                "gate_stall": dict(_gates.MARKET_GATE_STALL), "market_gates": [], "current_market": {},
+                "peers_catalog": list(_arena.PEER_SPECS),
+                "factors": factors_empty, "pets": [], "counts": {"fpacks": 0, "pending_approval": 0},
+            }
         t_len, in_rep, sl60 = len(cube["dates"]), bool(cube["is_replay"]), slice(max(0, len(cube["dates"]) - 66), len(cube["dates"]))
         ic_key = (cube.get("cache_scope"), cube["cutoff_d8"], in_rep, t_len, len(cube["codes"]))
         ic_file = Path(ctx.data_dir) / "cache" / f"catalog_ic60_{cube['cutoff_d8']}_{t_len}_{len(cube['codes'])}.json"

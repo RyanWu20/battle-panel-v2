@@ -166,11 +166,13 @@ def test_selection_engine_community_formulas_and_plugin(tmp_path: Path) -> None:
     assert res["date"] == doc["date"]
     assert res["stats"]["hits"] >= 1
 
-    # 确认公开源码绝不引用私有外部模块名
+    # 确认公开源码绝不引用私有外部模块名（允许内部 helper load_pit_perfect_chart_map）
     for rel in ("selection_engine.py", "selection_public_core.py"):
         src_text = (ROOT / "tools" / rel).read_text(encoding="utf-8")
         assert "buy_signal" not in src_text
-        assert "perfect_chart" not in src_text
+        assert "import perfect_chart" not in src_text
+        assert "from perfect_chart" not in src_text
+        assert "perfect_chart." not in src_text
 
 
 def test_selection_public_brick_matches_frontend_no_green_brick() -> None:
