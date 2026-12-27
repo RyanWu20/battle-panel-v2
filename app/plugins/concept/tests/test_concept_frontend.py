@@ -194,7 +194,7 @@ def test_views_and_master_detail_markers() -> None:
         "data-cpselect=",
         "data-cplayout=",
         "is-grid",
-        "repeat(auto-fill,minmax(300px,1fr))",
+        "repeat(auto-fill,minmax(240px,1fr))",
         "open-kline-pool",
         "panel:open-kline",
         "forceMode: 'compare'",

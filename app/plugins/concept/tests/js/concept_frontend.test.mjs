@@ -351,7 +351,8 @@ test('JSDOM 全生命周期：主从联动、详情缓存、筛选搜索、四�
     assert.equal(splitEl.classList.contains('is-grid'), false);
     assert.equal(detailEl.hidden, false);
     assert.equal(btnSplit.classList.contains('active'), true);
-    assert.ok(CONCEPT_CSS.includes('repeat(auto-fill,minmax(300px,1fr))'));
+    assert.ok(CONCEPT_CSS.includes('repeat(auto-fill,minmax(240px,1fr))'));
+    assert.ok(!CONCEPT_CSS.includes('@container (max-width:640px){.cp-split.is-grid .cp-master'));
 
     btnGrid.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
     assert.equal(wrapEl.classList.contains('is-grid'), true);
