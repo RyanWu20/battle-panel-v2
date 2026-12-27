@@ -12,32 +12,35 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.lib.indicators import yellow_white_lines  # noqa: E402
+from tools import selection_hygiene as hyg_mod  # noqa: E402
 from tools import selection_public_core as pub  # noqa: E402
+from tools import selection_top30 as t30_mod  # noqa: E402
 from tools._common import default_data_dir, default_ws, fmt_d10, now_str, read_json, ro_connect, today_d8, utf8_stdout, write_json_atomic  # noqa: E402
 
 WS, DATA_DIR_DEFAULT = default_ws(), default_data_dir()
 OUT_DIR_DEFAULT = Path(os.environ.get("PANEL_V2_OUT_DIR") or (DATA_DIR_DEFAULT / "panel_v2"))
-DISCLAIMER = "公用版经典规则选股引擎（B1/B2/B3/B4/单针/砖形图三档/动能/周B1，同日互斥去重、0 绿砖），仅供研究参考。"
+DISCLAIMER = "公用版精纯规则选股引擎（B1/B2锚点/B3/B4/单针/砖形图/周B1；已退役动能、接入统一排雷与结构校验），仅供研究参考。"
 A_SHARE_RE = re.compile(r"^(60[0135]|68[89])\d{3}\.SH$|^(00[0123]|30[01])\d{3}\.SZ$|^(43|83|87|88|92)\d{4}\.BJ$")
 SLOT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 BAR_WINDOW, SQL_LOOKBACK_DAYS = 500, 600
-GROUP_ORDER: Tuple[str, ...] = ("精选Top30", "B1", "B2", "B3", "B4", "单针", "动能", "砖形图", "周B1", "池内买点", "共振")
+GROUP_ORDER: Tuple[str, ...] = ("精选Top30", "B1", "B2", "B3", "B4", "单针", "砖形图", "周B1", "池内买点", "共振")
 SELECTION_GROUPS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("精选Top30", ()), ("B1", ("B1_Y", "B1_W", "TOP_RES", "B1_Q")), ("B2", ("B2",)), ("B3", ("B3",)), ("B4", ("B4",)),
-    ("单针", ("A_GOLD", "B_WHITE")), ("动能", ("MOM",)), ("砖形图", ("ZHU_P", "ZHU_O", "ZHU_W")), ("周B1", ("WEEK_B1",)), ("池内买点", ()), ("共振", ()),
+    ("单针", ("A_GOLD", "B_WHITE")), ("砖形图", ("ZHU_P", "ZHU_O", "ZHU_W")), ("周B1", ("WEEK_B1",)), ("池内买点", ()), ("共振", ()),
 )
 SIG_META: Dict[str, Tuple[str, str, str]] = {
     "B1_Y": ("B1", "y", "B1·阳线转强（J<16 + RSI6 上行 + 收阳）"), "B1_W": ("B1", "w", "B1·低位整理（ENV_OK + J<16）"),
     "TOP_RES": ("B1", "r", "B1·砖首转强（砖型图首根走强 + J 低位）"), "B1_Q": ("B1", "q", "B1·吸筹回踩（倍量吸筹后缩量回踩）"),
-    "B2": ("B2", "q", "B2 放量突破"), "B3": ("B3", "y", "B3 回踩缩量（B2 次日缩量企稳）"), "B4": ("B4", "w", "B4 温和承接（B2 次日温和量能企稳）"),
+    "B2": ("B2", "q", "B2 气象门控突破（AMV多+S/A主线顺风可打；逆风/非主线降锚点蹲B3）"), "B3": ("B3", "y", "B3 回踩缩量（B2 次日缩量企稳）"), "B4": ("B4", "w", "B4 温和承接（B2 次日温和量能企稳）"),
     "A_GOLD": ("针", "y", "黄金针（长短期 RSV 极值洗盘）"), "B_WHITE": ("针", "w", "白金针（高位持续承接洗盘）"),
-    "MOM": ("动", "mo", "动能选股"), "WEEK_B1": ("周", "wk", "周线B1（每周五更新）"),
+    "MOM": ("动", "mo", "动能选股（已证伪退役）"), "WEEK_B1": ("周", "wk", "周线B1（每周五更新）"),
     "ZHU_P": ("砖", "p", "砖形图·终极起爆（均线多头 + 3~12天动态横盘 + 反转确立）"),
     "ZHU_O": ("砖", "y", "砖形图·单日反包起爆（均线多头 + 昨日缩量下折 + 今日转强反包）"),
     "ZHU_W": ("砖", "w", "砖形图·反转确立（昨日绿砖 + 今日红砖力度≥66%）"),
 }
 _SIG_TO_GROUP = {sc: gk for gk, scodes in SELECTION_GROUPS for sc in scodes}
-_CORE_RESONANCE_GROUPS = frozenset(("B1", "B2", "B3", "B4", "砖形图", "单针", "周B1", "动能"))
+_CORE_RESONANCE_GROUPS = frozenset(("B1", "B2", "B3", "B4", "砖形图", "单针", "周B1"))
+_TOP30_BUY_GROUPS = frozenset(("B1", "B3", "砖形图", "单针"))
 _ISO_WEEK_CACHE: Dict[str, Optional[Tuple[int, int]]] = {}
 _WEEK_FRI_CACHE: Dict[Tuple[int, int], str] = {}
 
@@ -101,9 +104,9 @@ def aggregate_completed_weekly_bars(bars: Sequence[Tuple[Any, ...]], end_d8: str
 def evaluate_stock_signals(
     bars: Sequence[Tuple[Any, ...]], *, code: str = "", is_st: bool = False, is_mainline_leader: bool = False,
     float_shares: float = 0.0, is_watch: bool = False, has_earnings_ok: bool = True, amv_state: str = "",
-    ml_info: Optional[Dict[str, Any]] = None, score_rec: Optional[Dict[str, Any]] = None,
+    breadth_l2: Optional[float] = None, ml_info: Optional[Dict[str, Any]] = None, score_rec: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
-    _ = (code, is_st, is_mainline_leader, is_watch, has_earnings_ok, amv_state, ml_info, score_rec)
+    _ = (is_st, is_mainline_leader, is_watch, has_earnings_ok)
     if (n_all := len(bars)) < 25:
         return None
     dates_all = [str(b[0]) for b in bars]
@@ -116,29 +119,77 @@ def evaluate_stock_signals(
         weekly_tuple = (*([w[k] for w in wk_bars] for k in (1, 2, 3, 4, 5)), [cur_mcap] * len(wk_bars))
     sl = slice(-BAR_WINDOW, None) if n_all > BAR_WINDOW else slice(None)
     dates, opens, highs, lows, closes, vols, closes_raw = (arr[sl] for arr in (dates_all, opens_all, highs_all, lows_all, closes_all, vols_all, closes_raw_all))
-    sigs, nd_short, nd_long, B = pub.eval_stock_last(opens, highs, lows, closes, vols, [(float_shares * cr / 1e8) if float_shares > 0 else pub.NAN for cr in closes_raw], weekly_bars=weekly_tuple)
-    return _pack_eval_result(dates=dates, highs=highs, lows=lows, closes=closes, closes_raw=closes_raw, vols=vols, sigs=sigs, nd_short=nd_short, nd_long=nd_long, st_now=B["ST_T1"][-1], j_now=B["J"][-1], sig_to_group=_SIG_TO_GROUP) if sigs else None
+    sigs, nd_short, nd_long, B = pub.eval_stock_last(opens, highs, lows, closes, vols, [(float_shares * cr / 1e8) if float_shares > 0 else pub.NAN for cr in closes_raw], weekly_bars=weekly_tuple, include_momentum=False)
+    if not sigs:
+        return None
+    hyg = hyg_mod.evaluate_selection_hygiene(dates, opens, highs, lows, closes, vols, float_shares=float_shares, code=code, score_rec=score_rec)
+    rare_badges = t30_mod.detect_d_class_rare_badges(opens, highs, lows, closes, vols, sigs, code=code) if hyg.get("hygiene_ok", True) else []
+    ml_g = str((score_rec or {}).get("mainline_grade") or (ml_info or {}).get("best_ml_grade") or "").strip().upper()
+    return _pack_eval_result(dates=dates, highs=highs, lows=lows, closes=closes, closes_raw=closes_raw, vols=vols, sigs=sigs, nd_short=nd_short, nd_long=nd_long, st_now=B["ST_T1"][-1], j_now=B["J"][-1], sig_to_group=_SIG_TO_GROUP, hyg=hyg, amv_state=amv_state, breadth_l2=breadth_l2, ml_grade=ml_g, rare_badges=rare_badges)
 
-def _pack_eval_result(*, dates: Sequence[str], highs: Sequence[float], lows: Sequence[float], closes: Sequence[float], closes_raw: Sequence[float], vols: Sequence[float], sigs: List[str], nd_short: float, nd_long: float, st_now: float, j_now: float, sig_to_group: Dict[str, str], custom_hint: str = "") -> Dict[str, Any]:
+def _pack_eval_result(*, dates: Sequence[str], highs: Sequence[float], lows: Sequence[float], closes: Sequence[float], closes_raw: Sequence[float], vols: Sequence[float], sigs: List[str], nd_short: float, nd_long: float, st_now: float, j_now: float, sig_to_group: Dict[str, str], custom_hint: str = "", hyg: Optional[Dict[str, Any]] = None, amv_state: str = "", breadth_l2: Optional[float] = None, ml_grade: str = "", rare_badges: Optional[Sequence[str]] = None) -> Dict[str, Any]:
     _ = highs
     n, i = len(closes), len(closes) - 1
     c_now, v_now, c_prev = closes[i], vols[i], closes[i - 1]
     pct = (c_now / c_prev - 1.0) * 100.0 if c_prev > 0 else 0.0
-    vol5_prev = sum(vols[max(0, i - 5) : i]) / float(max(1, min(5, i)))
-    vol_ratio, mav_pct = ((v_now / vol5_prev) if vol5_prev > 0 else 1.0), (((c_now / st_now - 1.0) * 100.0) if (pub._is_num(st_now) and st_now > 0) else 0.0)
+    v_prev = vols[i - 1] if i >= 1 else 0.0
+    vol_ratio = (v_now / v_prev) if v_prev > 0 else 1.0
+    mav_pct = ((c_now / st_now - 1.0) * 100.0) if (pub._is_num(st_now) and st_now > 0) else 0.0
     yellow, white = yellow_white_lines(closes)
     ts0, def_low = max(0, n - 30), min(lows[max(0, i - 20) : i + 1])
     dist_pct = round((c_now / def_low - 1.0) * 100.0, 2) if def_low > 0 else 0.0
     groups_hit = list(dict.fromkeys(g for s in sigs if (g := sig_to_group.get(s))))
     prim = groups_hit[0] if groups_hit else (sigs[0] if sigs else "选股")
+    h = hyg or {}
+    h_ok = bool(h.get("hygiene_ok", True))
+    h_rsns, clean_sc = list(h.get("hard_reasons") or []), float(h.get("candle_clean_score", 80.0))
+    bad_wick, ov_hi = bool(h.get("has_bad_wick_5d", False)), bool(h.get("overhead_high", False))
+    has_n, tight_b = bool(h.get("has_valid_n_structure", True)), bool(h.get("is_tight_box", False))
+    st_type = str(h.get("structure_type") or ("真N型回踩" if has_n else "无结构降级"))
+    # 2026-12-27 三维条件实证：B2 在「AMV多(或广度≥50%) + S/A主线」顺风期三段连正（OOS Ex20 +3.14%/+3.65%）；震荡/AMV空/非主线降锚点观察蹲B3
+    b2_regime_ok = (str(amv_state or "").strip() == "多" or (breadth_l2 is not None and breadth_l2 >= 0.50)) and (str(ml_grade or "").strip().upper() in ("S", "A"))
+    eff_buy_groups = (_TOP30_BUY_GROUPS | {"B2"}) if b2_regime_ok else _TOP30_BUY_GROUPS
+    pass_map, fail_map, t1_list, t2_list = {}, {}, [], []
+    for g in groups_hit:
+        rs = list(h_rsns)
+        if hyg is not None:
+            if bad_wick: rs.append("近5日未收复异常影")
+            if clean_sc < 55.0: rs.append(f"K线干净度{clean_sc:.0f}<55")
+            if g in ("B1", "单针") and not has_n: rs.append("未形成真N型结构")
+            elif g in ("砖形图", "B3") and not (has_n or tight_b): rs.append("无N型/紧致箱体")
+        ok_g = (len(rs) == 0)
+        pass_map[g] = ok_g
+        if not ok_g:
+            fail_map[g] = rs
+        elif g in eff_buy_groups and not ov_hi:
+            t1_list.append(g)
+        elif h_ok and g in ("B1", "B3", "砖形图", "单针", "B2"):
+            t2_list.append(g)
+        if not ok_g and h_ok and g in eff_buy_groups:
+            t2_list.append(g)
+    buy_clean = bool(t1_list) or (hyg is None) or any(pass_map.get(g, False) for g in groups_hit if g in eff_buy_groups)
+    b2_only = ("B2" in groups_hit) and (not b2_regime_ok) and not any(g in _TOP30_BUY_GROUPS for g in groups_hit)
+    if custom_hint:
+        hint_txt = custom_hint
+    elif ("B2" in groups_hit) and b2_regime_ok:
+        hint_txt = f"B2顺风主线突破（AMV{amv_state}+{ml_grade}主线）：0%~+4%温和红开可介入，超±4%放弃（较昨量{vol_ratio:.2f}x · {st_type}）"
+    elif b2_only:
+        hint_txt = f"B2逆风锚点观察（当前AMV{amv_state or '未知'}/非S·A主线，勿T+1盲追，次日蹲B3/回踩；较昨量{vol_ratio:.2f}x · {st_type}）"
+    else:
+        bear_tip = " · AMV空头防补跌控仓" if str(amv_state or "") == "空" else ""
+        hint_txt = f"{prim}：{st_type} · 净度{clean_sc:.0f} · 距白线{mav_pct:+.1f}% · 较昨量{vol_ratio:.2f}x · 20日防线 {def_low:.2f} (+{dist_pct:.1f}%){bear_tip}"
     return {
         "sigs": sigs, "groups_hit": groups_hit, "pct": round(pct, 2), "close": round(c_now, 2), "close_raw": round(closes_raw[i], 2),
         "vol": v_now, "vol_ratio": round(vol_ratio, 2), "mav_pct": round(mav_pct, 2), "j": _round_opt(j_now, 1),
         "pin": {"short": _round_opt(nd_short, 1), "long": _round_opt(nd_long, 1)},
         "spark": {"close": [round(closes[k], 2) for k in range(ts0, n)], "yellow": [None if yellow[k] is None else round(yellow[k], 2) for k in range(ts0, n)], "white": [round(white[k], 2) for k in range(ts0, n)]},
         "defense": {"kind": "N型", "label": "20日结构低位", "line": "LOW20", "price": round(def_low, 2), "status": "above" if c_now >= def_low else "below", "rule": "近20日结构低点防守", "distance_pct": dist_pct},
-        "zg": {"ok": True, "reasons": [], "pass": {g: True for g in groups_hit}, "fail": {}, "t1": groups_hit, "t2": []},
-        "zg_clean": True, "zg_tier": 1, "zg_strats": groups_hit, "zg_buy_hint": custom_hint or f"{prim}：距白线{mav_pct:+.1f}% · 量比{vol_ratio:.2f} · 20日防线 {def_low:.2f} (+{dist_pct:.1f}%)", "kline_asof": fmt_d10(dates[-1]),
+        "zg": {"ok": h_ok, "reasons": h_rsns, "pass": pass_map, "fail": fail_map, "t1": t1_list, "t2": t2_list},
+        "zg_clean": buy_clean if any(g in eff_buy_groups for g in groups_hit) else (bool(pass_map.get(prim, h_ok))),
+        "zg_tier": 1 if t1_list else (2 if t2_list else 0), "zg_strats": t1_list or groups_hit, "zg_buy_hint": hint_txt, "kline_asof": fmt_d10(dates[-1]),
+        "structure_type": st_type, "candle_clean_score": round(clean_sc, 1), "hygiene_flags": list(h.get("hygiene_flags") or []),
+        "overhead_v20": h.get("overhead_v20"), "b2_anchor_only": b2_only, "b2_regime_mode": ("bull_mainline_buy" if ("B2" in groups_hit and b2_regime_ok) else ("anchor_watch" if "B2" in groups_hit else "")),
+        "rare_badges": list(rare_badges or ()),
     }
 
 def _formula_helpers() -> Dict[str, Any]:
@@ -283,6 +334,10 @@ def build_selection_snapshot(
     live_bars = _fetch_live_bars_map(list(bars_by_ts), log=log) if live else {}
     if live:
         signal_date = fmt_d10(today_d8())
+    state3 = t30_mod.normalize_amv_state3(amv_state)
+    breadth_l2 = t30_mod.compute_l2_breadth_pit(ddir, signal_date)
+    pc_by_c6, pc_asof, has_pc_snap = t30_mod.load_pit_perfect_chart_map(odir, signal_date)
+    rec_short, rec_desc = t30_mod.recommended_strats_summary(state3, breadth_l2)
     ret20_map, u40_rets, all_rets = {}, [], []
     for ts_code, bars in bars_by_ts.items():
         if len(bars) >= 21 and bars[-21][4] > 0 and bars[-1][4] > 0:
@@ -344,7 +399,7 @@ def build_selection_snapshot(
             _, _, js_w = compute_kdj(highs_w, lows_w, closes_w)
             _, white_w = yellow_white_lines(closes_w)
             ev = _pack_eval_result(dates=[b[0] for b in win_bars], highs=highs_w, lows=lows_w, closes=closes_w, closes_raw=closes_raw_w, vols=vols_w, sigs=sigs, nd_short=pub.NAN, nd_long=pub.NAN, st_now=white_w[-1] if white_w else pub.NAN, j_now=js_w[-1] if js_w else pub.NAN, sig_to_group=active_sig_to_grp, custom_hint=custom_hint)
-        elif (ev := evaluate_stock_signals(eval_bars, code=ts_code, is_st=is_st, float_shares=sh, is_watch=(c6 in wl_codes), amv_state=amv_state, ml_info=ml_info, score_rec=sc_rec)) is None:
+        elif (ev := evaluate_stock_signals(eval_bars, code=ts_code, is_st=is_st, float_shares=sh, is_watch=(c6 in wl_codes), amv_state=amv_state, breadth_l2=breadth_l2, ml_info=ml_info, score_rec=sc_rec)) is None:
             continue
 
         mcap_yi, rs_20d = (round((ev["close_raw"] * sh) / 1e8, 1) if sh > 0 else None), (round(ret20_map[ts_code] - bench_ret20, 2) if ts_code in ret20_map else None)
@@ -363,7 +418,8 @@ def build_selection_snapshot(
             "turnover": round((ev["vol"] / sh) * 100.0, 2) if (sh > 0 and ev["vol"] > 0) else None, "vol_ratio": ev["vol_ratio"], "mav_pct": ev["mav_pct"], "j": ev["j"],
             "rs_u40_20d": rs_20d, "rs_u40_ok": (rs_20d >= 0.0) if rs_20d is not None else None, "mcap_yi": mcap_yi, "mcap_src": "anchor" if mcap_yi is not None else "none", "flow_yi": None,
             "defense": ev["defense"], "defense_src": "custom_python" if is_custom_slot else "public_classic", "pin": ev["pin"], "spark": ev["spark"], "quote_asof": signal_date, "kline_asof": ev["kline_asof"],
-            "zg": ev["zg"], "zg_clean": True, "zg_tier": 1, "zg_strats": ev["zg_strats"], "zg_buy_hint": ev["zg_buy_hint"], "score": {"base": round(sc_val, 2), "grade": sc_grade},
+            "zg": ev["zg"], "zg_clean": bool(ev.get("zg_clean", True)), "zg_tier": int(ev.get("zg_tier", 1)), "zg_strats": ev["zg_strats"], "zg_buy_hint": ev["zg_buy_hint"], "score": {"base": round(sc_val, 2), "grade": sc_grade},
+            "structure_type": ev.get("structure_type", ""), "candle_clean_score": ev.get("candle_clean_score"), "hygiene_flags": ev.get("hygiene_flags") or [], "overhead_v20": ev.get("overhead_v20"), "b2_anchor_only": bool(ev.get("b2_anchor_only", False)),
             "mainline": {"g": ml_info.get("best_ml_grade") or "D", "st": ml_info.get("best_ml_state") or "NON_MAINLINE", "lb": ml_info.get("best_ml_label") or "", "k": ml_info.get("best_ml_key") or "", "sn": ml_info.get("best_ml_name") or sec.get("name") or "", "c": bool(ml_info.get("any_broken_c")), "cn": list(ml_info.get("broken_c_names") or [])} if ml_info else None,
             "role": {"k": ml_info.get("role_key") or "", "lb": ml_info.get("role_label") or "", "sn": ml_info.get("role_sector_name") or "", "rs": ml_info.get("role_reason") or ""} if ml_info.get("role_key") else None,
         }
@@ -382,8 +438,41 @@ def build_selection_snapshot(
                 grouped["共振"].append({**row_base, "group": "共振"})
             if c6 in wl_codes:
                 grouped["池内买点"].append({**row_base, "group": "池内买点"})
-            if not ts_code.endswith(".BJ") and not is_st and (mcap_yi is None or mcap_yi >= 40.0) and (ml_g := str((sc_rec or {}).get("ml_grade") or ml_info.get("best_ml_grade") or "")) != "C":
-                top30_cands.append((sc_val + (100.0 if sc_grade in ("S", "A") else 0.0) + (10.0 if ml_g in ("S", "A") else 0.0) + (8.0 if len(core_groups) >= 2 else 0.0), ts_code, row_base))
+            ml_g = str((sc_rec or {}).get("mainline_grade") or (sc_rec or {}).get("ml_grade") or ml_info.get("best_ml_grade") or "D").strip().upper()
+            eff_top30_g = (_TOP30_BUY_GROUPS | {"B2"}) if ((state3 == "多" or (breadth_l2 is not None and breadth_l2 >= 0.50)) and ml_g in ("S", "A")) else _TOP30_BUY_GROUPS
+            t1_buy = [g for g in (ev["zg"].get("t1") or []) if g in eff_top30_g]
+            pc_rec = pc_by_c6.get(c6) if has_pc_snap else None
+            pc_val, pc_grade, pc_strat = t30_mod.match_pc_for_strats(pc_rec, t1_buy)
+            rare_b = list(ev.get("rare_badges") or ())
+            elig_strats = (
+                [] if t30_mod.has_blocking_trap_or_dirty(sc_rec, pc_rec, ev.get("hygiene_flags") or (), sc_grade)
+                else t30_mod.filter_top30_strats_by_regime(
+                    t1_buy, state3=state3, breadth_l2=breadth_l2, ml_g=ml_g,
+                    sc_val=sc_val, pc_score=pc_val, has_pc_snap=has_pc_snap, rare_badges=rare_b,
+                )
+            )
+            if (
+                elig_strats and ev["zg"].get("ok", True) and not ev.get("b2_anchor_only")
+                and not ts_code.endswith(".BJ") and not is_st
+                and (mcap_yi is None or mcap_yi >= 40.0) and ml_g != "C"
+            ):
+                rk_val = t30_mod.compute_top30_rank_score(
+                    sc_val=sc_val, pc_score=pc_val, has_pc_snap=has_pc_snap, ml_g=ml_g,
+                    state3=state3, rs_20d=rs_20d, structure_type=str(ev.get("structure_type") or ""),
+                    eligible_strats=elig_strats, rare_badges=rare_b,
+                )
+                t30_badges = list(badges) + [
+                    {"label": "炮砖" if rb == "重炮紫砖" else "炮针", "cls": "r", "desc": f"D类稀缺高胜率结构共振：{rb}（+6分）"}
+                    for rb in rare_b
+                ]
+                top30_cands.append((
+                    rk_val, ts_code,
+                    {
+                        **row_base, "badges": t30_badges, "zg_strats": elig_strats, "zg_tier": 1, "zg_clean": True,
+                        "top30_rank_score": round(rk_val, 2), "rare_badges": rare_b,
+                        **({"pc_match": {"score": pc_val, "grade": pc_grade, "strat": pc_strat}} if pc_val is not None else {}),
+                    },
+                ))
 
     if live and live_skipped:
         log(f"[selection][live] 无实时快照跳过 {live_skipped} 只（绝不拿昨收冒充今日盘中信号）")
@@ -397,11 +486,19 @@ def build_selection_snapshot(
             g_rows.sort(key=lambda r: (2 if ((r.get("mainline") or {}).get("g") == "S") else (1 if ((r.get("mainline") or {}).get("g") == "A") else 0), float((r.get("score") or {}).get("base") or 0.0)), reverse=True)
             for idx, r in enumerate(g_rows, 1):
                 r["zg_rank"] = idx
-    groups_out = [{"key": g, "name": g, "count": len(grouped[g]), "clean_count": len(grouped[g]), "rows": grouped[g]} for g in active_group_order]
+    groups_out = [
+        {
+            "key": g, "name": g, "count": len(grouped[g]),
+            "clean_count": sum(1 for r in grouped[g] if r.get("zg_clean") is not False),
+            **({"top30_meta": {"tier1": len(grouped[g]), "tier2": 0, "cap": 30, "mcap_min": 40, "stage": "stage1_hygiene_x_stage2_mainline", "weights": "4d_continuous_v1", "amv_state3": state3, "breadth_l2": breadth_l2, "pc_asof": pc_asof}} if g == "精选Top30" else {}),
+            "rows": grouped[g],
+        }
+        for g in active_group_order
+    ]
     formula_tier = f"custom_python:{slot_key}" if is_custom_slot else "public_classic"
     meta_doc = {"schema_version": "1.0.0", "document_type": "selection", "generated_at": now_str(), "source": "tools/selection_engine.py" + (f" --slot {slot_key}" if slot_key else "") + (" --live" if live else ""), "producer": "tools/selection_engine.py", "trade_date": signal_date, "signal_date": signal_date, "formula_tier": formula_tier, "slot_id": slot_key or "default", "slot_name": slot_name, "slot_kind": "custom_python" if is_custom_slot else ("builtin_public" if slot_key == "public_classic" else "default"), "disclaimer": slot_desc, "note": slot_desc, **({"mode": "intraday", "live_skipped": live_skipped} if live else {})}
     gs, gf = _build_group_sigs_and_filters(active_sel_groups, custom_sig_meta)
-    doc = _selection_doc_envelope(meta_doc, signal_date, {"state": amv_state, "asof": regime_doc.get("date") or signal_date, "amv": regime_doc.get("amv"), "ma10": regime_doc.get("ma10"), "pct": regime_doc.get("pct")}, {"asof": (ml_doc.get("meta") or {}).get("asof") or "", "counts": (ml_doc.get("meta") or {}).get("counts") or {}}, {"signal_date": signal_date, "quote": signal_date, "kline": signal_date, "amv": regime_doc.get("date") or "", "board": signal_date}, sorted(ind_names), sorted(con_names)[:100], gs, gf, board_map, formula_tier, groups_out, len(all_hits), len(grouped.get("精选Top30") or all_hits), warnings)
+    doc = _selection_doc_envelope(meta_doc, signal_date, {"state": amv_state, "state3": state3, "asof": regime_doc.get("date") or signal_date, "amv": regime_doc.get("amv"), "ma10": regime_doc.get("ma10"), "pct": regime_doc.get("pct"), "breadth_l2": breadth_l2, "rec_strats": rec_short, "rec_desc": rec_desc}, {"asof": (ml_doc.get("meta") or {}).get("asof") or "", "counts": (ml_doc.get("meta") or {}).get("counts") or {}}, {"signal_date": signal_date, "quote": signal_date, "kline": signal_date, "amv": regime_doc.get("date") or "", "board": signal_date, **({"perfect_chart": pc_asof} if pc_asof else {})}, sorted(ind_names), sorted(con_names)[:100], gs, gf, board_map, formula_tier, groups_out, len(all_hits), len(grouped.get("精选Top30") or all_hits), warnings)
     if not dry_run:
         write_json_atomic(target, doc, compact=True)
     summary_s = " ".join(f"{g['key']}={g['count']}" for g in groups_out[:8])

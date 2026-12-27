@@ -197,7 +197,7 @@ export function createToolbarRenderer({ S, P, maOf, gfOf, groupOf, top30DefaultS
       }
       const sigs = (d.group_sigs || {})[x.key] || [], sel = P.sigs && P.sigs[x.key], part = Array.isArray(sel) && sigs.length > 1 && sel.length < sigs.length;
       const zgOn = ZG_CLEAN_GROUPS.has(x.key) && gfOf(x.key).zgClean !== false && x.clean_count != null, rawCnt = x.count != null ? x.count : (x.rows || []).length;
-      const tip = `${zgOn ? `精纯 ${x.clean_count} / 原始 ${rawCnt} · ` : ''}${sigs.length > 1 ? '点击切换分组；筛「类型」可只显示部分形态' : '点击切换分组'}${cf ? carryTip(cf) : ''}`;
+      const tip = `${x.key === '动能' ? '历史已证伪参考组（三期OOS全负，不入精选池） · ' : (x.key === 'B2' ? '气象门控突破：AMV多+S/A主线顺风可打(OOS +2.07%)；AMV空/非主线降锚点蹲B3 · ' : '')}${zgOn ? `精纯 ${x.clean_count} / 原始 ${rawCnt} · ` : ''}${sigs.length > 1 ? '点击切换分组；筛「类型」可只显示部分形态' : '点击切换分组'}${cf ? carryTip(cf) : ''}`;
       return `<button type="button" class="sel-tab${x.key === S.group ? ' on' : ''}${part ? ' part' : ''}" data-g="${esc(x.key)}" title="${esc(tip)}">${esc(x.name || x.key)}<span class="n">${zgOn ? x.clean_count : rawCnt}</span>${part ? `<span class="n">${sel.length}/${sigs.length}</span>` : ''}${carryBadge(cf)}</button>`;
     }).join('');
     if (S.html.tabs !== html) { S.html.tabs = html; S.el.tabs.innerHTML = html; }
@@ -261,8 +261,13 @@ export function createToolbarRenderer({ S, P, maOf, gfOf, groupOf, top30DefaultS
     if (S.group === '精选Top30') {
       const tm = resolveTop30Meta(), n1 = tm.tier1 || 0, n2 = tm.tier2 || 0;
       const stratNote = tm.custom ? ` · 已选策略：<b>${esc(tm.selected.length ? tm.selected.join(' / ') : '未选')}</b>` : '';
-      cfg = ['watch', '纪律 ⓘ', `每日精选观察池（精纯 ${n1}${n2 > 0 ? ` + 补位 ${n2}` : ''}）与次日开盘纪律 · 点击展开`,
-        `<span><b>每日精选观察池（≤${tm.cap || 30}只）</b>${stratNote} · 精纯 <b>${n1}</b> 只${n2 > 0 ? ` + 防空池补位 <b>${n2}</b> 只` : ''} · 已剔除慢银行/死鱼/蜈蚣图/60日翻倍/下跌废砖 · 按现网打分降序<br>次日开盘纪律：右侧(B2/B3/砖/单针)涨跌超 ±4% 一律放弃，0%~+4% 温和红开直接买勿死等回踩；B1 可开盘买或 70% 开盘 + 30% 低挂 1.5%。</span>`];
+      const st3 = esc(reg.state3 || (reg.state === '多' || reg.state === '空' ? reg.state : (reg.state ? '震' : '')));
+      const brPct = (reg.breadth_l2 != null && isFinite(Number(reg.breadth_l2))) ? ` · L2广度 ${(Number(reg.breadth_l2) * 100).toFixed(1)}%` : '';
+      const recShort = reg.rec_strats ? ` · 主战:${esc(reg.rec_strats)}` : '';
+      const pillTxt = st3 ? `AMV${st3}${brPct}${recShort} ⓘ` : '纪律 ⓘ';
+      const recLine = reg.rec_desc ? ` · <b>${esc(reg.rec_desc)}</b>` : '';
+      cfg = [bear ? 'warn' : 'watch', pillTxt, `当前气象门控与每日精选观察池（精纯 ${n1}${n2 > 0 ? ` + 补位 ${n2}` : ''}）· 点击展开纪律`,
+        `<span><b>每日精选观察池（≤${tm.cap || 30}只 · 四维连续加权：0.35净分 + 0.25完美图 + 0.25主线 + 0.15RS20）</b>${stratNote} · 精纯 <b>${n1}</b> 只${n2 > 0 ? ` + 防空池补位 <b>${n2}</b> 只` : ''}${recLine}<br>三维气象与开盘纪律：顺风(AMV多/广度≥50%)放行 B2(S/A主线)/单针/砖形图/提纯B1；震荡暂停单针主做砖形图；AMV空头硬拦高位 S/A 强主线补跌飞刀与 B2 追高；右侧开盘涨跌超 ±4% 一律放弃。</span>`];
     } else if (S.group === '龙头回调' && bear) {
       cfg = [S.showLpWatch ? 'watch' : 'bear', S.showLpWatch ? `观察池 ${wCnt} ⓘ` : '空头防御 ⓘ', `全A 活跃市值空头防御中 · 观察池命中 ${wCnt} 只 · 点击展开切换`,
         (S.showLpWatch ? `<span><b>盘后复盘观察池已展开</b> · 以下 ${wCnt} 只仅作技术形态复盘（跳过全A多头门控），非实盘信号（基准日 ${asof}）</span>`

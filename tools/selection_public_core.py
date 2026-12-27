@@ -278,11 +278,11 @@ def compute_weekly(o: Sequence[float], h: Sequence[float], l: Sequence[float], c
     J_last, ang_gt20 = ((3.0 * K[-1] - 2.0 * D[-1]) if _is_num(K[-1]) else NAN), [_gt(a, 20.0) for a in ANGLE]
     return dict(WEEK_B1=bool(_gt(BAI[-1], HUANG[-1]) and _gt(c[-1], HUANG[-1]) and _lt(J_last, 0.0) and (COUNT(ang_gt20, 20)[-1] >= 16 or COUNT(ang_gt20, 10)[-1] >= 8) and _gte(float_mktcap_yi[-1], 200.0)), _short=n)
 
-def eval_stock_last(o: Sequence[float], h: Sequence[float], l: Sequence[float], c: Sequence[float], v: Sequence[float], float_mktcap_yi: Sequence[float], *, weekly_bars: Optional[Tuple[Sequence[float], ...]] = None) -> Tuple[List[str], float, float, Dict[str, List[float]]]:
+def eval_stock_last(o: Sequence[float], h: Sequence[float], l: Sequence[float], c: Sequence[float], v: Sequence[float], float_mktcap_yi: Sequence[float], *, weekly_bars: Optional[Tuple[Sequence[float], ...]] = None, include_momentum: bool = False) -> Tuple[List[str], float, float, Dict[str, List[float]]]:
     B, brick_series = base_vars(o, h, l, c, v), compute_brick_series(h, l, c)
     b1, b234, nd = compute_b1(o, h, l, c, v, B, brick_series=brick_series), compute_b234(o, h, l, c, v, B), compute_needle(o, h, l, c, v, B)
     sigs = [k for k in ("B1_Y", "B1_W", "TOP_RES", "B1_Q") if b1[k][-1]][:1] + [k for k in ("B2", "B3", "B4") if b234[k][-1]] + (["A_GOLD"] if nd["A_GOLD"][-1] else (["B_WHITE"] if nd["B_WHITE"][-1] else []))
-    if len(c) >= 2 and c[-1] > o[-1] and _gte(B["CHG_D"][-1], 3.0) and _gt(float_mktcap_yi[-1], 40.0) and compute_momentum(o, h, l, c, v, B, float_mktcap_yi)["MOM"][-1]:
+    if include_momentum and len(c) >= 2 and c[-1] > o[-1] and _gte(B["CHG_D"][-1], 3.0) and _gt(float_mktcap_yi[-1], 40.0) and compute_momentum(o, h, l, c, v, B, float_mktcap_yi)["MOM"][-1]:
         sigs.append("MOM")
     if (zsig := compute_brick_last(h, l, c, v, B, brick_series)):
         sigs.append(zsig)
