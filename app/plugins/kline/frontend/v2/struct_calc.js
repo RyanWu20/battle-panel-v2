@@ -1,6 +1,6 @@
-/** K线 v2 结构划线纯数学引擎（未补缺口 / N日破与未破前高 / 多触点因果切线与极性转撑，纯 ESM，零 DOM，零裸色值）。 */
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-const fin = (v) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
+/** K线 v2 结构划线纯数学引擎（未补缺口 / N日破与未破前高 / NECK抗毛刺多触点因果切线与按态共识目标融合，纯 ESM，零 DOM，零裸色值）。 */
+import { calcBarsNeckline, clamp, fin } from './anchor_math.js?v=0.9.79';
+import { detectConsensusTargets, mergeTargetResonances } from './consensus_targets.js?v=0.9.79';
 
 export function normBars(raw) {
   const arr = Array.isArray(raw) ? raw : [];
@@ -122,15 +122,19 @@ export function detectKeyLevels(barsLike, opts) {
   return picked;
 }
 
-export function extractCausalPivots(barsLike, span = 3, lookback = 240, maxPivots = 36) {
+export function extractCausalPivots(barsLike, span = 3, lookback = 240, maxPivots = 36, neckIn = null) {
   const bars = normBars(barsLike), n = bars.length, w = clamp(Math.floor(Number(span) || 3), 2, 8), start = Math.max(w, n - lookback), highs = [], lows = [];
-  for (let p = start; p <= n - 1 - w; p += 1) {
+  const neck = neckIn || calcBarsNeckline(bars, calcCausalAtr(bars, 14)), hArr = neck.hNeck, lArr = neck.lNeck;
+  let lastValid = n - 1; while (lastValid >= 0 && !bars[lastValid].ok) lastValid -= 1;
+  const pMax = lastValid - w - 2;
+  for (let p = start; p <= pMax; p += 1) {
     const bp = bars[p]; if (!bp.ok) continue;
+    const hp = hArr[p], lp = lArr[p];
     let isHi = true, isLo = true;
-    for (let k = p - w; k < p; k += 1) { if (!bars[k].ok) continue; if (bars[k].h > bp.h) isHi = false; if (bars[k].l < bp.l) isLo = false; }
-    for (let k = p + 1; k <= p + w; k += 1) { if (!bars[k].ok) continue; if (bars[k].h >= bp.h) isHi = false; if (bars[k].l <= bp.l) isLo = false; }
-    if (isHi) highs.push({ i: p, p: bp.h, confirmIdx: p + w });
-    if (isLo) lows.push({ i: p, p: bp.l, confirmIdx: p + w });
+    for (let k = p - w; k < p; k += 1) { if (!bars[k].ok) continue; if (hArr[k] > hp) isHi = false; if (lArr[k] < lp) isLo = false; }
+    for (let k = p + 1; k <= p + w; k += 1) { if (!bars[k].ok) continue; if (hArr[k] >= hp) isHi = false; if (lArr[k] <= lp) isLo = false; }
+    if (isHi) highs.push({ i: p, p: hp, confirmIdx: p + w + 2 });
+    if (isLo) lows.push({ i: p, p: lp, confirmIdx: p + w + 2 });
   }
   return { highs: highs.slice(-maxPivots), lows: lows.slice(-maxPivots) };
 }
@@ -142,7 +146,8 @@ export function detectCausalTrendlines(barsLike, atrIn, opts) {
   if (lastValid < 15) return [];
   const tick = o.tick > 0 ? o.tick : (o.isEtf ? 0.001 : 0.01), lastC = bars[lastValid].c;
   const minTouches = clamp(Math.floor(Number(o.minTouches) || 3), 2, 5), pivotSpan = clamp(Math.floor(Number(o.pivotSpan) || 3), 2, 6);
-  const { highs, lows } = extractCausalPivots(bars, pivotSpan, 240, 36);
+  const neck = o.neck || calcBarsNeckline(bars, atr);
+  const { highs, lows } = extractCausalPivots(bars, pivotSpan, 240, 36, neck);
   const tolAt = (t, y) => Math.max(tick, 0.0055 * y, 0.25 * Math.max(tick, atr[t] || 0));
 
   function evalSide(pivs, side) {
@@ -164,26 +169,41 @@ export function detectCausalTrendlines(barsLike, atrIn, opts) {
           }
         }
         if (touches.length < minTouches) continue;
-        const iFirst = touches[0].i, iLastT = touches[touches.length - 1].i;
-        let breached = false;
+        const iFirst = touches[0].i, iLastT = touches[touches.length - 1].i, nkArr = isRes ? neck.hNeck : neck.lNeck;
+        let breached = false, cMid = 0, fbMid = 0;
         for (let t = iFirst; t <= iLastT; t += 1) {
           const bt = bars[t]; if (!bt.ok) continue;
-          const yt = yAt(t), buf = Math.max(tick, 0.002 * yt), wMax = 2.0 * tolAt(t, yt);
-          if (isRes ? (bt.c > yt + buf || bt.h > yt + wMax) : (bt.c < yt - buf || bt.l < yt - wMax)) { breached = true; break; }
+          const yt = yAt(t), buf = Math.max(tick, 0.0025 * yt), fbCap = Math.max(0.55 * (atr[t] || 0), 0.022 * yt), nkCap = 1.8 * tolAt(t, yt);
+          if (isRes ? (bt.c > yt + fbCap || nkArr[t] > yt + nkCap) : (bt.c < yt - fbCap || nkArr[t] < yt - nkCap)) { breached = true; break; }
+          if (isRes ? (bt.c > yt + buf) : (bt.c < yt - buf)) { cMid += 1; fbMid += 1; if (cMid >= 2 || fbMid > 2) { breached = true; break; } } else cMid = 0;
         }
         if (breached) continue;
-        let breakIdx = -1;
+        let breakIdx = -1, cAft = 0, fOut = -1;
         for (let t = iLastT + 1; t <= lastValid; t += 1) {
           const bt = bars[t]; if (!bt.ok) continue;
-          const yt = yAt(t), buf = Math.max(tick, 0.0025 * yt);
-          if (isRes ? (bt.c > yt + buf) : (bt.c < yt - buf)) { breakIdx = t; break; }
+          const yt = yAt(t), buf = Math.max(tick, 0.0025 * yt), fbCap = Math.max(0.55 * (atr[t] || 0), 0.022 * yt);
+          if (isRes ? (bt.c > yt + fbCap) : (bt.c < yt - fbCap)) { breakIdx = cAft > 0 ? fOut : t; break; }
+          if (isRes ? (bt.c > yt + buf) : (bt.c < yt - buf)) {
+            if (cAft === 0) fOut = t;
+            cAft += 1; if (cAft >= 2) { breakIdx = fOut; break; }
+          } else cAft = 0;
+        }
+        if (breakIdx === -1 && cAft === 1 && fOut === lastValid) {
+          const sBuf = Math.max(tick * 2, 0.008 * projNow, 0.45 * (atr[lastValid] || 0));
+          if (isRes ? (lastC > projNow + sBuf) : (lastC < projNow - sBuf)) breakIdx = lastValid;
         }
         let kind = '';
         if (breakIdx === -1) {
           if (isRes && projNow >= lastC * 0.996) kind = (iLastT - iFirst) > 60 ? 'longRes' : 'nearRes';
           else if (!isRes && projNow <= lastC * 1.004) kind = 'nearSup';
         } else if (isRes && (lastValid - breakIdx) <= 15 && lastC >= projNow - Math.max(tick, 0.002 * projNow)) {
-          kind = 'flip';
+          let fCnt = 0, flipOk = true;
+          for (let t = breakIdx + 1; t <= lastValid; t += 1) {
+            const bt = bars[t]; if (!bt.ok) continue;
+            const yt = yAt(t), buf = Math.max(tick, 0.0025 * yt);
+            if (bt.c < yt - buf) { fCnt += 1; if (fCnt >= 2) { flipOk = false; break; } } else fCnt = 0;
+          }
+          if (flipOk) kind = 'flip';
         }
         if (!kind) continue;
         const span = iLastT - iFirst, distPct = Math.abs(projNow - lastC) / lastC;
@@ -222,69 +242,49 @@ export function calcStructLines(barsLike, opts) {
 export function summarizeStructHud(st, lastClose) {
   if (!st) return null;
   const lines = st.lines || [], levels = st.levels || [], gaps = st.gaps || [];
-  const nearRes = lines.find((l) => l.kind === 'nearRes') || lines.find((l) => l.kind === 'longRes');
-  const unb = levels.find((l) => l.kind === 'unbroken');
-  const flip = lines.find((l) => l.kind === 'flip');
-  const nearSup = lines.find((l) => l.kind === 'nearSup');
-  const floor = levels.find((l) => l.kind === 'climaxFloor');
+  const nearRes = lines.find((l) => l.kind === 'nearRes') || lines.find((l) => l.kind === 'longRes'), unb = levels.find((l) => l.kind === 'unbroken');
+  const flip = lines.find((l) => l.kind === 'flip'), nearSup = lines.find((l) => l.kind === 'nearSup'), floor = levels.find((l) => l.kind === 'climaxFloor');
   let resP = nearRes?.projPrice ?? null, resLb = nearRes?.label || '';
   if (unb && (resP == null || (lastClose > 0 && Math.abs(unb.price - lastClose) < Math.abs(resP - lastClose)))) { resP = unb.price; resLb = unb.label; }
-  const supP = flip?.projPrice ?? nearSup?.projPrice ?? floor?.price ?? null;
-  const supLb = flip ? '转撑' : (nearSup ? '近撑' : (floor ? '守低' : ''));
-  return { resPrice: resP, resLabel: resLb, supPrice: supP, supLabel: supLb, gapCount: gaps.length, lineCount: lines.length + levels.length };
+  return { resPrice: resP, resLabel: resLb, supPrice: flip?.projPrice ?? nearSup?.projPrice ?? floor?.price ?? null, supLabel: flip ? '转撑' : (nearSup ? '近撑' : (floor ? '守低' : '')), gapCount: gaps.length, lineCount: lines.length + levels.length };
 }
 
 export function fuseSkeletonStruct(barsLike, sk, opts) {
-  const empty = { gaps: [], levels: [], lines: [], resonances: [], pills: [], summary: null };
+  const empty = { gaps: [], levels: [], lines: [], targets: [], resonances: [], pills: [], summary: null };
   if (!sk?.available || sk.regime === 'INSUFFICIENT') return empty;
   const o = opts || {}, bars = normBars(barsLike);
   let lastValid = bars.length - 1; while (lastValid >= 0 && !bars[lastValid].ok) lastValid -= 1;
   if (lastValid < 12) return empty;
-  const isEtf = !!o.isEtf, dec = isEtf ? 3 : 2, tick = isEtf ? 0.001 : 0.01;
-  const fmtP = (v) => (Number.isFinite(v) ? Number(v).toFixed(dec) : '');
-  const atr = calcCausalAtr(bars, 14), lastC = bars[lastValid].c, lastAtr = Math.max(tick * 2, atr[lastValid] || 0);
-  const tol = Math.max(tick * 2, Math.min(0.48 * lastAtr, 0.012 * lastC));
-  const isEnv = sk.regime === 'BOX_RANGE' || sk.regime === 'SLOPE_CHANNEL' || sk.regime === 'BOLL_BAND';
-
+  const isEtf = !!o.isEtf, dec = isEtf ? 3 : 2, tick = isEtf ? 0.001 : 0.01, fmtP = (v) => (Number.isFinite(v) ? Number(v).toFixed(dec) : '');
+  const atr = calcCausalAtr(bars, 14), neck = calcBarsNeckline(bars, atr), lastC = bars[lastValid].c, lastAtr = Math.max(tick * 2, atr[lastValid] || 0);
+  const tol = Math.max(tick * 2, Math.min(0.48 * lastAtr, 0.012 * lastC)), isEnv = sk.regime === 'BOX_RANGE' || sk.regime === 'SLOPE_CHANNEL' || sk.regime === 'BOLL_BAND';
   const allowStruct = o.showStruct !== false, allowLines = allowStruct && o.showLines !== false, allowLevels = allowStruct && o.showLevels !== false;
-  const rawGaps = o.showGaps === false ? [] : detectUnfilledGaps(bars, atr, { isEtf, maxGapsPerSide: 2 })
-    .filter((g) => Math.abs(g.mid - lastC) / lastC <= 0.32);
+  const rawGaps = o.showGaps === false ? [] : detectUnfilledGaps(bars, atr, { isEtf, maxGapsPerSide: 2 }).filter((g) => Math.abs(g.mid - lastC) / lastC <= 0.32);
   const rawLevels = allowLevels ? detectKeyLevels(bars, { isEtf, minBreak: 20 }) : [];
   let pickedLines = [];
   if (allowLines && !isEnv) {
-    const tLines = detectCausalTrendlines(bars, atr, { isEtf, minTouches: 3, pivotSpan: 3 });
-    const bestLn = tLines.find((l) => l.kind === 'flip')
-      || tLines.filter((l) => l.kind === 'longRes' || l.kind === 'nearRes').sort((a, b) => b.score - a.score)[0] || null;
+    const tLines = detectCausalTrendlines(bars, atr, { isEtf, minTouches: 3, pivotSpan: 3, neck });
+    const bestLn = tLines.find((l) => l.kind === 'flip') || tLines.filter((l) => l.kind === 'longRes' || l.kind === 'nearRes').sort((a, b) => b.score - a.score)[0] || null;
     if (bestLn) pickedLines = [bestLn];
   }
-
+  const targets = allowStruct ? detectConsensusTargets(bars, sk, atr, { isEtf, code: o.code || sk.code, neck, showStruct: allowStruct }) : [];
+  const isRailFalling = (lo) => { const vs = lo?.values, cur = vs?.[lastValid], prv = vs?.[Math.max(0, lastValid - 3)]; return cur != null && prv != null ? (cur <= prv + tick) : (sk.direction === 'bear'); };
   const rails = [];
   if (sk.regime === 'TREND_MA') {
-    if (sk.slowLine?.price != null) rails.push({ role: 'slow', label: sk.slowLine.label, price: sk.slowLine.price, tone: 'warn', prio: 1 });
-    if (o.showFast !== false && sk.fastLine?.price != null) rails.push({ role: 'fast', label: sk.fastLine.label, price: sk.fastLine.price, tone: 'accent', prio: 2 });
+    if (sk.slowLine?.price != null) rails.push({ role: 'slow', label: sk.slowLine.label, price: sk.slowLine.price, tone: 'warn', prio: 1, falling: isRailFalling(sk.slowLine) });
+    if (o.showFast !== false && sk.fastLine?.price != null) rails.push({ role: 'fast', label: sk.fastLine.label, price: sk.fastLine.price, tone: 'accent', prio: 2, falling: isRailFalling(sk.fastLine) });
   } else if (isEnv && o.showRails !== false && sk.levels) {
     const rTone = sk.family === 'CHANNEL' ? (sk.direction === 'bear' ? 'down' : 'up') : 'cyan';
-    if (sk.levels.upperPrice != null) rails.push({ role: 'upper', label: sk.levels.upperLabel || '上轨', price: sk.levels.upperPrice, tone: rTone, prio: 1 });
-    if (sk.levels.lowerPrice != null) rails.push({ role: 'lower', label: sk.levels.lowerLabel || '下轨', price: sk.levels.lowerPrice, tone: rTone, prio: 1 });
+    if (sk.levels.upperPrice != null) rails.push({ role: 'upper', label: sk.levels.upperLabel || '上轨', price: sk.levels.upperPrice, tone: rTone, prio: 1, falling: sk.direction === 'bear' });
+    if (sk.levels.lowerPrice != null) rails.push({ role: 'lower', label: sk.levels.lowerLabel || '下轨', price: sk.levels.lowerPrice, tone: rTone, prio: 1, falling: false });
   }
-
   const cands = [];
-  rawGaps.forEach((g, gi) => cands.push({
-    id: `gap:${gi}`, kind: 'gap', shortLabel: g.dir === 'up' ? '缺口撑' : '缺口压',
-    side: g.dir === 'up' ? 'sup' : 'res', price: g.mid,
-    distTo: (p) => (p < g.lo ? g.lo - p : (p > g.hi ? p - g.hi : 0)), ref: g,
-  }));
-  pickedLines.forEach((ln) => cands.push({
-    id: `line:${ln.startIdx}`, kind: ln.kind === 'flip' ? 'flip' : 'resLine',
-    shortLabel: ln.kind === 'flip' ? '转撑' : ln.label, side: ln.kind === 'flip' ? 'sup' : 'res',
-    price: ln.projPrice, distTo: (p) => Math.abs(p - ln.projPrice), ref: ln,
-  }));
+  targets.forEach((tg) => { if (tg.kind === 'halfRebound') cands.push({ id: tg.id, kind: 'halfRebound', shortLabel: '二分压', side: 'res', price: tg.price, distTo: (p) => Math.abs(p - tg.price), needFallingRail: true, ref: tg }); });
+  rawGaps.forEach((g, gi) => cands.push({ id: `gap:${gi}`, kind: 'gap', shortLabel: g.dir === 'up' ? '缺口撑' : '缺口压', side: g.dir === 'up' ? 'sup' : 'res', price: g.mid, distTo: (p) => (p < g.lo ? g.lo - p : (p > g.hi ? p - g.hi : 0)), ref: g }));
+  pickedLines.forEach((ln) => cands.push({ id: `line:${ln.startIdx}`, kind: ln.kind === 'flip' ? 'flip' : 'resLine', shortLabel: ln.kind === 'flip' ? '转撑' : ln.label, side: ln.kind === 'flip' ? 'sup' : 'res', price: ln.projPrice, distTo: (p) => Math.abs(p - ln.projPrice), ref: ln }));
   rawLevels.forEach((lv) => {
-    if (lv.kind === 'climaxFloor') {
-      cands.push({ id: `floor:${lv.startIdx}`, kind: 'climaxFloor', shortLabel: '天量底', side: 'sup', price: lv.price, distTo: (p) => Math.abs(p - lv.price), ref: lv });
-    } else if (lv.kind === 'broken' && lastC >= lv.price - tol) {
-      cands.push({ id: `brk:${lv.startIdx}`, kind: 'broken', shortLabel: '颈线撑', side: 'sup', price: lv.price, distTo: (p) => Math.abs(p - lv.price), ref: lv });
-    }
+    if (lv.kind === 'climaxFloor') cands.push({ id: `floor:${lv.startIdx}`, kind: 'climaxFloor', shortLabel: '天量底', side: 'sup', price: lv.price, distTo: (p) => Math.abs(p - lv.price), ref: lv });
+    else if (lv.kind === 'broken' && lastC >= lv.price - tol) cands.push({ id: `brk:${lv.startIdx}`, kind: 'broken', shortLabel: '颈线撑', side: 'sup', price: lv.price, distTo: (p) => Math.abs(p - lv.price), ref: lv });
   });
 
   const usedIds = new Set(), resonances = [];
@@ -292,7 +292,7 @@ export function fuseSkeletonStruct(barsLike, sk, opts) {
     for (const rl of rails) {
       let best = null, bestD = tol + 1;
       for (const c of cands) {
-        if (usedIds.has(c.id)) continue;
+        if (usedIds.has(c.id) || (c.needFallingRail && !rl.falling)) continue;
         if ((rl.role === 'upper' && c.side === 'sup' && c.price < rl.price - tol) || (rl.role === 'lower' && c.side === 'res' && c.price > rl.price + tol)) continue;
         const d = c.distTo(rl.price);
         if (d <= tol && d < bestD) { best = c; bestD = d; }
@@ -309,13 +309,15 @@ export function fuseSkeletonStruct(barsLike, sk, opts) {
     }
   }
 
+  const pills = [];
+  mergeTargetResonances(targets, rawGaps, pickedLines, usedIds, resonances, pills, tol, fmtP);
+
   const levels = rawLevels.filter((lv) => {
     if (lv.kind === 'climaxFloor') return !usedIds.has(`floor:${lv.startIdx}`);
     if (lv.kind === 'broken') return !isEnv;
     return false;
   });
 
-  const pills = [];
   pickedLines.forEach((ln) => {
     if (usedIds.has(`line:${ln.startIdx}`)) return;
     const isF = ln.kind === 'flip';
@@ -331,5 +333,7 @@ export function fuseSkeletonStruct(barsLike, sk, opts) {
     else if (g.dir === 'down' && dnG < 1) { dnG += 1; pills.push({ price: g.mid, tone: 'down', text: `↓缺口 ${fmtP(g.lo)}-${fmtP(g.hi)}`, prio: 4 }); }
   });
 
-  return { gaps: rawGaps, levels, lines: pickedLines, resonances, pills, summary: summarizeStructHud({ gaps: rawGaps, levels, lines: pickedLines }, lastC) };
+  const summary = summarizeStructHud({ gaps: rawGaps, levels, lines: pickedLines }, lastC);
+  if (summary && targets.length) { summary.targetPrice = targets[0].price; summary.targetLabel = targets[0].pillLabel; }
+  return { gaps: rawGaps, levels, lines: pickedLines, targets, resonances, pills, summary };
 }

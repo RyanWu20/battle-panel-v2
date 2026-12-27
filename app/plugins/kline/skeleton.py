@@ -24,7 +24,7 @@ FAST_CANDIDATES, SLOW_CANDIDATES, MA_CANDIDATES = _SM.FAST_CANDIDATES, _SM.SLOW_
 SLOW_COLINEAR_PAIRS, FAST_COLINEAR_PAIRS = _SM.SLOW_COLINEAR_PAIRS, _SM.FAST_COLINEAR_PAIRS
 REGIME_CN, PAIR_STATE_CN, FAMILY_CN = _SM.REGIME_CN, _SM.PAIR_STATE_CN, _SM.FAMILY_CN
 _round_n, _limit_pct_of, _is_etf_code = _SM.round_n, _SM.limit_pct_of, _SM.is_etf_code
-_calc_ma, _fit_best_envelope = _SM.calc_ma, _SM.fit_best_envelope
+_calc_ma, _fit_best_envelope, _calc_neckline_anchors = _SM.calc_ma, _SM.fit_best_envelope, _SM.calc_neckline_anchors
 
 
 def clear_skeleton_cache() -> None:
@@ -68,7 +68,7 @@ def analyze_skeleton_bars(
             "verdict": f"当前有效 K 线仅 {n} 根（需 ≥{MIN_VALID_BARS} 根），暂不强行拟合操盘骨架。",
         }
 
-    cs, hs, ls = [b["c"] for b in bars], [b["h"] for b in bars], [b["l"] for b in bars]
+    os_, cs, hs, ls = [b["o"] for b in bars], [b["c"] for b in bars], [b["h"] for b in bars], [b["l"] for b in bars]
     lim_pct = _limit_pct_of(canon_code)
     atr, locked, path_pref = [0.0] * n, [False] * n, [0.0] * (n + 1)
     cur_atr = 0.0
@@ -79,6 +79,7 @@ def analyze_skeleton_bars(
         if i > 0 and (hs[i] - ls[i]) <= max(tick, 0.0025 * cs[i - 1]) and abs(cs[i] / cs[i - 1] - 1.0) >= lim_pct * 0.96:
             locked[i] = True
         path_pref[i + 1] = path_pref[i] + (0.0 if (i == 0 or locked[i]) else abs(cs[i] - cs[i - 1]))
+    h_neck, l_neck = _calc_neckline_anchors(os_, hs, ls, cs, atr)
 
     smap: Dict[str, List[Optional[float]]] = {
         "ma5": _calc_ma(cs, 5), "ma10": _calc_ma(cs, 10), "ma20": _calc_ma(cs, 20),
@@ -231,12 +232,12 @@ def analyze_skeleton_bars(
     box_fit: Optional[Dict[str, Any]] = None
     chan_fit: Optional[Dict[str, Any]] = None
     if norm_mode != "ma_only":
-        box_fit = _fit_best_envelope(False, cs, hs, ls, atr, locked, path_pref, above_pref["ma20"], first_valid["ma20"], lb, er30, K)
+        box_fit = _fit_best_envelope(False, cs, hs, ls, h_neck, l_neck, atr, locked, path_pref, above_pref["ma20"], first_valid["ma20"], lb, er30, K)
         if box_fit is not None:
             b_mid, box_sc, bwins, btot = box_fit["bMid"], box_fit["rawScore"], box_fit["winCnt"], box_fit["tests"]
             env_rows.append({"key": "box", "label": "水平箱体", "family": "BOX", "familyCn": FAMILY_CN["BOX"], "effPeriod": box_fit["span"], "regime": "BOX_RANGE", "role": "rail", "score": _round_n(box_sc, 1), "rawScore": box_sc, "wins": bwins, "tests": btot, "winRatePct": _round_n((bwins / btot) * 100.0, 1) if btot else 0.0, "whipRatePct": 0.0, "price": _round_n(b_mid, dec), "distPct": _round_n(((cs[t] - b_mid) / b_mid) * 100.0, 2)})
 
-        chan_fit = _fit_best_envelope(True, cs, hs, ls, atr, locked, path_pref, above_pref["ma20"], first_valid["ma20"], lb, er30, K)
+        chan_fit = _fit_best_envelope(True, cs, hs, ls, h_neck, l_neck, atr, locked, path_pref, above_pref["ma20"], first_valid["ma20"], lb, er30, K)
         if chan_fit is not None:
             mp, ch_sc, cwins, ctot = chan_fit["bMid"], chan_fit["rawScore"], chan_fit["winCnt"], chan_fit["tests"]
             env_rows.append({"key": "channel", "label": "上升通道" if chan_fit["slope"] >= 0 else "下降通道", "family": "CHANNEL", "familyCn": FAMILY_CN["CHANNEL"], "effPeriod": chan_fit["span"], "regime": "SLOPE_CHANNEL", "role": "rail", "score": _round_n(ch_sc, 1), "rawScore": ch_sc, "wins": cwins, "tests": ctot, "winRatePct": _round_n((cwins / ctot) * 100.0, 1) if ctot else 0.0, "whipRatePct": _round_n((chan_fit["mflips"] / max(1, chan_fit["span"])) * 100.0, 1), "price": _round_n(mp, dec), "distPct": _round_n(((cs[t] - mp) / mp) * 100.0, 2)})
@@ -331,10 +332,14 @@ def analyze_skeleton_bars(
     elif cur_reg == "BOX_RANGE" and box_fit is not None:
         pair_state, direction = "RANGE_OSC", "neutral"
         b0, b_hi, b_mid, b_lo = box_fit["s0"], box_fit["bHi"], box_fit["bMid"], box_fit["bLo"]
-        up_m, md_m, dn_m = map_raw([_round_n(b_hi, dec) if k >= b0 else None for k in range(n)]), map_raw([_round_n(b_mid, dec) if k >= b0 else None for k in range(n)]), map_raw([_round_n(b_lo, dec) if k >= b0 else None for k in range(n)])
+        up_px, md_px, dn_px = _round_n(b_hi, dec), _round_n(b_mid, dec), _round_n(b_lo, dec)
+        uw_c, lw_c = _round_n(b_hi + box_fit["upWickOff"], dec), _round_n(b_lo - box_fit["dnWickOff"], dec)
+        uw_px = uw_c if (box_fit["upWickOff"] >= 0.35 * last_atr and (uw_c - up_px) >= 0.35 * last_atr - 1e-9) else None
+        lw_px = lw_c if (box_fit["dnWickOff"] >= 0.35 * last_atr and (dn_px - lw_c) >= 0.35 * last_atr - 1e-9) else None
+        up_m, md_m, dn_m = map_raw([up_px if k >= b0 else None for k in range(n)]), map_raw([md_px if k >= b0 else None for k in range(n)]), map_raw([dn_px if k >= b0 else None for k in range(n)])
         dyn_raw = list(md_m)
         bias_pct = ((last_c - b_mid) / b_mid) * 100.0 if b_mid > 0 else 0.0
-        envelope = {"kind": "box", "startIdx": bars[b0]["raw_idx"], "endIdx": bars[last_i]["raw_idx"], "upper": up_m, "mid": md_m, "lower": dn_m, "upperPrice": _round_n(b_hi, dec), "midPrice": _round_n(b_mid, dec), "lowerPrice": _round_n(b_lo, dec), "widthPct": _round_n(((b_hi - b_lo) / max(1e-6, b_mid)) * 100.0, 2), "slopePctPerBar": 0.0, "r2": 0.0}
+        envelope = {"kind": "box", "startIdx": bars[b0]["raw_idx"], "endIdx": bars[last_i]["raw_idx"], "upper": up_m, "mid": md_m, "lower": dn_m, "upperPrice": up_px, "midPrice": md_px, "lowerPrice": dn_px, "upperWickPrice": uw_px, "lowerWickPrice": lw_px, "widthPct": _round_n(((b_hi - b_lo) / max(1e-6, b_mid)) * 100.0, 2), "slopePctPerBar": 0.0, "r2": 0.0}
     elif cur_reg == "SLOPE_CHANNEL" and chan_fit is not None:
         pair_state = "RANGE_OSC"
         c0 = chan_fit["s0"]
@@ -348,7 +353,11 @@ def analyze_skeleton_bars(
         md_m = map_raw(md_a)
         dyn_raw = list(md_m)
         bias_pct = ((last_c - chan_fit["bMid"]) / chan_fit["bMid"]) * 100.0 if chan_fit["bMid"] > 0 else 0.0
-        envelope = {"kind": "channel", "startIdx": bars[c0]["raw_idx"], "endIdx": bars[last_i]["raw_idx"], "upper": map_raw(up_a), "mid": md_m, "lower": map_raw(dn_a), "upperPrice": up_a[last_i], "midPrice": md_a[last_i], "lowerPrice": dn_a[last_i], "widthPct": _round_n(chan_fit["widthPct"] * 100.0, 2), "slopePctPerBar": _round_n(chan_fit["slopePct"] * 100.0, 3), "r2": _round_n(chan_fit["r2"], 3)}
+        up_px_c, dn_px_c = float(up_a[last_i]), float(dn_a[last_i])  # type: ignore[arg-type]
+        uw_c, lw_c = _round_n(chan_fit["bHi"] + chan_fit["upWickOff"], dec), _round_n(chan_fit["bLo"] - chan_fit["dnWickOff"], dec)
+        uw_px = uw_c if (chan_fit["upWickOff"] >= 0.35 * last_atr and (uw_c - up_px_c) >= 0.35 * last_atr - 1e-9) else None
+        lw_px = lw_c if (chan_fit["dnWickOff"] >= 0.35 * last_atr and (dn_px_c - lw_c) >= 0.35 * last_atr - 1e-9) else None
+        envelope = {"kind": "channel", "startIdx": bars[c0]["raw_idx"], "endIdx": bars[last_i]["raw_idx"], "upper": map_raw(up_a), "mid": md_m, "lower": map_raw(dn_a), "upperPrice": up_a[last_i], "midPrice": md_a[last_i], "lowerPrice": dn_a[last_i], "upperWickPrice": uw_px, "lowerWickPrice": lw_px, "widthPct": _round_n(chan_fit["widthPct"] * 100.0, 2), "slopePctPerBar": _round_n(chan_fit["slopePct"] * 100.0, 3), "r2": _round_n(chan_fit["r2"], 3)}
     elif cur_reg == "BOLL_BAND" and boll_up[last_i] is not None and m20[last_i] is not None:
         pair_state = "RANGE_OSC"
         b0 = max(19, last_i - lb)
@@ -360,7 +369,7 @@ def analyze_skeleton_bars(
         dn_m = map_raw([_round_n(float(boll_dn[k]), dec) if (k >= b0 and boll_dn[k] is not None) else None for k in range(n)])
         dyn_raw = list(md_m)
         bias_pct = ((last_c - md_l) / md_l) * 100.0 if md_l > 0 else 0.0
-        envelope = {"kind": "boll", "startIdx": bars[b0]["raw_idx"], "endIdx": bars[last_i]["raw_idx"], "upper": up_m, "mid": md_m, "lower": dn_m, "upperPrice": _round_n(bu_l, dec), "midPrice": _round_n(md_l, dec), "lowerPrice": _round_n(bd_l, dec), "widthPct": _round_n(((bu_l - bd_l) / max(1e-6, md_l)) * 100.0, 2), "slopePctPerBar": 0.0, "r2": 0.0}
+        envelope = {"kind": "boll", "startIdx": bars[b0]["raw_idx"], "endIdx": bars[last_i]["raw_idx"], "upper": up_m, "mid": md_m, "lower": dn_m, "upperPrice": _round_n(bu_l, dec), "midPrice": _round_n(md_l, dec), "lowerPrice": _round_n(bd_l, dec), "upperWickPrice": None, "lowerWickPrice": None, "widthPct": _round_n(((bu_l - bd_l) / max(1e-6, md_l)) * 100.0, 2), "slopePctPerBar": 0.0, "r2": 0.0}
 
     win_lo, win_hi = max(0, last_i - lb), last_i - K
     raw_anc: List[Tuple[int, str, float, float, str, str]] = []

@@ -194,11 +194,19 @@ def _build_golden_datasets() -> List[Dict[str, Any]]:
         cs_m.append(cb)
         ma10_bars.append(_mk_bar(i, cb - 0.08, hb_p, lb_p, cb))
 
+    # 12. Box with isolated upper/lower needles + 1-day false-breakout close recovery (v0.9.79 NECK + Dual-Zone wick buffer)
+    wick_box_bars = [dict(b) for b in box_bars]
+    wick_box_bars[74] = _mk_bar(74, 15.88, 17.15, 15.72, 15.96)
+    wick_box_bars[82] = _mk_bar(82, 14.12, 14.25, 12.95, 14.05)
+    wick_box_bars[95] = _mk_bar(95, 16.05, 16.52, 15.95, 16.46)
+    wick_box_bars[96] = _mk_bar(96, 16.18, 16.24, 15.42, 15.55)
+
     return [
         {"name": "trend_res_300750", "code": "300750.SZ", "period": "d", "mode": "auto", "lookback": 60, "bars": trend_res},
         {"name": "trend_pullback_300750", "code": "300750.SZ", "period": "d", "mode": "auto", "lookback": 60, "bars": trend_pb},
         {"name": "trend_bear_601012", "code": "601012.SH", "period": "d", "mode": "auto", "lookback": 60, "bars": bear_tr},
         {"name": "box_601398", "code": "601398.SH", "period": "d", "mode": "auto", "lookback": 60, "bars": box_bars},
+        {"name": "wick_box_601398", "code": "601398.SH", "period": "d", "mode": "auto", "lookback": 60, "bars": wick_box_bars},
         {"name": "up_chan_600519", "code": "600519.SH", "period": "d", "mode": "auto", "lookback": 60, "bars": up_chan_bars},
         {"name": "bear_chan_002594", "code": "002594.SZ", "period": "d", "mode": "auto", "lookback": 60, "bars": chan_bars},
         {"name": "boll_600036", "code": "600036.SH", "period": "d", "mode": "auto", "lookback": 60, "bars": boll_bars},
@@ -255,6 +263,10 @@ def test_python_and_js_golden_vector_exact_parity() -> None:
     assert py_out["ma10_pulse_300308"]["fastLine"]["key"] == "ma10"
     assert py_out["ma10_pulse_300308"]["slowLine"]["key"] == "ma30"
     assert py_out["ma10_pulse_300308"]["stats"]["periodRatio"] == 3.0
+    wb_doc = py_out["wick_box_601398"]
+    assert wb_doc["regime"] == "BOX_RANGE"
+    assert wb_doc["envelope"]["upperWickPrice"] is not None and wb_doc["envelope"]["upperWickPrice"] > wb_doc["envelope"]["upperPrice"]
+    assert wb_doc["envelope"]["lowerWickPrice"] is not None and wb_doc["envelope"]["lowerWickPrice"] < wb_doc["envelope"]["lowerPrice"]
 
     for name, doc in py_out.items():
         if doc["regime"] == "TREND_MA":
@@ -287,7 +299,7 @@ def test_python_and_js_golden_vector_exact_parity() -> None:
 
     js_runner = """
 import fs from 'node:fs';
-import { calcSkeleton } from './app/plugins/kline/frontend/v2/skeleton_calc.js?v=0.9.78';
+import { calcSkeleton } from './app/plugins/kline/frontend/v2/skeleton_calc.js?v=0.9.79';
 const cases = JSON.parse(fs.readFileSync(0, 'utf8'));
 const out = {};
 for (const c of cases) {
@@ -343,7 +355,7 @@ def test_empirical_200_plus_real_ashare_dual_line_invariants_and_js_parity() -> 
 
     js_runner = """
 import fs from 'node:fs';
-import { calcSkeleton } from './app/plugins/kline/frontend/v2/skeleton_calc.js?v=0.9.78';
+import { calcSkeleton } from './app/plugins/kline/frontend/v2/skeleton_calc.js?v=0.9.79';
 const cases = JSON.parse(fs.readFileSync(0, 'utf8'));
 const out = {};
 for (const c of cases) out[c.name] = calcSkeleton(c.bars, { code: c.code });
@@ -383,10 +395,14 @@ process.stdout.write(JSON.stringify(out));
                 assert doc["stats"]["winCount"] >= 4, f"{nm} {doc['regime']} 必须满足 >=4 次 (2顶+2底) 实证波段触点"
                 assert {a["kind"] for a in doc["anchors"]} == {"sup", "res"}, f"{nm} {doc['regime']} 锚点必须同时覆盖上下双轨"
                 atr_px = c["bars"][env["endIdx"]]["close"] * (doc["stats"]["atrPct"] / 100.0)
+                consec_hi = consec_lo = 0
                 for k in range(env["startIdx"], env["endIdx"]):
                     bk = c["bars"][k]
-                    assert bk["close"] <= env["upper"][k] + max(0.65 * atr_px, env["upper"][k] * 0.035), f"{nm} K线收盘削顶越界 k={k}"
-                    assert bk["close"] >= env["lower"][k] - max(0.65 * atr_px, env["lower"][k] * 0.035), f"{nm} K线收盘砍底越界 k={k}"
+                    assert bk["close"] <= env["upper"][k] + max(1.25 * atr_px, env["upper"][k] * 0.048), f"{nm} K线收盘削顶越界 k={k}"
+                    assert bk["close"] >= env["lower"][k] - max(1.25 * atr_px, env["lower"][k] * 0.048), f"{nm} K线收盘砍底越界 k={k}"
+                    consec_hi = (consec_hi + 1) if bk["close"] > env["upper"][k] + 0.30 * atr_px else 0
+                    consec_lo = (consec_lo + 1) if bk["close"] < env["lower"][k] - 0.30 * atr_px else 0
+                    assert consec_hi < 2 and consec_lo < 2, f"{nm} 连续2日收盘真破位未失效 k={k}"
     assert trend_cnt >= 30
     assert "ma10" in fast_seen and "ma250" in slow_seen, f"220只真股中应覆盖 MA10 与 MA250 胜出样本: fast={fast_seen}, slow={slow_seen}"
 

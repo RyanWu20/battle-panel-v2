@@ -764,12 +764,12 @@ def test_v2_frontend_global_index_node_runtime() -> None:
 
     script = """
 import assert from 'node:assert/strict';
-import { isGlobalIndex, isGlobalSymbol, isMarketIndex, isStockCode, isTiIndex, createKlineStore } from './app/plugins/kline/frontend/v2/store.js?v=0.9.78';
-import { computeIntradayTimeTicks, normalizeIntradayPayload, paintIntradayCanvas } from './app/plugins/kline/frontend/v2/chart_intraday.js?v=0.9.78';
-import { mountOrderDrawer } from './app/plugins/kline/frontend/v2/drawer_order.js?v=0.9.78';
-import { mountQuoteDrawer } from './app/plugins/kline/frontend/v2/drawer_quote.js?v=0.9.78';
-import { mountF10Drawer } from './app/plugins/kline/frontend/v2/drawer_f10.js?v=0.9.78';
-import { mountScoreDrawer } from './app/plugins/kline/frontend/v2/drawer_score.js?v=0.9.78';
+import { isGlobalIndex, isGlobalSymbol, isMarketIndex, isStockCode, isTiIndex, createKlineStore } from './app/plugins/kline/frontend/v2/store.js?v=0.9.79';
+import { computeIntradayTimeTicks, normalizeIntradayPayload, paintIntradayCanvas } from './app/plugins/kline/frontend/v2/chart_intraday.js?v=0.9.79';
+import { mountOrderDrawer } from './app/plugins/kline/frontend/v2/drawer_order.js?v=0.9.79';
+import { mountQuoteDrawer } from './app/plugins/kline/frontend/v2/drawer_quote.js?v=0.9.79';
+import { mountF10Drawer } from './app/plugins/kline/frontend/v2/drawer_f10.js?v=0.9.79';
+import { mountScoreDrawer } from './app/plugins/kline/frontend/v2/drawer_score.js?v=0.9.79';
 
 // 1. store.js classifiers (global indices + .US + .HK + HZ5017 + B_DAX)
 assert.equal(isGlobalSymbol, isGlobalIndex);

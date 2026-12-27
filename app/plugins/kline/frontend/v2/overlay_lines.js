@@ -1,5 +1,5 @@
 /** K线 v2 主题化辅助线渲染与买卖点小圆点/标签系统（纯 ESM，零裸色值，Node 可单测）。 */
-import { COLOR_TOKENS, num, readCssToken, readPalette, withCanvasAlpha } from './theme.js?v=0.9.78';
+import { COLOR_TOKENS, num, readCssToken, readPalette, withCanvasAlpha } from './theme.js?v=0.9.79';
 
 const TOKEN_TO_KEY = Object.fromEntries(Object.entries(COLOR_TOKENS).map(([k, v]) => [v, k]));
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));

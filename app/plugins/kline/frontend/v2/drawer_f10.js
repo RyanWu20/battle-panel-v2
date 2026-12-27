@@ -1,8 +1,8 @@
 /**
  * K线 v2 右侧检查器 · F10 基本面 Tab（纯 ESM，零裸色值，Canvas 响应主题切换）。
  */
-import { isStockCode } from './store.js?v=0.9.78';
-import { esc, fmt, fmtPct, num, rafRun, rafStop, readPalette, watchTheme, withCanvasAlpha } from './theme.js?v=0.9.78';
+import { isStockCode } from './store.js?v=0.9.79';
+import { esc, fmt, fmtPct, num, rafRun, rafStop, readPalette, watchTheme, withCanvasAlpha } from './theme.js?v=0.9.79';
 
 const SCOPE = 'drawer_f10', FONT_SM = '9px "Microsoft YaHei UI", system-ui, sans-serif';
 const fmtYi = (v) => { const n = num(v); return !(n > 0) ? '—' : `${(n / 1e8 >= 100 ? (n / 1e8).toFixed(1) : (n / 1e8).toFixed(2))}亿`; };

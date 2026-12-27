@@ -1,7 +1,7 @@
 /** K线 v2 结构划线主图高质感图元（未补缺口真空带 / 前高突破与守低线 / 多触点切线与避让筹码墙右侧签，纯 ESM，零裸色值）。 */
-import { withCanvasAlpha } from './theme.js?v=0.9.78';
-import { aCircle, aFill, aStroke, aText, clamp, drawOrb, makeBmPrimitive, roundRectPath, strokeLine } from './candle_trend_render.js?v=0.9.78';
-import { layoutRightPills } from './overlay_lines.js?v=0.9.78';
+import { withCanvasAlpha } from './theme.js?v=0.9.79';
+import { aCircle, aFill, aStroke, aText, clamp, drawOrb, makeBmPrimitive, roundRectPath, strokeLine } from './candle_trend_render.js?v=0.9.79';
+import { layoutRightPills } from './overlay_lines.js?v=0.9.79';
 
 const fmtP = (v, isEtf) => (Number.isFinite(v) ? Number(v).toFixed(isEtf ? 3 : 2) : '');
 const mainPaneH = (ch, fb) => { try { const h = ch?.panes?.()?.[0]?.getHeight?.(); if (h > 0) return h; } catch {} return fb; };
@@ -140,6 +140,23 @@ export function createStructPrimitive(opts) {
         if (g.dir === 'up') shownUpG += 1; else shownDnG += 1;
         addPill(ym, g.dir === 'up' ? pal.up : pal.down, `${g.dir === 'up' ? '↑缺口' : '↓缺口'} ${fmtP(g.lo, isEtf)}-${fmtP(g.hi, isEtf)}`, 3);
       });
+
+      if (Array.isArray(st.targets) && st.targets.length) {
+        const xL = xOf(n - 1), xP = n >= 2 ? xOf(n - 2) : null, bw = (xL != null && xP != null && xL > xP) ? (xL - xP) : 8 * hr;
+        const dashTg = [Math.max(2, Math.round(3.5 * hr)), Math.max(2, Math.round(2.5 * hr))];
+        st.targets.forEach((tg) => {
+          const yt = yOf(tg.price);
+          if (xL == null || yt == null || xL > bm.width) return;
+          const xs = Math.max(0, xL + Math.round(2.5 * hr)), xe = Math.min(bm.width - 3 * hr, Math.max(xs + 10 * hr, xOf(n + 2) ?? (xL + 3 * bw)));
+          if (xe <= xs) return;
+          const tCol = tg.tone === 'purple' ? pal.purple : (tg.tone === 'accent' ? pal.accent : pal.warn);
+          ctx.save(); ctx.setLineDash(dashTg);
+          withCanvasAlpha(ctx, 0.88, () => { ctx.lineWidth = Math.max(1, 1.45 * hr); strokeLine(ctx, xs, yt, xe, yt, tCol); });
+          ctx.restore();
+          withCanvasAlpha(ctx, 0.90, () => { ctx.lineWidth = Math.max(1, 1.35 * hr); strokeLine(ctx, xe, yt - 3.2 * vr, xe, yt + 3.2 * vr, tCol); });
+          if (!S.hidePills) addPill(yt, tCol, tg.pillText || `${tg.pillLabel} ${fmtP(tg.price, isEtf)}`, 1);
+        });
+      }
 
       if (!S.hidePills && pills.length) {
         const helperYs = Array.isArray(S.helperPrices)

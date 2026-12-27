@@ -1,8 +1,8 @@
 /** K线 v2 自适应快慢双轨骨架 v2 主图高质感图元（快慢双轨多空云带、包络轨、触点实证微签防碰撞与右侧三向避让胶囊签，纯 ESM，零裸色值）。 */
-import { withCanvasAlpha } from './theme.js?v=0.9.78';
-import { aCircle, aFill, aStroke, aText, clamp, collectRuns, drawOrb, fillQuad, makeBmPrimitive, roundRectPath, strokeLine, traceSmooth, visibleBounds } from './candle_trend_render.js?v=0.9.78';
-import { layoutRightPills } from './overlay_lines.js?v=0.9.78';
-import { drawSmoothLineRuns } from './sub_render.js?v=0.9.78';
+import { withCanvasAlpha } from './theme.js?v=0.9.79';
+import { aCircle, aFill, aStroke, aText, clamp, collectRuns, drawOrb, fillQuad, makeBmPrimitive, roundRectPath, strokeLine, traceSmooth, visibleBounds } from './candle_trend_render.js?v=0.9.79';
+import { layoutRightPills } from './overlay_lines.js?v=0.9.79';
+import { drawSmoothLineRuns } from './sub_render.js?v=0.9.79';
 
 const fmtP = (v, isEtf) => (Number.isFinite(v) ? Number(v).toFixed(isEtf ? 3 : 2) : '');
 const mainPaneH = (ch, fb) => { try { const h = ch?.panes?.()?.[0]?.getHeight?.(); if (h > 0) return h; } catch {} return fb; };
@@ -18,6 +18,20 @@ function strokeStraightSegment(ctx, values, sIdx, eIdx, i0, i1, ts, series, hr, 
   aStroke(ctx, alpha, col, Math.max(1, lwPx * hr), () => { ctx.beginPath(); ctx.moveTo(x0 * hr, y0 * vr); ctx.lineTo(x1 * hr, y1 * vr); });
   ctx.restore();
   if (orbPx > 0 && k1 === eIdx && x1 * hr <= bmW + 8 * hr) drawOrb(ctx, x1 * hr, y1 * vr, orbPx * hr, col, isDark);
+}
+function fillWickBufferBand(ctx, values, sIdx, eIdx, i0, i1, delta, ts, series, hr, vr, col, alpha, dash) {
+  const k0 = Math.max(i0, sIdx), k1 = Math.min(i1, eIdx), vS = values?.[sIdx], vE = values?.[eIdx];
+  if (k1 <= k0 || !Number.isFinite(vS) || !Number.isFinite(vE) || !Number.isFinite(delta) || Math.abs(delta) <= 1e-9) return;
+  const span = Math.max(1, eIdx - sIdx), p0 = vS + ((vE - vS) * (k0 - sIdx)) / span, p1 = vS + ((vE - vS) * (k1 - sIdx)) / span;
+  const x0 = ts.logicalToCoordinate(k0), x1 = ts.logicalToCoordinate(k1), y0 = series.priceToCoordinate(p0), y1 = series.priceToCoordinate(p1);
+  const yw0 = series.priceToCoordinate(p0 + delta), yw1 = series.priceToCoordinate(p1 + delta);
+  if ([x0, x1, y0, y1, yw0, yw1].some((v) => v == null)) return;
+  fillQuad(ctx, col, alpha, x0 * hr, yw0 * vr, x1 * hr, yw1 * vr, y1 * vr, y0 * vr);
+  if (dash) {
+    ctx.save(); ctx.setLineDash(dash);
+    aStroke(ctx, Math.min(0.42, alpha * 3.4), col, Math.max(1, 0.9 * hr), () => { ctx.beginPath(); ctx.moveTo(x0 * hr, yw0 * vr); ctx.lineTo(x1 * hr, yw1 * vr); });
+    ctx.restore();
+  }
 }
 const pickEnvelopeColor = (fam, dir, pal) => (fam === 'CHANNEL' ? (dir === 'bear' ? pal.down : pal.up) : ((fam === 'BOLL' || fam === 'BOX') ? pal.cyan : pal.dim));
 const pickEnvelopeTone = (fam, dir) => (fam === 'CHANNEL' ? (dir === 'bear' ? 'down' : 'up') : 'cyan');
@@ -95,13 +109,23 @@ export function createSkeletonPrimitive(opts) {
       ctx.save();
       if (env && Array.isArray(env.upper) && Array.isArray(env.lower)) {
         const col = pickEnvelopeColor(sk.family, sk.direction, pal), fillA = fancy ? (pal.isDark ? 0.062 : 0.048) : 0.052;
-        for (let i = Math.max(i0, env.startIdx || 0); i < Math.min(i1, env.endIdx ?? (n - 1)); i += 1) {
+        const sI = env.startIdx || 0, eI = env.endIdx ?? (n - 1);
+        for (let i = Math.max(i0, sI); i < Math.min(i1, eI); i += 1) {
           const u0 = env.upper[i], d0 = env.lower[i], u1 = env.upper[i + 1], d1 = env.lower[i + 1];
           if (![u0, d0, u1, d1].every(Number.isFinite)) continue;
           const x0 = ts.logicalToCoordinate(i), x1 = ts.logicalToCoordinate(i + 1);
           const yU0 = S.series.priceToCoordinate(u0), yD0 = S.series.priceToCoordinate(d0), yU1 = S.series.priceToCoordinate(u1), yD1 = S.series.priceToCoordinate(d1);
           if ([x0, x1, yU0, yD0, yU1, yD1].some((v) => v == null)) continue;
           fillQuad(ctx, col, fillA, x0 * hr, yU0 * vr, x1 * hr, yU1 * vr, yD1 * vr, yD0 * vr);
+        }
+        if (env.kind === 'box' || env.kind === 'channel') {
+          const wA = fancy ? (pal.isDark ? 0.105 : 0.082) : 0.088, wDash = [Math.max(2, Math.round(2 * hr)), Math.max(3, Math.round(4 * hr))];
+          if (Number.isFinite(env.upperWickPrice) && Number.isFinite(env.upperPrice) && env.upperWickPrice > env.upperPrice) {
+            fillWickBufferBand(ctx, env.upper, sI, eI, i0, i1, env.upperWickPrice - env.upperPrice, ts, S.series, hr, vr, col, wA, wDash);
+          }
+          if (Number.isFinite(env.lowerWickPrice) && Number.isFinite(env.lowerPrice) && env.lowerPrice > env.lowerWickPrice) {
+            fillWickBufferBand(ctx, env.lower, sI, eI, i0, i1, env.lowerWickPrice - env.lowerPrice, ts, S.series, hr, vr, col, wA, wDash);
+          }
         }
       } else if (sk.regime === 'TREND_MA' && fastVisibleOf(S) && Array.isArray(sk.fastLine?.values) && Array.isArray(sk.slowLine?.values)) {
         const fv = sk.fastLine.values, sv = sk.slowLine.values, cloudA = pal.isDark ? 0.056 : 0.048;
@@ -182,16 +206,17 @@ export function createSkeletonPrimitive(opts) {
         }
       }
 
-      const xLast = xOf(n - 1);
+      const xLast = xOf(n - 1), xPrev = n >= 2 ? xOf(n - 2) : null;
+      const barW = (xLast != null && xPrev != null && xLast > xPrev) ? (xLast - xPrev) : 8 * hr;
       if (xLast != null && xLast <= bm.width + 6 * hr && Array.isArray(fused?.resonances)) {
         fused.resonances.forEach((r) => {
-          const yr = yOf(r.price);
-          if (yr != null) { aCircle(ctx, 0.24, pal.warn, xLast, yr, 6.2 * hr); aCircle(ctx, 0.92, pal.warn, xLast, yr, 4.0 * hr, Math.max(1, 1.35 * hr)); }
+          const yr = yOf(r.price), xr = r.isForward ? Math.min(bm.width - 4 * hr, xOf(n + 2) ?? (xLast + 3 * barW)) : xLast;
+          if (yr != null && xr != null) { aCircle(ctx, 0.24, pal.warn, xr, yr, 6.2 * hr); aCircle(ctx, 0.92, pal.warn, xr, yr, 4.0 * hr, Math.max(1, 1.35 * hr)); }
         });
       }
 
       if (Array.isArray(fused?.pills)) {
-        fused.pills.forEach((fp) => { const yp = yOf(fp.price); if (yp != null) addPill(yp, colOfTone(fp.tone, pal), fp.tone, fp.text, fp.prio ?? 2, false); });
+        fused.pills.forEach((fp) => { const yp = yOf(fp.price); if (yp != null) addPill(yp, colOfTone(fp.tone, pal), fp.tone, fp.text, fp.prio ?? 2, !!fp.isRes); });
       }
 
       if (S.showDefense !== false && sk.levels?.defensePrice != null) {
@@ -277,11 +302,21 @@ export function createSkeletonPrimitive(opts) {
   ], opts, ready, (S) => ({
     autoscaleInfo(startLogical, endLogical) {
       const sk = S.skeleton, n = S.bars?.length || 0, env = S.showRails !== false ? sk?.envelope : null;
-      if (!S.enabled || !env || !n || sk.regime === 'NOISY' || sk.regime === 'INSUFFICIENT') return null;
+      if (!S.enabled || !sk || !n || sk.regime === 'INSUFFICIENT') return null;
       const i0 = clamp(Math.floor(Number.isFinite(startLogical) ? startLogical : 0), 0, n - 1), i1 = clamp(Math.ceil(Number.isFinite(endLogical) ? endLogical : (n - 1)), 0, n - 1);
+      const tgs = (i1 >= n - 12 && Array.isArray(S.fusedStruct?.targets)) ? S.fusedStruct.targets : [];
+      if (!env && !tgs.length) return null;
       let lo = Infinity, hi = -Infinity; const push = (v) => { if (Number.isFinite(v) && v > 0) { if (v < lo) lo = v; if (v > hi) hi = v; } };
-      for (let i = i0; i <= i1; i += 1) { push(env.upper?.[i]); push(env.lower?.[i]); }
-      if (S.showDefense !== false && i1 >= n - 10) push(sk.levels?.defensePrice);
+      if (env) {
+        const dUp = (Number.isFinite(env.upperWickPrice) && Number.isFinite(env.upperPrice) && env.upperWickPrice > env.upperPrice) ? (env.upperWickPrice - env.upperPrice) : 0;
+        const dDn = (Number.isFinite(env.lowerWickPrice) && Number.isFinite(env.lowerPrice) && env.lowerPrice > env.lowerWickPrice) ? (env.lowerPrice - env.lowerWickPrice) : 0;
+        for (let i = i0; i <= i1; i += 1) {
+          const u = env.upper?.[i], d = env.lower?.[i];
+          push(u); push(d); if (dUp > 0 && Number.isFinite(u)) push(u + dUp); if (dDn > 0 && Number.isFinite(d)) push(d - dDn);
+        }
+        if (S.showDefense !== false && i1 >= n - 10) push(sk.levels?.defensePrice);
+      }
+      if (tgs.length) { push(S.bars[n - 1]?.close ?? S.bars[n - 1]?.c); tgs.forEach((tg) => push(tg.price)); }
       if (!Number.isFinite(lo) || !Number.isFinite(hi)) return null;
       const padTop = Math.max((hi - lo) * 0.07, hi * 0.008), padBot = Math.max((hi - lo) * 0.10, hi * 0.011);
       return { priceRange: { minValue: Math.max(0.0001, lo - padBot), maxValue: hi + padTop } };

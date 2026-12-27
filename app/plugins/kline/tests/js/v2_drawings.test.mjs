@@ -9,11 +9,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { DRAW_TOOLS, createDrawingController } from '../../frontend/v2/drawings.js?v=0.9.78';
+import { DRAW_TOOLS, createDrawingController } from '../../frontend/v2/drawings.js?v=0.9.79';
 import {
   DRAW_ACT_SVGS, DRAW_TOOL_SVGS, buildFibLevels, buildRangeInfoHtml, calcVpProfile, paintRangeVpGlass, vpStyleConfig,
-} from '../../frontend/v2/drawings_ui.js?v=0.9.78';
-import { enhanceDrawingScenes } from '../../frontend/v2/drawings_craft.js?v=0.9.78';
+} from '../../frontend/v2/drawings_ui.js?v=0.9.79';
+import { enhanceDrawingScenes } from '../../frontend/v2/drawings_craft.js?v=0.9.79';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const V2_DIR = path.resolve(HERE, '../../frontend/v2');
@@ -26,10 +26,10 @@ function makePal() {
   };
 }
 
-test('DRAW_TOOLS: 10 tools with crisp SVG icons, zero raw emojis & preserved legacy IDs', () => {
-  assert.equal(DRAW_TOOLS.length, 10);
+test('DRAW_TOOLS: 11 tools with crisp SVG icons, zero raw emojis & preserved legacy IDs', () => {
+  assert.equal(DRAW_TOOLS.length, 11);
   const ids = DRAW_TOOLS.map((t) => t.id);
-  for (const req of ['trend-line', 'hsegment', 'horizontal-ray', 'ray', 'parallel-channel', 'rectangle', 'pct-line', 'trend-angle', 'text', 'fixed-range-volume-profile']) {
+  for (const req of ['trend-line', 'arrow', 'hsegment', 'horizontal-ray', 'ray', 'parallel-channel', 'rectangle', 'pct-line', 'trend-angle', 'text', 'fixed-range-volume-profile']) {
     assert.ok(ids.includes(req), `missing tool ${req}`);
     assert.ok(DRAW_TOOL_SVGS[req]?.includes('<svg '), `${req} must use SVG icon`);
   }
@@ -231,7 +231,7 @@ test('right-click range VP: persists on pan/outside-click, tracks chart pan, dis
       tagName: tag || 'DIV', id: '', style: {}, className: '', dataset: {}, hidden: false, clientWidth: 600, clientHeight: 360,
       classList: { add: (...a) => a.forEach((c) => cls.add(c)), remove: (...a) => a.forEach((c) => cls.delete(c)), toggle: (c, on) => (on ? cls.add(c) : cls.delete(c)), contains: (c) => cls.has(c) },
       setAttribute() {}, addEventListener(ev, fn) { (evMap[ev] || (evMap[ev] = [])).push(fn); if (el === pane) (hostEv[ev] || (hostEv[ev] = [])).push(fn); }, removeEventListener() {},
-      _ev: evMap, closest(sel) { return sel === '#kVpLock' && el.id === 'kVpLock' ? el : null; },
+      _ev: evMap, closest(sel) { return String(sel || '').includes('#kVpLock') && el.id === 'kVpLock' ? el : null; },
       append(...els) { children.push(...els); }, appendChild(c) { children.push(c); return c; }, remove() {},
       querySelector(sel) { return sel === 'canvas' ? children.find((c) => c.tagName === 'canvas') || null : null; },
       getBoundingClientRect: () => ({ left: 0, top: 0, width: 600, height: 360 }),
@@ -406,6 +406,6 @@ test('static guards: drawings.js, drawings_ui.js & drawings_craft.js obey all v2
     assert.deepEqual(src.match(/rgba?\([^)]*\)/g) || [], [], `${name} contains raw rgb/rgba`);
     assert.equal(src.includes('createRadialGradient'), false, `${name} must not call createRadialGradient`);
     const imps = [...src.matchAll(/from\s+['"](\.[^'"]+)['"]/g)].map((m) => m[1]);
-    imps.forEach((sp) => assert.ok(sp.endsWith('?v=0.9.78'), `${name} import missing ?v=0.9.78: ${sp}`));
+    imps.forEach((sp) => assert.ok(sp.endsWith('?v=0.9.79'), `${name} import missing ?v=0.9.79: ${sp}`));
   }
 });

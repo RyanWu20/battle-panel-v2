@@ -1,8 +1,8 @@
 /**
  * K线 v2 消息灯泡按钮、右侧玻璃关联快讯抽屉与交易日灯泡事件 LC Primitive（纯 ESM，零裸色值，Node 可导入）。
  */
-import { d8Of, esc, readPalette, withCanvasAlpha } from './theme.js?v=0.9.78';
-import { isTiIndex } from './store.js?v=0.9.78';
+import { d8Of, esc, readPalette, withCanvasAlpha } from './theme.js?v=0.9.79';
+import { isTiIndex } from './store.js?v=0.9.79';
 
 const STYLE_ID = 'klv2-news-css';
 const fmtDate8 = (d8) => { const s = d8Of(d8); return s.length === 8 ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}` : String(d8 || ''); };

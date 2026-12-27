@@ -1,5 +1,5 @@
 /** K线 v2 主样式表（遵守 themes/SPEC.md，零裸色值）。 */
-import { injectCraftCss } from './styles_craft.js?v=0.9.78';
+import { injectCraftCss } from './styles_craft.js?v=0.9.79';
 
 export const V2_CSS_ID = 'kline-v2-css';
 

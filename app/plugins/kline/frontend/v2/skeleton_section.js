@@ -1,8 +1,8 @@
 /** K线 v2 · 体检抽屉内「自适应快慢双轨骨架 v2」诊断卡片（纯因果客户端计算，兼容个股/ETF/指数与 Sim Replay 防未来，零裸色值）。 */
-import { isCandlePeriod, isEtfCode, isMarketIndex, isTiIndex } from './store.js?v=0.9.78';
-import { calcSkeleton } from './skeleton_calc.js?v=0.9.78';
-import { fuseSkeletonStruct } from './struct_calc.js?v=0.9.78';
-import { esc, fmt, fmtPct, num } from './theme.js?v=0.9.78';
+import { isCandlePeriod, isEtfCode, isMarketIndex, isTiIndex } from './store.js?v=0.9.79';
+import { calcSkeleton } from './skeleton_calc.js?v=0.9.79';
+import { fuseSkeletonStruct } from './struct_calc.js?v=0.9.79';
+import { esc, fmt, fmtPct, num } from './theme.js?v=0.9.79';
 
 const STYLE_ID = 'klv2-skel-sec-css', SCOPE_SKEL = 'skel_drawer';
 
@@ -33,6 +33,8 @@ body .klv2 .klv2-sk-btn.is-on{background:var(--accent-bg);border-color:var(--acc
 .klv2-sk-row.is-win.is-slow .klv2-sk-fill{background:var(--warn);}
 .klv2-sk-meta{flex:0 0 68px;text-align:right;font-family:var(--font-num);color:var(--dim);font-size:0.65rem;white-space:nowrap;}
 .klv2-sk-row.is-win .klv2-sk-meta{color:var(--fg-strong);font-weight:600;}
+.klv2 .klv2-sk-card .klv2-rkv.is-wide{align-items:flex-start;gap:8px;}
+.klv2 .klv2-sk-card .klv2-rkv.is-wide .klv2-rv{white-space:normal;overflow:visible;text-overflow:clip;text-align:right;line-height:1.35;}
 `;
 
 const PERIOD_CN = Object.freeze({ d: '日线', w: '周线', m60: '60分', m30: '30分', m15: '15分', m5: '5分', m1: '1分' });
@@ -51,13 +53,21 @@ export function buildSkeletonCardModel(bars, opts) {
     kvs.push([`1R ${lv.defenseLabel || '破底防守'}`, fmt(sl.defensePrice ?? lv.defensePrice, dec)]);
     kvs.push(['应验 / 跨度', `${sk.stats.winCount}次 / ${sk.stats.periodRatio.toFixed(1)}×`]);
   } else if (sk.available && sk.envelope) {
+    const uw = sk.envelope.upperWickPrice, lw = sk.envelope.lowerWickPrice;
     kvs.push([`${lv.upperLabel || '上轨'} / ${lv.lowerLabel || '下轨'}`, `${fmt(lv.upperPrice, dec)} / ${fmt(lv.lowerPrice, dec)}`, true]);
+    if (uw != null && lw != null) kvs.push(['影线试盘缓冲带', `顶针 ${fmt(uw, dec)} / 底针 ${fmt(lw, dec)}`, true]);
+    else if (uw != null) kvs.push(['上影试盘缓冲带', `${fmt(lv.upperPrice, dec)}~${fmt(uw, dec)} (防冲高诱多)`, true]);
+    else if (lw != null) kvs.push(['下影试盘缓冲带', `${fmt(lw, dec)}~${fmt(lv.lowerPrice, dec)} (前低探针区)`, true]);
     kvs.push(['中轴（偏离）', `${fmt(lv.primaryPrice, dec)} (${fmtPct(lv.distPct, 1)})`, true]);
     if (lv.defensePrice != null) kvs.push([`1R ${lv.defenseLabel || '破轨防守'}`, fmt(lv.defensePrice, dec)]);
     kvs.push(['应验 / 带宽', `${sk.stats.winCount}次 / ${sk.envelope.widthPct.toFixed(1)}%`]);
   } else if (sk.available) {
     kvs.push(['效率比 ER30', sk.stats.er30.toFixed(2)]);
     kvs.push(['日均波幅 ATR', `${sk.stats.atrPct.toFixed(2)}%`]);
+  }
+  if (fused?.targets?.length) {
+    const tg = fused.targets[0];
+    kvs.push([tg.drawerKey, `${fmt(tg.price, dec)} (${tg.note})`, true]);
   }
   if (fused?.resonances?.length) {
     kvs.push(['★ 跨维共振', fused.resonances.map((r) => `${r.railLabel}×${r.structLabel} ${fmt(r.price, dec)}`).join(' · '), true]);
@@ -68,7 +78,7 @@ export function buildSkeletonCardModel(bars, opts) {
   const stateLabel = !sk.available || sk.regime === 'NOISY' ? sk.regimeCn : (sk.regime === 'TREND_MA' ? sk.pairStateCn : `${sk.regimeCn} · ${sk.winnerLabel}`);
   const toneCls = sk.regime === 'TREND_MA' ? (TONE_BY_STATE[sk.pairState] || 'core') : (TONE_BY_STATE[sk.pairState] || TONE_BY_CONF[sk.confidence] || 'mut');
   return {
-    ...sk, resonances: fused?.resonances || [], dec, periodCn: PERIOD_CN[period] || period, stateLabel, toneCls,
+    ...sk, resonances: fused?.resonances || [], targets: fused?.targets || [], dec, periodCn: PERIOD_CN[period] || period, stateLabel, toneCls,
     cardCls: sk.confidence === 'high' ? 'is-high' : (sk.confidence === 'medium' ? 'is-med' : ''),
     kvs,
   };
@@ -119,7 +129,7 @@ export function mountSkeletonSection(containerEl, store, dataCache) {
       m.regime === 'TREND_MA' ? `<span class="klv2-sk-pill"><span class="klv2-rk">${esc(m.winnerLabel)}</span></span>` : '',
       m.resonances?.length ? `<span class="klv2-tag warn">${esc(m.resonances[0].tag)}</span>` : '',
     ].filter(Boolean).join('');
-    const kvsHtml = m.kvs.length ? `<div class="klv2-rkvs">${m.kvs.map(([k, v, w]) => `<div class="klv2-rkv${w ? ' is-wide' : ''}"><span class="klv2-rk">${esc(k)}</span><span class="klv2-rv">${esc(v)}</span></div>`).join('')}</div>` : '';
+    const kvsHtml = m.kvs.length ? `<div class="klv2-rkvs">${m.kvs.map(([k, v, w]) => `<div class="klv2-rkv${w ? ' is-wide' : ''}"><span class="klv2-rk">${esc(k)}</span><span class="klv2-rv" title="${esc(v)}">${esc(v)}</span></div>`).join('')}</div>` : '';
     let candsHtml = '';
     if (m.envelope && m.candidates.length) {
       candsHtml = `<div class="klv2-sk-sub">包络与均线Top对比（近${lb}根）</div><div class="klv2-sk-list">${renderCandRows(m.candidates.slice(0, 4), m.winnerKey, m.dec, false)}</div>`;

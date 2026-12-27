@@ -1,8 +1,8 @@
 /**
  * K线 v2 多宠同图买卖点像素旗帜、1R 止损虚线与白盒论据气泡挂件（K线 LC 图元 + 分时 2D Canvas 共用，纯 ESM，零裸色值，Node 可导入）。
  */
-import { d8Of, esc, fmt, lsGet, lsSet, num, readPalette, withCanvasAlpha } from './theme.js?v=0.9.78';
-import { isTiIndex } from './store.js?v=0.9.78';
+import { d8Of, esc, fmt, lsGet, lsSet, num, readPalette, withCanvasAlpha } from './theme.js?v=0.9.79';
+import { isTiIndex } from './store.js?v=0.9.79';
 
 const STYLE_ID = 'klv2-arena-marks-css', LS_KEY = 'v2.kline.arenaMarks';
 const PAL_KEY_OF = Object.freeze({ amber: 'warn', cyan: 'cyan', violet: 'purple', coral: 'up', mint: 'down', sakura: 'signalMain', cobalt: 'accent', tangerine: 'mfOrange' });

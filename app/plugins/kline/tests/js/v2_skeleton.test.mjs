@@ -4,16 +4,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { createDataCache } from '../../frontend/v2/data_cache.js?v=0.9.78';
-import { MAIN_KEYS, createDefaultSettings, createKlineStore, mergeSettingsInto } from '../../frontend/v2/store.js?v=0.9.78';
-import { createIndPanel } from '../../frontend/v2/ind_panel.js?v=0.9.78';
-import { buildCandleHudIndicators, resolveDefaultTrendVis } from '../../frontend/v2/sub_legend.js?v=0.9.78';
-import { createHostChrome } from '../../frontend/v2/host_chrome.js?v=0.9.78';
-import { createSkeletonPrimitive, layoutAnchorCallouts, syncScalePillsDom } from '../../frontend/v2/skeleton_render.js?v=0.9.78';
-import { fuseSkeletonStruct } from '../../frontend/v2/struct_calc.js?v=0.9.78';
-import { buildSkeletonCardModel, mountSkeletonSection } from '../../frontend/v2/skeleton_section.js?v=0.9.78';
-import { mountScoreDrawer } from '../../frontend/v2/drawer_score.js?v=0.9.78';
-import { FAST_CANDIDATES, MA_CANDIDATES, MIN_PERIOD_RATIO, MIN_VALID_BARS, SLOW_CANDIDATES, calcSkeleton, limitPctOf, summarizeSkeletonHud } from '../../frontend/v2/skeleton_calc.js?v=0.9.78';
+import { createDataCache } from '../../frontend/v2/data_cache.js?v=0.9.79';
+import { MAIN_KEYS, createDefaultSettings, createKlineStore, mergeSettingsInto } from '../../frontend/v2/store.js?v=0.9.79';
+import { createIndPanel } from '../../frontend/v2/ind_panel.js?v=0.9.79';
+import { buildCandleHudIndicators, resolveDefaultTrendVis } from '../../frontend/v2/sub_legend.js?v=0.9.79';
+import { createHostChrome } from '../../frontend/v2/host_chrome.js?v=0.9.79';
+import { createSkeletonPrimitive, layoutAnchorCallouts, syncScalePillsDom } from '../../frontend/v2/skeleton_render.js?v=0.9.79';
+import { fuseSkeletonStruct } from '../../frontend/v2/struct_calc.js?v=0.9.79';
+import { buildSkeletonCardModel, mountSkeletonSection } from '../../frontend/v2/skeleton_section.js?v=0.9.79';
+import { mountScoreDrawer } from '../../frontend/v2/drawer_score.js?v=0.9.79';
+import { calcNecklineAnchors } from '../../frontend/v2/anchor_math.js?v=0.9.79';
+import { FAST_CANDIDATES, MA_CANDIDATES, MIN_PERIOD_RATIO, MIN_VALID_BARS, SLOW_CANDIDATES, calcSkeleton, limitPctOf, summarizeSkeletonHud } from '../../frontend/v2/skeleton_calc.js?v=0.9.79';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const V2_DIR = path.resolve(HERE, '../../frontend/v2');
@@ -541,14 +542,48 @@ test('skeleton_calc v2: last-bar envelope matches dynamicLine and hardBrk bypass
   assert.notEqual(blAfter.regime, 'BOLL_BAND');
 });
 
-test('static guards: skeleton_calc.js, skeleton_render.js & skeleton_section.js obey budgets and zero raw colors', () => {
-  for (const [name, maxL] of [['skeleton_calc.js', 580], ['skeleton_render.js', 305], ['skeleton_section.js', 185]]) {
+test('Package S2: NECK isolated-wick damping (zero lookahead on k>t-2, double-needle kept), 1-day false-breakout exemption, 2-day true break & dual-zone buffer', () => {
+  const os = [10, 10, 10, 10, 10, 10, 10], cs = [10.1, 10.1, 10.1, 10.1, 10.1, 10.1, 10.1];
+  const hs = [10.2, 10.2, 11.5, 10.2, 10.2, 10.2, 11.6], ls = [9.9, 9.9, 8.6, 9.9, 9.9, 9.9, 8.5], atr = new Array(7).fill(0.4);
+  const { hNeck, lNeck } = calcNecklineAnchors(os, hs, ls, cs, atr);
+  assert.ok(Math.abs(hNeck[2] - (10.1 + 0.20 * 1.4)) < 1e-9, 'isolated upper needle at k<=t-2 damped to body+0.20*wick');
+  assert.ok(Math.abs(lNeck[2] - (10.0 - 0.20 * 1.4)) < 1e-9, 'isolated lower needle at k<=t-2 damped to body-0.20*wick');
+  assert.equal(hNeck[6], 11.6, 'k > t-2 must preserve raw high with zero lookahead');
+  const hsTwin = [10.2, 10.2, 11.5, 11.46, 10.2, 10.2, 10.2];
+  assert.equal(calcNecklineAnchors(os, hsTwin, ls, cs, atr).hNeck[2], 11.5, 'double-needle top must preserve full HL extreme');
+
+  const wb = makeBoxSeries(120);
+  wb[74] = mkBar(74, 15.88, 17.15, 15.72, 15.96);
+  wb[82] = mkBar(82, 14.12, 14.25, 12.95, 14.05);
+  wb[95] = mkBar(95, 16.05, 16.52, 15.95, 16.46);
+  wb[96] = mkBar(96, 16.18, 16.24, 15.42, 15.55);
+  const skWb = calcSkeleton(wb, { code: '601398.SH' });
+  assert.equal(skWb.regime, 'BOX_RANGE', '1-day false breakout closing back inside next day + isolated wicks must keep BOX_RANGE');
+  assert.ok(skWb.envelope.upperWickPrice > skWb.envelope.upperPrice && skWb.envelope.lowerWickPrice < skWb.envelope.lowerPrice);
+  const cardM = buildSkeletonCardModel(wb, { code: '601398.SH', period: 'd' });
+  assert.ok(cardM.kvs.some(([k, v, w]) => k.includes('试盘缓冲带') && w === true && v.includes('顶针')));
+
+  const prim = createSkeletonPrimitive({ enabled: true });
+  prim.attached({ chart: { panes: () => [{ getHeight: () => 360 }], timeScale: () => ({ logicalToCoordinate: (i) => i * 5, getVisibleLogicalRange: () => ({ from: 50, to: 120 }) }) }, series: { priceToCoordinate: (p) => 300 - (p - 12) * 30 }, requestUpdate() {} });
+  prim.update({ enabled: true, style: 'glass', bars: wb, skeleton: skWb, showRails: true, showDefense: true });
+  const asInfo = prim.autoscaleInfo(50, 119);
+  assert.ok(asInfo && asInfo.priceRange.maxValue > skWb.envelope.upperWickPrice && asInfo.priceRange.minValue < skWb.envelope.lowerWickPrice);
+
+  const twoDayBrk = wb.map((b) => ({ ...b }));
+  twoDayBrk[95] = mkBar(95, 16.35, 17.15, 16.30, 17.05);
+  twoDayBrk[96] = mkBar(96, 17.00, 17.25, 16.92, 17.12);
+  const sk2d = calcSkeleton(twoDayBrk, { code: '601398.SH' });
+  if (sk2d.regime === 'BOX_RANGE') assert.ok(sk2d.envelope.startIdx > 96, '2 consecutive closes outside rail must invalidate prior box');
+});
+
+test('static guards: skeleton_calc.js, skeleton_render.js, skeleton_section.js, anchor_math.js & consensus_targets.js obey budgets and zero raw colors', () => {
+  for (const [name, maxL] of [['skeleton_calc.js', 565], ['skeleton_render.js', 330], ['skeleton_section.js', 200], ['anchor_math.js', 160], ['consensus_targets.js', 240]]) {
     const src = fs.readFileSync(path.join(V2_DIR, name), 'utf8');
     const lines = src.split(/\r?\n/).length;
     assert.ok(lines <= maxL, `${name} exceeds ${maxL}L: ${lines}`);
     assert.deepEqual(src.match(/#[0-9a-fA-F]{3,8}\b/g) || [], [], `${name} must have zero raw hex`);
     assert.deepEqual(src.match(/rgba?\([^)]*\)/g) || [], [], `${name} must have zero raw rgb/rgba`);
     const imps = [...src.matchAll(/from\s+['"](\.[^'"]+)['"]/g)].map((m) => m[1]);
-    for (const spec of imps) assert.ok(spec.endsWith('?v=0.9.78'), `${name} import ${spec} missing ?v=0.9.78`);
+    for (const spec of imps) assert.ok(spec.endsWith('?v=0.9.79'), `${name} import ${spec} missing ?v=0.9.79`);
   }
 });

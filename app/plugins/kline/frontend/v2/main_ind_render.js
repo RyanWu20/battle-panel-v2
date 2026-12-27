@@ -1,7 +1,7 @@
 /** K线 v2 主图指标图元绘制库（BOLL / 超级趋势 / 缠论，含 classic 与 craft）。纯 ESM，零裸色值，Node 可导入。 */
-import { withCanvasAlpha } from './theme.js?v=0.9.78';
-import { aCircle, aFill, aStroke, aText, clamp, drawOrb, fillQuad, makeBmPrimitive, roundRectPath, strokeLine, visibleBounds } from './candle_trend_render.js?v=0.9.78';
-import { drawSmoothLineRuns } from './sub_render.js?v=0.9.78';
+import { withCanvasAlpha } from './theme.js?v=0.9.79';
+import { aCircle, aFill, aStroke, aText, clamp, drawOrb, fillQuad, makeBmPrimitive, roundRectPath, strokeLine, visibleBounds } from './candle_trend_render.js?v=0.9.79';
+import { drawSmoothLineRuns } from './sub_render.js?v=0.9.79';
 
 const makeXY = (S, ts) => [(idx) => (S.times[idx] == null ? null : ts.timeToCoordinate(S.times[idx])), (p) => S.series.priceToCoordinate(p)];
 const fillRectA = (ctx, x, y, w, h, col, a) => withCanvasAlpha(ctx, a, () => { ctx.fillStyle = col; ctx.fillRect(x, y, Math.max(1, w), Math.max(1, h)); });

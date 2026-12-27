@@ -140,11 +140,50 @@ def distinct_pivots(vals: Sequence[float], top: bool, gap: int = 5) -> List[Tupl
     return picked
 
 
+def calc_neckline_anchors(
+    os_: Sequence[float],
+    hs: Sequence[float],
+    ls: Sequence[float],
+    cs: Sequence[float],
+    atr: Sequence[float],
+) -> Tuple[List[float], List[float]]:
+    n = len(cs)
+    h_neck, l_neck = list(hs), list(ls)
+    if n < 3:
+        return h_neck, l_neck
+    t = n - 1
+    b_hi = [max(os_[i], cs[i]) for i in range(n)]
+    b_lo = [min(os_[i], cs[i]) for i in range(n)]
+    for k in range(t - 1):
+        bhi_k, blo_k = b_hi[k], b_lo[k]
+        body_k = bhi_k - blo_k
+        up_w, dn_w = hs[k] - bhi_k, blo_k - ls[k]
+        thr_w = max(1.0 * body_k, 0.45 * atr[k])
+        j0, j1 = max(0, k - 2), min(t, k + 2)
+        if up_w > thr_w:
+            if all(
+                b_hi[j] < bhi_k + 0.35 * up_w and hs[j] < hs[k] - 0.18 * atr[k]
+                for j in range(j0, j1 + 1)
+                if j != k
+            ):
+                h_neck[k] = bhi_k + 0.20 * up_w
+        if dn_w > thr_w:
+            if all(
+                b_lo[j] > blo_k - 0.35 * dn_w and ls[j] > ls[k] + 0.18 * atr[k]
+                for j in range(j0, j1 + 1)
+                if j != k
+            ):
+                l_neck[k] = blo_k - 0.20 * dn_w
+    return h_neck, l_neck
+
+
 def fit_best_envelope(
     is_chan: bool,
     cs: Sequence[float],
     hs: Sequence[float],
     ls: Sequence[float],
+    h_neck: Sequence[float],
+    l_neck: Sequence[float],
     atr: Sequence[float],
     locked: Sequence[bool],
     path_pref: Sequence[float],
@@ -173,8 +212,8 @@ def fit_best_envelope(
             if er30 > 0.30 or er_l > 0.30:
                 continue
             unit = quantile_sorted(sorted(atr[s0:t]), 0.5)
-            tops = distinct_pivots(hs[s0:t], True, 5)
-            bots = distinct_pivots(ls[s0:t], False, 5)
+            tops = distinct_pivots(h_neck[s0:t], True, 5)
+            bots = distinct_pivots(l_neck[s0:t], False, 5)
             if len(tops) < 2 or len(bots) < 2:
                 continue
             if (tops[0][1] - tops[1][1]) > 0.78 * unit or (bots[1][1] - bots[0][1]) > 0.78 * unit:
@@ -188,6 +227,8 @@ def fit_best_envelope(
             aatr = (b_hi - b_lo) / atr[t]
             if not (0.045 <= width_pct <= 0.28 and 2.1 <= aatr <= 9.0):
                 continue
+            up_wick_off = max(0.0, min(max(hs[s0:t]) - b_hi, 1.6 * atr[t]))
+            dn_wick_off = max(0.0, min(b_lo - min(ls[s0:t]), 1.6 * atr[t]))
             slp = slope_pct = r2 = uo = do = ym = xm = m20_coh = 0.0
             uat = lambda _k, _h=b_hi: _h
             mat = lambda _k, _m=b_mid: _m
@@ -216,8 +257,8 @@ def fit_best_envelope(
             r2 = max(0.0, min(1.0, (sxy * sxy) / (sxx * syy))) if syy > 1e-10 else 0.0
             if abs(slp) / ym < 0.0014 or abs(slp * span) / ym < 0.065 or r2 < 0.45:
                 continue
-            res_h = [hs[s0 + j] - (ym + slp * (j - xm)) for j in range(span)]
-            res_l = [ls[s0 + j] - (ym + slp * (j - xm)) for j in range(span)]
+            res_h = [h_neck[s0 + j] - (ym + slp * (j - xm)) for j in range(span)]
+            res_l = [l_neck[s0 + j] - (ym + slp * (j - xm)) for j in range(span)]
             unit = quantile_sorted(sorted(atr[s0:t]), 0.5)
             tops = distinct_pivots(res_h, True, 5)
             bots = distinct_pivots(res_l, False, 5)
@@ -229,6 +270,10 @@ def fit_best_envelope(
             do = (bots[0][1] + bots[1][1] + bots[2][1]) / 3.0 if (len(bots) >= 3 and (bots[2][1] - bots[1][1]) <= 0.48 * unit) else 0.5 * (bots[0][1] + bots[1][1])
             if uo <= 0.005 * ym or do >= -0.005 * ym:
                 continue
+            max_rh_raw = max(hs[s0 + j] - (ym + slp * (j - xm)) for j in range(span))
+            min_rl_raw = min(ls[s0 + j] - (ym + slp * (j - xm)) for j in range(span))
+            up_wick_off = max(0.0, min(max_rh_raw - uo, 1.6 * atr[t]))
+            dn_wick_off = max(0.0, min(do - min_rl_raw, 1.6 * atr[t]))
             uat = lambda k, _ym=ym, _slp=slp, _s0=s0, _xm=xm, _uo=uo: _ym + _slp * ((k - _s0) - _xm) + _uo
             mat = lambda k, _ym=ym, _slp=slp, _s0=s0, _xm=xm: _ym + _slp * ((k - _s0) - _xm)
             dat = lambda k, _ym=ym, _slp=slp, _s0=s0, _xm=xm, _do=do: _ym + _slp * ((k - _s0) - _xm) + _do
@@ -245,10 +290,22 @@ def fit_best_envelope(
         if cs[t] > b_hi + 0.35 * atr[t] or cs[t] < b_lo - 0.35 * atr[t] or hs[t] > b_hi + 0.75 * atr[t] or ls[t] < b_lo - 0.75 * atr[t]:
             continue
 
-        breach, in_cnt, mf, prev_sgn = False, 0, 0, 0
+        breach, in_cnt, mf, prev_sgn, consec_out, fb_cnt = False, 0, 0, 0, 0, 0
         for k in range(s0, t + 1):
             uk, mk, dk, ak = uat(k), mat(k), dat(k), atr[k]
-            if k < t and (cs[k] > uk + 0.22 * ak or cs[k] < dk - 0.22 * ak or hs[k] > uk + 0.55 * ak or ls[k] < dk - 0.55 * ak):
+            if k < t:
+                if cs[k] > uk + 1.15 * ak or cs[k] < dk - 1.15 * ak:
+                    breach = True
+                    break
+                if cs[k] > uk + 0.25 * ak or cs[k] < dk - 0.25 * ak:
+                    consec_out += 1
+                    fb_cnt += 1
+                    if consec_out >= 2 or fb_cnt > 2:
+                        breach = True
+                        break
+                else:
+                    consec_out = 0
+            elif consec_out > 0 and (cs[t] > uk + 0.25 * ak or cs[t] < dk - 0.25 * ak):
                 breach = True
                 break
             if (dk - 0.15 * ak) <= cs[k] <= (uk + 0.15 * ak):
@@ -272,16 +329,16 @@ def fit_best_envelope(
                 continue
             au, uu, du = atr[u], uat(u), dat(u)
             lo_w, hi_w = max(s0, u - 2), min(t, u + 2)
-            is_loc_lo = all(ls[u] <= ls[q] for q in range(lo_w, hi_w + 1))
-            is_loc_hi = all(hs[u] >= hs[q] for q in range(lo_w, hi_w + 1))
-            if is_loc_lo and (u - last_sup >= 5) and ls[u] <= du + 0.32 * au:
-                rb = max(hs[j] - ls[u] for j in range(u + 1, u + k_confirm + 1))
+            is_loc_lo = all(l_neck[u] <= l_neck[q] for q in range(lo_w, hi_w + 1))
+            is_loc_hi = all(h_neck[u] >= h_neck[q] for q in range(lo_w, hi_w + 1))
+            if is_loc_lo and (u - last_sup >= 5) and l_neck[u] <= du + 0.32 * au:
+                rb = max(hs[j] - l_neck[u] for j in range(u + 1, u + k_confirm + 1))
                 bk = min(cs[j] - dat(j) for j in range(u + 1, u + k_confirm + 1))
                 oc = 1 if (rb >= 0.80 * au and bk >= -0.25 * au and cs[u + k_confirm] >= dat(u + k_confirm) - 0.15 * au) else (-1 if bk < -0.45 * au else 0)
                 evs.append((u, oc, "sup", ls[u], du))
                 last_sup = u
-            elif is_loc_hi and (u - last_res >= 5) and hs[u] >= uu - 0.32 * au:
-                dp_v = max(hs[u] - ls[j] for j in range(u + 1, u + k_confirm + 1))
+            elif is_loc_hi and (u - last_res >= 5) and h_neck[u] >= uu - 0.32 * au:
+                dp_v = max(h_neck[u] - ls[j] for j in range(u + 1, u + k_confirm + 1))
                 bk = max(cs[j] - uat(j) for j in range(u + 1, u + k_confirm + 1))
                 oc = 1 if (dp_v >= 0.80 * au and bk <= 0.25 * au and cs[u + k_confirm] <= uat(u + k_confirm) + 0.15 * au) else (-1 if bk > 0.45 * au else 0)
                 evs.append((u, oc, "res", hs[u], uu))
@@ -340,6 +397,7 @@ def fit_best_envelope(
                 "s0": s0, "span": span, "rawScore": sc, "wins": wins, "tests": tot, "winCnt": w_cnt,
                 "mflips": mf, "bHi": b_hi, "bMid": b_mid, "bLo": b_lo, "widthPct": width_pct,
                 "ym": ym, "xm": xm, "slope": slp, "slopePct": slope_pct, "r2": r2, "upOff": uo, "dnOff": do,
+                "upWickOff": up_wick_off, "dnWickOff": dn_wick_off,
             }
     return best
 

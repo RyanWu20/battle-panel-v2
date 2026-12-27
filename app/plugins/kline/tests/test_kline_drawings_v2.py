@@ -65,9 +65,9 @@ const LWD = dom.window.LightweightChartsDrawing || modObj.exports;
 dom.window.LightweightChartsDrawing = LWD;
 assert.ok(LWD && LWD.DrawingManager && LWD.sceneOf, '真实 vendor 画线引擎加载失败');
 
-const {{ DRAW_TOOLS, createDrawingController }} = await import('./app/plugins/kline/frontend/v2/drawings.js?v=0.9.78');
-const {{ DRAW_TOOL_SVGS, pctLineStyle, arrowLineStyle }} = await import('./app/plugins/kline/frontend/v2/drawings_ui.js?v=0.9.78');
-const {{ enhanceDrawingScenes }} = await import('./app/plugins/kline/frontend/v2/drawings_craft.js?v=0.9.78');
+const {{ DRAW_TOOLS, createDrawingController }} = await import('./app/plugins/kline/frontend/v2/drawings.js?v=0.9.79');
+const {{ DRAW_TOOL_SVGS, pctLineStyle, arrowLineStyle }} = await import('./app/plugins/kline/frontend/v2/drawings_ui.js?v=0.9.79');
+const {{ enhanceDrawingScenes }} = await import('./app/plugins/kline/frontend/v2/drawings_craft.js?v=0.9.79');
 
 // 1. 工具栏与图标校验：含独立 arrow 工具，ray 图标不再带箭头折线
 const toolIds = DRAW_TOOLS.map((t) => t.id);
