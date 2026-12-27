@@ -2,8 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-const CMP_URL = new URL('../../frontend/v2/compare_view.js?v=0.9.75', import.meta.url);
-const ADDONS_URL = new URL('../../frontend/v2/host_addons.js?v=0.9.75', import.meta.url);
+const CMP_URL = new URL('../../frontend/v2/compare_view.js?v=0.9.76', import.meta.url);
+const ADDONS_URL = new URL('../../frontend/v2/host_addons.js?v=0.9.76', import.meta.url);
 
 function makeFakeCanvasCtx() {
   const ops = [];

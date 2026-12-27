@@ -1,10 +1,10 @@
 /** K线 v2 · 多股并列对比视图 + 高分屏迷你蜡烛画布。 */
-import { CMP_PAD, CONCURRENCY, GRID_MAX_COLS, GRID_MAX_ROWS, SORTS, alignFromRight, buildIntradayIndex, candlePct, comboCellAt, comboLabel, comboOf, comboRect, dedupCodes, esc, finite, formatDateLabel, indexFromX, latestGate, normalizeCombo, normalizePeriod, pool, readCap, readCols, readPeriod, readSort, sortCodes, tiUnsupportedReason, toChartBars, writeCap, writeCols, writePeriod, writeSort, xForIndex, zoomView } from '../compare_model.js?v=0.9.75';
-import { fmt as fmtNum, fmtPct, rafRun, rafStop, readPalette, watchTheme, withCanvasAlpha } from './theme.js?v=0.9.75';
-import { buildIntradayVolSeries, computeVolDiff, isTradingHours, ratioText, sharedCache } from './data_cache.js?v=0.9.75';
-import { paintIntradayCanvas } from './chart_intraday.js?v=0.9.75';
-import { isStockCode } from './store.js?v=0.9.75';
-import { createLatestRunner } from './host_addons.js?v=0.9.75';
+import { CMP_PAD, CONCURRENCY, GRID_MAX_COLS, GRID_MAX_ROWS, SORTS, alignFromRight, buildIntradayIndex, candlePct, comboCellAt, comboLabel, comboOf, comboRect, dedupCodes, esc, finite, formatDateLabel, indexFromX, latestGate, normalizeCombo, normalizePeriod, pool, readCap, readCols, readPeriod, readSort, sortCodes, tiUnsupportedReason, toChartBars, writeCap, writeCols, writePeriod, writeSort, xForIndex, zoomView } from '../compare_model.js?v=0.9.76';
+import { fmt as fmtNum, fmtPct, rafRun, rafStop, readPalette, watchTheme, withCanvasAlpha } from './theme.js?v=0.9.76';
+import { buildIntradayVolSeries, computeVolDiff, isTradingHours, ratioText, sharedCache } from './data_cache.js?v=0.9.76';
+import { paintIntradayCanvas } from './chart_intraday.js?v=0.9.76';
+import { isStockCode } from './store.js?v=0.9.76';
+import { createLatestRunner } from './host_addons.js?v=0.9.76';
 
 const DEFAULT_SPAN = 60, CANDLE_LIMIT = 240, LIVE_MS = 30000, MIN_PERIODS = [['m60', '60分'], ['m30', '30分'], ['m15', '15分'], ['m5', '5分']];
 const PRESETS = [[2, 2], [2, 3], [3, 3], [3, 4], [4, 4]], V2_SORTS = [...SORTS, { key: 'score_desc', label: 'v6打分↓' }];

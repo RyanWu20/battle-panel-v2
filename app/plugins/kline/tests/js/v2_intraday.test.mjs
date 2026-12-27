@@ -9,27 +9,27 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { readPalette } from '../../frontend/v2/theme.js?v=0.9.75';
+import { readPalette } from '../../frontend/v2/theme.js?v=0.9.76';
 import {
   SLOT_N, buildIntradayVolSeries, computeVolDiff, defaultSlots,
-} from '../../frontend/v2/data_cache.js?v=0.9.75';
+} from '../../frontend/v2/data_cache.js?v=0.9.76';
 import {
   computeIntradayBounds, computeIntradayLayout, createIntradayChart,
   normalizeIntradayPayload, paintIntradayCanvas, splitZeroSegments,
-} from '../../frontend/v2/chart_intraday.js?v=0.9.75';
-import { calcIntradayKDJ, isNeedleSignal } from '../../frontend/v2/indicators_calc.js?v=0.9.75';
-import { createCandleChart } from '../../frontend/v2/chart_candle.js?v=0.9.75';
-import { createIndPanel } from '../../frontend/v2/ind_panel.js?v=0.9.75';
-import { createHostChrome, describeIntradayEmpty } from '../../frontend/v2/host_chrome.js?v=0.9.75';
-import { createKlineStore } from '../../frontend/v2/store.js?v=0.9.75';
-import { buildCandleHudIndicators, buildSubLegendRows, reconcileAmvMa, reconcileYellowWhite } from '../../frontend/v2/sub_legend.js?v=0.9.75';
+} from '../../frontend/v2/chart_intraday.js?v=0.9.76';
+import { calcIntradayKDJ, isNeedleSignal } from '../../frontend/v2/indicators_calc.js?v=0.9.76';
+import { createCandleChart } from '../../frontend/v2/chart_candle.js?v=0.9.76';
+import { createIndPanel } from '../../frontend/v2/ind_panel.js?v=0.9.76';
+import { createHostChrome, describeIntradayEmpty } from '../../frontend/v2/host_chrome.js?v=0.9.76';
+import { createKlineStore } from '../../frontend/v2/store.js?v=0.9.76';
+import { buildCandleHudIndicators, buildSubLegendRows, reconcileAmvMa, reconcileYellowWhite } from '../../frontend/v2/sub_legend.js?v=0.9.76';
 import {
   createAmountBarsPrimitive, createAmvGradientPrimitive,
   createBollCraftPrimitive, createBrickCraftPrimitive, createChanlunPrimitive, createDailyChipsCanvas,
   createDongnengPrimitive, createKdjCraftPrimitive, createMacdHistPrimitive,
   createSmoothLinesPrimitive, createStyledCandlesPrimitive, createSupertrendPrimitive,
   createTrendLinesPrimitive, drawDailyChips, resolveColor,
-} from '../../frontend/v2/primitives.js?v=0.9.75';
+} from '../../frontend/v2/primitives.js?v=0.9.76';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const V2_DIR = path.resolve(HERE, '../../frontend/v2');
@@ -679,7 +679,7 @@ test('createIndPanel: separates K-line indicators and Intraday indicators comple
   }
 });
 
-test('static contract: line budgets, zero raw hex/rgba, ?v=0.9.75 imports, no banned write substrings', () => {
+test('static contract: line budgets, zero raw hex/rgba, ?v=0.9.76 imports, no banned write substrings', () => {
   const limits = {
     'primitives.js': 540, 'chart_candle.js': 550, 'chart_intraday.js': 550,
     'candle_trend_render.js': 320, 'sub_render.js': 320, 'main_ind_render.js': 320,
@@ -696,7 +696,7 @@ test('static contract: line budgets, zero raw hex/rgba, ?v=0.9.75 imports, no ba
     assert.deepEqual(src.match(/#[0-9a-fA-F]{3,8}\b/g) || [], [], `${name} contains raw hex`);
     assert.deepEqual(src.match(/rgba?\([^)]*\)/g) || [], [], `${name} contains raw rgb/rgba`);
     const imports = [...src.matchAll(/from\s+['"](\.[^'"]+)['"]/g)].map((m) => m[1]);
-    imports.forEach((spec) => assert.ok(spec.endsWith('?v=0.9.75'), `${name} import missing ?v=0.9.75: ${spec}`));
+    imports.forEach((spec) => assert.ok(spec.endsWith('?v=0.9.76'), `${name} import missing ?v=0.9.76: ${spec}`));
     banned.forEach((tok) => assert.equal(src.includes(tok), false, `${name} contains banned substring ${tok}`));
   }
 });

@@ -18,15 +18,15 @@ import {
   matchArenaMarksToIntraday,
   paintIntradayArenaMarks,
   resolvePetCanvasColor,
-} from '../../plugins/kline/frontend/v2/arena_marks.js?v=0.9.75';
+} from '../../plugins/kline/frontend/v2/arena_marks.js?v=0.9.76';
 import {
   computeIntradayLayout,
   normalizeIntradayPayload,
   paintIntradayCanvas,
-} from '../../plugins/kline/frontend/v2/chart_intraday.js?v=0.9.75';
-import { defaultSlots } from '../../plugins/kline/frontend/v2/data_cache.js?v=0.9.75';
-import { createKlineStore } from '../../plugins/kline/frontend/v2/store.js?v=0.9.75';
-import { createHostAddons } from '../../plugins/kline/frontend/v2/host_addons.js?v=0.9.75';
+} from '../../plugins/kline/frontend/v2/chart_intraday.js?v=0.9.76';
+import { defaultSlots } from '../../plugins/kline/frontend/v2/data_cache.js?v=0.9.76';
+import { createKlineStore } from '../../plugins/kline/frontend/v2/store.js?v=0.9.76';
+import { createHostAddons } from '../../plugins/kline/frontend/v2/host_addons.js?v=0.9.76';
 
 import {
   renderModal,

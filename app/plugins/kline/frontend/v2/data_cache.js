@@ -1,5 +1,5 @@
 /** K线 v2 共享内存数据缓存层（有界 LRU + 在途去重 + SWR + 作用域取消 + 分时量比）。 */
-import { isMarketIndex, isStockCode, isTiIndex } from './store.js?v=0.9.75';
+import { isMarketIndex, isStockCode, isTiIndex } from './store.js?v=0.9.76';
 
 export const SLOT_N = 241;
 const finite = (v) => (v === null || v === undefined || v === '' ? null : (Number.isFinite(Number(v)) ? Number(v) : null));

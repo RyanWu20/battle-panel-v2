@@ -8,6 +8,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 MIN_VALID_BARS, CONFIRM_BARS, TOUCH_COOLDOWN = 35, 3, 4
 NOISY_FLOOR, MIN_PERIOD_RATIO = 52.0, 2.2
 BOX_WIN, CHAN_WIN = 36, 40
+BOX_SPANS: Tuple[int, ...] = (24, 34, 46, 60, 76, 92)
+CHAN_SPANS: Tuple[int, ...] = (28, 38, 50, 64, 80, 96)
 CIRCLED_NUMS: Tuple[str, ...] = ("①", "②", "③", "④", "⑤")
 
 FAST_CANDIDATES: Tuple[Tuple[str, str, str, float], ...] = (
@@ -130,33 +132,223 @@ def norm_bars(raw_bars: Sequence[Dict[str, Any]], float_fn: Any) -> List[Dict[st
     return out
 
 
-def fit_log_channel(log_c: Sequence[float], log_h: Sequence[float], log_l: Sequence[float], start: int, end_excl: int) -> Optional[Dict[str, float]]:
-    m = end_excl - start
-    if m < 20:
+def distinct_pivots(vals: Sequence[float], top: bool, gap: int = 5) -> List[Tuple[int, float]]:
+    m = len(vals)
+    cands: List[Tuple[int, float]] = []
+    for j in range(1, m - 1):
+        lo_j, hi_j = max(0, j - 2), min(m - 1, j + 2)
+        v = float(vals[j])
+        seg = vals[lo_j : hi_j + 1]
+        if top:
+            if all(v >= x for x in seg) and any(v > x for x in seg):
+                cands.append((j, v))
+        else:
+            if all(v <= x for x in seg) and any(v < x for x in seg):
+                cands.append((j, v))
+    cands.sort(key=lambda x: (-x[1] if top else x[1], x[0]))
+    picked: List[Tuple[int, float]] = []
+    for j, v in cands:
+        if all(abs(j - pj) >= gap for pj, _ in picked):
+            picked.append((j, v))
+    return picked
+
+
+def fit_best_envelope(
+    is_chan: bool,
+    cs: Sequence[float],
+    hs: Sequence[float],
+    ls: Sequence[float],
+    log_c: Sequence[float],
+    log_h: Sequence[float],
+    log_l: Sequence[float],
+    atr: Sequence[float],
+    locked: Sequence[bool],
+    path_pref: Sequence[float],
+    above_ma20: Sequence[int],
+    fv_ma20: int,
+    lb: int,
+    er30: float,
+    k_confirm: int = CONFIRM_BARS,
+) -> Optional[Dict[str, Any]]:
+    t = len(cs) - 1
+    min_sp = 28 if is_chan else 24
+    if t < min_sp:
         return None
-    xm, ym = (m - 1) * 0.5, sum(log_c[start:end_excl]) / m
-    sxx = sxy = syy = 0.0
-    for j in range(m):
-        dx, dy = j - xm, log_c[start + j] - ym
-        sxx += dx * dx
-        sxy += dx * dy
-        syy += dy * dy
-    if sxx <= 1e-9:
-        return None
-    slp = sxy / sxx
-    r2 = max(0.0, min(1.0, (sxy * sxy) / (sxx * syy))) if syy > 1e-10 else 0.0
-    res_c = [log_c[start + j] - (ym + slp * (j - xm)) for j in range(m)]
-    res_hi = sorted(log_h[start + j] - (ym + slp * (j - xm)) for j in range(m))
-    res_lo = sorted(log_l[start + j] - (ym + slp * (j - xm)) for j in range(m))
-    uo, do = quantile_sorted(res_hi, 0.88), quantile_sorted(res_lo, 0.12)
-    cnt_in = sum(1 for rc in res_c if (do - 0.008) <= rc <= (uo + 0.008)) / float(m)
-    lp = ym + slp * (m - xm)
-    return {
-        "ym": ym, "xm": xm, "slope": slp, "r2": r2, "contain": cnt_in,
-        "up_off": uo, "dn_off": do,
-        "mid_proj": math.exp(lp), "up_proj": math.exp(lp + uo), "dn_proj": math.exp(lp + do),
-        "width_pct": math.exp(uo) - math.exp(do), "drift": slp * m,
-    }
+    max_sp = min(max(lb + (20 if is_chan else 16), 40 if is_chan else 36), t)
+    base_sp = CHAN_SPANS if is_chan else BOX_SPANS
+    spans = sorted({*(s for s in base_sp if s <= max_sp), *([max_sp] if max_sp >= min_sp else [])})
+    best: Optional[Dict[str, Any]] = None
+
+    for span in spans:
+        s0 = t - span
+        if span < min_sp:
+            continue
+        if not is_chan:
+            ps_l = path_pref[t + 1] - path_pref[s0 + 1]
+            er_l = abs(cs[t] - cs[s0]) / max(1e-6, ps_l) if ps_l > 0 else 0.0
+            if er30 > 0.30 or er_l > 0.30:
+                continue
+            unit = quantile_sorted(sorted(atr[s0:t]), 0.5)
+            tops = distinct_pivots(hs[s0:t], True, 5)
+            bots = distinct_pivots(ls[s0:t], False, 5)
+            if len(tops) < 2 or len(bots) < 2:
+                continue
+            if (tops[0][1] - tops[1][1]) > 0.78 * unit or (bots[1][1] - bots[0][1]) > 0.78 * unit:
+                continue
+            b_hi = (tops[0][1] + tops[1][1] + tops[2][1]) / 3.0 if (len(tops) >= 3 and (tops[1][1] - tops[2][1]) <= 0.48 * unit) else 0.5 * (tops[0][1] + tops[1][1])
+            b_lo = (bots[0][1] + bots[1][1] + bots[2][1]) / 3.0 if (len(bots) >= 3 and (bots[2][1] - bots[1][1]) <= 0.48 * unit) else 0.5 * (bots[0][1] + bots[1][1])
+            b_mid = 0.5 * (b_hi + b_lo)
+            if b_hi <= b_lo or b_mid <= 0:
+                continue
+            width_pct = (b_hi - b_lo) / b_mid
+            aatr = (b_hi - b_lo) / atr[t]
+            if not (0.045 <= width_pct <= 0.28 and 2.1 <= aatr <= 9.0):
+                continue
+            slp = r2 = uo = do = ym = xm = m20_coh = 0.0
+            uat = lambda _k, _h=b_hi: _h
+            mat = lambda _k, _m=b_mid: _m
+            dat = lambda _k, _l=b_lo: _l
+        else:
+            m20_s0 = max(s0, max(0, fv_ma20))
+            m20_coh = abs((above_ma20[t + 1] - above_ma20[m20_s0]) / max(1, t - m20_s0 + 1) - 0.5) * 2.0
+            if m20_coh > 0.68:
+                continue
+            xm = (span - 1) * 0.5
+            sum_y = 0.0
+            for j in range(span):
+                sum_y += log_c[s0 + j]
+            ym = sum_y / span
+            sxx = sxy = syy = 0.0
+            for j in range(span):
+                dx, dy = j - xm, log_c[s0 + j] - ym
+                sxx += dx * dx
+                sxy += dx * dy
+                syy += dy * dy
+            if sxx <= 1e-9:
+                continue
+            slp = sxy / sxx
+            r2 = max(0.0, min(1.0, (sxy * sxy) / (sxx * syy))) if syy > 1e-10 else 0.0
+            if abs(slp * span) < 0.055 or r2 < 0.45:
+                continue
+            res_h = [log_h[s0 + j] - (ym + slp * (j - xm)) for j in range(span)]
+            res_l = [log_l[s0 + j] - (ym + slp * (j - xm)) for j in range(span)]
+            unit = quantile_sorted(sorted(atr[s0 + j] / cs[s0 + j] for j in range(span)), 0.5)
+            tops = distinct_pivots(res_h, True, 5)
+            bots = distinct_pivots(res_l, False, 5)
+            if len(tops) < 2 or len(bots) < 2:
+                continue
+            if (tops[0][1] - tops[1][1]) > 0.72 * unit or (bots[1][1] - bots[0][1]) > 0.72 * unit:
+                continue
+            uo = (tops[0][1] + tops[1][1] + tops[2][1]) / 3.0 if (len(tops) >= 3 and (tops[1][1] - tops[2][1]) <= 0.48 * unit) else 0.5 * (tops[0][1] + tops[1][1])
+            do = (bots[0][1] + bots[1][1] + bots[2][1]) / 3.0 if (len(bots) >= 3 and (bots[2][1] - bots[1][1]) <= 0.48 * unit) else 0.5 * (bots[0][1] + bots[1][1])
+            if uo <= 0.005 or do >= -0.005:
+                continue
+            width_pct = math.exp(uo) - math.exp(do)
+            cwa = (cs[t] * width_pct) / atr[t]
+            if not (0.04 <= width_pct <= 0.28 and 2.0 <= cwa <= 8.2):
+                continue
+            uat = lambda k, _ym=ym, _slp=slp, _s0=s0, _xm=xm, _uo=uo: math.exp(_ym + _slp * ((k - _s0) - _xm) + _uo)
+            mat = lambda k, _ym=ym, _slp=slp, _s0=s0, _xm=xm: math.exp(_ym + _slp * ((k - _s0) - _xm))
+            dat = lambda k, _ym=ym, _slp=slp, _s0=s0, _xm=xm, _do=do: math.exp(_ym + _slp * ((k - _s0) - _xm) + _do)
+            b_hi, b_mid, b_lo = uat(t), mat(t), dat(t)
+
+        if cs[t] > b_hi + 0.35 * atr[t] or cs[t] < b_lo - 0.35 * atr[t] or hs[t] > b_hi + 0.75 * atr[t] or ls[t] < b_lo - 0.75 * atr[t]:
+            continue
+
+        breach, in_cnt, mf, prev_sgn = False, 0, 0, 0
+        for k in range(s0, t + 1):
+            uk, mk, dk, ak = uat(k), mat(k), dat(k), atr[k]
+            if k < t and (cs[k] > uk + 0.22 * ak or cs[k] < dk - 0.22 * ak or hs[k] > uk + 0.55 * ak or ls[k] < dk - 0.55 * ak):
+                breach = True
+                break
+            if (dk - 0.15 * ak) <= cs[k] <= (uk + 0.15 * ak):
+                in_cnt += 1
+            dm = cs[k] - mk
+            sgn = 1 if dm > 1e-9 else (-1 if dm < -1e-9 else 0)
+            if sgn != 0:
+                if prev_sgn != 0 and sgn != prev_sgn:
+                    mf += 1
+                prev_sgn = sgn
+        if breach or mf < 3:
+            continue
+        contain = in_cnt / float(span + 1)
+        if contain < 0.88:
+            continue
+
+        evs: List[Tuple[int, int, str, float, float]] = []
+        last_sup = last_res = -99
+        for u in range(s0 + 1, t - k_confirm + 1):
+            if locked[u]:
+                continue
+            au, uu, du = atr[u], uat(u), dat(u)
+            lo_w, hi_w = max(s0, u - 2), min(t, u + 2)
+            is_loc_lo = all(ls[u] <= ls[q] for q in range(lo_w, hi_w + 1))
+            is_loc_hi = all(hs[u] >= hs[q] for q in range(lo_w, hi_w + 1))
+            if is_loc_lo and (u - last_sup >= 5) and ls[u] <= du + 0.32 * au:
+                rb = max(hs[j] - ls[u] for j in range(u + 1, u + k_confirm + 1))
+                bk = min(cs[j] - dat(j) for j in range(u + 1, u + k_confirm + 1))
+                oc = 1 if (rb >= 0.80 * au and bk >= -0.25 * au and cs[u + k_confirm] >= dat(u + k_confirm) - 0.15 * au) else (-1 if bk < -0.45 * au else 0)
+                evs.append((u, oc, "sup", ls[u], du))
+                last_sup = u
+            elif is_loc_hi and (u - last_res >= 5) and hs[u] >= uu - 0.32 * au:
+                dp_v = max(hs[u] - ls[j] for j in range(u + 1, u + k_confirm + 1))
+                bk = max(cs[j] - uat(j) for j in range(u + 1, u + k_confirm + 1))
+                oc = 1 if (dp_v >= 0.80 * au and bk <= 0.25 * au and cs[u + k_confirm] <= uat(u + k_confirm) + 0.15 * au) else (-1 if bk > 0.45 * au else 0)
+                evs.append((u, oc, "res", hs[u], uu))
+                last_res = u
+
+        wins = [e for e in evs if e[1] == 1]
+        fails = sum(1 for e in evs if e[1] == -1)
+        tot, w_cnt = len(evs), len(wins)
+        sw = sum(1 for e in wins if e[2] == "sup")
+        rw = sum(1 for e in wins if e[2] == "res")
+        if sw < 2 or rw < 2:
+            continue
+        span_cov = (wins[-1][0] - wins[0][0]) / float(span)
+        if span_cov < 0.40:
+            continue
+
+        align_pen = ((tops[0][1] - tops[1][1]) + (bots[1][1] - bots[0][1])) / max(1e-6, unit)
+        if not is_chan:
+            dr_b = abs(cs[t] - cs[s0]) / max(1e-6, b_hi - b_lo)
+            sc = max(
+                0.0,
+                min(
+                    98.0,
+                    ((w_cnt + 1.6 * 0.35) / (tot + 1.6)) * 38.0
+                    + contain * 22.0
+                    + min(20.0, w_cnt * 4.6)
+                    + min(8.0, span_cov * 10.0)
+                    + max(0.0, (0.30 - er30) * 34.0)
+                    - align_pen * 4.5
+                    - max(0.0, (dr_b - 0.50) * 24.0)
+                    - fails * 5.0,
+                ),
+            )
+        else:
+            sc = max(
+                0.0,
+                min(
+                    98.0,
+                    ((w_cnt + 1.6 * 0.35) / (tot + 1.6)) * 36.0
+                    + contain * 20.0
+                    + min(12.0, r2 * 16.0)
+                    + min(20.0, w_cnt * 4.6)
+                    + min(8.0, mf * 1.6)
+                    + min(6.0, span_cov * 8.0)
+                    - align_pen * 4.5
+                    - max(0.0, (er30 - 0.36) * 42.0)
+                    - max(0.0, (m20_coh - 0.48) * 36.0)
+                    - fails * 5.0,
+                ),
+            )
+        if sc > 0 and (best is None or sc > best["rawScore"]):
+            best = {
+                "s0": s0, "span": span, "rawScore": sc, "wins": wins, "tests": tot, "winCnt": w_cnt,
+                "mflips": mf, "bHi": b_hi, "bMid": b_mid, "bLo": b_lo, "widthPct": width_pct,
+                "ym": ym, "xm": xm, "slope": slp, "r2": r2, "upOff": uo, "dnOff": do,
+            }
+    return best
 
 
 def dedup_colinear(rows: List[Dict[str, Any]], pairs: Sequence[Tuple[str, str, float]]) -> None:
@@ -254,11 +446,11 @@ def format_skeleton_verdict(
     if cur_reg == "NOISY":
         return f"近期均线穿轴频繁且无有效包络边界（最高契合 {f_sc_int}/100），属股性散乱期，主图不强画均线，宜少动观望等结构收敛。"
     if cur_reg == "BOX_RANGE" and envelope is not None and levels is not None:
-        return f"识别为水平箱体骨性（契合 {f_sc_int}/100，箱宽 {envelope['widthPct']:.1f}%）：箱底 {fmt_px(envelope['lowerPrice'], dec)} 看承接低吸、箱顶 {fmt_px(envelope['upperPrice'], dec)} 防受阻，失守 {fmt_px(levels['defensePrice'], dec)} 防破箱。"
+        return f"识别为水平箱体骨性（契合 {f_sc_int}/100，箱宽 {fmt_px(envelope['widthPct'], 1)}%）：箱底 {fmt_px(envelope['lowerPrice'], dec)} 看承接低吸、箱顶 {fmt_px(envelope['upperPrice'], dec)} 防受阻，失守 {fmt_px(levels['defensePrice'], dec)} 防破箱。"
     if cur_reg == "SLOPE_CHANNEL" and envelope is not None:
-        return f"沿{cur_lbl}平行往返（契合 {f_sc_int}/100，R²={envelope['r2']:.2f}）：上轨 {fmt_px(envelope['upperPrice'], dec)} 防回落，下轨 {fmt_px(envelope['lowerPrice'], dec)} 看承接。"
+        return f"沿{cur_lbl}平行往返（契合 {f_sc_int}/100，R²={fmt_px(envelope['r2'], 2)}）：上轨 {fmt_px(envelope['upperPrice'], dec)} 防回落，下轨 {fmt_px(envelope['lowerPrice'], dec)} 看承接。"
     if cur_reg == "BOLL_BAND" and envelope is not None:
-        return f"受布林波动带主导（契合 {f_sc_int}/100，带宽 {envelope['widthPct']:.1f}%）：中轨 {fmt_px(envelope['midPrice'], dec)} 定强弱，上下轨（{fmt_px(envelope['upperPrice'], dec)}/{fmt_px(envelope['lowerPrice'], dec)}）高抛低吸。"
+        return f"受布林波动带主导（契合 {f_sc_int}/100，带宽 {fmt_px(envelope['widthPct'], 1)}%）：中轨 {fmt_px(envelope['midPrice'], dec)} 定强弱，上下轨（{fmt_px(envelope['upperPrice'], dec)}/{fmt_px(envelope['lowerPrice'], dec)}）高抛低吸。"
     if fast_line is not None and slow_line is not None:
         fl, fp_s = fast_line["label"], fmt_px(fast_line["price"], dec)
         sl, sp_s = slow_line["label"], fmt_px(slow_line["price"], dec)

@@ -19,8 +19,8 @@ if (typeof document !== "undefined" && !document.getElementById("kline-card-css"
   const s = document.createElement("style"); s.id = "kline-card-css"; s.textContent = CSS; document.head.appendChild(s);
 }
 
-import { palette, setup, drawDaily, drawIntraday, drawChips } from "./frontend/canvas.js?v=0.9.75";
-import { openKlineV2, closeKlineV2 } from "./frontend/v2/index.js?v=0.9.75";
+import { palette, setup, drawDaily, drawIntraday, drawChips } from "./frontend/canvas.js?v=0.9.76";
+import { openKlineV2, closeKlineV2 } from "./frontend/v2/index.js?v=0.9.76";
 
 const el = (tag, cls, text, css) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; if (css) n.style.cssText = css; return n; };
 const f2 = (v) => (v == null ? "—" : Number(v).toFixed(2));
@@ -121,4 +121,4 @@ export default {
 };
 export { drawDaily, drawIntraday, drawChips };
 export const openKlineStandalone = openKline;
-export { openCompare, closeCompare, openCompareStandalone } from './frontend/compare.js?v=0.9.75';
+export { openCompare, closeCompare, openCompareStandalone } from './frontend/compare.js?v=0.9.76';

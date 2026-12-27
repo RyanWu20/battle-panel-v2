@@ -1,7 +1,7 @@
 /** K线 v2 副图内联图例层与主图 HUD 实时数值提取器（纯 ESM，零裸色值，Node 可导入）。 */
-import { esc, fmt, mkEl, num } from './theme.js?v=0.9.75';
-import { calcYellowWhite, isNeedleSignal } from './indicators_calc.js?v=0.9.75';
-import { summarizeSkeletonHud } from './skeleton_calc.js?v=0.9.75';
+import { esc, fmt, mkEl, num } from './theme.js?v=0.9.76';
+import { calcYellowWhite, isNeedleSignal } from './indicators_calc.js?v=0.9.76';
+import { summarizeSkeletonHud } from './skeleton_calc.js?v=0.9.76';
 
 const fmtYi = (v) => { const n = num(v); if (n == null) return '—'; const a = Math.abs(n); return a >= 1e8 ? (n / 1e8).toFixed(2) + '亿' : (a >= 1e4 ? (n / 1e4).toFixed(1) + '万' : n.toFixed(0)); };
 const fmtSignedYi = (v) => { const n = num(v); return n == null ? '—' : ((n > 0 ? '+' : '') + fmtYi(n)); };

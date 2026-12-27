@@ -1,6 +1,6 @@
 /** K线 v2 主图高质感蜡烛与均线图元（纯 ESM，零裸色值，Node 可导入）。 */
-import { readPalette, withCanvasAlpha } from './theme.js?v=0.9.75';
-import { drawMaGalaxyRiver, drawStarfieldBackdrop, readKlineThemeCaps } from './galaxy_river.js?v=0.9.75';
+import { readPalette, withCanvasAlpha } from './theme.js?v=0.9.76';
+import { drawMaGalaxyRiver, drawStarfieldBackdrop, readKlineThemeCaps } from './galaxy_river.js?v=0.9.76';
 
 export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 export const getPal = (S) => S?.palette || readPalette(S?.doc);

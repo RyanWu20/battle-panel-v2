@@ -1,7 +1,7 @@
 /** K线 v2 副图高质感图元与通用渐变胶囊绘制库（纯 ESM，零裸色值，Node 可导入）。 */
-import { withCanvasAlpha } from './theme.js?v=0.9.75';
-import { aCircle, aFill, aStroke, barSpacing, clamp, collectRuns, drawOrb, fillVGrad, makeBmPrimitive, quadTo, roundRectPath, strokeLine, strokeSmoothDepthRun, traceSmooth, visibleBounds } from './candle_trend_render.js?v=0.9.75';
-import { isNeedleSignal } from './indicators_calc.js?v=0.9.75';
+import { withCanvasAlpha } from './theme.js?v=0.9.76';
+import { aCircle, aFill, aStroke, barSpacing, clamp, collectRuns, drawOrb, fillVGrad, makeBmPrimitive, quadTo, roundRectPath, strokeLine, strokeSmoothDepthRun, traceSmooth, visibleBounds } from './candle_trend_render.js?v=0.9.76';
+import { isNeedleSignal } from './indicators_calc.js?v=0.9.76';
 
 export function capBarPath(ctx, x, y, w, h, r, dirUp) {
   const rad = Math.min(r, w * 0.5, h);

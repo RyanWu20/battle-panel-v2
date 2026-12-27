@@ -1,7 +1,7 @@
 /**
  * K线 v2 · 恶庄案发现场「破案证据卡」与三线归一 SVG 对比图（纯 ESM，零裸色值）。
  */
-import { d8Of, esc, fmt, fmtPct, num } from './theme.js?v=0.9.75';
+import { d8Of, esc, fmt, fmtPct, num } from './theme.js?v=0.9.76';
 
 const STYLE_ID = 'klv2-dna-ev-css', isNum = (v) => num(v) != null;
 const fmtShort = (d8) => { const s = d8Of(d8); return s.length === 8 ? `${s.slice(4, 6)}-${s.slice(6, 8)}` : String(d8 || ''); };

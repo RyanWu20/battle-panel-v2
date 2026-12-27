@@ -275,10 +275,28 @@ def test_python_and_js_golden_vector_exact_parity() -> None:
             assert {fl["key"], sl["key"]} != {"ma20", "ma30"}, f"{name} tangled MA20+MA30"
             assert doc["dynamicLine"] == sl["values"], f"{name} dynamicLine must continuously equal slowLine.values"
             assert len(doc["anchors"]) <= 5
+        elif doc["regime"] in {"BOX_RANGE", "SLOPE_CHANNEL", "BOLL_BAND"}:
+            env = doc["envelope"]
+            assert env is not None, f"{name} {doc['regime']} must output envelope"
+            for ac in doc["anchors"]:
+                ai = ac["i"]
+                assert env["startIdx"] <= ai <= env["endIdx"] - 3, f"{name} anchor {ac} fell outside drawn envelope span"
+                rail_px = env["upper"][ai] if ac["kind"] == "res" else env["lower"][ai]
+                assert ac["linePrice"] == rail_px, f"{name} floating anchor {ac['linePrice']} != drawn rail {rail_px}"
+            if doc["regime"] in {"BOX_RANGE", "SLOPE_CHANNEL"}:
+                assert doc["stats"]["winCount"] >= 4, f"{name} box/channel requires >=4 (2+2) swing wins"
+                assert {a["kind"] for a in doc["anchors"]} == {"sup", "res"}, f"{name} box/channel anchors must cover both rails"
+
+    # Single blow-off spike inside box must NOT be quantile-clipped into a fake lower-ceiling BOX_RANGE
+    spiked_box = [dict(b) for b in next(c["bars"] for c in cases if c["name"] == "box_601398")]
+    spiked_box[-14] = _mk_bar(len(spiked_box) - 14, 16.2, 18.85, 16.0, 18.40)
+    spiked_doc = K_SK.analyze_skeleton_bars(spiked_box, code="601398.SH")
+    if spiked_doc["regime"] == "BOX_RANGE":
+        assert spiked_doc["envelope"]["startIdx"] > len(spiked_box) - 14 or spiked_doc["envelope"]["upperPrice"] >= 18.20
 
     js_runner = """
 import fs from 'node:fs';
-import { calcSkeleton } from './app/plugins/kline/frontend/v2/skeleton_calc.js?v=0.9.75';
+import { calcSkeleton } from './app/plugins/kline/frontend/v2/skeleton_calc.js?v=0.9.76';
 const cases = JSON.parse(fs.readFileSync(0, 'utf8'));
 const out = {};
 for (const c of cases) {
@@ -334,7 +352,7 @@ def test_empirical_200_plus_real_ashare_dual_line_invariants_and_js_parity() -> 
 
     js_runner = """
 import fs from 'node:fs';
-import { calcSkeleton } from './app/plugins/kline/frontend/v2/skeleton_calc.js?v=0.9.75';
+import { calcSkeleton } from './app/plugins/kline/frontend/v2/skeleton_calc.js?v=0.9.76';
 const cases = JSON.parse(fs.readFileSync(0, 'utf8'));
 const out = {};
 for (const c of cases) out[c.name] = calcSkeleton(c.bars, { code: c.code });
@@ -362,6 +380,22 @@ process.stdout.write(JSON.stringify(out));
             assert {fl["key"], sl["key"]} != {"ma20", "ma30"}, f"{nm} 出现 MA20+MA30 粘连"
             assert "segments" not in doc, f"{nm} 不应残留分段跳崖 segments 字段"
             assert len(doc["anchors"]) <= 5
+        elif doc["regime"] in {"BOX_RANGE", "SLOPE_CHANNEL", "BOLL_BAND"}:
+            env = doc["envelope"]
+            assert env is not None, f"{nm} {doc['regime']} 缺少 envelope"
+            for ac in doc["anchors"]:
+                ai = ac["i"]
+                assert env["startIdx"] <= ai <= env["endIdx"] - 3, f"{nm} 触点锚点越出当前绘制区间: {ac['t']} ({ai} not in [{env['startIdx']}, {env['endIdx'] - 3}])"
+                rail_px = env["upper"][ai] if ac["kind"] == "res" else env["lower"][ai]
+                assert ac["linePrice"] == rail_px, f"{nm} 出现悬空触点圆环: linePrice={ac['linePrice']} != rail={rail_px}"
+            if doc["regime"] in {"BOX_RANGE", "SLOPE_CHANNEL"}:
+                assert doc["stats"]["winCount"] >= 4, f"{nm} {doc['regime']} 必须满足 >=4 次 (2顶+2底) 实证波段触点"
+                assert {a["kind"] for a in doc["anchors"]} == {"sup", "res"}, f"{nm} {doc['regime']} 锚点必须同时覆盖上下双轨"
+                atr_px = c["bars"][env["endIdx"]]["close"] * (doc["stats"]["atrPct"] / 100.0)
+                for k in range(env["startIdx"], env["endIdx"]):
+                    bk = c["bars"][k]
+                    assert bk["close"] <= env["upper"][k] + max(0.65 * atr_px, env["upper"][k] * 0.035), f"{nm} K线收盘削顶越界 k={k}"
+                    assert bk["close"] >= env["lower"][k] - max(0.65 * atr_px, env["lower"][k] * 0.035), f"{nm} K线收盘砍底越界 k={k}"
     assert trend_cnt >= 30
     assert "bbi" in fast_seen and "ma250" in slow_seen, f"220只真股中应覆盖 BBI 与 MA250 胜出样本: fast={fast_seen}, slow={slow_seen}"
 
@@ -453,6 +487,20 @@ def test_skeleton_endpoint_ai_snapshot_and_sim_replay_pit(monkeypatch: pytest.Mo
             assert dp["stats"]["validBars"] == 81
             assert all(a["t"] <= cut_t8 and a["i"] <= 77 for a in dp["anchors"])
             assert dp["anchors"] == pure_prefix_doc["anchors"], "Sim Replay swingPct/anchors leaked future bars beyond cut_t8!"
+
+        # 5. Sim Replay fail-closed when watermark is missing or malformed (and falls back from malformed as_of_date to valid daily_watermark)
+        bad_sim = sc.SimContext(mode="replay", session_id="rep_bad", as_of_date="", as_of_time="15:00:00", daily_watermark="")
+        ctx.sim = SimpleNamespace(is_replay=lambda: True, current=lambda: bad_sim, cache_scope=lambda g="stream": f"replay:{g}:empty")
+        with sc.use_sim_context(bad_sim):
+            r_fc = client.get("/api/p/kline/skeleton/300750.SZ?include_series=1")
+            assert r_fc.status_code == 200
+            dfc = r_fc.json()
+            assert dfc["available"] is False and dfc["regime"] == "INSUFFICIENT" and dfc["stats"]["validBars"] == 0
+        fb_sim = sc.SimContext(mode="replay", session_id="rep_fb", as_of_date="invalid", as_of_time="15:00:00", daily_watermark=cut_t8)
+        ctx.sim = SimpleNamespace(is_replay=lambda: True, current=lambda: fb_sim, cache_scope=lambda g="stream": f"replay:{g}:fb")
+        with sc.use_sim_context(fb_sim):
+            r_fb = client.get("/api/p/kline/skeleton/300750.SZ?include_series=1")
+            assert r_fb.json()["stats"]["validBars"] == 81
     finally:
         ctx.sim = None
 

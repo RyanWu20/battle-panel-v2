@@ -1,8 +1,8 @@
 /** K线 v2 自适应快慢双轨骨架 v2 主图高质感图元（快慢双轨多空云带、包络轨、触点实证微签防碰撞与右侧三向避让胶囊签，纯 ESM，零裸色值）。 */
-import { withCanvasAlpha } from './theme.js?v=0.9.75';
-import { aCircle, aFill, aStroke, aText, clamp, collectRuns, drawOrb, fillQuad, makeBmPrimitive, roundRectPath, strokeLine, traceSmooth, visibleBounds } from './candle_trend_render.js?v=0.9.75';
-import { layoutRightPills } from './overlay_lines.js?v=0.9.75';
-import { drawSmoothLineRuns } from './sub_render.js?v=0.9.75';
+import { withCanvasAlpha } from './theme.js?v=0.9.76';
+import { aCircle, aFill, aStroke, aText, clamp, collectRuns, drawOrb, fillQuad, makeBmPrimitive, roundRectPath, strokeLine, traceSmooth, visibleBounds } from './candle_trend_render.js?v=0.9.76';
+import { layoutRightPills } from './overlay_lines.js?v=0.9.76';
+import { drawSmoothLineRuns } from './sub_render.js?v=0.9.76';
 
 const fmtP = (v, isEtf) => (Number.isFinite(v) ? Number(v).toFixed(isEtf ? 3 : 2) : '');
 const mainPaneH = (ch, fb) => { try { const h = ch?.panes?.()?.[0]?.getHeight?.(); if (h > 0) return h; } catch {} return fb; };

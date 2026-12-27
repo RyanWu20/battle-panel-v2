@@ -1,5 +1,5 @@
 /** K线 v2 临时覆盖参数控制器（零 localStorage 写盘）。 */
-import { VIEW_MODES, normalizePeriod } from './store.js?v=0.9.75';
+import { VIEW_MODES, normalizePeriod } from './store.js?v=0.9.76';
 
 export function createTempOverride(store) {
   let tempRestore = null;

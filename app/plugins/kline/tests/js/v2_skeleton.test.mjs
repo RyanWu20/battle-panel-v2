@@ -4,15 +4,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { createDataCache } from '../../frontend/v2/data_cache.js?v=0.9.75';
-import { MAIN_KEYS, createDefaultSettings, createKlineStore, mergeSettingsInto } from '../../frontend/v2/store.js?v=0.9.75';
-import { createIndPanel } from '../../frontend/v2/ind_panel.js?v=0.9.75';
-import { buildCandleHudIndicators, resolveDefaultTrendVis } from '../../frontend/v2/sub_legend.js?v=0.9.75';
-import { createHostChrome } from '../../frontend/v2/host_chrome.js?v=0.9.75';
-import { createSkeletonPrimitive, layoutAnchorCallouts } from '../../frontend/v2/skeleton_render.js?v=0.9.75';
-import { buildSkeletonCardModel, mountSkeletonSection } from '../../frontend/v2/skeleton_section.js?v=0.9.75';
-import { mountScoreDrawer } from '../../frontend/v2/drawer_score.js?v=0.9.75';
-import { FAST_CANDIDATES, MA_CANDIDATES, MIN_PERIOD_RATIO, MIN_VALID_BARS, SLOW_CANDIDATES, calcSkeleton, limitPctOf, summarizeSkeletonHud } from '../../frontend/v2/skeleton_calc.js?v=0.9.75';
+import { createDataCache } from '../../frontend/v2/data_cache.js?v=0.9.76';
+import { MAIN_KEYS, createDefaultSettings, createKlineStore, mergeSettingsInto } from '../../frontend/v2/store.js?v=0.9.76';
+import { createIndPanel } from '../../frontend/v2/ind_panel.js?v=0.9.76';
+import { buildCandleHudIndicators, resolveDefaultTrendVis } from '../../frontend/v2/sub_legend.js?v=0.9.76';
+import { createHostChrome } from '../../frontend/v2/host_chrome.js?v=0.9.76';
+import { createSkeletonPrimitive, layoutAnchorCallouts } from '../../frontend/v2/skeleton_render.js?v=0.9.76';
+import { buildSkeletonCardModel, mountSkeletonSection } from '../../frontend/v2/skeleton_section.js?v=0.9.76';
+import { mountScoreDrawer } from '../../frontend/v2/drawer_score.js?v=0.9.76';
+import { FAST_CANDIDATES, MA_CANDIDATES, MIN_PERIOD_RATIO, MIN_VALID_BARS, SLOW_CANDIDATES, calcSkeleton, limitPctOf, summarizeSkeletonHud } from '../../frontend/v2/skeleton_calc.js?v=0.9.76';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const V2_DIR = path.resolve(HERE, '../../frontend/v2');
@@ -192,25 +192,48 @@ test('skeleton_calc v2: continuous dual-rail TREND_MA (>=2.2x period ratio, 4-qu
   assert.ok(subNew.fastLine && subNew.slowLine);
   assert.ok(subNew.slowLine.effPeriod / subNew.fastLine.effPeriod >= MIN_PERIOD_RATIO - 1e-9);
 
-  const box = calcSkeleton(makeBoxSeries(120), { code: '601398.SH' });
+  const assertCleanEnvelope = (sk, isPivotRail) => {
+    assert.ok(sk.envelope, `${sk.regime} must emit envelope`);
+    for (const ac of sk.anchors) {
+      assert.ok(ac.i >= sk.envelope.startIdx && ac.i <= sk.envelope.endIdx - 3, `${sk.regime} anchor ${ac.i} outside span`);
+      const railPx = ac.kind === 'res' ? sk.envelope.upper[ac.i] : sk.envelope.lower[ac.i];
+      assert.equal(ac.linePrice, railPx, `${sk.regime} anchor must sit strictly on drawn rail`);
+    }
+    if (isPivotRail) {
+      assert.ok(sk.stats.winCount >= 4, `${sk.regime} requires >= 4 (2+2) verified swing touches`);
+      assert.deepEqual(new Set(sk.anchors.map((a) => a.kind)), new Set(['sup', 'res']));
+    }
+  };
+
+  const boxBars = makeBoxSeries(120);
+  const box = calcSkeleton(boxBars, { code: '601398.SH' });
   assert.equal(box.regime, 'BOX_RANGE');
   assert.equal(box.pairState, 'RANGE_OSC');
   assert.equal(box.levels?.upperLabel, '箱顶');
   assert.equal(box.levels?.lowerLabel, '箱底');
+  assertCleanEnvelope(box, true);
+
+  // Blow-off spike inside span must not be quantile-clipped into a lower-ceiling fake box
+  const spikedBox = boxBars.map((b, idx) => (idx === boxBars.length - 14 ? mkBar(idx, 16.2, 18.85, 16.0, 18.40) : b));
+  const skSpiked = calcSkeleton(spikedBox, { code: '601398.SH' });
+  if (skSpiked.regime === 'BOX_RANGE') assert.ok(skSpiked.envelope.startIdx > spikedBox.length - 14 || skSpiked.envelope.upperPrice >= 18.20);
 
   const boll = calcSkeleton(makeBollBandSeries(110), { code: '600036.SH' });
   assert.equal(boll.regime, 'BOLL_BAND');
   assert.equal(boll.envelope?.kind, 'boll');
+  assertCleanEnvelope(boll, false);
 
   const upCh = calcSkeleton(makeLogChannelSeries(130, 0.0038), { code: '600519.SH' });
   assert.equal(upCh.regime, 'SLOPE_CHANNEL');
   assert.equal(upCh.direction, 'bull');
   assert.equal(upCh.winnerLabel, '上升通道');
+  assertCleanEnvelope(upCh, true);
 
   const dnCh = calcSkeleton(makeLogChannelSeries(130, -0.0038), { code: '002594.SZ' });
   assert.equal(dnCh.regime, 'SLOPE_CHANNEL');
   assert.equal(dnCh.direction, 'bear');
   assert.equal(dnCh.winnerLabel, '下降通道');
+  assertCleanEnvelope(dnCh, true);
 });
 
 test('skeleton_calc v2: Sim Replay PIT swingPct anti-lookahead & one-word locked-board + ETF 3-dec handling', () => {
@@ -504,6 +527,6 @@ test('static guards: skeleton_calc.js, skeleton_render.js & skeleton_section.js 
     assert.deepEqual(src.match(/#[0-9a-fA-F]{3,8}\b/g) || [], [], `${name} must have zero raw hex`);
     assert.deepEqual(src.match(/rgba?\([^)]*\)/g) || [], [], `${name} must have zero raw rgb/rgba`);
     const imps = [...src.matchAll(/from\s+['"](\.[^'"]+)['"]/g)].map((m) => m[1]);
-    for (const spec of imps) assert.ok(spec.endsWith('?v=0.9.75'), `${name} import ${spec} missing ?v=0.9.75`);
+    for (const spec of imps) assert.ok(spec.endsWith('?v=0.9.76'), `${name} import ${spec} missing ?v=0.9.76`);
   }
 });

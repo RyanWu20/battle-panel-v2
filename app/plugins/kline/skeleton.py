@@ -24,7 +24,7 @@ FAST_CANDIDATES, SLOW_CANDIDATES, MA_CANDIDATES = _SM.FAST_CANDIDATES, _SM.SLOW_
 SLOW_COLINEAR_PAIRS, FAST_COLINEAR_PAIRS = _SM.SLOW_COLINEAR_PAIRS, _SM.FAST_COLINEAR_PAIRS
 REGIME_CN, PAIR_STATE_CN, FAMILY_CN = _SM.REGIME_CN, _SM.PAIR_STATE_CN, _SM.FAMILY_CN
 _round_n, _limit_pct_of, _is_etf_code = _SM.round_n, _SM.limit_pct_of, _SM.is_etf_code
-_quantile_sorted, _calc_ma, _calc_bbi, _fit_log_channel = _SM.quantile_sorted, _SM.calc_ma, _SM.calc_bbi, _SM.fit_log_channel
+_calc_ma, _calc_bbi, _fit_best_envelope = _SM.calc_ma, _SM.calc_bbi, _SM.fit_best_envelope
 
 
 def clear_skeleton_cache() -> None:
@@ -95,17 +95,6 @@ def analyze_skeleton_bars(
         sd = math.sqrt(sum((cs[j] - mu) ** 2 for j in range(i - 19, i + 1)) / 20.0)
         boll_up[i], boll_dn[i] = mu + 2.0 * sd, mu - 2.0 * sd
 
-    causal_box: List[Optional[Tuple[float, float, float]]] = [None] * n
-    causal_chan: List[Optional[Dict[str, float]]] = [None] * n
-    for i in range(22, n):
-        b0 = max(0, i - BOX_WIN)
-        if i - b0 >= 20:
-            b_hi, b_lo = _quantile_sorted(sorted(hs[b0:i]), 0.90), _quantile_sorted(sorted(ls[b0:i]), 0.10)
-            causal_box[i] = (b_hi, 0.5 * (b_hi + b_lo), b_lo)
-        c0 = max(0, i - CHAN_WIN)
-        if i - c0 >= 24:
-            causal_chan[i] = _fit_log_channel(log_c, log_h, log_l, c0, i)
-
     K = CONFIRM_BARS
     ma_events: Dict[str, List[Tuple[int, int, str, float, float, float]]] = {}
     cross_pref: Dict[str, List[int]] = {}
@@ -150,14 +139,7 @@ def analyze_skeleton_bars(
         ma_events[key] = evs
 
     boll_evs: List[Tuple[int, int, str, float, float]] = []
-    box_evs: List[Tuple[int, int, str, float, float]] = []
-    chan_evs: List[Tuple[int, int, str, float, float]] = []
-    chan_cross = [0] * (n + 1)
-    l_bu = l_bx = l_ch = -99
-    for i in range(1, n):
-        c1, c0 = causal_chan[i], causal_chan[i - 1]
-        chan_cross[i + 1] = chan_cross[i] + (1 if (c1 and c0 and (cs[i] - c1["mid_proj"]) * (cs[i - 1] - c0["mid_proj"]) < 0) else 0)
-
+    l_bu = -99
     for u in range(22, n - K):
         if locked[u]:
             continue
@@ -172,30 +154,6 @@ def analyze_skeleton_bars(
                 dp_v, bk = max(hs[u] - ls[j] for j in range(u + 1, u + K + 1)), max(cs[j] - float(boll_up[j]) for j in range(u + 1, u + K + 1))  # type: ignore[arg-type]
                 boll_evs.append((u, 1 if (dp_v >= 0.85 * au and bk <= 0.65 * au) else (-1 if bk > 0.75 * au else 0), "res", hs[u], bu_v))
                 l_bu = u
-        cb = causal_box[u]
-        if u - l_bx >= TOUCH_COOLDOWN and cb is not None:
-            b_hi, _, b_lo = cb
-            if ls[u] <= b_lo + 0.38 * au:
-                rb, bk = max(hs[j] - ls[u] for j in range(u + 1, u + K + 1)), min(cs[j] - b_lo for j in range(u + 1, u + K + 1))
-                box_evs.append((u, 1 if (rb >= 0.80 * au and bk >= -0.65 * au) else (-1 if bk < -0.80 * au else 0), "sup", ls[u], b_lo))
-                l_bx = u
-            elif hs[u] >= b_hi - 0.38 * au:
-                dp_v, bk = max(hs[u] - ls[j] for j in range(u + 1, u + K + 1)), max(cs[j] - b_hi for j in range(u + 1, u + K + 1))
-                box_evs.append((u, 1 if (dp_v >= 0.80 * au and bk <= 0.65 * au) else (-1 if bk > 0.80 * au else 0), "res", hs[u], b_hi))
-                l_bx = u
-        cc = causal_chan[u]
-        if u - l_ch >= TOUCH_COOLDOWN and cc is not None:
-            cu_v, cd_v = cc["up_proj"], cc["dn_proj"]
-            if ls[u] <= cd_v + 0.38 * au:
-                rb = max(hs[j] - (causal_chan[j]["dn_proj"] if causal_chan[j] is not None else cd_v) for j in range(u + 1, u + K + 1))  # type: ignore[index]
-                bk = min(cs[j] - (causal_chan[j]["dn_proj"] if causal_chan[j] is not None else cd_v) for j in range(u + 1, u + K + 1))  # type: ignore[index]
-                chan_evs.append((u, 1 if (rb >= 0.80 * au and bk >= -0.75 * au) else (-1 if bk < -0.90 * au else 0), "sup", ls[u], cd_v))
-                l_ch = u
-            elif hs[u] >= cu_v - 0.38 * au:
-                dp_v = max((causal_chan[j]["up_proj"] if causal_chan[j] is not None else cu_v) - ls[j] for j in range(u + 1, u + K + 1))  # type: ignore[index]
-                bk = max(cs[j] - (causal_chan[j]["up_proj"] if causal_chan[j] is not None else cu_v) for j in range(u + 1, u + K + 1))  # type: ignore[index]
-                chan_evs.append((u, 1 if (dp_v >= 0.80 * au and bk <= 0.75 * au) else (-1 if bk > 0.90 * au else 0), "res", hs[u], cu_v))
-                l_ch = u
 
     t = last_i = n - 1
     last_c, last_atr = cs[t], atr[t]
@@ -272,41 +230,23 @@ def analyze_skeleton_bars(
         fast_rows.sort(key=lambda r: -r["rawScore"])
         _SM.dedup_colinear(fast_rows, FAST_COLINEAR_PAIRS)
 
+    box_fit: Optional[Dict[str, Any]] = None
+    chan_fit: Optional[Dict[str, Any]] = None
     if norm_mode != "ma_only":
-        cb_now = causal_box[t]
-        if cb_now is not None and t >= 26:
-            b_hi, b_mid, b_lo = cb_now
-            box_brk = cs[t] > b_hi + 1.15 * atr[t] or cs[t] < b_lo - 1.15 * atr[t]
-            nb = min(BOX_WIN, t)
-            amp, aatr = (b_hi - b_lo) / max(1e-6, b_mid), (b_hi - b_lo) / atr[t]
-            bevs = [e for e in box_evs if max(0, t - nb) <= e[0] <= t - K]
-            btot, bwins, bfails = len(bevs), sum(1 for e in bevs if e[1] == 1), sum(1 for e in bevs if e[1] == -1)
-            sw_cnt, rw_cnt = sum(1 for e in bevs if e[1] == 1 and e[2] == "sup"), sum(1 for e in bevs if e[1] == 1 and e[2] == "res")
-            contain = sum(1 for k in range(t - nb, t + 1) if (b_lo - 0.35 * atr[k]) <= cs[k] <= (b_hi + 0.35 * atr[k])) / (nb + 1.0)
-            dr_b = abs(cs[t] - cs[t - nb]) / max(1e-6, b_hi - b_lo)
-            box_sc = max(0.0, min(98.0, ((bwins + 1.6 * 0.35) / (btot + 1.6)) * 42.0 + contain * 26.0 + min(20.0, (sw_cnt + rw_cnt) * 5.2) + max(0.0, (0.30 - er30) * 40.0) - max(0.0, (dr_b - 0.55) * 26.0) - bfails * 5.0)) if (not box_brk and 0.045 <= amp <= 0.34 and 2.1 <= aatr <= 9.5 and sw_cnt >= 1 and rw_cnt >= 1 and er30 <= 0.30) else 0.0
-            if box_sc > 0:
-                env_rows.append({"key": "box", "label": "水平箱体", "family": "BOX", "familyCn": FAMILY_CN["BOX"], "effPeriod": BOX_WIN, "regime": "BOX_RANGE", "role": "rail", "score": _round_n(box_sc, 1), "rawScore": box_sc, "wins": bwins, "tests": btot, "winRatePct": _round_n((bwins / btot) * 100.0, 1) if btot else 0.0, "whipRatePct": 0.0, "price": _round_n(b_mid, dec), "distPct": _round_n(((cs[t] - b_mid) / b_mid) * 100.0, 2)})
+        box_fit = _fit_best_envelope(False, cs, hs, ls, log_c, log_h, log_l, atr, locked, path_pref, above_pref["ma20"], first_valid["ma20"], lb, er30, K)
+        if box_fit is not None:
+            b_mid, box_sc, bwins, btot = box_fit["bMid"], box_fit["rawScore"], box_fit["winCnt"], box_fit["tests"]
+            env_rows.append({"key": "box", "label": "水平箱体", "family": "BOX", "familyCn": FAMILY_CN["BOX"], "effPeriod": box_fit["span"], "regime": "BOX_RANGE", "role": "rail", "score": _round_n(box_sc, 1), "rawScore": box_sc, "wins": bwins, "tests": btot, "winRatePct": _round_n((bwins / btot) * 100.0, 1) if btot else 0.0, "whipRatePct": 0.0, "price": _round_n(b_mid, dec), "distPct": _round_n(((cs[t] - b_mid) / b_mid) * 100.0, 2)})
 
-        cc_now = causal_chan[t]
-        if cc_now is not None and t >= 28:
-            chan_brk = cs[t] > cc_now["up_proj"] + 1.15 * atr[t] or cs[t] < cc_now["dn_proj"] - 1.15 * atr[t]
-            nc = min(CHAN_WIN, t)
-            cevs = [e for e in chan_evs if max(0, t - nc) <= e[0] <= t - K]
-            ctot, cwins, cfails = len(cevs), sum(1 for e in cevs if e[1] == 1), sum(1 for e in cevs if e[1] == -1)
-            c_sw, c_rw = sum(1 for e in cevs if e[1] == 1 and e[2] == "sup"), sum(1 for e in cevs if e[1] == 1 and e[2] == "res")
-            mflips = chan_cross[t + 1] - chan_cross[t - nc + 1]
-            m20_s0 = max(t - nc, first_valid["ma20"])
-            m20_coh = abs((above_pref["ma20"][t + 1] - above_pref["ma20"][m20_s0]) / max(1, t - m20_s0 + 1) - 0.5) * 2.0
-            cwa = (cs[t] * cc_now["width_pct"]) / atr[t]
-            ch_sc = max(0.0, min(98.0, ((cwins + 1.6 * 0.35) / (ctot + 1.6)) * 42.0 + cc_now["contain"] * 24.0 + min(10.0, cc_now["r2"] * 16.0) + min(20.0, (c_sw + c_rw) * 5.4) + min(10.0, mflips * 2.0) - max(0.0, (er30 - 0.36) * 45.0) - max(0.0, (m20_coh - 0.55) * 38.0) - cfails * 5.0)) if (not chan_brk and abs(cc_now["drift"]) >= 0.055 and cc_now["r2"] >= 0.38 and cc_now["contain"] >= 0.78 and 1.8 <= cwa <= 8.0 and c_sw >= 1 and c_rw >= 1 and mflips >= 2) else 0.0
-            if ch_sc > 0:
-                mp = cc_now["mid_proj"]
-                env_rows.append({"key": "channel", "label": "上升通道" if cc_now["slope"] >= 0 else "下降通道", "family": "CHANNEL", "familyCn": FAMILY_CN["CHANNEL"], "effPeriod": CHAN_WIN, "regime": "SLOPE_CHANNEL", "role": "rail", "score": _round_n(ch_sc, 1), "rawScore": ch_sc, "wins": cwins, "tests": ctot, "winRatePct": _round_n((cwins / ctot) * 100.0, 1) if ctot else 0.0, "whipRatePct": _round_n((mflips / max(1, nc)) * 100.0, 1), "price": _round_n(mp, dec), "distPct": _round_n(((cs[t] - mp) / mp) * 100.0, 2)})
+        chan_fit = _fit_best_envelope(True, cs, hs, ls, log_c, log_h, log_l, atr, locked, path_pref, above_pref["ma20"], first_valid["ma20"], lb, er30, K)
+        if chan_fit is not None:
+            mp, ch_sc, cwins, ctot = chan_fit["bMid"], chan_fit["rawScore"], chan_fit["winCnt"], chan_fit["tests"]
+            env_rows.append({"key": "channel", "label": "上升通道" if chan_fit["slope"] >= 0 else "下降通道", "family": "CHANNEL", "familyCn": FAMILY_CN["CHANNEL"], "effPeriod": chan_fit["span"], "regime": "SLOPE_CHANNEL", "role": "rail", "score": _round_n(ch_sc, 1), "rawScore": ch_sc, "wins": cwins, "tests": ctot, "winRatePct": _round_n((cwins / ctot) * 100.0, 1) if ctot else 0.0, "whipRatePct": _round_n((chan_fit["mflips"] / max(1, chan_fit["span"])) * 100.0, 1), "price": _round_n(mp, dec), "distPct": _round_n(((cs[t] - mp) / mp) * 100.0, 2)})
 
         if boll_up[t] is not None and m20[t] is not None:
             boll_brk = t >= 1 and boll_up[t - 1] is not None and boll_dn[t - 1] is not None and (cs[t] > float(boll_up[t - 1]) + 1.15 * atr[t - 1] or cs[t] < float(boll_dn[t - 1]) - 1.15 * atr[t - 1])  # type: ignore[arg-type]
-            blevs = [e for e in boll_evs if w0 <= e[0] <= t - K]
+            b_lo_idx = max(19, w0)
+            blevs = [e for e in boll_evs if b_lo_idx <= e[0] <= t - K]
             bltot, blwins, blfails = len(blevs), sum(1 for e in blevs if e[1] == 1), sum(1 for e in blevs if e[1] == -1)
             bsup, bres = sum(1 for e in blevs if e[1] == 1 and e[2] == "sup"), sum(1 for e in blevs if e[1] == 1 and e[2] == "res")
             m20_whip = (cross_pref["ma20"][t + 1] - cross_pref["ma20"][w0 + 1]) / max(1, W)
@@ -390,33 +330,30 @@ def analyze_skeleton_bars(
         overext = bool(abs(last_c - s_raw_now) > max(2.6 * last_atr, 0.11 * s_raw_now))
         fast_line_obj = {"key": fk, "label": fast_win["label"], "family": fast_win["family"], "familyCn": fast_win["familyCn"], "effPeriod": fast_win["effPeriod"], "score": fast_win["score"], "wins": fast_win["wins"], "tests": fast_win["tests"], "winRatePct": fast_win["winRatePct"], "whipRatePct": fast_win["whipRatePct"], "price": fast_win["price"], "distPct": fast_win["distPct"], "values": f_vals}
         slow_line_obj = {"key": sk_key, "label": slow_win["label"], "family": slow_win["family"], "familyCn": slow_win["familyCn"], "effPeriod": slow_win["effPeriod"], "score": slow_win["score"], "wins": slow_win["wins"], "tests": slow_win["tests"], "winRatePct": slow_win["winRatePct"], "whipRatePct": slow_win["whipRatePct"], "price": slow_win["price"], "distPct": slow_win["distPct"], "defensePrice": def_px, "values": s_vals}
-    elif cur_reg == "BOX_RANGE":
+    elif cur_reg == "BOX_RANGE" and box_fit is not None:
         pair_state, direction = "RANGE_OSC", "neutral"
-        b0 = max(0, last_i - BOX_WIN)
-        b_hi, b_mid, b_lo = causal_box[last_i] if causal_box[last_i] is not None else (_quantile_sorted(sorted(hs[b0:last_i]), 0.90), 0.0, _quantile_sorted(sorted(ls[b0:last_i]), 0.10))  # type: ignore[misc]
-        if causal_box[last_i] is None:
-            b_mid = 0.5 * (b_hi + b_lo)
+        b0, b_hi, b_mid, b_lo = box_fit["s0"], box_fit["bHi"], box_fit["bMid"], box_fit["bLo"]
         up_m, md_m, dn_m = map_raw([_round_n(b_hi, dec) if k >= b0 else None for k in range(n)]), map_raw([_round_n(b_mid, dec) if k >= b0 else None for k in range(n)]), map_raw([_round_n(b_lo, dec) if k >= b0 else None for k in range(n)])
         dyn_raw = list(md_m)
         bias_pct = ((last_c - b_mid) / b_mid) * 100.0 if b_mid > 0 else 0.0
         envelope = {"kind": "box", "startIdx": bars[b0]["raw_idx"], "endIdx": bars[last_i]["raw_idx"], "upper": up_m, "mid": md_m, "lower": dn_m, "upperPrice": _round_n(b_hi, dec), "midPrice": _round_n(b_mid, dec), "lowerPrice": _round_n(b_lo, dec), "widthPct": _round_n(((b_hi - b_lo) / max(1e-6, b_mid)) * 100.0, 2), "slopePctPerBar": 0.0, "r2": 0.0}
-    elif cur_reg == "SLOPE_CHANNEL":
+    elif cur_reg == "SLOPE_CHANNEL" and chan_fit is not None:
         pair_state = "RANGE_OSC"
-        c0 = max(0, last_i - CHAN_WIN)
-        fit = causal_chan[last_i] if causal_chan[last_i] is not None else _fit_log_channel(log_c, log_h, log_l, c0, last_i)
-        if fit is not None:
-            direction = "bull" if fit["slope"] >= 0 else "bear"
-            up_a, md_a, dn_a = [None] * n, [None] * n, [None] * n
-            for j in range(n - c0):
-                ly = fit["ym"] + fit["slope"] * (j - fit["xm"])
-                md_a[c0 + j], up_a[c0 + j], dn_a[c0 + j] = _round_n(math.exp(ly), dec), _round_n(math.exp(ly + fit["up_off"]), dec), _round_n(math.exp(ly + fit["dn_off"]), dec)
-            md_m = map_raw(md_a)
-            dyn_raw = list(md_m)
-            bias_pct = ((last_c - fit["mid_proj"]) / fit["mid_proj"]) * 100.0 if fit["mid_proj"] > 0 else 0.0
-            envelope = {"kind": "channel", "startIdx": bars[c0]["raw_idx"], "endIdx": bars[last_i]["raw_idx"], "upper": map_raw(up_a), "mid": md_m, "lower": map_raw(dn_a), "upperPrice": up_a[last_i], "midPrice": md_a[last_i], "lowerPrice": dn_a[last_i], "widthPct": _round_n(fit["width_pct"] * 100.0, 2), "slopePctPerBar": _round_n(fit["slope"] * 100.0, 3), "r2": _round_n(fit["r2"], 3)}
+        c0 = chan_fit["s0"]
+        direction = "bull" if chan_fit["slope"] >= 0 else "bear"
+        up_a: List[Optional[float]] = [None] * n
+        md_a: List[Optional[float]] = [None] * n
+        dn_a: List[Optional[float]] = [None] * n
+        for j in range(n - c0):
+            ly = chan_fit["ym"] + chan_fit["slope"] * (j - chan_fit["xm"])
+            md_a[c0 + j], up_a[c0 + j], dn_a[c0 + j] = _round_n(math.exp(ly), dec), _round_n(math.exp(ly + chan_fit["upOff"]), dec), _round_n(math.exp(ly + chan_fit["dnOff"]), dec)
+        md_m = map_raw(md_a)
+        dyn_raw = list(md_m)
+        bias_pct = ((last_c - chan_fit["bMid"]) / chan_fit["bMid"]) * 100.0 if chan_fit["bMid"] > 0 else 0.0
+        envelope = {"kind": "channel", "startIdx": bars[c0]["raw_idx"], "endIdx": bars[last_i]["raw_idx"], "upper": map_raw(up_a), "mid": md_m, "lower": map_raw(dn_a), "upperPrice": up_a[last_i], "midPrice": md_a[last_i], "lowerPrice": dn_a[last_i], "widthPct": _round_n(chan_fit["widthPct"] * 100.0, 2), "slopePctPerBar": _round_n(chan_fit["slope"] * 100.0, 3), "r2": _round_n(chan_fit["r2"], 3)}
     elif cur_reg == "BOLL_BAND" and boll_up[last_i] is not None and m20[last_i] is not None:
         pair_state = "RANGE_OSC"
-        b0 = max(19, n - lb)
+        b0 = max(19, last_i - lb)
         bu_l, md_l, bd_l = float(boll_up[last_i]), float(m20[last_i]), float(boll_dn[last_i])  # type: ignore[arg-type]
         pv3 = m20[max(0, last_i - 3)]
         direction = "bull" if (last_c >= md_l and (pv3 is None or md_l >= float(pv3) * 0.998)) else ("bear" if last_c < md_l else "neutral")
@@ -440,9 +377,17 @@ def analyze_skeleton_bars(
         filt_f = [e for e in f_wins if all(abs(e[0] - s[0]) >= 3 for s in sel_s)]
         sel_f = filt_f[-((5 - len(sel_s)) if len(sel_s) >= 2 else 3):]
         raw_anc = sorted([(e[0], e[2], e[3], e[4], "slow", sk_key) for e in sel_s] + [(e[0], e[2], e[3], e[4], "fast", fk) for e in sel_f], key=lambda item: item[0])
-    elif cur_reg in ("BOX_RANGE", "SLOPE_CHANNEL", "BOLL_BAND"):
-        ev_pool = box_evs if cur_reg == "BOX_RANGE" else (chan_evs if cur_reg == "SLOPE_CHANNEL" else boll_evs)
-        e_wins = [e for e in ev_pool if win_lo <= e[0] <= win_hi and e[1] == 1]
+    elif cur_reg == "BOX_RANGE" and box_fit is not None:
+        e_wins = box_fit["wins"]
+        win_total = len(e_wins)
+        raw_anc = [(e[0], e[2], e[3], e[4], "rail", cur_key) for e in _SM.select_balanced_rail_wins(e_wins, 5)]
+    elif cur_reg == "SLOPE_CHANNEL" and chan_fit is not None:
+        e_wins = chan_fit["wins"]
+        win_total = len(e_wins)
+        raw_anc = [(e[0], e[2], e[3], e[4], "rail", cur_key) for e in _SM.select_balanced_rail_wins(e_wins, 5)]
+    elif cur_reg == "BOLL_BAND":
+        b_lo_idx = max(19, last_i - lb)
+        e_wins = [e for e in boll_evs if b_lo_idx <= e[0] <= win_hi and e[1] == 1]
         win_total = len(e_wins)
         raw_anc = [(e[0], e[2], e[3], e[4], "rail", cur_key) for e in _SM.select_balanced_rail_wins(e_wins, 5)]
 
@@ -513,14 +458,13 @@ def build_skeleton(
 
     if sim_replay and raw_bars:
         sim_c = _C._sim_context(ctx)
-        cut_d8 = _C._d8(getattr(sim_c, "as_of_date", "") or getattr(sim_c, "daily_watermark", ""))
-        if len(cut_d8) == 8:
-            raw_bars = [
-                b for b in raw_bars
-                if isinstance(b, dict)
-                and len(d8 := (_C._d8(b.get("t8")) or _C._d8(b.get("t")) or _C._d8(b.get("date")))) == 8
-                and d8 <= cut_d8
-            ]
+        cut_d8 = _C._d8(getattr(sim_c, "as_of_date", "")) or _C._d8(getattr(sim_c, "daily_watermark", ""))
+        raw_bars = [
+            b for b in raw_bars
+            if isinstance(b, dict)
+            and len(d8 := (_C._d8(b.get("t8")) or _C._d8(b.get("t")) or _C._d8(b.get("date")))) == 8
+            and d8 <= cut_d8
+        ] if len(cut_d8) == 8 else []
 
     res = analyze_skeleton_bars(raw_bars, code=canon_code, period=p, mode=norm_mode, lookback=lb)
     asof = _C._d8_dash(raw_bars[-1].get("t") or raw_bars[-1].get("date")) if raw_bars else ""

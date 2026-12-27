@@ -1,5 +1,5 @@
 /** K线 v2 副图指标临时划线管理器（paneIndex >= 1 按需挂载，不持久化，纯 ESM）。 */
-import { patchDrawingManager } from './drawings_craft.js?v=0.9.75';
+import { patchDrawingManager } from './drawings_craft.js?v=0.9.76';
 
 export function createSubPaneDrawings(opts) {
   const { getLc, getBars, barAtX, pal, isVisible, getTool, isPin, onExitTool, onTextEdit } = opts || {};
