@@ -1,8 +1,8 @@
 /** K线 v2 自适应快慢双轨骨架 v2 主图高质感图元（快慢双轨多空云带、包络轨、触点实证微签防碰撞与右侧三向避让胶囊签，纯 ESM，零裸色值）。 */
-import { withCanvasAlpha } from './theme.js?v=0.9.77';
-import { aCircle, aFill, aStroke, aText, clamp, collectRuns, drawOrb, fillQuad, makeBmPrimitive, roundRectPath, strokeLine, traceSmooth, visibleBounds } from './candle_trend_render.js?v=0.9.77';
-import { layoutRightPills } from './overlay_lines.js?v=0.9.77';
-import { drawSmoothLineRuns } from './sub_render.js?v=0.9.77';
+import { withCanvasAlpha } from './theme.js?v=0.9.78';
+import { aCircle, aFill, aStroke, aText, clamp, collectRuns, drawOrb, fillQuad, makeBmPrimitive, roundRectPath, strokeLine, traceSmooth, visibleBounds } from './candle_trend_render.js?v=0.9.78';
+import { layoutRightPills } from './overlay_lines.js?v=0.9.78';
+import { drawSmoothLineRuns } from './sub_render.js?v=0.9.78';
 
 const fmtP = (v, isEtf) => (Number.isFinite(v) ? Number(v).toFixed(isEtf ? 3 : 2) : '');
 const mainPaneH = (ch, fb) => { try { const h = ch?.panes?.()?.[0]?.getHeight?.(); if (h > 0) return h; } catch {} return fb; };
@@ -20,6 +20,29 @@ function strokeStraightSegment(ctx, values, sIdx, eIdx, i0, i1, ts, series, hr, 
   if (orbPx > 0 && k1 === eIdx && x1 * hr <= bmW + 8 * hr) drawOrb(ctx, x1 * hr, y1 * vr, orbPx * hr, col, isDark);
 }
 const pickEnvelopeColor = (fam, dir, pal) => (fam === 'CHANNEL' ? (dir === 'bear' ? pal.down : pal.up) : ((fam === 'BOLL' || fam === 'BOX') ? pal.cyan : pal.dim));
+const pickEnvelopeTone = (fam, dir) => (fam === 'CHANNEL' ? (dir === 'bear' ? 'down' : 'up') : 'cyan');
+const colOfTone = (tone, pal) => (tone === 'warn' ? pal.warn : (tone === 'up' ? pal.up : (tone === 'down' ? pal.down : (tone === 'cyan' ? pal.cyan : (tone === 'purple' ? pal.purple : pal.accent)))));
+
+export function syncScalePillsDom(layer, paneH, stacked) {
+  if (!layer) return;
+  const hPx = `${Math.max(0, Math.round(paneH || 0))}px`;
+  if (layer.style && layer.style.height !== hPx) layer.style.height = hPx;
+  const doc = layer.ownerDocument, items = Array.isArray(stacked) ? stacked : [];
+  while (layer.children && layer.children.length < items.length && doc?.createElement) {
+    const el = doc.createElement('span'); el.className = 'klv2-scale-pill'; layer.appendChild(el);
+  }
+  const chs = layer.children || [];
+  for (let i = 0; i < chs.length; i += 1) {
+    const el = chs[i], it = items[i];
+    if (!it) { if (el.style.display !== 'none') el.style.display = 'none'; continue; }
+    const cls = it.isRes ? 'klv2-scale-pill is-res' : 'klv2-scale-pill', topPx = `${Math.round(it.drawY)}px`, tone = it.tone || 'accent';
+    if (el.style.display !== '') el.style.display = '';
+    if (el.className !== cls) el.className = cls;
+    if (el.dataset && el.dataset.tone !== tone) el.dataset.tone = tone;
+    if (el.style.top !== topPx) el.style.top = topPx;
+    if (el.textContent !== it.text) el.textContent = it.text;
+  }
+}
 function drawSkelPill(ctx, rx, ry, pw, ph, rad, bg, col, lw, isDark, fancy) {
   aFill(ctx, fancy ? (isDark ? 0.88 : 0.92) : 0.92, bg, () => roundRectPath(ctx, rx, ry, pw, ph, rad));
   if (fancy) aFill(ctx, isDark ? 0.17 : 0.12, col, () => roundRectPath(ctx, rx, ry, pw, ph, rad));
@@ -58,7 +81,11 @@ export function layoutAnchorCallouts(items, minX, maxX, minY, maxY, gapX = 4, ga
 }
 
 export function createSkeletonPrimitive(opts) {
-  const ready = (S) => (S.enabled && S.skeleton && S.bars?.length && S.series ? S.chart?.timeScale?.() : null);
+  const ready = (S) => {
+    const ts = (S.enabled && S.skeleton && S.bars?.length && S.series) ? S.chart?.timeScale?.() : null;
+    if (!ts && S.pillLayer) syncScalePillsDom(S.pillLayer, 0, []);
+    return ts;
+  };
   const fastVisibleOf = (S) => S.showFast !== false && S.showTactical !== false;
   return makeBmPrimitive([
     ['bottom', (ctx, S, pal, hr, vr, _bm, ts) => {
@@ -95,26 +122,30 @@ export function createSkeletonPrimitive(opts) {
       ctx.restore();
     }],
     ['normal', (ctx, S, pal, hr, vr, bm, ts) => {
-      const sk = S.skeleton, n = S.bars.length; if (!sk || !n || sk.regime === 'INSUFFICIENT') return;
-      const [i0, i1] = visibleBounds(ts, n); if (i1 < i0) return;
+      const sk = S.skeleton, n = S.bars.length;
+      if (!sk || !n || sk.regime === 'INSUFFICIENT') { if (S.pillLayer) syncScalePillsDom(S.pillLayer, 0, []); return; }
+      const [i0, i1] = visibleBounds(ts, n); if (i1 < i0) { if (S.pillLayer) syncScalePillsDom(S.pillLayer, 0, []); return; }
       const fancy = S.style !== 'classic', isEtf = !!S.isEtf, showFast = fastVisibleOf(S), paneH = mainPaneH(S.chart, bm.height / (vr || 1));
-      const plotW = bm.width / (hr || 1), chipsInsetPx = S.chipsOpen ? Math.round((clamp(plotW * 0.18, 114, 156) + 6) * hr) : Math.round(6 * hr);
+      const edgePadPx = Math.round(4 * hr), fused = S.fusedStruct || null;
+      const resByRole = Object.create(null);
+      (fused?.resonances || []).forEach((r) => { resByRole[r.railRole] = r; });
       const xOf = (idx) => { const c = ts.logicalToCoordinate(idx); return c == null ? null : c * hr; };
       const yOf = (p) => { const c = S.series.priceToCoordinate(p); return c == null ? null : c * vr; };
-      const pills = [], addPill = (yPx, col, text, prio = 1) => {
+      const pills = [], addPill = (yPx, col, tone, text, prio = 1, isRes = false) => {
         const yCss = yPx / (vr || 1);
-        if (Number.isFinite(yCss) && yCss >= 6 && yCss <= paneH - 6) pills.push({ y: yCss, col, text, prio });
+        if (Number.isFinite(yCss) && yCss >= 6 && yCss <= paneH - 6) pills.push({ y: yCss, col, tone, text, prio, isRes });
       };
       const dashSoft = [Math.max(2, Math.round(3.5 * hr)), Math.max(2, Math.round(3.5 * hr))];
       ctx.save(); ctx.lineCap = ctx.lineJoin = 'round';
 
       if (sk.regime === 'NOISY') {
+        if (S.pillLayer) syncScalePillsDom(S.pillLayer, paneH, []);
         const badgeTxt = '当前股性散乱 · 无显著操盘线';
         ctx.font = `600 ${Math.max(9, Math.round(9.5 * vr))}px ui-monospace, SFMono-Regular, Consolas, sans-serif`;
         ctx.textBaseline = 'middle'; ctx.textAlign = 'right';
         const padX = Math.round(7 * hr), ph = Math.round(17 * vr), rad = Math.round(4 * Math.min(hr, vr));
         const pw = Math.round((ctx.measureText ? ctx.measureText(badgeTxt).width : badgeTxt.length * 10 * hr) + padX * 2);
-        const rx = Math.max(Math.round(6 * hr), Math.round(bm.width - chipsInsetPx - pw - 4 * hr)), ry = Math.round(10 * vr);
+        const rx = Math.max(Math.round(6 * hr), Math.round(bm.width - edgePadPx - pw - 4 * hr)), ry = Math.round(10 * vr);
         drawSkelPill(ctx, rx, ry, pw, ph, rad, pal.card2, pal.dim, Math.max(1, Math.round(hr)), pal.isDark, fancy);
         aText(ctx, 0.90, pal.dim, badgeTxt, rx + pw - padX, ry + ph * 0.53);
         ctx.restore();
@@ -125,7 +156,7 @@ export function createSkeletonPrimitive(opts) {
       const env = S.showRails !== false ? sk.envelope : null;
 
       if (env && Array.isArray(env.upper) && Array.isArray(env.lower)) {
-        const rCol = pickEnvelopeColor(sk.family, sk.direction, pal), sI = env.startIdx ?? 0, eI = env.endIdx ?? (n - 1);
+        const rCol = pickEnvelopeColor(sk.family, sk.direction, pal), rTone = pickEnvelopeTone(sk.family, sk.direction), sI = env.startIdx ?? 0, eI = env.endIdx ?? (n - 1);
         if (env.kind === 'box' || env.kind === 'channel') {
           strokeStraightSegment(ctx, env.upper, sI, eI, i0, i1, ts, S.series, hr, vr, rCol, fancy ? 0.88 : 0.92, 1.75, null, 2.0, bm.width, pal.isDark, fancy);
           strokeStraightSegment(ctx, env.lower, sI, eI, i0, i1, ts, S.series, hr, vr, rCol, fancy ? 0.88 : 0.92, 1.75, null, 2.0, bm.width, pal.isDark, fancy);
@@ -136,29 +167,41 @@ export function createSkeletonPrimitive(opts) {
           if (Array.isArray(env.mid)) drawSmoothLineRuns(ctx, env.mid, n, i0, i1, ts, S.series, hr, vr, rCol, fancy ? 0.40 : 0.46, 1.05, { dash: dashSoft });
         }
         if (sk.levels) {
-          const yUp = yOf(sk.levels.upperPrice), yDn = yOf(sk.levels.lowerPrice);
-          if (yUp != null) addPill(yUp, rCol, `${sk.levels.upperLabel} ${fmtP(sk.levels.upperPrice, isEtf)}`, 0);
-          if (yDn != null) addPill(yDn, rCol, `${sk.levels.lowerLabel} ${fmtP(sk.levels.lowerPrice, isEtf)}`, 0);
+          const yUp = yOf(sk.levels.upperPrice), yDn = yOf(sk.levels.lowerPrice), rU = resByRole.upper, rL = resByRole.lower;
+          if (yUp != null) addPill(yUp, rU ? pal.warn : rCol, rU ? 'warn' : rTone, rU ? rU.pillText : `${sk.levels.upperLabel} ${fmtP(sk.levels.upperPrice, isEtf)}`, rU ? 0 : 1, !!rU);
+          if (yDn != null) addPill(yDn, rL ? pal.warn : rCol, rL ? 'warn' : rTone, rL ? rL.pillText : `${sk.levels.lowerLabel} ${fmtP(sk.levels.lowerPrice, isEtf)}`, rL ? 0 : 1, !!rL);
         }
       } else if (sk.regime === 'TREND_MA' && sk.slowLine) {
         if (Array.isArray(sk.slowLine.values)) strokeContinuousRail(ctx, sk.slowLine.values, n, i0, i1, ts, S.series, hr, vr, slowCol, fancy ? 0.93 : 0.95, 2.25, 2.35, bm.width, pal.isDark, fancy);
         if (showFast && Array.isArray(sk.fastLine?.values)) strokeContinuousRail(ctx, sk.fastLine.values, n, i0, i1, ts, S.series, hr, vr, fastCol, fancy ? 0.88 : 0.92, 1.55, 1.85, bm.width, pal.isDark, fancy);
-        const sl = sk.slowLine, fl = sk.fastLine, ySlow = yOf(sl.price);
-        if (ySlow != null) addPill(ySlow, slowCol, `慢·${sl.label} ${fmtP(sl.price, isEtf)}`, 0);
+        const sl = sk.slowLine, fl = sk.fastLine, ySlow = yOf(sl.price), rS = resByRole.slow, rF = resByRole.fast;
+        if (ySlow != null) addPill(ySlow, slowCol, 'warn', rS ? rS.pillText : `慢·${sl.label} ${fmtP(sl.price, isEtf)}`, rS ? 0 : 1, !!rS);
         if (showFast && fl?.price != null) {
           const yFast = yOf(fl.price);
-          if (yFast != null) addPill(yFast, fastCol, `快·${fl.label} ${fmtP(fl.price, isEtf)}`, 1);
+          if (yFast != null) addPill(yFast, rF ? pal.warn : fastCol, rF ? 'warn' : 'accent', rF ? rF.pillText : `快·${fl.label} ${fmtP(fl.price, isEtf)}`, rF ? 0 : 2, !!rF);
         }
       }
 
+      const xLast = xOf(n - 1);
+      if (xLast != null && xLast <= bm.width + 6 * hr && Array.isArray(fused?.resonances)) {
+        fused.resonances.forEach((r) => {
+          const yr = yOf(r.price);
+          if (yr != null) { aCircle(ctx, 0.24, pal.warn, xLast, yr, 6.2 * hr); aCircle(ctx, 0.92, pal.warn, xLast, yr, 4.0 * hr, Math.max(1, 1.35 * hr)); }
+        });
+      }
+
+      if (Array.isArray(fused?.pills)) {
+        fused.pills.forEach((fp) => { const yp = yOf(fp.price); if (yp != null) addPill(yp, colOfTone(fp.tone, pal), fp.tone, fp.text, fp.prio ?? 2, false); });
+      }
+
       if (S.showDefense !== false && sk.levels?.defensePrice != null) {
-        const defP = sk.levels.defensePrice, yDef = yOf(defP), dCol = sk.direction === 'bear' ? pal.up : pal.down;
-        const xStart = xOf(Math.max(0, n - 8)), xEnd = Math.min(bm.width - chipsInsetPx, (xOf(n - 1) ?? (bm.width * 0.85)) + 16 * hr);
+        const defP = sk.levels.defensePrice, yDef = yOf(defP), dBear = sk.direction === 'bear', dCol = dBear ? pal.up : pal.down;
+        const xStart = xOf(Math.max(0, n - 8)), xEnd = Math.min(bm.width - edgePadPx, (xLast ?? (bm.width * 0.85)) + 20 * hr);
         if (yDef != null && xStart != null && xEnd > xStart) {
           ctx.save(); ctx.setLineDash([Math.max(2, Math.round(2.5 * hr)), Math.max(2, Math.round(2.5 * hr))]);
           withCanvasAlpha(ctx, 0.72, () => { ctx.lineWidth = Math.max(1, 1.15 * hr); strokeLine(ctx, xStart, yDef, xEnd, yDef, dCol); });
           ctx.restore();
-          addPill(yDef, dCol, `${sk.levels.defenseLabel || '破底防守'} ${fmtP(defP, isEtf)}`, 2);
+          addPill(yDef, dCol, dBear ? 'up' : 'down', `${sk.levels.defenseLabel || '破底防守'} ${fmtP(defP, isEtf)}`, 3, false);
         }
       }
 
@@ -185,8 +228,8 @@ export function createSkeletonPrimitive(opts) {
           }
         });
         if (rawTags.length) {
-          const botSafe = Math.round((paneH - (S.chipsOpen ? 24 : 6)) * vr);
-          const laid = layoutAnchorCallouts(rawTags, Math.round(6 * hr), Math.round(bm.width - chipsInsetPx - 6 * hr), Math.round(8 * vr), Math.max(Math.round(40 * vr), botSafe), Math.round(4 * hr), Math.round(3 * vr));
+          const botSafe = Math.round((paneH - 6) * vr);
+          const laid = layoutAnchorCallouts(rawTags, Math.round(6 * hr), Math.round(bm.width - 6 * hr), Math.round(8 * vr), Math.max(Math.round(40 * vr), botSafe), Math.round(4 * hr), Math.round(3 * vr));
           ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
           laid.forEach((it) => {
             if (!it.showTag) return;
@@ -201,25 +244,34 @@ export function createSkeletonPrimitive(opts) {
       }
 
       if (pills.length) {
-        const helperYs = (!S.chipsOpen && Array.isArray(S.helperPrices))
+        const helperYs = Array.isArray(S.helperPrices)
           ? S.helperPrices.map((hp) => S.series.priceToCoordinate(hp)).filter((y) => y != null && Number.isFinite(y)) : [];
-        const structYs = Array.isArray(S.structPrices)
-          ? S.structPrices.map((sp) => S.series.priceToCoordinate(sp)).filter((y) => y != null && Number.isFinite(y)) : [];
         pills.sort((a, b) => a.prio - b.prio);
-        const capped = pills.slice(0, 5), pillH = 15, stacked = layoutRightPills(capped, 6, Math.max(26, paneH - 8), pillH + 3), xLast = xOf(n - 1);
-        ctx.font = `600 ${Math.max(9, Math.round(9.5 * vr))}px ui-monospace, SFMono-Regular, Consolas, sans-serif`;
-        ctx.textBaseline = 'middle'; ctx.textAlign = 'right';
-        const padX = Math.round(5 * hr), ph = Math.round(pillH * vr), rad = Math.round(3.5 * Math.min(hr, vr)), lw = Math.max(1, Math.round(hr));
-        const helperShiftPx = Math.round(88 * hr), structShiftPx = Math.round(104 * hr);
-        stacked.forEach((it) => {
-          const pw = Math.round((ctx.measureText ? ctx.measureText(it.text).width : it.text.length * 6 * hr) + padX * 2);
-          const dodgePx = (helperYs.some((hy) => Math.abs(hy - it.drawY) < pillH + 3) ? helperShiftPx : 0) + (structYs.some((sy) => Math.abs(sy - it.drawY) < pillH + 4) ? structShiftPx : 0);
-          const rx = Math.max(Math.round(4 * hr), Math.round(bm.width - pw - chipsInsetPx - dodgePx)), ry = Math.round(it.drawY * vr - ph * 0.5), yMid = ry + ph * 0.5;
-          if (xLast != null && rx - xLast > 10 * hr) { ctx.save(); ctx.setLineDash(dashSoft); withCanvasAlpha(ctx, 0.28, () => { ctx.lineWidth = Math.max(1, 0.9 * hr); strokeLine(ctx, xLast + 4 * hr, yMid, rx - 2 * hr, yMid, it.col); }); ctx.restore(); }
-          drawSkelPill(ctx, rx, ry, pw, ph, rad, pal.card2, it.col, lw, pal.isDark, fancy);
-          aText(ctx, 0.95, it.col, it.text, rx + pw - padX, ry + ph * 0.53);
-        });
-      }
+        const capped = pills.slice(0, 5), pillH = S.pillLayer ? 18 : 15, stacked = layoutRightPills(capped, 8, Math.max(28, paneH - 10), S.pillLayer ? (pillH + 2) : (pillH + 3));
+        if (S.pillLayer) {
+          syncScalePillsDom(S.pillLayer, paneH, stacked);
+          if (xLast != null && bm.width - xLast > 8 * hr) {
+            ctx.save(); ctx.setLineDash(dashSoft);
+            stacked.forEach((it) => {
+              const yMid = Math.round(it.drawY * vr);
+              withCanvasAlpha(ctx, 0.30, () => { ctx.lineWidth = Math.max(1, 0.9 * hr); strokeLine(ctx, xLast + 4 * hr, yMid, bm.width - hr, yMid, it.col); });
+            });
+            ctx.restore();
+          }
+        } else {
+          ctx.font = `600 ${Math.max(9, Math.round(9.5 * vr))}px ui-monospace, SFMono-Regular, Consolas, sans-serif`;
+          ctx.textBaseline = 'middle'; ctx.textAlign = 'right';
+          const padX = Math.round(5 * hr), ph = Math.round(pillH * vr), rad = Math.round(3.5 * Math.min(hr, vr)), lw = Math.max(1, Math.round(hr)), helperShiftPx = Math.round(88 * hr);
+          stacked.forEach((it) => {
+            const pw = Math.round((ctx.measureText ? ctx.measureText(it.text).width : it.text.length * 6 * hr) + padX * 2);
+            const dodgePx = helperYs.some((hy) => Math.abs(hy - it.drawY) < pillH + 3) ? helperShiftPx : 0;
+            const rx = Math.max(Math.round(4 * hr), Math.round(bm.width - pw - edgePadPx - dodgePx)), ry = Math.round(it.drawY * vr - ph * 0.5), yMid = ry + ph * 0.5;
+            if (xLast != null && rx - xLast > 10 * hr) { ctx.save(); ctx.setLineDash(dashSoft); withCanvasAlpha(ctx, 0.28, () => { ctx.lineWidth = Math.max(1, 0.9 * hr); strokeLine(ctx, xLast + 4 * hr, yMid, rx - 2 * hr, yMid, it.col); }); ctx.restore(); }
+            drawSkelPill(ctx, rx, ry, pw, ph, rad, pal.card2, it.col, lw, pal.isDark, fancy);
+            aText(ctx, 0.95, it.col, it.text, rx + pw - padX, ry + ph * 0.53);
+          });
+        }
+      } else if (S.pillLayer) syncScalePillsDom(S.pillLayer, paneH, []);
       ctx.restore();
     }],
   ], opts, ready, (S) => ({

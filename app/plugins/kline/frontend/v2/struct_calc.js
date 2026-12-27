@@ -233,3 +233,103 @@ export function summarizeStructHud(st, lastClose) {
   const supLb = flip ? '转撑' : (nearSup ? '近撑' : (floor ? '守低' : ''));
   return { resPrice: resP, resLabel: resLb, supPrice: supP, supLabel: supLb, gapCount: gaps.length, lineCount: lines.length + levels.length };
 }
+
+export function fuseSkeletonStruct(barsLike, sk, opts) {
+  const empty = { gaps: [], levels: [], lines: [], resonances: [], pills: [], summary: null };
+  if (!sk?.available || sk.regime === 'INSUFFICIENT') return empty;
+  const o = opts || {}, bars = normBars(barsLike);
+  let lastValid = bars.length - 1; while (lastValid >= 0 && !bars[lastValid].ok) lastValid -= 1;
+  if (lastValid < 12) return empty;
+  const isEtf = !!o.isEtf, dec = isEtf ? 3 : 2, tick = isEtf ? 0.001 : 0.01;
+  const fmtP = (v) => (Number.isFinite(v) ? Number(v).toFixed(dec) : '');
+  const atr = calcCausalAtr(bars, 14), lastC = bars[lastValid].c, lastAtr = Math.max(tick * 2, atr[lastValid] || 0);
+  const tol = Math.max(tick * 2, Math.min(0.48 * lastAtr, 0.012 * lastC));
+  const isEnv = sk.regime === 'BOX_RANGE' || sk.regime === 'SLOPE_CHANNEL' || sk.regime === 'BOLL_BAND';
+
+  const allowStruct = o.showStruct !== false, allowLines = allowStruct && o.showLines !== false, allowLevels = allowStruct && o.showLevels !== false;
+  const rawGaps = o.showGaps === false ? [] : detectUnfilledGaps(bars, atr, { isEtf, maxGapsPerSide: 2 })
+    .filter((g) => Math.abs(g.mid - lastC) / lastC <= 0.32);
+  const rawLevels = allowLevels ? detectKeyLevels(bars, { isEtf, minBreak: 20 }) : [];
+  let pickedLines = [];
+  if (allowLines && !isEnv) {
+    const tLines = detectCausalTrendlines(bars, atr, { isEtf, minTouches: 3, pivotSpan: 3 });
+    const bestLn = tLines.find((l) => l.kind === 'flip')
+      || tLines.filter((l) => l.kind === 'longRes' || l.kind === 'nearRes').sort((a, b) => b.score - a.score)[0] || null;
+    if (bestLn) pickedLines = [bestLn];
+  }
+
+  const rails = [];
+  if (sk.regime === 'TREND_MA') {
+    if (sk.slowLine?.price != null) rails.push({ role: 'slow', label: sk.slowLine.label, price: sk.slowLine.price, tone: 'warn', prio: 1 });
+    if (o.showFast !== false && sk.fastLine?.price != null) rails.push({ role: 'fast', label: sk.fastLine.label, price: sk.fastLine.price, tone: 'accent', prio: 2 });
+  } else if (isEnv && o.showRails !== false && sk.levels) {
+    const rTone = sk.family === 'CHANNEL' ? (sk.direction === 'bear' ? 'down' : 'up') : 'cyan';
+    if (sk.levels.upperPrice != null) rails.push({ role: 'upper', label: sk.levels.upperLabel || '上轨', price: sk.levels.upperPrice, tone: rTone, prio: 1 });
+    if (sk.levels.lowerPrice != null) rails.push({ role: 'lower', label: sk.levels.lowerLabel || '下轨', price: sk.levels.lowerPrice, tone: rTone, prio: 1 });
+  }
+
+  const cands = [];
+  rawGaps.forEach((g, gi) => cands.push({
+    id: `gap:${gi}`, kind: 'gap', shortLabel: g.dir === 'up' ? '缺口撑' : '缺口压',
+    side: g.dir === 'up' ? 'sup' : 'res', price: g.mid,
+    distTo: (p) => (p < g.lo ? g.lo - p : (p > g.hi ? p - g.hi : 0)), ref: g,
+  }));
+  pickedLines.forEach((ln) => cands.push({
+    id: `line:${ln.startIdx}`, kind: ln.kind === 'flip' ? 'flip' : 'resLine',
+    shortLabel: ln.kind === 'flip' ? '转撑' : ln.label, side: ln.kind === 'flip' ? 'sup' : 'res',
+    price: ln.projPrice, distTo: (p) => Math.abs(p - ln.projPrice), ref: ln,
+  }));
+  rawLevels.forEach((lv) => {
+    if (lv.kind === 'climaxFloor') {
+      cands.push({ id: `floor:${lv.startIdx}`, kind: 'climaxFloor', shortLabel: '天量底', side: 'sup', price: lv.price, distTo: (p) => Math.abs(p - lv.price), ref: lv });
+    } else if (lv.kind === 'broken' && lastC >= lv.price - tol) {
+      cands.push({ id: `brk:${lv.startIdx}`, kind: 'broken', shortLabel: '颈线撑', side: 'sup', price: lv.price, distTo: (p) => Math.abs(p - lv.price), ref: lv });
+    }
+  });
+
+  const usedIds = new Set(), resonances = [];
+  if (allowStruct) {
+    for (const rl of rails) {
+      let best = null, bestD = tol + 1;
+      for (const c of cands) {
+        if (usedIds.has(c.id)) continue;
+        if ((rl.role === 'upper' && c.side === 'sup' && c.price < rl.price - tol) || (rl.role === 'lower' && c.side === 'res' && c.price > rl.price + tol)) continue;
+        const d = c.distTo(rl.price);
+        if (d <= tol && d < bestD) { best = c; bestD = d; }
+      }
+      if (best) {
+        usedIds.add(best.id);
+        resonances.push({
+          railRole: rl.role, railLabel: rl.label, structKind: best.kind, structLabel: best.shortLabel,
+          price: rl.price, structPrice: best.price, side: best.side, tone: rl.tone,
+          dist: Number(bestD.toFixed(4)), tag: `★${rl.label}×${best.shortLabel}`,
+          pillText: `★${rl.label}×${best.shortLabel} ${fmtP(rl.price)}`,
+        });
+      }
+    }
+  }
+
+  const levels = rawLevels.filter((lv) => {
+    if (lv.kind === 'climaxFloor') return !usedIds.has(`floor:${lv.startIdx}`);
+    if (lv.kind === 'broken') return !isEnv;
+    return false;
+  });
+
+  const pills = [];
+  pickedLines.forEach((ln) => {
+    if (usedIds.has(`line:${ln.startIdx}`)) return;
+    const isF = ln.kind === 'flip';
+    pills.push({ price: ln.projPrice, tone: isF ? 'up' : (ln.kind === 'longRes' ? 'purple' : 'warn'), text: `${isF ? '原压转撑' : ln.label} ${fmtP(ln.projPrice)}`, prio: isF ? 1 : 2 });
+  });
+  levels.forEach((lv) => {
+    if (lv.kind === 'climaxFloor') pills.push({ price: lv.price, tone: 'cyan', text: `天量守低 ${fmtP(lv.price)}`, prio: 2 });
+  });
+  let upG = 0, dnG = 0;
+  rawGaps.forEach((g, gi) => {
+    if (usedIds.has(`gap:${gi}`) || Math.abs(g.mid - lastC) / lastC > 0.16) return;
+    if (g.dir === 'up' && upG < 1) { upG += 1; pills.push({ price: g.mid, tone: 'up', text: `↑缺口 ${fmtP(g.lo)}-${fmtP(g.hi)}`, prio: 4 }); }
+    else if (g.dir === 'down' && dnG < 1) { dnG += 1; pills.push({ price: g.mid, tone: 'down', text: `↓缺口 ${fmtP(g.lo)}-${fmtP(g.hi)}`, prio: 4 }); }
+  });
+
+  return { gaps: rawGaps, levels, lines: pickedLines, resonances, pills, summary: summarizeStructHud({ gaps: rawGaps, levels, lines: pickedLines }, lastC) };
+}

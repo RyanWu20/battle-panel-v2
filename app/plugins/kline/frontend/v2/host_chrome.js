@@ -1,9 +1,9 @@
 /** K线 v2 工作台 DOM 骨架、顶栏、左侧栏、内联 HUD、键盘精灵搜股与 Toast。 */
-import { DRAW_TOOLS } from './drawings.js?v=0.9.77';
-import { DRAW_ACT_SVGS } from './drawings_ui.js?v=0.9.77';
-import { formatTplCycleHint, isIntradayPeriod, isStockCode, MINUTE_PERIODS, TPL_GLYPHS } from './store.js?v=0.9.77';
-import { ratioText } from './data_cache.js?v=0.9.77';
-import { clampPop, esc, fmt as fmtPx, fmtPct, lsGet, num } from './theme.js?v=0.9.77';
+import { DRAW_TOOLS } from './drawings.js?v=0.9.78';
+import { DRAW_ACT_SVGS } from './drawings_ui.js?v=0.9.78';
+import { formatTplCycleHint, isIntradayPeriod, isStockCode, MINUTE_PERIODS, TPL_GLYPHS } from './store.js?v=0.9.78';
+import { ratioText } from './data_cache.js?v=0.9.78';
+import { clampPop, esc, fmt as fmtPx, fmtPct, lsGet, num } from './theme.js?v=0.9.78';
 
 const POP_ID = 'klv2-popover', SEARCH_ID = 'klv2-search', TOAST_ID = 'klv2-toast', LS_RECENT = 'shell_recent_v1';
 const MIN_LABELS = Object.freeze({ m60: '60分', m30: '30分', m15: '15分', m5: '5分', m1: '1分' });
@@ -193,6 +193,7 @@ export function createHostChrome(store, dataCache, handlers) {
         const eTok = sk.family === 'CHANNEL' ? (sk.direction === 'bear' ? 'var(--down)' : 'var(--up)') : 'var(--cyan-300)';
         items.push(dot(eTok, sk.label || sk.regimeCn || '骨架', (sk.upperPrice != null && sk.lowerPrice != null) ? `${fmtPx(sk.lowerPrice)}~${fmtPx(sk.upperPrice)}` : esc(sk.pairStateCn || '区间外')));
       }
+      if (!sk?.isHist && Array.isArray(sk?.resonances)) sk.resonances.slice(0, 2).forEach((r) => items.push(dot('var(--warn)', r.tag, fmtPx(r.price))));
     }
     [['ma', 'MA·A', 'var(--accent)'], ['ma2', 'MA·B', 'var(--purple-300)']].forEach(([k, fb, col]) => {
       if (!main[k]?.enabled) return; const mv = indicators?.[k];

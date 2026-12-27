@@ -4,14 +4,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { MAIN_KEYS, createDefaultSettings, createKlineStore, mergeSettingsInto } from '../../frontend/v2/store.js?v=0.9.77';
-import { createIndPanel } from '../../frontend/v2/ind_panel.js?v=0.9.77';
-import { buildCandleHudIndicators } from '../../frontend/v2/sub_legend.js?v=0.9.77';
-import { createStructPrimitive } from '../../frontend/v2/primitives.js?v=0.9.77';
+import { MAIN_KEYS, createDefaultSettings, createKlineStore, mergeSettingsInto } from '../../frontend/v2/store.js?v=0.9.78';
+import { createIndPanel } from '../../frontend/v2/ind_panel.js?v=0.9.78';
+import { buildCandleHudIndicators } from '../../frontend/v2/sub_legend.js?v=0.9.78';
+import { createStructPrimitive } from '../../frontend/v2/primitives.js?v=0.9.78';
 import {
   calcCausalAtr, calcStructLines, detectKeyLevels,
-  detectUnfilledGaps, extractCausalPivots,
-} from '../../frontend/v2/struct_calc.js?v=0.9.77';
+  detectUnfilledGaps, extractCausalPivots, fuseSkeletonStruct,
+} from '../../frontend/v2/struct_calc.js?v=0.9.78';
+import { calcSkeleton } from '../../frontend/v2/skeleton_calc.js?v=0.9.78';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const V2_DIR = path.resolve(HERE, '../../frontend/v2');
@@ -110,12 +111,13 @@ test('struct_calc: strict replay causality (append-only confirmed pivots, zero l
   }
 });
 
-test('store & ind_panel: 模板③ preset, tightened virgin migration, activeTpl flat patch, chipsOpen/helper dodge & HUD isHist', () => {
-  assert.ok(MAIN_KEYS.includes('struct'));
+test('store, ind_panel & fuseSkeletonStruct: 模板③ fused preset, legacy struct->skeleton migration, zero chip-dodge & ★共振', () => {
+  assert.ok(MAIN_KEYS.includes('struct') && MAIN_KEYS.includes('skeleton'));
   const def = createDefaultSettings();
   assert.deepEqual(def.tpl.saved.map((s) => s.enabled), [true, true, false]);
-  assert.equal(def.tpl.saved[0].main.struct.enabled, false);
-  assert.equal(def.tpl.saved[2].main.struct.enabled, true);
+  assert.equal(def.tpl.saved[0].main.skeleton.enabled, false);
+  assert.equal(def.tpl.saved[2].main.skeleton.enabled, true);
+  assert.equal(def.tpl.saved[2].main.struct.enabled, false);
   assert.equal(def.tpl.saved[2].main.defaultTrend.enabled, false);
   assert.equal(def.tpl.saved[2].sub.kdj, false);
 
@@ -132,20 +134,43 @@ test('store & ind_panel: 模板③ preset, tightened virgin migration, activeTpl
   };
   const migrated = mergeSettingsInto(createDefaultSettings(), preStructSnap);
   assert.equal(migrated.tpl.saved[2].enabled, false);
-  assert.equal(migrated.tpl.saved[2].main.struct.enabled, true);
+  assert.equal(migrated.tpl.saved[2].main.skeleton.enabled, true);
+  assert.equal(migrated.tpl.saved[2].main.struct.enabled, false);
   assert.equal(migrated.tpl.saved[1].main.boll.enabled, true);
 
   const customPreSnap = JSON.parse(JSON.stringify(preStructSnap));
   customPreSnap.tpl.saved[2].main.defaultTrend.enabled = false;
   const keptCustom = mergeSettingsInto(createDefaultSettings(), customPreSnap);
+  assert.equal(keptCustom.tpl.saved[2].main.skeleton.enabled, false);
   assert.equal(keptCustom.tpl.saved[2].main.struct.enabled, false);
   assert.equal(keptCustom.tpl.saved[2].sub.kdj, true);
 
+  // Legacy saved snapshot with struct.enabled=true seamlessly migrates into fused skeleton (including partial showLines/showLevels flags)
+  const legacyStructOn = {
+    ts: 1700000100,
+    tpl: {
+      active: 0,
+      saved: [
+        { enabled: true, main: { struct: { enabled: true, showGaps: false, showLines: false, showLevels: false } }, sub: {} },
+        { enabled: true, main: { struct: { enabled: true, showGaps: true, showLines: false, showLevels: true } }, sub: {} },
+      ],
+    },
+  };
+  const migLegacy = mergeSettingsInto(createDefaultSettings(), legacyStructOn);
+  assert.equal(migLegacy.tpl.saved[0].main.skeleton.enabled, true);
+  assert.equal(migLegacy.tpl.saved[0].main.skeleton.showGaps, false);
+  assert.equal(migLegacy.tpl.saved[0].main.skeleton.showStruct, false);
+  assert.equal(migLegacy.tpl.saved[0].main.struct.enabled, false);
+  assert.equal(migLegacy.tpl.saved[1].main.skeleton.enabled, true);
+  assert.equal(migLegacy.tpl.saved[1].main.skeleton.showStruct, true);
+  assert.equal(migLegacy.tpl.saved[1].main.skeleton.showLines, false);
+  assert.equal(migLegacy.tpl.saved[1].main.skeleton.showLevels, true);
+
   const userTurnedOffSnap = JSON.parse(JSON.stringify(migrated));
-  userTurnedOffSnap.tpl.saved[2].main.struct.enabled = false;
+  userTurnedOffSnap.tpl.saved[2].main.skeleton.enabled = false;
   userTurnedOffSnap.tpl.saved[2].main.defaultTrend.enabled = true;
   const reloaded = mergeSettingsInto(createDefaultSettings(), userTurnedOffSnap);
-  assert.equal(reloaded.tpl.saved[2].main.struct.enabled, false);
+  assert.equal(reloaded.tpl.saved[2].main.skeleton.enabled, false);
   assert.equal(reloaded.tpl.saved[2].main.defaultTrend.enabled, true);
 
   const prevDoc = globalThis.document;
@@ -167,13 +192,13 @@ test('store & ind_panel: 模板③ preset, tightened virgin migration, activeTpl
 
     const panel = createIndPanel(store);
     panel.openIndicators({ getBoundingClientRect: () => ({ left: 80, bottom: 36 }), contains: () => false });
-    assert.ok(pop.innerHTML.includes('结构划线（撑压/缺口）'));
-    pop.onclick({ stopPropagation() {}, target: { closest: () => ({ dataset: { act: 'param', k: 'struct' }, disabled: false }) } });
-    assert.ok(pop.innerHTML.includes('未补缺口带') && pop.innerHTML.includes('最少触点'));
-    pop.onchange({ target: { dataset: { p: 'srck', k: 'struct', f: 'showGaps' }, checked: false } });
-    pop.onchange({ target: { dataset: { p: 'srnum', k: 'struct', f: 'minTouches' }, value: '4' } });
-    assert.equal(store.get().settings.main.struct.showGaps, false);
-    assert.equal(store.get().settings.main.struct.minTouches, 4);
+    assert.ok(!pop.innerHTML.includes('结构划线（撑压/缺口）'), 'standalone struct menu row is retired into skeleton');
+    pop.onclick({ stopPropagation() {}, target: { closest: () => ({ dataset: { act: 'param', k: 'skeleton' }, disabled: false }) } });
+    assert.ok(pop.innerHTML.includes('未补缺口真空带') && pop.innerHTML.includes('斜压/天量底与★共振'));
+    pop.onchange({ target: { dataset: { p: 'skck', k: 'skeleton', f: 'showGaps' }, checked: false } });
+    pop.onchange({ target: { dataset: { p: 'skck', k: 'skeleton', f: 'showStruct' }, checked: false } });
+    assert.equal(store.get().settings.main.skeleton.showGaps, false);
+    assert.equal(store.get().settings.main.skeleton.showStruct, false);
     panel.destroy();
   } finally {
     if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
@@ -188,7 +213,30 @@ test('store & ind_panel: 模板③ preset, tightened virgin migration, activeTpl
   assert.equal(hudHist.struct.isHist, true);
   assert.equal(hudLatest.struct.isHist, false);
 
-  const textXsNoChips = [], textXsWithChips = [];
+  // TREND_MA + unfilled gap edge resonance check
+  const trBars = Array.from({ length: 120 }, (_, i) => {
+    const base = 20 + i * 0.18, cyc = i % 14;
+    let c = base + 0.7, l = c - 0.25, h = c + 0.35;
+    if (cyc === 7) { l = base - 1.45; c = base - 1.25; h = c + 0.3; }
+    return mkBar(i, c - 0.08, h, l, c);
+  });
+  const trSk = calcSkeleton(trBars, { code: '300750.SZ' });
+  assert.equal(trSk.regime, 'TREND_MA');
+  // Create an unfilled up-gap right around slowLine.price so subsequent bars never close below slowP - 0.04
+  const slowP = trSk.slowLine.price;
+  for (let k = 108; k < 120; k += 1) {
+    if (k === 108) trBars[k] = mkBar(k, slowP - 0.35, slowP - 0.03, slowP - 0.45, slowP - 0.06);
+    else trBars[k] = mkBar(k, slowP + 0.55, slowP + 0.95, slowP + 0.04, slowP + 0.75);
+  }
+  const trSk2 = calcSkeleton(trBars, { code: '300750.SZ', mode: 'ma_only' });
+  const fusedTr = fuseSkeletonStruct(trBars, trSk2, { isEtf: false });
+  assert.ok(fusedTr.lines.length <= 1 && fusedTr.lines.every((l) => l.side === 'res' || l.kind === 'flip'), 'TREND_MA allows <=1 downward/flip line and zero upward nearSup wedges');
+  assert.ok(fusedTr.resonances.some((r) => r.structKind === 'gap' && r.tag.includes('×缺口撑')), 'must detect MA × unfilled gap cross-dimensional resonance');
+  const fusedNoStruct = fuseSkeletonStruct(trBars, trSk2, { isEtf: false, showGaps: true, showStruct: false });
+  assert.equal(fusedNoStruct.resonances.length, 0, 'showStruct=false must strictly suppress all ★共振 including gap resonance');
+  assert.ok(fusedNoStruct.gaps.length >= 1, 'showGaps=true still keeps unfilled gap bands when showStruct=false');
+
+  const textXsNoChips = [], textXsWithChips = [], textXsHidden = [];
   const makeCtx = (xs) => ({
     globalAlpha: 1, fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: '', textBaseline: '',
     save() {}, restore() {}, beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {}, rect() {}, arc() {},
@@ -206,17 +254,20 @@ test('store & ind_panel: 模板③ preset, tightened virgin migration, activeTpl
   prim.update({ enabled: true, style: 'glass', bars: sampleBars, struct: stData, isEtf: false, chipsOpen: true, helperPrices: [] });
   prim.paneViews().forEach((v) => v.renderer().draw({ useBitmapCoordinateSpace: (fn) => fn({ context: makeCtx(textXsWithChips), horizontalPixelRatio: 1, verticalPixelRatio: 1, bitmapSize: { width: 640, height: 360 } }) }));
   assert.ok(textXsNoChips.length >= 1 && textXsWithChips.length >= 1);
-  assert.ok(textXsWithChips[0] < textXsNoChips[0] - 100, 'chipsOpen must shift struct pills left clear of daily chips wall');
+  assert.equal(textXsWithChips[0], textXsNoChips[0], 'chipsOpen must NOT shift struct pills left into K-lines');
+  prim.update({ enabled: true, style: 'glass', bars: sampleBars, struct: stData, isEtf: false, chipsOpen: true, helperPrices: [], hidePills: true });
+  prim.paneViews().forEach((v) => v.renderer().draw({ useBitmapCoordinateSpace: (fn) => fn({ context: makeCtx(textXsHidden), horizontalPixelRatio: 1, verticalPixelRatio: 1, bitmapSize: { width: 640, height: 360 } }) }));
+  assert.equal(textXsHidden.length, 0, 'hidePills delegates pill rendering cleanly to unified scale pills');
 });
 
-test('static guards: struct_calc.js & struct_render.js obey line budgets, zero raw colors & ?v=0.9.77 imports', () => {
-  for (const [name, maxL] of [['struct_calc.js', 260], ['struct_render.js', 220], ['store.js', 320]]) {
+test('static guards: struct_calc.js & struct_render.js obey line budgets, zero raw colors & ?v=0.9.78 imports', () => {
+  for (const [name, maxL] of [['struct_calc.js', 345], ['struct_render.js', 220], ['store.js', 320]]) {
     const src = fs.readFileSync(path.join(V2_DIR, name), 'utf8');
     const lines = src.split(/\r?\n/).length;
     assert.ok(lines <= maxL, `${name} exceeds ${maxL}L: ${lines}`);
     assert.deepEqual(src.match(/#[0-9a-fA-F]{3,8}\b/g) || [], [], `${name} must have zero raw hex`);
     assert.deepEqual(src.match(/rgba?\([^)]*\)/g) || [], [], `${name} must have zero raw rgb/rgba`);
     const imps = [...src.matchAll(/from\s+['"](\.[^'"]+)['"]/g)].map((m) => m[1]);
-    for (const spec of imps) assert.ok(spec.endsWith('?v=0.9.77'), `${name} import ${spec} missing ?v=0.9.77`);
+    for (const spec of imps) assert.ok(spec.endsWith('?v=0.9.78'), `${name} import ${spec} missing ?v=0.9.78`);
   }
 });

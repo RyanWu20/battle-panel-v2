@@ -1,5 +1,5 @@
 /** K线 v2 宇宙主题扩展：双均线动态星河云带 + 星空画布底板 + 24fps 自适应节拍器（纯 ESM，零裸色值，零 shadowBlur）。 */
-import { withCanvasAlpha } from './theme.js?v=0.9.77';
+import { withCanvasAlpha } from './theme.js?v=0.9.78';
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v)), METEOR_CYCLE = 7.6, METEOR_DUR = 0.78;
 const hash01 = (s) => { const v = Math.sin(s * 127.1 + 311.7) * 43758.5453123; return v - Math.floor(v); };

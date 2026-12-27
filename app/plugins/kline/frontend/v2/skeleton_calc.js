@@ -7,7 +7,7 @@ const BOX_SPANS = [24, 34, 44, 54, 66, 80, 96, 115], CHAN_SPANS = [28, 36, 44, 5
 const CIRCLED_NUMS = ['①', '②', '③', '④', '⑤'];
 
 export const FAST_CANDIDATES = Object.freeze([
-  ['ma5', 'MA5', 'MA', 5], ['ma10', 'MA10', 'MA', 10], ['bbi', 'BBI', 'BBI', 11.25], ['ma20', 'MA20', 'MA', 20],
+  ['ma5', 'MA5', 'MA', 5], ['ma10', 'MA10', 'MA', 10], ['ma20', 'MA20', 'MA', 20],
 ]);
 export const SLOW_CANDIDATES = Object.freeze([
   ['ma30', 'MA30', 'MA', 30], ['ma60', 'MA60', 'MA', 60], ['ma120', 'MA120', 'MA', 120], ['ma250', 'MA250', 'MA', 250],
@@ -15,11 +15,11 @@ export const SLOW_CANDIDATES = Object.freeze([
 export const MA_CANDIDATES = Object.freeze([...FAST_CANDIDATES, ...SLOW_CANDIDATES]);
 
 const SLOW_COLINEAR_PAIRS = [];
-const FAST_COLINEAR_PAIRS = [['bbi', 'ma10', 2.0]];
+const FAST_COLINEAR_PAIRS = [];
 
 export const REGIME_CN = Object.freeze({ TREND_MA: '趋势双轨', BOLL_BAND: '布林包络', SLOPE_CHANNEL: '斜率通道', BOX_RANGE: '水平箱体', NOISY: '股性散乱', INSUFFICIENT: '样本不足' });
 export const PAIR_STATE_CN = Object.freeze({ BULL_RESONANCE: '多头共振', BULL_PULLBACK: '多头回档', BEAR_REBOUND: '空头反抽', BEAR_SUPPRESS: '空头压制', RANGE_OSC: '箱体/通道往返', NOISY_WAIT: '散乱观望', INSUFFICIENT: '样本不足' });
-export const FAMILY_CN = Object.freeze({ MA: '经典均线', BBI: '多空均线', BOLL: '布林波动', CHANNEL: '平行通道', BOX: '箱体震荡', NONE: '无显著骨架' });
+export const FAMILY_CN = Object.freeze({ MA: '经典均线', BOLL: '布林波动', CHANNEL: '平行通道', BOX: '箱体震荡', NONE: '无显著骨架' });
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const fin = (v) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
@@ -46,10 +46,6 @@ function calcMaArr(cs, period) {
   let s = 0;
   for (let i = 0; i < n; i += 1) { s += cs[i]; if (i >= p) s -= cs[i - p]; if (i >= p - 1) out[i] = s / p; }
   return out;
-}
-function calcBbiArr(cs) {
-  const m3 = calcMaArr(cs, 3), m6 = calcMaArr(cs, 6), m12 = calcMaArr(cs, 12), m24 = calcMaArr(cs, 24);
-  return cs.map((_, i) => (m24[i] != null ? (m3[i] + m6[i] + m12[i] + m24[i]) * 0.25 : null));
 }
 function dedupColinear(rows, pairs) {
   if (rows.length < 2) return;
@@ -225,7 +221,7 @@ export function calcSkeleton(rawBars, opts) {
     pathPref[i + 1] = pathPref[i] + ((i === 0 || locked[i]) ? 0 : Math.abs(cs[i] - cs[i - 1]));
   }
 
-  const smap = { bbi: calcBbiArr(cs), ma5: calcMaArr(cs, 5), ma10: calcMaArr(cs, 10), ma20: calcMaArr(cs, 20), ma30: calcMaArr(cs, 30), ma60: calcMaArr(cs, 60), ma120: calcMaArr(cs, 120), ma250: calcMaArr(cs, 250) };
+  const smap = { ma5: calcMaArr(cs, 5), ma10: calcMaArr(cs, 10), ma20: calcMaArr(cs, 20), ma30: calcMaArr(cs, 30), ma60: calcMaArr(cs, 60), ma120: calcMaArr(cs, 120), ma250: calcMaArr(cs, 250) };
 
   const m20 = smap.ma20, bollUp = new Array(n).fill(null), bollDn = new Array(n).fill(null);
   for (let i = 19; i < n; i += 1) {

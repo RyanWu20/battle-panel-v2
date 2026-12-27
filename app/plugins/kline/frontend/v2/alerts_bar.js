@@ -1,8 +1,8 @@
 /**
  * K线 v2 顶栏预警微胶囊、价格预警线显隐开关与均线预警 LC Primitive（纯 ESM，零裸色值）。
  */
-import { esc, num, readPalette, withCanvasAlpha } from './theme.js?v=0.9.77';
-import { calcMA } from './indicators_calc.js?v=0.9.77';
+import { esc, num, readPalette, withCanvasAlpha } from './theme.js?v=0.9.78';
+import { calcMA } from './indicators_calc.js?v=0.9.78';
 
 const STYLE_ID = 'klv2-alerts-css', POP_CLS = 'klv2-alert-pop';
 const fmtPx = (v) => { const n = num(v); return n > 0 ? n.toFixed(2) : '—'; };

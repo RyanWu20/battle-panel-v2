@@ -1,5 +1,5 @@
 // 模拟道场 · 原生 kline v2 嵌入式训练道场主控（K线/分时独立实例、双锁不吞单、交互让步、零事前止损阻断）
-import { mountEmbeddedV2 } from '/plugins/kline/frontend/v2/index.js?v=0.9.77';
+import { mountEmbeddedV2 } from '/plugins/kline/frontend/v2/index.js?v=0.9.78';
 import { buildDojoMistakePayload, buildDojoOverlays, createDojoDataCache, mergeDojoTrades } from './dojo_data_cache.js';
 import { FALLBACK_SCENARIOS, createDojoConsole, renderSeatArenaHtml } from './dojo_console.js';
 import { LOGIC_TAGS, date8, emitToast, extractErrorMessage, getSimShell, isTypingTarget } from './helpers.js';

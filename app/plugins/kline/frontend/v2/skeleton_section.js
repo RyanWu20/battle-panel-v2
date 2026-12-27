@@ -1,7 +1,8 @@
 /** K线 v2 · 体检抽屉内「自适应快慢双轨骨架 v2」诊断卡片（纯因果客户端计算，兼容个股/ETF/指数与 Sim Replay 防未来，零裸色值）。 */
-import { isCandlePeriod, isEtfCode, isMarketIndex, isTiIndex } from './store.js?v=0.9.77';
-import { calcSkeleton } from './skeleton_calc.js?v=0.9.77';
-import { esc, fmt, fmtPct, num } from './theme.js?v=0.9.77';
+import { isCandlePeriod, isEtfCode, isMarketIndex, isTiIndex } from './store.js?v=0.9.78';
+import { calcSkeleton } from './skeleton_calc.js?v=0.9.78';
+import { fuseSkeletonStruct } from './struct_calc.js?v=0.9.78';
+import { esc, fmt, fmtPct, num } from './theme.js?v=0.9.78';
 
 const STYLE_ID = 'klv2-skel-sec-css', SCOPE_SKEL = 'skel_drawer';
 
@@ -42,25 +43,32 @@ export function buildSkeletonCardModel(bars, opts) {
   const o = opts || {}, code = String(o.code || '').trim().toUpperCase(), period = String(o.period || 'd');
   const isEtf = isEtfCode(code), dec = isEtf ? 3 : 2;
   const sk = calcSkeleton(bars, { code, period, isEtf, mode: o.mode || 'auto', lookback: o.lookback || 60 });
+  const fused = sk.available ? fuseSkeletonStruct(bars, sk, { isEtf, showFast: o.showFast !== false, showRails: o.showRails !== false, showGaps: o.showGaps !== false, showStruct: o.showStruct !== false, showLines: o.showLines !== false, showLevels: o.showLevels !== false }) : null;
   const lv = sk.levels || {}, fl = sk.fastLine, sl = sk.slowLine, kvs = [];
   if (sk.available && sk.regime === 'TREND_MA' && fl && sl) {
-    kvs.push(['快线（节奏）', `${fl.label} ${fmt(fl.price, dec)} (${fmtPct(fl.distPct, 1)} · ${fl.wins}/${fl.tests}稳)`]);
-    kvs.push(['慢线（多空底）', `${sl.label} ${fmt(sl.price, dec)} (${fmtPct(sl.distPct, 1)} · ${sl.wins}/${sl.tests}稳)`]);
+    kvs.push(['快线（节奏）', `${fl.label} ${fmt(fl.price, dec)} (${fmtPct(fl.distPct, 1)} · ${fl.wins}/${fl.tests}稳)`, true]);
+    kvs.push(['慢线（多空底）', `${sl.label} ${fmt(sl.price, dec)} (${fmtPct(sl.distPct, 1)} · ${sl.wins}/${sl.tests}稳)`, true]);
     kvs.push([`1R ${lv.defenseLabel || '破底防守'}`, fmt(sl.defensePrice ?? lv.defensePrice, dec)]);
-    kvs.push(['实证应验 / 跨度', `${sk.stats.winCount}次 (慢${sk.stats.slowWins}·快${sk.stats.fastWins}) / ${sk.stats.periodRatio.toFixed(1)}×`]);
+    kvs.push(['应验 / 跨度', `${sk.stats.winCount}次 / ${sk.stats.periodRatio.toFixed(1)}×`]);
   } else if (sk.available && sk.envelope) {
-    kvs.push([`${lv.upperLabel || '上轨'} / ${lv.lowerLabel || '下轨'}`, `${fmt(lv.upperPrice, dec)} / ${fmt(lv.lowerPrice, dec)}`]);
-    kvs.push(['中轴（偏离）', `${fmt(lv.primaryPrice, dec)} (${fmtPct(lv.distPct, 1)})`]);
+    kvs.push([`${lv.upperLabel || '上轨'} / ${lv.lowerLabel || '下轨'}`, `${fmt(lv.upperPrice, dec)} / ${fmt(lv.lowerPrice, dec)}`, true]);
+    kvs.push(['中轴（偏离）', `${fmt(lv.primaryPrice, dec)} (${fmtPct(lv.distPct, 1)})`, true]);
     if (lv.defensePrice != null) kvs.push([`1R ${lv.defenseLabel || '破轨防守'}`, fmt(lv.defensePrice, dec)]);
-    kvs.push(['实证应验 / 带宽', `${sk.stats.winCount}次 / ${sk.envelope.widthPct.toFixed(1)}%`]);
+    kvs.push(['应验 / 带宽', `${sk.stats.winCount}次 / ${sk.envelope.widthPct.toFixed(1)}%`]);
   } else if (sk.available) {
     kvs.push(['效率比 ER30', sk.stats.er30.toFixed(2)]);
     kvs.push(['日均波幅 ATR', `${sk.stats.atrPct.toFixed(2)}%`]);
   }
+  if (fused?.resonances?.length) {
+    kvs.push(['★ 跨维共振', fused.resonances.map((r) => `${r.railLabel}×${r.structLabel} ${fmt(r.price, dec)}`).join(' · '), true]);
+  } else if (fused) {
+    const sp = [...(fused.lines || []).map((l) => `${l.label} ${fmt(l.projPrice, dec)}`), ...(fused.levels || []).filter((l) => l.kind === 'climaxFloor').map((l) => `守低 ${fmt(l.price, dec)}`), fused.gaps?.length ? `缺口 ${fused.gaps.length}处` : ''].filter(Boolean);
+    if (sp.length) kvs.push(['融合结构', sp.slice(0, 2).join(' · '), true]);
+  }
   const stateLabel = !sk.available || sk.regime === 'NOISY' ? sk.regimeCn : (sk.regime === 'TREND_MA' ? sk.pairStateCn : `${sk.regimeCn} · ${sk.winnerLabel}`);
   const toneCls = sk.regime === 'TREND_MA' ? (TONE_BY_STATE[sk.pairState] || 'core') : (TONE_BY_STATE[sk.pairState] || TONE_BY_CONF[sk.confidence] || 'mut');
   return {
-    ...sk, dec, periodCn: PERIOD_CN[period] || period, stateLabel, toneCls,
+    ...sk, resonances: fused?.resonances || [], dec, periodCn: PERIOD_CN[period] || period, stateLabel, toneCls,
     cardCls: sk.confidence === 'high' ? 'is-high' : (sk.confidence === 'medium' ? 'is-med' : ''),
     kvs,
   };
@@ -96,21 +104,22 @@ export function mountSkeletonSection(containerEl, store, dataCache) {
     const idx = Number.isInteger(Number(stNow()?.activeTpl)) ? Number(stNow().activeTpl) : 0;
     const saved = JSON.parse(JSON.stringify(st.tpl.saved)), slot = saved[idx] || saved[0];
     if (!slot?.main) return;
-    slot.main.skeleton = Object.assign({ enabled: false, mode: 'auto', lookback: 60, showFast: true, showAnchors: true, showRails: true, showDefense: true }, slot.main.skeleton || {});
+    slot.main.skeleton = Object.assign({ enabled: false, mode: 'auto', lookback: 60, showFast: true, showAnchors: true, showRails: true, showDefense: true, showGaps: true, showStruct: true }, slot.main.skeleton || {});
     slot.main.skeleton.enabled = !slot.main.skeleton.enabled;
     store?.applySettings?.({ tpl: { active: idx, saved } });
   }
 
   function paint() {
     if (unmounted || !lastCode || !Array.isArray(lastBars)) return null;
-    const cfg = skCfgOf(), lb = num(cfg.lookback) || 60, m = buildSkeletonCardModel(lastBars, { code: lastCode, period: lastPeriod, mode: cfg.mode, lookback: lb });
+    const cfg = skCfgOf(), lb = num(cfg.lookback) || 60, m = buildSkeletonCardModel(lastBars, { code: lastCode, period: lastPeriod, mode: cfg.mode, lookback: lb, showFast: (cfg.showFast ?? cfg.showTactical) !== false, showRails: cfg.showRails !== false, showGaps: cfg.showGaps !== false, showStruct: cfg.showStruct !== false, showLines: cfg.showLines !== false, showLevels: cfg.showLevels !== false });
     const on = isOverlayOn();
     const badges = [
       `<span class="klv2-tag ${esc(m.toneCls)}">${esc(m.stateLabel)}</span>`,
       m.available ? `<span class="klv2-sk-pill"><span class="klv2-rk">综合契合</span><span class="klv2-sk-num">${Math.round(m.score)}/100</span></span>` : '',
       m.regime === 'TREND_MA' ? `<span class="klv2-sk-pill"><span class="klv2-rk">${esc(m.winnerLabel)}</span></span>` : '',
+      m.resonances?.length ? `<span class="klv2-tag warn">${esc(m.resonances[0].tag)}</span>` : '',
     ].filter(Boolean).join('');
-    const kvsHtml = m.kvs.length ? `<div class="klv2-rkvs">${m.kvs.map(([k, v]) => `<div class="klv2-rkv"><span class="klv2-rk">${esc(k)}</span><span class="klv2-rv">${esc(v)}</span></div>`).join('')}</div>` : '';
+    const kvsHtml = m.kvs.length ? `<div class="klv2-rkvs">${m.kvs.map(([k, v, w]) => `<div class="klv2-rkv${w ? ' is-wide' : ''}"><span class="klv2-rk">${esc(k)}</span><span class="klv2-rv">${esc(v)}</span></div>`).join('')}</div>` : '';
     let candsHtml = '';
     if (m.envelope && m.candidates.length) {
       candsHtml = `<div class="klv2-sk-sub">包络与均线Top对比（近${lb}根）</div><div class="klv2-sk-list">${renderCandRows(m.candidates.slice(0, 4), m.winnerKey, m.dec, false)}</div>`;

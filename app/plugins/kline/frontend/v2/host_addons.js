@@ -1,18 +1,18 @@
 /** K线 v2 工作台扩展组装器、辅助线合成器与回放单飞合并节流器。 */
-import { createTempOverride } from './temp_override.js?v=0.9.77';
-import { createAlertsBar } from './alerts_bar.js?v=0.9.77';
-import { createNewsBulb } from './news_bulb.js?v=0.9.77';
-import { createDnaOverlay } from './dna_overlay.js?v=0.9.77';
-import { createArenaMarksAddon } from './arena_marks.js?v=0.9.77';
-import { mountQuoteDrawer } from './drawer_quote.js?v=0.9.77';
-import { mountScoreDrawer } from './drawer_score.js?v=0.9.77';
-import { mountF10Drawer } from './drawer_f10.js?v=0.9.77';
-import { mountOrderDrawer } from './drawer_order.js?v=0.9.77';
-import { mountOverviewPanel } from './split_info.js?v=0.9.77';
-import { canDragHelperLine, isHelperLineLocked } from './helper_line_drag.js?v=0.9.77';
-import { isCandlePeriod } from './store.js?v=0.9.77';
-import { canFetchTianyanL2, normalizeTianyanMode } from './tianyan_calc.js?v=0.9.77';
-import { lsGet, lsSet, num } from './theme.js?v=0.9.77';
+import { createTempOverride } from './temp_override.js?v=0.9.78';
+import { createAlertsBar } from './alerts_bar.js?v=0.9.78';
+import { createNewsBulb } from './news_bulb.js?v=0.9.78';
+import { createDnaOverlay } from './dna_overlay.js?v=0.9.78';
+import { createArenaMarksAddon } from './arena_marks.js?v=0.9.78';
+import { mountQuoteDrawer } from './drawer_quote.js?v=0.9.78';
+import { mountScoreDrawer } from './drawer_score.js?v=0.9.78';
+import { mountF10Drawer } from './drawer_f10.js?v=0.9.78';
+import { mountOrderDrawer } from './drawer_order.js?v=0.9.78';
+import { mountOverviewPanel } from './split_info.js?v=0.9.78';
+import { canDragHelperLine, isHelperLineLocked } from './helper_line_drag.js?v=0.9.78';
+import { isCandlePeriod } from './store.js?v=0.9.78';
+import { canFetchTianyanL2, normalizeTianyanMode } from './tianyan_calc.js?v=0.9.78';
+import { lsGet, lsSet, num } from './theme.js?v=0.9.78';
 
 const SPLIT_DEF = Object.freeze({ lr: 0.58, rv: 0.46, tb: 0.45 });
 

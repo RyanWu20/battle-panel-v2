@@ -9,7 +9,7 @@ import {
   createDefaultSettings,
   createKlineStore,
   mergeSettingsInto,
-} from '../../frontend/v2/store.js?v=0.9.77';
+} from '../../frontend/v2/store.js?v=0.9.78';
 import {
   alignTianyanL2,
   calcTianyan26,
@@ -19,18 +19,18 @@ import {
   inferVolHandsScale,
   pickTianyanFlowBars,
   resolveTianyanSeries,
-} from '../../frontend/v2/tianyan_calc.js?v=0.9.77';
+} from '../../frontend/v2/tianyan_calc.js?v=0.9.78';
 import {
   computeFloorBandGeometry,
   computeHorizonEma,
   createTianyanFloorPrimitive,
   detectTopDivergenceFlags,
   mapVisibleFloorRuns,
-} from '../../frontend/v2/tianyan_floor.js?v=0.9.77';
-import { createDataCache } from '../../frontend/v2/data_cache.js?v=0.9.77';
-import { createHostAddons } from '../../frontend/v2/host_addons.js?v=0.9.77';
-import { createCandleChart } from '../../frontend/v2/chart_candle.js?v=0.9.77';
-import { buildSubLegendRows } from '../../frontend/v2/sub_legend.js?v=0.9.77';
+} from '../../frontend/v2/tianyan_floor.js?v=0.9.78';
+import { createDataCache } from '../../frontend/v2/data_cache.js?v=0.9.78';
+import { createHostAddons } from '../../frontend/v2/host_addons.js?v=0.9.78';
+import { createCandleChart } from '../../frontend/v2/chart_candle.js?v=0.9.78';
+import { buildSubLegendRows } from '../../frontend/v2/sub_legend.js?v=0.9.78';
 
 test('calcTianyan26 matches Python zhixing_tianyan formula & handles daily(股) vs weekly(手)', () => {
   const closes = new Array(30).fill(10.0).concat([11.0, 10.5, 9.0, 9.5, 8.5]);

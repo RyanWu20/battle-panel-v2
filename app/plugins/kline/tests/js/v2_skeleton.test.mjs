@@ -4,15 +4,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { createDataCache } from '../../frontend/v2/data_cache.js?v=0.9.77';
-import { MAIN_KEYS, createDefaultSettings, createKlineStore, mergeSettingsInto } from '../../frontend/v2/store.js?v=0.9.77';
-import { createIndPanel } from '../../frontend/v2/ind_panel.js?v=0.9.77';
-import { buildCandleHudIndicators, resolveDefaultTrendVis } from '../../frontend/v2/sub_legend.js?v=0.9.77';
-import { createHostChrome } from '../../frontend/v2/host_chrome.js?v=0.9.77';
-import { createSkeletonPrimitive, layoutAnchorCallouts } from '../../frontend/v2/skeleton_render.js?v=0.9.77';
-import { buildSkeletonCardModel, mountSkeletonSection } from '../../frontend/v2/skeleton_section.js?v=0.9.77';
-import { mountScoreDrawer } from '../../frontend/v2/drawer_score.js?v=0.9.77';
-import { FAST_CANDIDATES, MA_CANDIDATES, MIN_PERIOD_RATIO, MIN_VALID_BARS, SLOW_CANDIDATES, calcSkeleton, limitPctOf, summarizeSkeletonHud } from '../../frontend/v2/skeleton_calc.js?v=0.9.77';
+import { createDataCache } from '../../frontend/v2/data_cache.js?v=0.9.78';
+import { MAIN_KEYS, createDefaultSettings, createKlineStore, mergeSettingsInto } from '../../frontend/v2/store.js?v=0.9.78';
+import { createIndPanel } from '../../frontend/v2/ind_panel.js?v=0.9.78';
+import { buildCandleHudIndicators, resolveDefaultTrendVis } from '../../frontend/v2/sub_legend.js?v=0.9.78';
+import { createHostChrome } from '../../frontend/v2/host_chrome.js?v=0.9.78';
+import { createSkeletonPrimitive, layoutAnchorCallouts, syncScalePillsDom } from '../../frontend/v2/skeleton_render.js?v=0.9.78';
+import { fuseSkeletonStruct } from '../../frontend/v2/struct_calc.js?v=0.9.78';
+import { buildSkeletonCardModel, mountSkeletonSection } from '../../frontend/v2/skeleton_section.js?v=0.9.78';
+import { mountScoreDrawer } from '../../frontend/v2/drawer_score.js?v=0.9.78';
+import { FAST_CANDIDATES, MA_CANDIDATES, MIN_PERIOD_RATIO, MIN_VALID_BARS, SLOW_CANDIDATES, calcSkeleton, limitPctOf, summarizeSkeletonHud } from '../../frontend/v2/skeleton_calc.js?v=0.9.78';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const V2_DIR = path.resolve(HERE, '../../frontend/v2');
@@ -100,10 +101,10 @@ function makeNoisyWhipSeries(n = 120) {
   return bars;
 }
 
-test('skeleton_calc v2: pure A-share consensus fast/slow pools (4x4), INSUFFICIENT (<35 bars), and clean NOISY zero-line refusal', () => {
-  assert.deepEqual(FAST_CANDIDATES.map((c) => c[0]), ['ma5', 'ma10', 'bbi', 'ma20']);
+test('skeleton_calc v2: pure A-share consensus fast/slow pools (3x4), INSUFFICIENT (<35 bars), and clean NOISY zero-line refusal', () => {
+  assert.deepEqual(FAST_CANDIDATES.map((c) => c[0]), ['ma5', 'ma10', 'ma20']);
   assert.deepEqual(SLOW_CANDIDATES.map((c) => c[0]), ['ma30', 'ma60', 'ma120', 'ma250']);
-  assert.equal(MA_CANDIDATES.length, 8);
+  assert.equal(MA_CANDIDATES.length, 7);
   assert.equal(limitPctOf('600519.SH'), 0.10);
   assert.equal(limitPctOf('300750.SZ'), 0.20);
   assert.equal(limitPctOf('688981.SH'), 0.20);
@@ -163,22 +164,21 @@ test('skeleton_calc v2: continuous dual-rail TREND_MA (>=2.2x period ratio, 4-qu
   assert.equal(sk250.regime, 'TREND_MA');
   assert.equal(sk250.slowLine.key, 'ma250');
 
-  const bbiBars = [], csB = [];
+  const ma10Bars = [], csM = [];
   for (let i = 0; i < 120; i += 1) {
     const base = 20 + i * 0.24, cyc = i % 13;
-    let c = base + ((cyc === 1 || cyc === 2) ? 2.35 : 0.75), l = c - 0.24, h = c + 0.30;
+    let c = base + ((cyc === 1 || cyc === 2) ? 2.10 : 0.75), l = c - 0.24, h = c + 0.30;
     if (i >= 25 && cyc === 10) {
-      const sumLast = (m) => csB.slice(-m).reduce((a, b) => a + b, 0);
-      const bbiCur = ((sumLast(2) + base) / 3 + (sumLast(5) + base) / 6 + (sumLast(11) + base) / 12 + (sumLast(23) + base) / 24) * 0.25;
-      l = bbiCur - 0.05; c = bbiCur + 0.08; h = bbiCur + 0.42;
+      const ma10Cur = (csM.slice(-9).reduce((a, b) => a + b, 0) + base) / 10;
+      l = ma10Cur - 0.04; c = ma10Cur + 0.10; h = ma10Cur + 0.42;
     } else if (i >= 25 && (cyc === 11 || cyc === 12)) { c = base + 0.85; l = c - 0.20; h = c + 0.45; }
-    csB.push(c); bbiBars.push(mkBar(i, c - 0.08, h, l, c));
+    csM.push(c); ma10Bars.push(mkBar(i, c - 0.08, h, l, c));
   }
-  const skBbi = calcSkeleton(bbiBars, { code: '300308.SZ' });
-  assert.equal(skBbi.regime, 'TREND_MA');
-  assert.equal(skBbi.fastLine.key, 'bbi');
-  assert.equal(skBbi.slowLine.key, 'ma30');
-  assert.equal(skBbi.stats.periodRatio, 2.67);
+  const skMa10 = calcSkeleton(ma10Bars, { code: '300308.SZ' });
+  assert.equal(skMa10.regime, 'TREND_MA');
+  assert.equal(skMa10.fastLine.key, 'ma10');
+  assert.equal(skMa10.slowLine.key, 'ma30');
+  assert.equal(skMa10.stats.periodRatio, 3.0);
 
   // Sub-new short parabolic sample (46 bars: MA60 / sys_yellow not warmed up yet, pairs valid slow MA30/EMA34 at >=2.2x)
   const subNewBars = Array.from({ length: 46 }, (_, i) => {
@@ -357,9 +357,11 @@ test('store, ind_panel, skeleton_render (callout collision + 3-way dodge + minim
   try {
     const panel = createIndPanel(roStore);
     panel.openIndicators({ getBoundingClientRect: () => ({ left: 80, bottom: 36 }), contains: () => false });
-    assert.ok(pop.innerHTML.includes('自适应骨架（均线/箱体/通道）'));
+    assert.ok(pop.innerHTML.includes('自适应骨架（均线/箱体/结构）'));
+    assert.ok(!pop.innerHTML.includes('data-k="struct"'), 'standalone struct toggle row must be fused into skeleton');
     pop.onclick({ stopPropagation() {}, target: { closest: () => ({ dataset: { act: 'param', k: 'skeleton' }, disabled: false }) } });
     assert.ok(pop.innerHTML.includes('快线（进攻节奏）') && pop.innerHTML.includes('触点实证微签'));
+    assert.ok(pop.innerHTML.includes('未补缺口真空带') && pop.innerHTML.includes('斜压/天量底与★共振') && pop.innerHTML.includes('仅均线双轨'));
     pop.onchange({ target: { dataset: { p: 'skck', k: 'skeleton', f: 'showFast' }, checked: false } });
     assert.equal(roStore.get().settings.main.skeleton.showFast, false);
     assert.equal(writes, 0);
@@ -427,7 +429,7 @@ test('store, ind_panel, skeleton_render (callout collision + 3-way dodge + minim
     const prim = createSkeletonPrimitive({ enabled: true });
     prim.attached({
       chart: { panes: () => [{ getHeight: () => 360 }], timeScale: () => ({ logicalToCoordinate: (i) => (i - 70) * 8, getVisibleLogicalRange: () => ({ from: 70, to: 180 }) }) },
-      series: { priceToCoordinate: (p) => 300 - (p - 30) * 6 },
+      series: { priceToCoordinate: patch.priceToCoordinate || ((p) => 300 - (p - 30) * 6) },
       requestUpdate() {},
     });
     prim.update({ enabled: true, style: 'glass', bars, skeleton: sk, isEtf: false, chipsOpen: false, helperPrices: [], structPrices: [], ...patch });
@@ -437,14 +439,34 @@ test('store, ind_panel, skeleton_render (callout collision + 3-way dodge + minim
   const dPlain = collectDraw({});
   const dChips = collectDraw({ chipsOpen: true });
   const dHelper = collectDraw({ helperPrices: [sk.slowLine.price] });
-  const dStruct = collectDraw({ structPrices: [sk.slowLine.price] });
   const dMinimal = collectDraw({ infoDensity: 'minimal' });
   assert.ok(dPlain.texts.some((t) => t.startsWith(`快·${sk.fastLine.label}`)) && dPlain.texts.some((t) => t.startsWith(`慢·${sk.slowLine.label}`)));
   assert.ok(dPlain.texts.some((t) => /^(快踩|慢撑)/.test(t)), 'standard density must render anchor evidence callout tags');
   assert.ok(!dMinimal.texts.some((t) => /^(快踩|慢撑)/.test(t)), 'minimal density must render rings only without callout text');
-  assert.ok(dChips.slowXs[0] < dPlain.slowXs[0] - 100);
+  assert.equal(dChips.slowXs[0], dPlain.slowXs[0], 'chipsOpen must never shove skeleton pills left into K-lines');
   assert.ok(dHelper.slowXs[0] < dPlain.slowXs[0] - 70);
-  assert.ok(dStruct.slowXs[0] < dPlain.slowXs[0] - 90);
+
+  // Verify DOM price-scale pill projection (压在标尺上) & cross-dimensional ★共振 upgrade
+  const pillLayer = {
+    style: {}, children: [],
+    ownerDocument: { createElement: () => ({ className: '', style: {}, dataset: {}, textContent: '' }) },
+    appendChild(ch) { this.children.push(ch); return ch; },
+  };
+  const resBars = makeBoxSeries(120);
+  const boxSk = calcSkeleton(resBars, { code: '601398.SH' });
+  assert.equal(boxSk.regime, 'BOX_RANGE');
+  // Inject a climax-volume defense low right at box lowerPrice to trigger ★箱底×天量底 resonance
+  const resBarsClimax = resBars.map((b) => ({ ...b }));
+  resBarsClimax[104].volume = 980000; resBarsClimax[104].amount = 980000 * resBarsClimax[104].close;
+  resBarsClimax[107].low = boxSk.levels.lowerPrice + 0.02;
+  const fusedBox = fuseSkeletonStruct(resBarsClimax, boxSk, { isEtf: false });
+  assert.equal(fusedBox.lines.length, 0, 'envelope regimes must suppress diagonal trendlines (zero wedges)');
+  assert.ok(fusedBox.resonances.some((r) => r.railRole === 'lower' && r.structKind === 'climaxFloor' && r.tag.includes('★箱底×天量底')));
+  collectDraw({ bars: resBarsClimax, skeleton: boxSk, fusedStruct: fusedBox, pillLayer, priceToCoordinate: (p) => 240 - (p - 14) * 40 });
+  const visPills = pillLayer.children.filter((el) => el.style.display !== 'none');
+  assert.ok(visPills.length >= 2 && visPills.some((el) => el.className.includes('is-res') && el.textContent.includes('★箱底×天量底')));
+  syncScalePillsDom(pillLayer, 0, []);
+  assert.ok(pillLayer.children.every((el) => el.style.display === 'none'));
 
   // Verify Sim Replay clock invalidation in skeleton_section
   const listeners = {};
@@ -520,13 +542,13 @@ test('skeleton_calc v2: last-bar envelope matches dynamicLine and hardBrk bypass
 });
 
 test('static guards: skeleton_calc.js, skeleton_render.js & skeleton_section.js obey budgets and zero raw colors', () => {
-  for (const [name, maxL] of [['skeleton_calc.js', 580], ['skeleton_render.js', 240], ['skeleton_section.js', 185]]) {
+  for (const [name, maxL] of [['skeleton_calc.js', 580], ['skeleton_render.js', 305], ['skeleton_section.js', 185]]) {
     const src = fs.readFileSync(path.join(V2_DIR, name), 'utf8');
     const lines = src.split(/\r?\n/).length;
     assert.ok(lines <= maxL, `${name} exceeds ${maxL}L: ${lines}`);
     assert.deepEqual(src.match(/#[0-9a-fA-F]{3,8}\b/g) || [], [], `${name} must have zero raw hex`);
     assert.deepEqual(src.match(/rgba?\([^)]*\)/g) || [], [], `${name} must have zero raw rgb/rgba`);
     const imps = [...src.matchAll(/from\s+['"](\.[^'"]+)['"]/g)].map((m) => m[1]);
-    for (const spec of imps) assert.ok(spec.endsWith('?v=0.9.77'), `${name} import ${spec} missing ?v=0.9.77`);
+    for (const spec of imps) assert.ok(spec.endsWith('?v=0.9.78'), `${name} import ${spec} missing ?v=0.9.78`);
   }
 });

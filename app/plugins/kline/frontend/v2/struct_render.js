@@ -1,7 +1,7 @@
 /** K线 v2 结构划线主图高质感图元（未补缺口真空带 / 前高突破与守低线 / 多触点切线与避让筹码墙右侧签，纯 ESM，零裸色值）。 */
-import { withCanvasAlpha } from './theme.js?v=0.9.77';
-import { aCircle, aFill, aStroke, aText, clamp, drawOrb, makeBmPrimitive, roundRectPath, strokeLine } from './candle_trend_render.js?v=0.9.77';
-import { layoutRightPills } from './overlay_lines.js?v=0.9.77';
+import { withCanvasAlpha } from './theme.js?v=0.9.78';
+import { aCircle, aFill, aStroke, aText, clamp, drawOrb, makeBmPrimitive, roundRectPath, strokeLine } from './candle_trend_render.js?v=0.9.78';
+import { layoutRightPills } from './overlay_lines.js?v=0.9.78';
 
 const fmtP = (v, isEtf) => (Number.isFinite(v) ? Number(v).toFixed(isEtf ? 3 : 2) : '');
 const mainPaneH = (ch, fb) => { try { const h = ch?.panes?.()?.[0]?.getHeight?.(); if (h > 0) return h; } catch {} return fb; };
@@ -28,8 +28,8 @@ export function createStructPrimitive(opts) {
   return makeBmPrimitive([
     ['bottom', (ctx, S, pal, hr, vr, bm, ts) => {
       const gaps = S.struct?.gaps; if (!Array.isArray(gaps) || !gaps.length) return;
-      const n = S.bars.length, plotW = bm.width / (hr || 1), chipsPad = S.chipsOpen ? (clamp(plotW * 0.18, 114, 156) + 4) * hr : 4 * hr;
-      const xEnd = Math.min(bm.width - chipsPad, ((ts.logicalToCoordinate(n - 1) ?? plotW) + 18) * hr);
+      const n = S.bars.length, plotW = bm.width / (hr || 1);
+      const xEnd = Math.min(bm.width - 2 * hr, ((ts.logicalToCoordinate(n - 1) ?? plotW) + 24) * hr);
       const dash = [Math.max(2, Math.round(3 * hr)), Math.max(2, Math.round(3 * hr))], fancy = S.style !== 'classic';
       ctx.save();
       gaps.forEach((g) => {
@@ -52,7 +52,7 @@ export function createStructPrimitive(opts) {
     ['normal', (ctx, S, pal, hr, vr, bm, ts) => {
       const st = S.struct, n = S.bars.length; if (!st || !n) return;
       const fancy = S.style !== 'classic', isEtf = !!S.isEtf, paneH = mainPaneH(S.chart, bm.height / (vr || 1));
-      const plotW = bm.width / (hr || 1), chipsInsetPx = S.chipsOpen ? Math.round((clamp(plotW * 0.18, 114, 156) + 6) * hr) : Math.round(4 * hr);
+      const edgePadPx = Math.round(4 * hr);
       const xOf = (idx) => { const c = ts.logicalToCoordinate(idx); return c == null ? null : c * hr; };
       const yOf = (p) => { const c = S.series.priceToCoordinate(p); return c == null ? null : c * vr; };
       const pills = [], addPill = (yPx, col, text, prio = 1) => {
@@ -135,14 +135,14 @@ export function createStructPrimitive(opts) {
 
       let shownUpG = 0, shownDnG = 0;
       (st.gaps || []).forEach((g) => {
-        if (S.chipsOpen || (g.dir === 'up' && shownUpG >= 1) || (g.dir === 'down' && shownDnG >= 1)) return;
+        if ((g.dir === 'up' && shownUpG >= 1) || (g.dir === 'down' && shownDnG >= 1)) return;
         const ym = yOf(g.mid); if (ym == null) return;
         if (g.dir === 'up') shownUpG += 1; else shownDnG += 1;
         addPill(ym, g.dir === 'up' ? pal.up : pal.down, `${g.dir === 'up' ? '↑缺口' : '↓缺口'} ${fmtP(g.lo, isEtf)}-${fmtP(g.hi, isEtf)}`, 3);
       });
 
-      if (pills.length) {
-        const helperYs = (!S.chipsOpen && Array.isArray(S.helperPrices))
+      if (!S.hidePills && pills.length) {
+        const helperYs = Array.isArray(S.helperPrices)
           ? S.helperPrices.map((hp) => S.series.priceToCoordinate(hp)).filter((y) => y != null && Number.isFinite(y))
           : [];
         pills.sort((a, b) => a.prio - b.prio);
@@ -154,7 +154,7 @@ export function createStructPrimitive(opts) {
         stacked.forEach((it) => {
           const pw = Math.round((ctx.measureText ? ctx.measureText(it.text).width : it.text.length * 6 * hr) + padX * 2);
           const nearHelper = helperYs.some((hy) => Math.abs(hy - it.drawY) < pillH + 3);
-          const rx = Math.max(Math.round(4 * hr), Math.round(bm.width - pw - chipsInsetPx - (nearHelper ? helperShiftPx : 0)));
+          const rx = Math.max(Math.round(4 * hr), Math.round(bm.width - pw - edgePadPx - (nearHelper ? helperShiftPx : 0)));
           const ry = Math.round(it.drawY * vr - ph * 0.5);
           drawStructPill(ctx, rx, ry, pw, ph, rad, pal.card2, it.col, lw, pal.isDark, fancy);
           aText(ctx, 0.94, it.col, it.text, rx + pw - padX, ry + ph * 0.53);

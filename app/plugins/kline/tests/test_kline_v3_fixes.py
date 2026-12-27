@@ -148,15 +148,15 @@ globalThis.localStorage = dom.window.localStorage;
 globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
 globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
 
-const {{ createCtxMenu, buildContextMenuTree }} = await import('./app/plugins/kline/frontend/v2/ctx_menu.js?v=0.9.77');
-const {{ createOverlayController }} = await import('./app/plugins/kline/frontend/v2/overlays.js?v=0.9.77');
-const {{ createHostChrome }} = await import('./app/plugins/kline/frontend/v2/host_chrome.js?v=0.9.77');
-const {{ buildHostApi }} = await import('./app/plugins/kline/frontend/v2/host_addons.js?v=0.9.77');
-const {{ createKlineKeyHandler }} = await import('./app/plugins/kline/frontend/v2/host.js?v=0.9.77');
-const {{ createOverlayDragController, computeDockTop }} = await import('./app/plugins/kline/frontend/v2/overlay_drag.js?v=0.9.77');
-const {{ createKlineStore }} = await import('./app/plugins/kline/frontend/v2/store.js?v=0.9.77');
-const {{ mountOrderDrawer }} = await import('./app/plugins/kline/frontend/v2/drawer_order.js?v=0.9.77');
-const {{ createDrawingController }} = await import('./app/plugins/kline/frontend/v2/drawings.js?v=0.9.77');
+const {{ createCtxMenu, buildContextMenuTree }} = await import('./app/plugins/kline/frontend/v2/ctx_menu.js?v=0.9.78');
+const {{ createOverlayController }} = await import('./app/plugins/kline/frontend/v2/overlays.js?v=0.9.78');
+const {{ createHostChrome }} = await import('./app/plugins/kline/frontend/v2/host_chrome.js?v=0.9.78');
+const {{ buildHostApi }} = await import('./app/plugins/kline/frontend/v2/host_addons.js?v=0.9.78');
+const {{ createKlineKeyHandler }} = await import('./app/plugins/kline/frontend/v2/host.js?v=0.9.78');
+const {{ createOverlayDragController, computeDockTop }} = await import('./app/plugins/kline/frontend/v2/overlay_drag.js?v=0.9.78');
+const {{ createKlineStore }} = await import('./app/plugins/kline/frontend/v2/store.js?v=0.9.78');
+const {{ mountOrderDrawer }} = await import('./app/plugins/kline/frontend/v2/drawer_order.js?v=0.9.78');
+const {{ createDrawingController }} = await import('./app/plugins/kline/frontend/v2/drawings.js?v=0.9.78');
 
 // 1. ctx_menu refresh clears openTimer & re-links parentItemEl + .is-sub-open
 let alertsCount = 0;

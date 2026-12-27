@@ -24,7 +24,7 @@ FAST_CANDIDATES, SLOW_CANDIDATES, MA_CANDIDATES = _SM.FAST_CANDIDATES, _SM.SLOW_
 SLOW_COLINEAR_PAIRS, FAST_COLINEAR_PAIRS = _SM.SLOW_COLINEAR_PAIRS, _SM.FAST_COLINEAR_PAIRS
 REGIME_CN, PAIR_STATE_CN, FAMILY_CN = _SM.REGIME_CN, _SM.PAIR_STATE_CN, _SM.FAMILY_CN
 _round_n, _limit_pct_of, _is_etf_code = _SM.round_n, _SM.limit_pct_of, _SM.is_etf_code
-_calc_ma, _calc_bbi, _fit_best_envelope = _SM.calc_ma, _SM.calc_bbi, _SM.fit_best_envelope
+_calc_ma, _fit_best_envelope = _SM.calc_ma, _SM.fit_best_envelope
 
 
 def clear_skeleton_cache() -> None:
@@ -81,7 +81,6 @@ def analyze_skeleton_bars(
         path_pref[i + 1] = path_pref[i] + (0.0 if (i == 0 or locked[i]) else abs(cs[i] - cs[i - 1]))
 
     smap: Dict[str, List[Optional[float]]] = {
-        "bbi": _calc_bbi(cs),
         "ma5": _calc_ma(cs, 5), "ma10": _calc_ma(cs, 10), "ma20": _calc_ma(cs, 20),
         "ma30": _calc_ma(cs, 30), "ma60": _calc_ma(cs, 60), "ma120": _calc_ma(cs, 120), "ma250": _calc_ma(cs, 250),
     }

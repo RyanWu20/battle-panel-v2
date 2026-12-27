@@ -15,7 +15,6 @@ CIRCLED_NUMS: Tuple[str, ...] = ("①", "②", "③", "④", "⑤")
 FAST_CANDIDATES: Tuple[Tuple[str, str, str, float], ...] = (
     ("ma5", "MA5", "MA", 5),
     ("ma10", "MA10", "MA", 10),
-    ("bbi", "BBI", "BBI", 11.25),
     ("ma20", "MA20", "MA", 20),
 )
 
@@ -30,9 +29,7 @@ MA_CANDIDATES: Tuple[Tuple[str, str, str, float], ...] = FAST_CANDIDATES + SLOW_
 
 SLOW_COLINEAR_PAIRS: Tuple[Tuple[str, str, float], ...] = ()
 
-FAST_COLINEAR_PAIRS: Tuple[Tuple[str, str, float], ...] = (
-    ("bbi", "ma10", 2.0),
-)
+FAST_COLINEAR_PAIRS: Tuple[Tuple[str, str, float], ...] = ()
 
 REGIME_CN: Dict[str, str] = {
     "TREND_MA": "趋势双轨",
@@ -55,7 +52,6 @@ PAIR_STATE_CN: Dict[str, str] = {
 
 FAMILY_CN: Dict[str, str] = {
     "MA": "经典均线",
-    "BBI": "多空均线",
     "BOLL": "布林波动",
     "CHANNEL": "平行通道",
     "BOX": "箱体震荡",
@@ -104,15 +100,6 @@ def calc_ma(cs: Sequence[float], period: int) -> List[Optional[float]]:
         if i >= p - 1:
             out[i] = s / p
     return out
-
-
-def calc_bbi(cs: Sequence[float]) -> List[Optional[float]]:
-    m3, m6, m12, m24 = calc_ma(cs, 3), calc_ma(cs, 6), calc_ma(cs, 12), calc_ma(cs, 24)
-    return [
-        (float(m3[i]) + float(m6[i]) + float(m12[i]) + float(m24[i])) * 0.25  # type: ignore[arg-type]
-        if m24[i] is not None else None
-        for i in range(len(cs))
-    ]
 
 
 def norm_bars(raw_bars: Sequence[Dict[str, Any]], float_fn: Any) -> List[Dict[str, Any]]:

@@ -177,22 +177,22 @@ def _build_golden_datasets() -> List[Dict[str, Any]]:
         cs250.append(c250)
         ma250_bars.append(_mk_bar(i, c250 - 0.08, h250, l250, c250))
 
-    # 11. BBI(3,6,12,24) pulse + consolidation drop-off advantage over MA10 (>=2.0 pts, pairs with MA30 at 2.67x)
-    bbi_bars: List[Dict[str, Any]] = []
-    cs_b: List[float] = []
+    # 11. MA10 pulse + consolidation support pairing with MA30 (3.0x orthogonal separation)
+    ma10_bars: List[Dict[str, Any]] = []
+    cs_m: List[float] = []
     for i in range(120):
         base_b = 20.0 + i * 0.24
         cyc_b = i % 13
-        cb = base_b + (2.35 if cyc_b in (1, 2) else 0.75)
+        cb = base_b + (2.10 if cyc_b in (1, 2) else 0.75)
         lb_p, hb_p = cb - 0.24, cb + 0.30
         if i >= 25 and cyc_b == 10:
-            bbi_cur = ((sum(cs_b[-2:]) + base_b) / 3.0 + (sum(cs_b[-5:]) + base_b) / 6.0 + (sum(cs_b[-11:]) + base_b) / 12.0 + (sum(cs_b[-23:]) + base_b) / 24.0) * 0.25
-            lb_p, cb, hb_p = bbi_cur - 0.05, bbi_cur + 0.08, bbi_cur + 0.42
+            ma10_cur = (sum(cs_m[-9:]) + base_b) / 10.0
+            lb_p, cb, hb_p = ma10_cur - 0.04, ma10_cur + 0.10, ma10_cur + 0.42
         elif i >= 25 and cyc_b in (11, 12):
             cb = base_b + 0.85
             lb_p, hb_p = cb - 0.20, cb + 0.45
-        cs_b.append(cb)
-        bbi_bars.append(_mk_bar(i, cb - 0.08, hb_p, lb_p, cb))
+        cs_m.append(cb)
+        ma10_bars.append(_mk_bar(i, cb - 0.08, hb_p, lb_p, cb))
 
     return [
         {"name": "trend_res_300750", "code": "300750.SZ", "period": "d", "mode": "auto", "lookback": 60, "bars": trend_res},
@@ -206,7 +206,7 @@ def _build_golden_datasets() -> List[Dict[str, Any]]:
         {"name": "etf_malformed_510300", "code": "510300.SH", "period": "d", "mode": "ma_only", "lookback": 50, "bars": etf_bars},
         {"name": "subnew_46_688981", "code": "688981.SH", "period": "d", "mode": "auto", "lookback": 60, "bars": subnew_bars},
         {"name": "ma250_annual_000568", "code": "000568.SZ", "period": "d", "mode": "ma_only", "lookback": 60.5, "bars": ma250_bars},
-        {"name": "bbi_pulse_300308", "code": "300308.SZ", "period": "d", "mode": "auto", "lookback": 60, "bars": bbi_bars},
+        {"name": "ma10_pulse_300308", "code": "300308.SZ", "period": "d", "mode": "auto", "lookback": 60, "bars": ma10_bars},
         {"name": "insufficient_short", "code": "688981.SH", "period": "w", "mode": "auto", "lookback": 60, "bars": trend_res[:20]},
     ]
 
@@ -247,29 +247,20 @@ def test_python_and_js_golden_vector_exact_parity() -> None:
     assert py_out["noisy_000001"]["fastLine"] is None and py_out["noisy_000001"]["slowLine"] is None
     assert all(v is None for v in py_out["noisy_000001"]["dynamicLine"])
 
-    assert [k for k, *_ in K_SK.FAST_CANDIDATES] == ["ma5", "ma10", "bbi", "ma20"]
+    assert [k for k, *_ in K_SK.FAST_CANDIDATES] == ["ma5", "ma10", "ma20"]
     assert [k for k, *_ in K_SK.SLOW_CANDIDATES] == ["ma30", "ma60", "ma120", "ma250"]
     assert py_out["ma250_annual_000568"]["regime"] == "TREND_MA"
     assert py_out["ma250_annual_000568"]["slowLine"]["key"] == "ma250"
-    assert py_out["bbi_pulse_300308"]["regime"] == "TREND_MA"
-    assert py_out["bbi_pulse_300308"]["fastLine"]["key"] == "bbi"
-    assert py_out["bbi_pulse_300308"]["slowLine"]["key"] == "ma30"
-    assert py_out["bbi_pulse_300308"]["stats"]["periodRatio"] == 2.67
-
-    # IIA-preserving Occam's razor dedup check: BBI <2.0 pts ahead of MA10 yields to MA10 without distorting MA20
-    rows_iia = [
-        {"key": "bbi", "rawScore": 81.2},
-        {"key": "ma20", "rawScore": 80.5},
-        {"key": "ma10", "rawScore": 79.8},
-    ]
-    K_SK._SM.dedup_colinear(rows_iia, K_SK.FAST_COLINEAR_PAIRS)
-    assert [r["key"] for r in rows_iia] == ["ma20", "ma10", "bbi"]
+    assert py_out["ma10_pulse_300308"]["regime"] == "TREND_MA"
+    assert py_out["ma10_pulse_300308"]["fastLine"]["key"] == "ma10"
+    assert py_out["ma10_pulse_300308"]["slowLine"]["key"] == "ma30"
+    assert py_out["ma10_pulse_300308"]["stats"]["periodRatio"] == 3.0
 
     for name, doc in py_out.items():
         if doc["regime"] == "TREND_MA":
             fl, sl = doc["fastLine"], doc["slowLine"]
             assert fl is not None and sl is not None, f"{name} TREND_MA must output both fastLine and slowLine"
-            assert fl["key"] in {"ma5", "ma10", "bbi", "ma20"}
+            assert fl["key"] in {"ma5", "ma10", "ma20"}
             assert sl["key"] in {"ma30", "ma60", "ma120", "ma250"}
             assert sl["effPeriod"] / fl["effPeriod"] >= 2.2 - 1e-9, f"{name} violated >=2.2x period separation"
             assert {fl["key"], sl["key"]} != {"ma20", "ma30"}, f"{name} tangled MA20+MA30"
@@ -296,7 +287,7 @@ def test_python_and_js_golden_vector_exact_parity() -> None:
 
     js_runner = """
 import fs from 'node:fs';
-import { calcSkeleton } from './app/plugins/kline/frontend/v2/skeleton_calc.js?v=0.9.77';
+import { calcSkeleton } from './app/plugins/kline/frontend/v2/skeleton_calc.js?v=0.9.78';
 const cases = JSON.parse(fs.readFileSync(0, 'utf8'));
 const out = {};
 for (const c of cases) {
@@ -352,7 +343,7 @@ def test_empirical_200_plus_real_ashare_dual_line_invariants_and_js_parity() -> 
 
     js_runner = """
 import fs from 'node:fs';
-import { calcSkeleton } from './app/plugins/kline/frontend/v2/skeleton_calc.js?v=0.9.77';
+import { calcSkeleton } from './app/plugins/kline/frontend/v2/skeleton_calc.js?v=0.9.78';
 const cases = JSON.parse(fs.readFileSync(0, 'utf8'));
 const out = {};
 for (const c of cases) out[c.name] = calcSkeleton(c.bars, { code: c.code });
@@ -372,7 +363,7 @@ process.stdout.write(JSON.stringify(out));
             trend_cnt += 1
             fl, sl = doc["fastLine"], doc["slowLine"]
             assert fl is not None and sl is not None
-            assert fl["key"] in {"ma5", "ma10", "bbi", "ma20"}
+            assert fl["key"] in {"ma5", "ma10", "ma20"}
             assert sl["key"] in {"ma30", "ma60", "ma120", "ma250"}
             fast_seen.add(fl["key"])
             slow_seen.add(sl["key"])
@@ -397,7 +388,7 @@ process.stdout.write(JSON.stringify(out));
                     assert bk["close"] <= env["upper"][k] + max(0.65 * atr_px, env["upper"][k] * 0.035), f"{nm} K线收盘削顶越界 k={k}"
                     assert bk["close"] >= env["lower"][k] - max(0.65 * atr_px, env["lower"][k] * 0.035), f"{nm} K线收盘砍底越界 k={k}"
     assert trend_cnt >= 30
-    assert "bbi" in fast_seen and "ma250" in slow_seen, f"220只真股中应覆盖 BBI 与 MA250 胜出样本: fast={fast_seen}, slow={slow_seen}"
+    assert "ma10" in fast_seen and "ma250" in slow_seen, f"220只真股中应覆盖 MA10 与 MA250 胜出样本: fast={fast_seen}, slow={slow_seen}"
 
 
 def test_skeleton_endpoint_ai_snapshot_and_sim_replay_pit(monkeypatch: pytest.MonkeyPatch) -> None:
