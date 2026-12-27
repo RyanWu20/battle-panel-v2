@@ -367,3 +367,8 @@ def test_dynamic_host_pairing_http_clipboard_unbind_and_shadow_routes(tmp_path: 
         r_del = client.delete("/api/ai/hosts/hermes::quant_v1")
         assert r_del.status_code == 200 and "hermes::quant_v1" not in r_del.json()["by_id"]
 
+        # 4) Malformed ttl_s returns 400 INVALID_TTL instead of unhandled 500
+        for bad_ttl in ("abc", {"x": 1}):
+            r_bad_ttl = client.post("/api/ai/hosts/pair/init", json={"ttl_s": bad_ttl})
+            assert r_bad_ttl.status_code == 400 and r_bad_ttl.json()["error_code"] == "INVALID_TTL"
+

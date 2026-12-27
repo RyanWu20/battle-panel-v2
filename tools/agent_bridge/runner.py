@@ -375,6 +375,15 @@ class ClipboardManualAdapter:
         return run
 
 
+def _kill_proc_tree(proc: subprocess.Popen[str]) -> None:
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        if os.name == "nt": subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, timeout=3.0, check=False)  # noqa: S603
+        else:
+            proc.terminate()
+            try: proc.wait(timeout=1.5)
+            except subprocess.TimeoutExpired: proc.kill()
+
+
 def spawn_cli_async(
     run: dict[str, Any], *, executable: str, cli_args: list[str] | tuple[str, ...] | None = None,
     force_overwrite: bool = False, workspace_dir: Path, data_dir: Path, runs_dir: Path,
@@ -399,7 +408,7 @@ def spawn_cli_async(
         try:
             try: out_s, err_s = proc.communicate(input=stdin_text, timeout=DEFAULT_CLI_TIMEOUT_S)
             except subprocess.TimeoutExpired:
-                proc.kill()
+                _kill_proc_tree(proc)
                 if not is_cancelled(): run.update({"status": "FAILED", "finished_at": now_iso(), "error_code": "CLI_TIMEOUT", "error": f"CLI 执行超时（>{DEFAULT_CLI_TIMEOUT_S:.0f}s）"}); _save_run(run_dir, run)
                 return
             if is_cancelled(): return
@@ -557,12 +566,7 @@ def cancel_run(run_id: str, *, runs_dir: Path | str | None = None, data_dir: Pat
     if abort_live:
         with _ACTIVE_CLI_LOCK: proc = _ACTIVE_CLI_PROCS.pop(str(run_id), None)
         if proc is not None and proc.poll() is None:
-            with contextlib.suppress(OSError, subprocess.SubprocessError):
-                if os.name == "nt": subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, timeout=3.0, check=False)  # noqa: S603
-                else:
-                    proc.terminate()
-                    try: proc.wait(timeout=1.5)
-                    except subprocess.TimeoutExpired: proc.kill()
+            _kill_proc_tree(proc)
         hid, mode = str(run.get("host_id") or ""), str(run.get("call_mode") or "")
         if (mode == "hana" or hid == "hana" or hid.startswith("hana::")) and run.get("session_id") and (info := read_hana_server_info()):
             with contextlib.suppress(Exception):

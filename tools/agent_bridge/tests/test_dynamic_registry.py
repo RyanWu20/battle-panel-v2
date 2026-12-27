@@ -373,3 +373,75 @@ def test_all_four_dynamic_call_modes_dispatch_to_committed_and_legacy_compat(tmp
         data_dir=dd, workspace_dir=ws,
     )
     assert c_clip["status"] == "COMMITTED"
+
+
+def test_clipboard_pairing_inherits_pending_panel_port(tmp_path: Path) -> None:
+    reg_path = tmp_path / "state" / "agent_registry.json"
+    ini = init_pairing(panel_port=8812, registry_path=reg_path)
+    tok = _extract_pair_token(ini["prompt_text"])
+    res = pair_via_clipboard(
+        {"pasted_text": f'<!-- BP-PAIR:{tok} -->{{"host_name":"WebPort","sub_agent_name":"p8812"}}<!-- /BP-PAIR -->'},
+        registry_path=reg_path,
+    )
+    assert res["ok"] and res["host"]["panel_port"] == 8812
+    assert load_registry(registry_path=reg_path)["agents"]["webport::p8812"]["panel_port"] == 8812
+
+
+def test_spawn_cli_async_timeout_kills_process_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tools.agent_bridge import runner as runner_mod
+
+    ws, dd = tmp_path / "ws", tmp_path / "ws" / "data"
+    run_dir = dd / "agent_runs" / "run_timeout_tree"
+    out_dir = run_dir / "output"
+    out_dir.mkdir(parents=True)
+    (run_dir / "task.md").write_text("# test\n", encoding="utf-8")
+    run_doc = {
+        "run_id": "run_timeout_tree", "task_type": "daily_review", "target_id": "2026-12-27",
+        "host_id": "dsharness::bot", "run_dir": run_dir.as_posix(),
+        "output_path": (out_dir / "draft.md").as_posix(), "status": "CREATED",
+    }
+    (run_dir / "run.json").write_text(json.dumps(run_doc), encoding="utf-8")
+
+    killed_pids: list[int] = []
+
+    class _TimeoutProc:
+        pid = 42424
+        returncode = -9
+
+        def communicate(self, input: str = "", timeout: float | None = None) -> tuple[str, str]:
+            raise subprocess.TimeoutExpired(cmd="fake", timeout=timeout or 1.0)
+
+        def terminate(self) -> None:
+            killed_pids.append(self.pid)
+
+        def wait(self, timeout: float | None = None) -> int:
+            return -9
+
+        def kill(self) -> None:
+            killed_pids.append(self.pid)
+
+    def _fake_popen(*args: Any, **kwargs: Any) -> _TimeoutProc:
+        return _TimeoutProc()
+
+    def _fake_sub_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if cmd and cmd[0] == "taskkill":
+            killed_pids.append(int(cmd[-1]))
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(runner_mod.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(runner_mod.subprocess, "run", _fake_sub_run)
+    monkeypatch.setattr(runner_mod, "DEFAULT_CLI_TIMEOUT_S", 0.05)
+
+    res = runner_mod.spawn_cli_async(
+        run_doc, executable="dsharness", workspace_dir=ws, data_dir=dd, runs_dir=dd / "agent_runs",
+    )
+    assert res["ok"] is True
+    deadline = time.time() + 2.0
+    while time.time() < deadline:
+        cur = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+        if cur.get("status") == "FAILED":
+            break
+        time.sleep(0.05)
+    cur = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert cur["status"] == "FAILED" and cur["error_code"] == "CLI_TIMEOUT"
+    assert killed_pids == [42424]

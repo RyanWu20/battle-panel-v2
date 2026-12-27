@@ -375,13 +375,14 @@ def pair_via_clipboard(
     with _REGISTRY_LOCK:
         doc = _read_doc_unlocked(path, now_ts)
         reapped = reap_expired_pairs(doc, now_ts)
-        try: pair_id, _ = _match_waiting_token(doc["pending_pairs"], pair_token, now_ts)
+        try: pair_id, pending_rec = _match_waiting_token(doc["pending_pairs"], pair_token, now_ts)
         except AgentBridgeError:
             if reapped and path.is_file(): _write_doc_unlocked(path, doc, now_ts)
             raise
+        eff_port = int(pending_rec.get("panel_port") or resolve_runtime_port(portable_root=portable_root, default=8810))
         rec, _ = _build_validated_agent_record(
             agent_key=agent_key, host_name=host_name, sub_name=sub_name, display_name=disp_name,
-            call_mode="clipboard", raw_caps={}, raw_trans={}, panel_port=8810, now_ts=now_ts,
+            call_mode="clipboard", raw_caps={}, raw_trans={}, panel_port=eff_port, now_ts=now_ts,
         )
         doc["pending_pairs"].pop(pair_id, None)
         doc["agents"][agent_key], doc["active_agent_key"] = rec, agent_key

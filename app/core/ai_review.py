@@ -435,9 +435,11 @@ def select_host_and_locator(body: dict[str, Any]) -> dict[str, Any]:
 
 
 def init_host_pairing(body: dict[str, Any] | None = None, panel_port: int | None = None) -> dict[str, Any]:
-    from tools.agent_bridge import init_pairing  # noqa: PLC0415
+    from tools.agent_bridge import AgentBridgeError, init_pairing  # noqa: PLC0415
     b, (_, _, _, cfg_path, reg_path) = (body or {}), _bridge_paths()
-    return init_pairing(ttl_s=int(b.get("ttl_s") or 180), panel_port=panel_port, registry_path=reg_path, config_path=cfg_path)
+    try: ttl_s = int(b.get("ttl_s") or 180)
+    except (TypeError, ValueError) as exc: raise AgentBridgeError("INVALID_TTL", f"ttl_s 必须是整数秒: {b.get('ttl_s')!r}") from exc
+    return init_pairing(ttl_s=ttl_s, panel_port=panel_port, registry_path=reg_path, config_path=cfg_path)
 
 
 def claim_host_pairing(body: dict[str, Any]) -> dict[str, Any]:
@@ -445,12 +447,10 @@ def claim_host_pairing(body: dict[str, Any]) -> dict[str, Any]:
     _, _, _, cfg_path, reg_path = _bridge_paths()
     return claim_pairing(body, registry_path=reg_path, config_path=cfg_path)
 
-
 def confirm_host_pairing(body: dict[str, Any], panel_port: int | None = None) -> dict[str, Any]:
     from tools.agent_bridge import confirm_pairing  # noqa: PLC0415
     _, _, _, cfg_path, reg_path = _bridge_paths()
     return confirm_pairing(body, panel_port=panel_port, registry_path=reg_path, config_path=cfg_path)
-
 
 def clipboard_host_pairing(body: dict[str, Any]) -> dict[str, Any]:
     from tools.agent_bridge import pair_via_clipboard  # noqa: PLC0415
