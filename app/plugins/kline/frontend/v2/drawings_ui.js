@@ -1,6 +1,6 @@
 /** K线 v2 划线矢量图标、样式配方、右键测距玻璃成交量与属性面板（纯 ESM，零裸色值）。 */
-import { esc, withCanvasAlpha } from './theme.js?v=0.9.76';
-import { vpReadStat } from './chanlun_calc.js?v=0.9.76';
+import { esc, withCanvasAlpha } from './theme.js?v=0.9.77';
+import { vpReadStat } from './chanlun_calc.js?v=0.9.77';
 
 const POP_ID = 'klv2-popover', SW_DRAW = ['accent', 'warn', 'up', 'down', 'purple', 'cyan', 'mfOrange', 'fg'], SW_VPBOX = ['accent', 'up', 'purple', 'down', 'dim'];
 const EXT_KINDS = { 'trend-line': 1, ray: 1, rectangle: 1, 'fib-retracement': 1, 'parallel-channel': 1 };

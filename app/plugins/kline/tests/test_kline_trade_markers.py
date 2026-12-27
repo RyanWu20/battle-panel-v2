@@ -87,10 +87,10 @@ def test_trade_markers_static_contracts_and_syntax() -> None:
 def test_intraday_trade_dots_exact_xy_sensitivity_and_multi_trade_node() -> None:
     script = """
 import assert from 'node:assert/strict';
-import { readPalette } from './app/plugins/kline/frontend/v2/theme.js?v=0.9.76';
-import { defaultSlots } from './app/plugins/kline/frontend/v2/data_cache.js?v=0.9.76';
-import { paintIntradayCanvas } from './app/plugins/kline/frontend/v2/chart_intraday.js?v=0.9.76';
-import { resolveIntradayTradeMarkers, tradeDate8, tradeHHMM, tradePrice } from './app/plugins/kline/frontend/v2/overlay_lines.js?v=0.9.76';
+import { readPalette } from './app/plugins/kline/frontend/v2/theme.js?v=0.9.77';
+import { defaultSlots } from './app/plugins/kline/frontend/v2/data_cache.js?v=0.9.77';
+import { paintIntradayCanvas } from './app/plugins/kline/frontend/v2/chart_intraday.js?v=0.9.77';
+import { resolveIntradayTradeMarkers, tradeDate8, tradeHHMM, tradePrice } from './app/plugins/kline/frontend/v2/overlay_lines.js?v=0.9.77';
 
 function makePalette(mode) {
   const vars = {
@@ -279,11 +279,11 @@ console.log('INTRADAY_TRADE_DOTS_OK');
 def test_candle_trade_dots_daily_weekly_minute_and_chart_integration_node() -> None:
     script = """
 import assert from 'node:assert/strict';
-import { readPalette } from './app/plugins/kline/frontend/v2/theme.js?v=0.9.76';
-import { toKLineData } from './app/plugins/kline/frontend/v2/indicators_calc.js?v=0.9.76';
-import { resolveCandleTradeMarkers } from './app/plugins/kline/frontend/v2/overlay_lines.js?v=0.9.76';
-import { createBsFramePrimitive } from './app/plugins/kline/frontend/v2/primitives.js?v=0.9.76';
-import { createCandleChart } from './app/plugins/kline/frontend/v2/chart_candle.js?v=0.9.76';
+import { readPalette } from './app/plugins/kline/frontend/v2/theme.js?v=0.9.77';
+import { toKLineData } from './app/plugins/kline/frontend/v2/indicators_calc.js?v=0.9.77';
+import { resolveCandleTradeMarkers } from './app/plugins/kline/frontend/v2/overlay_lines.js?v=0.9.77';
+import { createBsFramePrimitive } from './app/plugins/kline/frontend/v2/primitives.js?v=0.9.77';
+import { createCandleChart } from './app/plugins/kline/frontend/v2/chart_candle.js?v=0.9.77';
 
 function makePalette(mode) {
   const vars = {

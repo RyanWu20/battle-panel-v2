@@ -1,7 +1,7 @@
 /** K线 v2 · 体检抽屉内「自适应快慢双轨骨架 v2」诊断卡片（纯因果客户端计算，兼容个股/ETF/指数与 Sim Replay 防未来，零裸色值）。 */
-import { isCandlePeriod, isEtfCode, isMarketIndex, isTiIndex } from './store.js?v=0.9.76';
-import { calcSkeleton } from './skeleton_calc.js?v=0.9.76';
-import { esc, fmt, fmtPct, num } from './theme.js?v=0.9.76';
+import { isCandlePeriod, isEtfCode, isMarketIndex, isTiIndex } from './store.js?v=0.9.77';
+import { calcSkeleton } from './skeleton_calc.js?v=0.9.77';
+import { esc, fmt, fmtPct, num } from './theme.js?v=0.9.77';
 
 const STYLE_ID = 'klv2-skel-sec-css', SCOPE_SKEL = 'skel_drawer';
 

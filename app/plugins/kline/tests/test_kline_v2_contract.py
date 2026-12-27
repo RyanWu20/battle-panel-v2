@@ -285,11 +285,11 @@ def test_v2_host_and_index_node_runtime_smoke() -> None:
         pytest.skip("未找到 node，跳过 v2 宿主运行时冒烟")
     script = """
 import assert from 'node:assert/strict';
-import { createKlineStore } from './app/plugins/kline/frontend/v2/store.js?v=0.9.76';
-import { sharedCache } from './app/plugins/kline/frontend/v2/data_cache.js?v=0.9.76';
-import { createHostChrome, deriveBackLabel, fmtDate8, fmtHudAmt, fmtSignedAmt } from './app/plugins/kline/frontend/v2/host_chrome.js?v=0.9.76';
-import { createKlineHost } from './app/plugins/kline/frontend/v2/host.js?v=0.9.76';
-import { VENDOR_SCRIPTS, openKlineV2, closeKlineV2, mountEmbeddedV2, cleanupLegacyEngineStorage } from './app/plugins/kline/frontend/v2/index.js?v=0.9.76';
+import { createKlineStore } from './app/plugins/kline/frontend/v2/store.js?v=0.9.77';
+import { sharedCache } from './app/plugins/kline/frontend/v2/data_cache.js?v=0.9.77';
+import { createHostChrome, deriveBackLabel, fmtDate8, fmtHudAmt, fmtSignedAmt } from './app/plugins/kline/frontend/v2/host_chrome.js?v=0.9.77';
+import { createKlineHost } from './app/plugins/kline/frontend/v2/host.js?v=0.9.77';
+import { VENDOR_SCRIPTS, openKlineV2, closeKlineV2, mountEmbeddedV2, cleanupLegacyEngineStorage } from './app/plugins/kline/frontend/v2/index.js?v=0.9.77';
 
 // 1. V2 is the sole engine; vendor scripts exclude hqchart/jquery; stale engine keys are cleaned up
 assert.equal(VENDOR_SCRIPTS.length, 2);

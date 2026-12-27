@@ -69,7 +69,6 @@ def analyze_skeleton_bars(
         }
 
     cs, hs, ls = [b["c"] for b in bars], [b["h"] for b in bars], [b["l"] for b in bars]
-    log_c, log_h, log_l = [math.log(x) for x in cs], [math.log(x) for x in hs], [math.log(x) for x in ls]
     lim_pct = _limit_pct_of(canon_code)
     atr, locked, path_pref = [0.0] * n, [False] * n, [0.0] * (n + 1)
     cur_atr = 0.0
@@ -233,12 +232,12 @@ def analyze_skeleton_bars(
     box_fit: Optional[Dict[str, Any]] = None
     chan_fit: Optional[Dict[str, Any]] = None
     if norm_mode != "ma_only":
-        box_fit = _fit_best_envelope(False, cs, hs, ls, log_c, log_h, log_l, atr, locked, path_pref, above_pref["ma20"], first_valid["ma20"], lb, er30, K)
+        box_fit = _fit_best_envelope(False, cs, hs, ls, atr, locked, path_pref, above_pref["ma20"], first_valid["ma20"], lb, er30, K)
         if box_fit is not None:
             b_mid, box_sc, bwins, btot = box_fit["bMid"], box_fit["rawScore"], box_fit["winCnt"], box_fit["tests"]
             env_rows.append({"key": "box", "label": "水平箱体", "family": "BOX", "familyCn": FAMILY_CN["BOX"], "effPeriod": box_fit["span"], "regime": "BOX_RANGE", "role": "rail", "score": _round_n(box_sc, 1), "rawScore": box_sc, "wins": bwins, "tests": btot, "winRatePct": _round_n((bwins / btot) * 100.0, 1) if btot else 0.0, "whipRatePct": 0.0, "price": _round_n(b_mid, dec), "distPct": _round_n(((cs[t] - b_mid) / b_mid) * 100.0, 2)})
 
-        chan_fit = _fit_best_envelope(True, cs, hs, ls, log_c, log_h, log_l, atr, locked, path_pref, above_pref["ma20"], first_valid["ma20"], lb, er30, K)
+        chan_fit = _fit_best_envelope(True, cs, hs, ls, atr, locked, path_pref, above_pref["ma20"], first_valid["ma20"], lb, er30, K)
         if chan_fit is not None:
             mp, ch_sc, cwins, ctot = chan_fit["bMid"], chan_fit["rawScore"], chan_fit["winCnt"], chan_fit["tests"]
             env_rows.append({"key": "channel", "label": "上升通道" if chan_fit["slope"] >= 0 else "下降通道", "family": "CHANNEL", "familyCn": FAMILY_CN["CHANNEL"], "effPeriod": chan_fit["span"], "regime": "SLOPE_CHANNEL", "role": "rail", "score": _round_n(ch_sc, 1), "rawScore": ch_sc, "wins": cwins, "tests": ctot, "winRatePct": _round_n((cwins / ctot) * 100.0, 1) if ctot else 0.0, "whipRatePct": _round_n((chan_fit["mflips"] / max(1, chan_fit["span"])) * 100.0, 1), "price": _round_n(mp, dec), "distPct": _round_n(((cs[t] - mp) / mp) * 100.0, 2)})
@@ -346,11 +345,11 @@ def analyze_skeleton_bars(
         dn_a: List[Optional[float]] = [None] * n
         for j in range(n - c0):
             ly = chan_fit["ym"] + chan_fit["slope"] * (j - chan_fit["xm"])
-            md_a[c0 + j], up_a[c0 + j], dn_a[c0 + j] = _round_n(math.exp(ly), dec), _round_n(math.exp(ly + chan_fit["upOff"]), dec), _round_n(math.exp(ly + chan_fit["dnOff"]), dec)
+            md_a[c0 + j], up_a[c0 + j], dn_a[c0 + j] = _round_n(ly, dec), _round_n(ly + chan_fit["upOff"], dec), _round_n(ly + chan_fit["dnOff"], dec)
         md_m = map_raw(md_a)
         dyn_raw = list(md_m)
         bias_pct = ((last_c - chan_fit["bMid"]) / chan_fit["bMid"]) * 100.0 if chan_fit["bMid"] > 0 else 0.0
-        envelope = {"kind": "channel", "startIdx": bars[c0]["raw_idx"], "endIdx": bars[last_i]["raw_idx"], "upper": map_raw(up_a), "mid": md_m, "lower": map_raw(dn_a), "upperPrice": up_a[last_i], "midPrice": md_a[last_i], "lowerPrice": dn_a[last_i], "widthPct": _round_n(chan_fit["widthPct"] * 100.0, 2), "slopePctPerBar": _round_n(chan_fit["slope"] * 100.0, 3), "r2": _round_n(chan_fit["r2"], 3)}
+        envelope = {"kind": "channel", "startIdx": bars[c0]["raw_idx"], "endIdx": bars[last_i]["raw_idx"], "upper": map_raw(up_a), "mid": md_m, "lower": map_raw(dn_a), "upperPrice": up_a[last_i], "midPrice": md_a[last_i], "lowerPrice": dn_a[last_i], "widthPct": _round_n(chan_fit["widthPct"] * 100.0, 2), "slopePctPerBar": _round_n(chan_fit["slopePct"] * 100.0, 3), "r2": _round_n(chan_fit["r2"], 3)}
     elif cur_reg == "BOLL_BAND" and boll_up[last_i] is not None and m20[last_i] is not None:
         pair_state = "RANGE_OSC"
         b0 = max(19, last_i - lb)

@@ -1,8 +1,8 @@
 /**
  * K线 v2 · 体检抽屉内「纯量价完美图 & 历史金标孪生」折叠卡（纯 ESM，零裸色值，404 静默隐藏）。
  */
-import { isStockCode } from './store.js?v=0.9.76';
-import { esc, num } from './theme.js?v=0.9.76';
+import { isStockCode } from './store.js?v=0.9.77';
+import { esc, num } from './theme.js?v=0.9.77';
 
 const STYLE_ID = 'klv2-pc-sec-css', SCOPE_PC = 'pc_drawer';
 const RULER_ORDER = Object.freeze([['B1', 'B1'], ['B2', 'B2'], ['B3', 'B3'], ['BRICK', '砖型图'], ['NEEDLE', '单针']]);

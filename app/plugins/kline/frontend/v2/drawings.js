@@ -1,10 +1,10 @@
 /** K线 v2 划线桥接、1m 区间成交量、锁射线、对称线持久化、撤回重做与右键测距（纯 ESM，零裸色值）。 */
-import { d8Of, rafStop, readPalette, watchTheme } from './theme.js?v=0.9.76';
-import { lcTime, toTs } from './indicators_calc.js?v=0.9.76';
-import { vpReadStat } from './chanlun_calc.js?v=0.9.76';
-import { DRAW_ACT_SVGS, DRAW_TOOL_SVGS, arrowLineStyle, buildFibLevels, buildRangeInfoHtml, calcVpProfile, openDrawingPopover, paintRangeVpGlass, pctLineStyle, vpStyleConfig } from './drawings_ui.js?v=0.9.76';
-import { patchDrawingManager } from './drawings_craft.js?v=0.9.76';
-import { createSubPaneDrawings } from './drawings_sub.js?v=0.9.76';
+import { d8Of, rafStop, readPalette, watchTheme } from './theme.js?v=0.9.77';
+import { lcTime, toTs } from './indicators_calc.js?v=0.9.77';
+import { vpReadStat } from './chanlun_calc.js?v=0.9.77';
+import { DRAW_ACT_SVGS, DRAW_TOOL_SVGS, arrowLineStyle, buildFibLevels, buildRangeInfoHtml, calcVpProfile, openDrawingPopover, paintRangeVpGlass, pctLineStyle, vpStyleConfig } from './drawings_ui.js?v=0.9.77';
+import { patchDrawingManager } from './drawings_craft.js?v=0.9.77';
+import { createSubPaneDrawings } from './drawings_sub.js?v=0.9.77';
 
 const PREFS_KEY = 'kline.dd.prefs.v1', POP_ID = 'klv2-popover', HIST_MAX = 30;
 const FILL_K = { rectangle: 1, circle: 1, ellipse: 1, 'parallel-channel': 1 };

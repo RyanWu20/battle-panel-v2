@@ -1,7 +1,7 @@
 /** K线 v2 旗舰画布拖线交互引擎（纯 ESM，零裸色值，零 sim 耦合，Node 可单测；联动 preview / auxLock 由 helper_line_drag 守护）。 */
-import { formatDeltaPct } from './overlay_lines.js?v=0.9.76';
-import { attachDocDrag, isLinkedPreviewLocked, panePriceAtY, postJsonApi } from './helper_line_drag.js?v=0.9.76';
-import { esc, num } from './theme.js?v=0.9.76';
+import { formatDeltaPct } from './overlay_lines.js?v=0.9.77';
+import { attachDocDrag, isLinkedPreviewLocked, panePriceAtY, postJsonApi } from './helper_line_drag.js?v=0.9.77';
+import { esc, num } from './theme.js?v=0.9.77';
 
 const round2 = (v) => Math.max(0.01, Math.round(Number(v) * 100) / 100);
 const clampLot = (n) => { const k = Math.floor(Number(n) || 0); return k >= 100 ? Math.floor(k / 100) * 100 : 0; };

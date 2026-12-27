@@ -6,10 +6,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createKlineStore } from '../../frontend/v2/store.js?v=0.9.76';
-import { createDataCache } from '../../frontend/v2/data_cache.js?v=0.9.76';
-import { buildOverviewModel, buildValuationCrossIndex } from '../../frontend/v2/overview_model.js?v=0.9.76';
-import { mountOverviewPanel, renderOverviewHtml } from '../../frontend/v2/split_info.js?v=0.9.76';
+import { createKlineStore } from '../../frontend/v2/store.js?v=0.9.77';
+import { createDataCache } from '../../frontend/v2/data_cache.js?v=0.9.77';
+import { buildOverviewModel, buildValuationCrossIndex } from '../../frontend/v2/overview_model.js?v=0.9.77';
+import { mountOverviewPanel, renderOverviewHtml } from '../../frontend/v2/split_info.js?v=0.9.77';
 
 function makeFakeContainer(isReplayFn = () => false) {
   const listeners = Object.create(null);

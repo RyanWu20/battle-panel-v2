@@ -1,15 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createDefaultSettings, createKlineStore } from '../../frontend/v2/store.js?v=0.9.76';
-import { createDataCache } from '../../frontend/v2/data_cache.js?v=0.9.76';
+import { createDefaultSettings, createKlineStore } from '../../frontend/v2/store.js?v=0.9.77';
+import { createDataCache } from '../../frontend/v2/data_cache.js?v=0.9.77';
 import {
   normDate8, fmtDate8, fmtSignedPct, shouldFetchDnaOverlay,
   buildDnaMarkerPoints, createDnaMarkersPrimitive, createDnaOverlay,
-} from '../../frontend/v2/dna_overlay.js?v=0.9.76';
-import { buildComparisonSvg, renderEvidenceCardHtml } from '../../frontend/v2/dna_evidence.js?v=0.9.76';
-import { buildDnaViewModel, mountDnaSection } from '../../frontend/v2/dna_section.js?v=0.9.76';
-import { createHostAddons } from '../../frontend/v2/host_addons.js?v=0.9.76';
+} from '../../frontend/v2/dna_overlay.js?v=0.9.77';
+import { buildComparisonSvg, renderEvidenceCardHtml } from '../../frontend/v2/dna_evidence.js?v=0.9.77';
+import { buildDnaViewModel, mountDnaSection } from '../../frontend/v2/dna_section.js?v=0.9.77';
+import { createHostAddons } from '../../frontend/v2/host_addons.js?v=0.9.77';
 
 function sampleDnaPayload(overrides) {
   return Object.assign({

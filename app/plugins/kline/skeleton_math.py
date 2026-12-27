@@ -8,8 +8,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 MIN_VALID_BARS, CONFIRM_BARS, TOUCH_COOLDOWN = 35, 3, 4
 NOISY_FLOOR, MIN_PERIOD_RATIO = 52.0, 2.2
 BOX_WIN, CHAN_WIN = 36, 40
-BOX_SPANS: Tuple[int, ...] = (24, 34, 46, 60, 76, 92)
-CHAN_SPANS: Tuple[int, ...] = (28, 38, 50, 64, 80, 96)
+BOX_SPANS: Tuple[int, ...] = (24, 34, 44, 54, 66, 80, 96, 115)
+CHAN_SPANS: Tuple[int, ...] = (28, 36, 44, 50, 58, 68, 80, 96)
 CIRCLED_NUMS: Tuple[str, ...] = ("①", "②", "③", "④", "⑤")
 
 FAST_CANDIDATES: Tuple[Tuple[str, str, str, float], ...] = (
@@ -158,9 +158,6 @@ def fit_best_envelope(
     cs: Sequence[float],
     hs: Sequence[float],
     ls: Sequence[float],
-    log_c: Sequence[float],
-    log_h: Sequence[float],
-    log_l: Sequence[float],
     atr: Sequence[float],
     locked: Sequence[bool],
     path_pref: Sequence[float],
@@ -174,7 +171,7 @@ def fit_best_envelope(
     min_sp = 28 if is_chan else 24
     if t < min_sp:
         return None
-    max_sp = min(max(lb + (20 if is_chan else 16), 40 if is_chan else 36), t)
+    max_sp = min(max(lb + (36 if is_chan else 55), 96 if is_chan else 115), t)
     base_sp = CHAN_SPANS if is_chan else BOX_SPANS
     spans = sorted({*(s for s in base_sp if s <= max_sp), *([max_sp] if max_sp >= min_sp else [])})
     best: Optional[Dict[str, Any]] = None
@@ -204,7 +201,7 @@ def fit_best_envelope(
             aatr = (b_hi - b_lo) / atr[t]
             if not (0.045 <= width_pct <= 0.28 and 2.1 <= aatr <= 9.0):
                 continue
-            slp = r2 = uo = do = ym = xm = m20_coh = 0.0
+            slp = slope_pct = r2 = uo = do = ym = xm = m20_coh = 0.0
             uat = lambda _k, _h=b_hi: _h
             mat = lambda _k, _m=b_mid: _m
             dat = lambda _k, _l=b_lo: _l
@@ -216,11 +213,13 @@ def fit_best_envelope(
             xm = (span - 1) * 0.5
             sum_y = 0.0
             for j in range(span):
-                sum_y += log_c[s0 + j]
+                sum_y += cs[s0 + j]
             ym = sum_y / span
+            if ym <= 0:
+                continue
             sxx = sxy = syy = 0.0
             for j in range(span):
-                dx, dy = j - xm, log_c[s0 + j] - ym
+                dx, dy = j - xm, cs[s0 + j] - ym
                 sxx += dx * dx
                 sxy += dx * dy
                 syy += dy * dy
@@ -228,11 +227,11 @@ def fit_best_envelope(
                 continue
             slp = sxy / sxx
             r2 = max(0.0, min(1.0, (sxy * sxy) / (sxx * syy))) if syy > 1e-10 else 0.0
-            if abs(slp * span) < 0.055 or r2 < 0.45:
+            if abs(slp) / ym < 0.0014 or abs(slp * span) / ym < 0.065 or r2 < 0.45:
                 continue
-            res_h = [log_h[s0 + j] - (ym + slp * (j - xm)) for j in range(span)]
-            res_l = [log_l[s0 + j] - (ym + slp * (j - xm)) for j in range(span)]
-            unit = quantile_sorted(sorted(atr[s0 + j] / cs[s0 + j] for j in range(span)), 0.5)
+            res_h = [hs[s0 + j] - (ym + slp * (j - xm)) for j in range(span)]
+            res_l = [ls[s0 + j] - (ym + slp * (j - xm)) for j in range(span)]
+            unit = quantile_sorted(sorted(atr[s0:t]), 0.5)
             tops = distinct_pivots(res_h, True, 5)
             bots = distinct_pivots(res_l, False, 5)
             if len(tops) < 2 or len(bots) < 2:
@@ -241,16 +240,20 @@ def fit_best_envelope(
                 continue
             uo = (tops[0][1] + tops[1][1] + tops[2][1]) / 3.0 if (len(tops) >= 3 and (tops[1][1] - tops[2][1]) <= 0.48 * unit) else 0.5 * (tops[0][1] + tops[1][1])
             do = (bots[0][1] + bots[1][1] + bots[2][1]) / 3.0 if (len(bots) >= 3 and (bots[2][1] - bots[1][1]) <= 0.48 * unit) else 0.5 * (bots[0][1] + bots[1][1])
-            if uo <= 0.005 or do >= -0.005:
+            if uo <= 0.005 * ym or do >= -0.005 * ym:
                 continue
-            width_pct = math.exp(uo) - math.exp(do)
-            cwa = (cs[t] * width_pct) / atr[t]
-            if not (0.04 <= width_pct <= 0.28 and 2.0 <= cwa <= 8.2):
-                continue
-            uat = lambda k, _ym=ym, _slp=slp, _s0=s0, _xm=xm, _uo=uo: math.exp(_ym + _slp * ((k - _s0) - _xm) + _uo)
-            mat = lambda k, _ym=ym, _slp=slp, _s0=s0, _xm=xm: math.exp(_ym + _slp * ((k - _s0) - _xm))
-            dat = lambda k, _ym=ym, _slp=slp, _s0=s0, _xm=xm, _do=do: math.exp(_ym + _slp * ((k - _s0) - _xm) + _do)
+            uat = lambda k, _ym=ym, _slp=slp, _s0=s0, _xm=xm, _uo=uo: _ym + _slp * ((k - _s0) - _xm) + _uo
+            mat = lambda k, _ym=ym, _slp=slp, _s0=s0, _xm=xm: _ym + _slp * ((k - _s0) - _xm)
+            dat = lambda k, _ym=ym, _slp=slp, _s0=s0, _xm=xm, _do=do: _ym + _slp * ((k - _s0) - _xm) + _do
             b_hi, b_mid, b_lo = uat(t), mat(t), dat(t)
+            if b_lo <= 0 or b_mid <= 0:
+                continue
+            band_w = uo - do
+            width_pct = band_w / b_mid
+            cwa = band_w / atr[t]
+            if not (0.04 <= width_pct <= 0.26 and (band_w / ym) <= 0.26 and 2.0 <= cwa <= 8.0):
+                continue
+            slope_pct = slp / ym
 
         if cs[t] > b_hi + 0.35 * atr[t] or cs[t] < b_lo - 0.35 * atr[t] or hs[t] > b_hi + 0.75 * atr[t] or ls[t] < b_lo - 0.75 * atr[t]:
             continue
@@ -309,17 +312,19 @@ def fit_best_envelope(
             continue
 
         align_pen = ((tops[0][1] - tops[1][1]) + (bots[1][1] - bots[0][1])) / max(1e-6, unit)
+        span_bonus = min(4.5, span * 0.035)
         if not is_chan:
             dr_b = abs(cs[t] - cs[s0]) / max(1e-6, b_hi - b_lo)
             sc = max(
                 0.0,
                 min(
                     98.0,
-                    ((w_cnt + 1.6 * 0.35) / (tot + 1.6)) * 38.0
-                    + contain * 22.0
-                    + min(20.0, w_cnt * 4.6)
+                    ((w_cnt + 1.6 * 0.35) / (tot + 1.6)) * 36.0
+                    + contain * 21.0
+                    + min(19.0, w_cnt * 4.4)
                     + min(8.0, span_cov * 10.0)
-                    + max(0.0, (0.30 - er30) * 34.0)
+                    + span_bonus
+                    + max(0.0, (0.30 - er30) * 32.0)
                     - align_pen * 4.5
                     - max(0.0, (dr_b - 0.50) * 24.0)
                     - fails * 5.0,
@@ -330,12 +335,13 @@ def fit_best_envelope(
                 0.0,
                 min(
                     98.0,
-                    ((w_cnt + 1.6 * 0.35) / (tot + 1.6)) * 36.0
-                    + contain * 20.0
+                    ((w_cnt + 1.6 * 0.35) / (tot + 1.6)) * 34.0
+                    + contain * 19.0
                     + min(12.0, r2 * 16.0)
-                    + min(20.0, w_cnt * 4.6)
+                    + min(19.0, w_cnt * 4.4)
                     + min(8.0, mf * 1.6)
                     + min(6.0, span_cov * 8.0)
+                    + span_bonus
                     - align_pen * 4.5
                     - max(0.0, (er30 - 0.36) * 42.0)
                     - max(0.0, (m20_coh - 0.48) * 36.0)
@@ -346,7 +352,7 @@ def fit_best_envelope(
             best = {
                 "s0": s0, "span": span, "rawScore": sc, "wins": wins, "tests": tot, "winCnt": w_cnt,
                 "mflips": mf, "bHi": b_hi, "bMid": b_mid, "bLo": b_lo, "widthPct": width_pct,
-                "ym": ym, "xm": xm, "slope": slp, "r2": r2, "upOff": uo, "dnOff": do,
+                "ym": ym, "xm": xm, "slope": slp, "slopePct": slope_pct, "r2": r2, "upOff": uo, "dnOff": do,
             }
     return best
 

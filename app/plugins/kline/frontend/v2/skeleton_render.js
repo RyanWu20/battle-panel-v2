@@ -1,27 +1,32 @@
 /** K线 v2 自适应快慢双轨骨架 v2 主图高质感图元（快慢双轨多空云带、包络轨、触点实证微签防碰撞与右侧三向避让胶囊签，纯 ESM，零裸色值）。 */
-import { withCanvasAlpha } from './theme.js?v=0.9.76';
-import { aCircle, aFill, aStroke, aText, clamp, collectRuns, drawOrb, fillQuad, makeBmPrimitive, roundRectPath, strokeLine, traceSmooth, visibleBounds } from './candle_trend_render.js?v=0.9.76';
-import { layoutRightPills } from './overlay_lines.js?v=0.9.76';
-import { drawSmoothLineRuns } from './sub_render.js?v=0.9.76';
+import { withCanvasAlpha } from './theme.js?v=0.9.77';
+import { aCircle, aFill, aStroke, aText, clamp, collectRuns, drawOrb, fillQuad, makeBmPrimitive, roundRectPath, strokeLine, traceSmooth, visibleBounds } from './candle_trend_render.js?v=0.9.77';
+import { layoutRightPills } from './overlay_lines.js?v=0.9.77';
+import { drawSmoothLineRuns } from './sub_render.js?v=0.9.77';
 
 const fmtP = (v, isEtf) => (Number.isFinite(v) ? Number(v).toFixed(isEtf ? 3 : 2) : '');
 const mainPaneH = (ch, fb) => { try { const h = ch?.panes?.()?.[0]?.getHeight?.(); if (h > 0) return h; } catch {} return fb; };
 
-function pickEnvelopeColor(fam, dir, pal) {
-  if (fam === 'CHANNEL') return dir === 'bear' ? pal.down : pal.up;
-  if (fam === 'BOLL' || fam === 'BOX') return pal.cyan;
-  return pal.dim;
+function strokeStraightSegment(ctx, values, sIdx, eIdx, i0, i1, ts, series, hr, vr, col, alpha, lwPx, dash, orbPx, bmW, isDark, fancy) {
+  const k0 = Math.max(i0, sIdx), k1 = Math.min(i1, eIdx), vS = values?.[sIdx], vE = values?.[eIdx];
+  if (k1 <= k0 || !Number.isFinite(vS) || !Number.isFinite(vE)) return;
+  const span = Math.max(1, eIdx - sIdx), p0 = vS + ((vE - vS) * (k0 - sIdx)) / span, p1 = vS + ((vE - vS) * (k1 - sIdx)) / span;
+  const x0 = ts.logicalToCoordinate(k0), x1 = ts.logicalToCoordinate(k1), y0 = series.priceToCoordinate(p0), y1 = series.priceToCoordinate(p1);
+  if ([x0, x1, y0, y1].some((v) => v == null)) return;
+  ctx.save(); ctx.lineCap = 'round'; if (dash) ctx.setLineDash(dash);
+  if (fancy && !dash) aStroke(ctx, alpha * 0.16, col, (lwPx + 2.2) * hr, () => { ctx.beginPath(); ctx.moveTo(x0 * hr, y0 * vr); ctx.lineTo(x1 * hr, y1 * vr); });
+  aStroke(ctx, alpha, col, Math.max(1, lwPx * hr), () => { ctx.beginPath(); ctx.moveTo(x0 * hr, y0 * vr); ctx.lineTo(x1 * hr, y1 * vr); });
+  ctx.restore();
+  if (orbPx > 0 && k1 === eIdx && x1 * hr <= bmW + 8 * hr) drawOrb(ctx, x1 * hr, y1 * vr, orbPx * hr, col, isDark);
 }
-
+const pickEnvelopeColor = (fam, dir, pal) => (fam === 'CHANNEL' ? (dir === 'bear' ? pal.down : pal.up) : ((fam === 'BOLL' || fam === 'BOX') ? pal.cyan : pal.dim));
 function drawSkelPill(ctx, rx, ry, pw, ph, rad, bg, col, lw, isDark, fancy) {
   aFill(ctx, fancy ? (isDark ? 0.88 : 0.92) : 0.92, bg, () => roundRectPath(ctx, rx, ry, pw, ph, rad));
   if (fancy) aFill(ctx, isDark ? 0.17 : 0.12, col, () => roundRectPath(ctx, rx, ry, pw, ph, rad));
   aStroke(ctx, fancy ? 0.72 : 0.84, col, lw, () => roundRectPath(ctx, rx + 0.5, ry + 0.5, Math.max(1, pw - 1), Math.max(1, ph - 1), rad));
 }
-
 function strokeContinuousRail(ctx, values, n, i0, i1, ts, series, hr, vr, col, alpha, lwPx, orbPx, bmW, isDark, fancy) {
-  const runs = collectRuns(values, n, i0, i1, ts, series, hr, vr);
-  if (!runs.length) return;
+  const runs = collectRuns(values, n, i0, i1, ts, series, hr, vr); if (!runs.length) return;
   ctx.save(); ctx.lineCap = ctx.lineJoin = 'round';
   runs.forEach((run, rIdx) => {
     if (run.length >= 2) {
@@ -120,10 +125,16 @@ export function createSkeletonPrimitive(opts) {
       const env = S.showRails !== false ? sk.envelope : null;
 
       if (env && Array.isArray(env.upper) && Array.isArray(env.lower)) {
-        const rCol = pickEnvelopeColor(sk.family, sk.direction, pal);
-        drawSmoothLineRuns(ctx, env.upper, n, i0, i1, ts, S.series, hr, vr, rCol, fancy ? 0.86 : 0.9, 1.6, { orbR: 1.9, bmW: bm.width, isDark: pal.isDark });
-        drawSmoothLineRuns(ctx, env.lower, n, i0, i1, ts, S.series, hr, vr, rCol, fancy ? 0.86 : 0.9, 1.6, { orbR: 1.9, bmW: bm.width, isDark: pal.isDark });
-        if (Array.isArray(env.mid)) drawSmoothLineRuns(ctx, env.mid, n, i0, i1, ts, S.series, hr, vr, rCol, fancy ? 0.36 : 0.44, 1.05, { dash: dashSoft });
+        const rCol = pickEnvelopeColor(sk.family, sk.direction, pal), sI = env.startIdx ?? 0, eI = env.endIdx ?? (n - 1);
+        if (env.kind === 'box' || env.kind === 'channel') {
+          strokeStraightSegment(ctx, env.upper, sI, eI, i0, i1, ts, S.series, hr, vr, rCol, fancy ? 0.88 : 0.92, 1.75, null, 2.0, bm.width, pal.isDark, fancy);
+          strokeStraightSegment(ctx, env.lower, sI, eI, i0, i1, ts, S.series, hr, vr, rCol, fancy ? 0.88 : 0.92, 1.75, null, 2.0, bm.width, pal.isDark, fancy);
+          if (Array.isArray(env.mid)) strokeStraightSegment(ctx, env.mid, sI, eI, i0, i1, ts, S.series, hr, vr, rCol, fancy ? 0.42 : 0.48, 1.1, dashSoft, 0, bm.width, pal.isDark, false);
+        } else {
+          drawSmoothLineRuns(ctx, env.upper, n, i0, i1, ts, S.series, hr, vr, rCol, fancy ? 0.86 : 0.9, 1.6, { orbR: 1.9, bmW: bm.width, isDark: pal.isDark });
+          drawSmoothLineRuns(ctx, env.lower, n, i0, i1, ts, S.series, hr, vr, rCol, fancy ? 0.86 : 0.9, 1.6, { orbR: 1.9, bmW: bm.width, isDark: pal.isDark });
+          if (Array.isArray(env.mid)) drawSmoothLineRuns(ctx, env.mid, n, i0, i1, ts, S.series, hr, vr, rCol, fancy ? 0.40 : 0.46, 1.05, { dash: dashSoft });
+        }
         if (sk.levels) {
           const yUp = yOf(sk.levels.upperPrice), yDn = yOf(sk.levels.lowerPrice);
           if (yUp != null) addPill(yUp, rCol, `${sk.levels.upperLabel} ${fmtP(sk.levels.upperPrice, isEtf)}`, 0);
@@ -133,10 +144,10 @@ export function createSkeletonPrimitive(opts) {
         if (Array.isArray(sk.slowLine.values)) strokeContinuousRail(ctx, sk.slowLine.values, n, i0, i1, ts, S.series, hr, vr, slowCol, fancy ? 0.93 : 0.95, 2.25, 2.35, bm.width, pal.isDark, fancy);
         if (showFast && Array.isArray(sk.fastLine?.values)) strokeContinuousRail(ctx, sk.fastLine.values, n, i0, i1, ts, S.series, hr, vr, fastCol, fancy ? 0.88 : 0.92, 1.55, 1.85, bm.width, pal.isDark, fancy);
         const sl = sk.slowLine, fl = sk.fastLine, ySlow = yOf(sl.price);
-        if (ySlow != null) addPill(ySlow, slowCol, `慢·${sl.label} ${fmtP(sl.price, isEtf)} (${sl.wins}/${sl.tests}稳)`, 0);
+        if (ySlow != null) addPill(ySlow, slowCol, `慢·${sl.label} ${fmtP(sl.price, isEtf)}`, 0);
         if (showFast && fl?.price != null) {
           const yFast = yOf(fl.price);
-          if (yFast != null) addPill(yFast, fastCol, `快·${fl.label} ${fmtP(fl.price, isEtf)} (${fl.wins}/${fl.tests}稳)`, 1);
+          if (yFast != null) addPill(yFast, fastCol, `快·${fl.label} ${fmtP(fl.price, isEtf)}`, 1);
         }
       }
 
@@ -168,13 +179,14 @@ export function createSkeletonPrimitive(opts) {
           if (!isMinimal && ac.tag) {
             const b = S.bars[ac.i], isRes = ac.kind === 'res';
             const yExt = b ? (yOf(isRes ? b.high : b.low) ?? ay) : ay;
-            const baseY = isRes ? (Math.min(ay, yExt) - 12 * vr) : (Math.max(ay, yExt) + 12 * vr);
+            const baseY = isRes ? (Math.min(ay, yExt) - 16 * vr) : (Math.max(ay, yExt) + 16 * vr);
             const pw = Math.round((ctx.measureText ? ctx.measureText(ac.tag).width : ac.tag.length * 6.2 * hr) + padX * 2);
             rawTags.push({ ax, ay, baseY, pw, ph, col, tag: ac.tag, role: ac.role, isRes });
           }
         });
         if (rawTags.length) {
-          const laid = layoutAnchorCallouts(rawTags, Math.round(6 * hr), Math.round(bm.width - chipsInsetPx - 6 * hr), Math.round(6 * vr), Math.round(paneH * vr - 6 * vr), Math.round(4 * hr), Math.round(3 * vr));
+          const botSafe = Math.round((paneH - (S.chipsOpen ? 24 : 6)) * vr);
+          const laid = layoutAnchorCallouts(rawTags, Math.round(6 * hr), Math.round(bm.width - chipsInsetPx - 6 * hr), Math.round(8 * vr), Math.max(Math.round(40 * vr), botSafe), Math.round(4 * hr), Math.round(3 * vr));
           ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
           laid.forEach((it) => {
             if (!it.showTag) return;
@@ -194,22 +206,33 @@ export function createSkeletonPrimitive(opts) {
         const structYs = Array.isArray(S.structPrices)
           ? S.structPrices.map((sp) => S.series.priceToCoordinate(sp)).filter((y) => y != null && Number.isFinite(y)) : [];
         pills.sort((a, b) => a.prio - b.prio);
-        const capped = pills.slice(0, 5), pillH = 15, stacked = layoutRightPills(capped, 6, Math.max(26, paneH - 6), pillH);
+        const capped = pills.slice(0, 5), pillH = 15, stacked = layoutRightPills(capped, 6, Math.max(26, paneH - 8), pillH + 3), xLast = xOf(n - 1);
         ctx.font = `600 ${Math.max(9, Math.round(9.5 * vr))}px ui-monospace, SFMono-Regular, Consolas, sans-serif`;
         ctx.textBaseline = 'middle'; ctx.textAlign = 'right';
         const padX = Math.round(5 * hr), ph = Math.round(pillH * vr), rad = Math.round(3.5 * Math.min(hr, vr)), lw = Math.max(1, Math.round(hr));
         const helperShiftPx = Math.round(88 * hr), structShiftPx = Math.round(104 * hr);
         stacked.forEach((it) => {
           const pw = Math.round((ctx.measureText ? ctx.measureText(it.text).width : it.text.length * 6 * hr) + padX * 2);
-          const nearHelper = helperYs.some((hy) => Math.abs(hy - it.drawY) < pillH + 3);
-          const nearStruct = structYs.some((sy) => Math.abs(sy - it.drawY) < pillH + 4);
-          const dodgePx = (nearHelper ? helperShiftPx : 0) + (nearStruct ? structShiftPx : 0);
-          const rx = Math.max(Math.round(4 * hr), Math.round(bm.width - pw - chipsInsetPx - dodgePx)), ry = Math.round(it.drawY * vr - ph * 0.5);
+          const dodgePx = (helperYs.some((hy) => Math.abs(hy - it.drawY) < pillH + 3) ? helperShiftPx : 0) + (structYs.some((sy) => Math.abs(sy - it.drawY) < pillH + 4) ? structShiftPx : 0);
+          const rx = Math.max(Math.round(4 * hr), Math.round(bm.width - pw - chipsInsetPx - dodgePx)), ry = Math.round(it.drawY * vr - ph * 0.5), yMid = ry + ph * 0.5;
+          if (xLast != null && rx - xLast > 10 * hr) { ctx.save(); ctx.setLineDash(dashSoft); withCanvasAlpha(ctx, 0.28, () => { ctx.lineWidth = Math.max(1, 0.9 * hr); strokeLine(ctx, xLast + 4 * hr, yMid, rx - 2 * hr, yMid, it.col); }); ctx.restore(); }
           drawSkelPill(ctx, rx, ry, pw, ph, rad, pal.card2, it.col, lw, pal.isDark, fancy);
           aText(ctx, 0.95, it.col, it.text, rx + pw - padX, ry + ph * 0.53);
         });
       }
       ctx.restore();
     }],
-  ], opts, ready);
+  ], opts, ready, (S) => ({
+    autoscaleInfo(startLogical, endLogical) {
+      const sk = S.skeleton, n = S.bars?.length || 0, env = S.showRails !== false ? sk?.envelope : null;
+      if (!S.enabled || !env || !n || sk.regime === 'NOISY' || sk.regime === 'INSUFFICIENT') return null;
+      const i0 = clamp(Math.floor(Number.isFinite(startLogical) ? startLogical : 0), 0, n - 1), i1 = clamp(Math.ceil(Number.isFinite(endLogical) ? endLogical : (n - 1)), 0, n - 1);
+      let lo = Infinity, hi = -Infinity; const push = (v) => { if (Number.isFinite(v) && v > 0) { if (v < lo) lo = v; if (v > hi) hi = v; } };
+      for (let i = i0; i <= i1; i += 1) { push(env.upper?.[i]); push(env.lower?.[i]); }
+      if (S.showDefense !== false && i1 >= n - 10) push(sk.levels?.defensePrice);
+      if (!Number.isFinite(lo) || !Number.isFinite(hi)) return null;
+      const padTop = Math.max((hi - lo) * 0.07, hi * 0.008), padBot = Math.max((hi - lo) * 0.10, hi * 0.011);
+      return { priceRange: { minValue: Math.max(0.0001, lo - padBot), maxValue: hi + padTop } };
+    },
+  }));
 }

@@ -3,7 +3,7 @@
 export const MIN_VALID_BARS = 35, CONFIRM_BARS = 3, TOUCH_COOLDOWN = 4;
 export const NOISY_FLOOR = 52.0, MIN_PERIOD_RATIO = 2.2;
 export const BOX_WIN = 36, CHAN_WIN = 40;
-const BOX_SPANS = [24, 34, 46, 60, 76, 92], CHAN_SPANS = [28, 38, 50, 64, 80, 96];
+const BOX_SPANS = [24, 34, 44, 54, 66, 80, 96, 115], CHAN_SPANS = [28, 36, 44, 50, 58, 68, 80, 96];
 const CIRCLED_NUMS = ['①', '②', '③', '④', '⑤'];
 
 export const FAST_CANDIDATES = Object.freeze([
@@ -111,16 +111,16 @@ function distinctPivots(vals, top, gap = 5) {
   return picked;
 }
 
-function fitBestEnvelope(isChan, cs, hs, ls, logC, logH, logL, atr, locked, pathPref, aboveMa20, fvMa20, lb, er30, kConfirm = CONFIRM_BARS) {
+function fitBestEnvelope(isChan, cs, hs, ls, atr, locked, pathPref, aboveMa20, fvMa20, lb, er30, kConfirm = CONFIRM_BARS) {
   const t = cs.length - 1, minSp = isChan ? 28 : 24;
   if (t < minSp) return null;
-  const maxSp = Math.min(Math.max(lb + (isChan ? 20 : 16), isChan ? 40 : 36), t);
+  const maxSp = Math.min(Math.max(lb + (isChan ? 36 : 55), isChan ? 96 : 115), t);
   const spanSet = new Set((isChan ? CHAN_SPANS : BOX_SPANS).filter((s) => s <= maxSp));
   if (maxSp >= minSp) spanSet.add(maxSp);
   let best = null;
   for (const span of [...spanSet].sort(numSort)) {
     const s0 = t - span; if (span < minSp) continue;
-    let bHi, bMid, bLo, widthPct, unit, tops, bots, uat, mat, dat, slp = 0, r2 = 0, uo = 0, dnOff = 0, ym = 0, xm = 0, m20Coh = 0;
+    let bHi, bMid, bLo, widthPct, unit, tops, bots, uat, mat, dat, slp = 0, slopePct = 0, r2 = 0, uo = 0, dnOff = 0, ym = 0, xm = 0, m20Coh = 0;
     if (!isChan) {
       const psL = pathPref[t + 1] - pathPref[s0 + 1], erL = psL > 0 ? Math.abs(cs[t] - cs[s0]) / Math.max(1e-6, psL) : 0;
       if (er30 > 0.30 || erL > 0.30) continue;
@@ -137,24 +137,25 @@ function fitBestEnvelope(isChan, cs, hs, ls, logC, logH, logL, atr, locked, path
       const m20S0 = Math.max(s0, Math.max(0, fvMa20));
       m20Coh = Math.abs((aboveMa20[t + 1] - aboveMa20[m20S0]) / Math.max(1, t - m20S0 + 1) - 0.5) * 2;
       if (m20Coh > 0.68) continue;
-      xm = (span - 1) * 0.5; let sumY = 0; for (let j = 0; j < span; j += 1) sumY += logC[s0 + j];
-      ym = sumY / span; let sxx = 0, sxy = 0, syy = 0;
-      for (let j = 0; j < span; j += 1) { const dx = j - xm, dy = logC[s0 + j] - ym; sxx += dx * dx; sxy += dx * dy; syy += dy * dy; }
+      xm = (span - 1) * 0.5; let sumY = 0; for (let j = 0; j < span; j += 1) sumY += cs[s0 + j];
+      ym = sumY / span; if (ym <= 0) continue; let sxx = 0, sxy = 0, syy = 0;
+      for (let j = 0; j < span; j += 1) { const dx = j - xm, dy = cs[s0 + j] - ym; sxx += dx * dx; sxy += dx * dy; syy += dy * dy; }
       if (sxx <= 1e-9) continue;
       slp = sxy / sxx; r2 = syy > 1e-10 ? clamp((sxy * sxy) / (sxx * syy), 0, 1) : 0;
-      if (Math.abs(slp * span) < 0.055 || r2 < 0.45) continue;
-      const resH = new Array(span), resL = new Array(span), relA = new Array(span);
-      for (let j = 0; j < span; j += 1) { const fit = ym + slp * (j - xm); resH[j] = logH[s0 + j] - fit; resL[j] = logL[s0 + j] - fit; relA[j] = atr[s0 + j] / cs[s0 + j]; }
-      unit = quantileSorted(relA.sort(numSort), 0.5);
+      if (Math.abs(slp) / ym < 0.0014 || Math.abs(slp * span) / ym < 0.065 || r2 < 0.45) continue;
+      const resH = new Array(span), resL = new Array(span);
+      for (let j = 0; j < span; j += 1) { const fit = ym + slp * (j - xm); resH[j] = hs[s0 + j] - fit; resL[j] = ls[s0 + j] - fit; }
+      unit = quantileSorted(atr.slice(s0, t).sort(numSort), 0.5);
       tops = distinctPivots(resH, true, 5); bots = distinctPivots(resL, false, 5);
       if (tops.length < 2 || bots.length < 2 || (tops[0][1] - tops[1][1]) > 0.72 * unit || (bots[1][1] - bots[0][1]) > 0.72 * unit) continue;
       uo = (tops.length >= 3 && (tops[1][1] - tops[2][1]) <= 0.48 * unit) ? ((tops[0][1] + tops[1][1] + tops[2][1]) / 3) : (0.5 * (tops[0][1] + tops[1][1]));
       dnOff = (bots.length >= 3 && (bots[2][1] - bots[1][1]) <= 0.48 * unit) ? ((bots[0][1] + bots[1][1] + bots[2][1]) / 3) : (0.5 * (bots[0][1] + bots[1][1]));
-      if (uo <= 0.005 || dnOff >= -0.005) continue;
-      widthPct = Math.exp(uo) - Math.exp(dnOff); const cwa = (cs[t] * widthPct) / atr[t];
-      if (!(widthPct >= 0.04 && widthPct <= 0.28 && cwa >= 2.0 && cwa <= 8.2)) continue;
-      uat = (k) => Math.exp(ym + slp * ((k - s0) - xm) + uo); mat = (k) => Math.exp(ym + slp * ((k - s0) - xm)); dat = (k) => Math.exp(ym + slp * ((k - s0) - xm) + dnOff);
-      bHi = uat(t); bMid = mat(t); bLo = dat(t);
+      if (uo <= 0.005 * ym || dnOff >= -0.005 * ym) continue;
+      uat = (k) => ym + slp * ((k - s0) - xm) + uo; mat = (k) => ym + slp * ((k - s0) - xm); dat = (k) => ym + slp * ((k - s0) - xm) + dnOff;
+      bHi = uat(t); bMid = mat(t); bLo = dat(t); if (bLo <= 0 || bMid <= 0) continue;
+      const bandW = uo - dnOff; widthPct = bandW / bMid; const cwa = bandW / atr[t];
+      if (!(widthPct >= 0.04 && widthPct <= 0.26 && (bandW / ym) <= 0.26 && cwa >= 2.0 && cwa <= 8.0)) continue;
+      slopePct = slp / ym;
     }
     if (cs[t] > bHi + 0.35 * atr[t] || cs[t] < bLo - 0.35 * atr[t] || hs[t] > bHi + 0.75 * atr[t] || ls[t] < bLo - 0.75 * atr[t]) continue;
     let breach = false, inCnt = 0, mf = 0, prevSgn = 0;
@@ -185,11 +186,11 @@ function fitBestEnvelope(isChan, cs, hs, ls, logC, logH, logL, atr, locked, path
     const wins = evs.filter((e) => e[1] === 1), fails = evs.filter((e) => e[1] === -1).length, tot = evs.length, wCnt = wins.length;
     if (wins.filter((e) => e[2] === 'sup').length < 2 || wins.filter((e) => e[2] === 'res').length < 2) continue;
     const spanCov = (wins[wins.length - 1][0] - wins[0][0]) / span; if (spanCov < 0.40) continue;
-    const alignPen = ((tops[0][1] - tops[1][1]) + (bots[1][1] - bots[0][1])) / Math.max(1e-6, unit);
+    const alignPen = ((tops[0][1] - tops[1][1]) + (bots[1][1] - bots[0][1])) / Math.max(1e-6, unit), spanBonus = Math.min(4.5, span * 0.035);
     const sc = !isChan
-      ? clamp(((wCnt + 1.6 * 0.35) / (tot + 1.6)) * 38 + contain * 22 + Math.min(20, wCnt * 4.6) + Math.min(8, spanCov * 10) + Math.max(0, (0.30 - er30) * 34) - alignPen * 4.5 - Math.max(0, ((Math.abs(cs[t] - cs[s0]) / Math.max(1e-6, bHi - bLo)) - 0.50) * 24) - fails * 5, 0, 98)
-      : clamp(((wCnt + 1.6 * 0.35) / (tot + 1.6)) * 36 + contain * 20 + Math.min(12, r2 * 16) + Math.min(20, wCnt * 4.6) + Math.min(8, mf * 1.6) + Math.min(6, spanCov * 8) - alignPen * 4.5 - Math.max(0, (er30 - 0.36) * 42) - Math.max(0, (m20Coh - 0.48) * 36) - fails * 5, 0, 98);
-    if (sc > 0 && (!best || sc > best.rawScore)) best = { s0, span, rawScore: sc, wins, tests: tot, winCnt: wCnt, mflips: mf, bHi, bMid, bLo, widthPct, ym, xm, slope: slp, r2, upOff: uo, dnOff };
+      ? clamp(((wCnt + 1.6 * 0.35) / (tot + 1.6)) * 36 + contain * 21 + Math.min(19, wCnt * 4.4) + Math.min(8, spanCov * 10) + spanBonus + Math.max(0, (0.30 - er30) * 32) - alignPen * 4.5 - Math.max(0, ((Math.abs(cs[t] - cs[s0]) / Math.max(1e-6, bHi - bLo)) - 0.50) * 24) - fails * 5, 0, 98)
+      : clamp(((wCnt + 1.6 * 0.35) / (tot + 1.6)) * 34 + contain * 19 + Math.min(12, r2 * 16) + Math.min(19, wCnt * 4.4) + Math.min(8, mf * 1.6) + Math.min(6, spanCov * 8) + spanBonus - alignPen * 4.5 - Math.max(0, (er30 - 0.36) * 42) - Math.max(0, (m20Coh - 0.48) * 36) - fails * 5, 0, 98);
+    if (sc > 0 && (!best || sc > best.rawScore)) best = { s0, span, rawScore: sc, wins, tests: tot, winCnt: wCnt, mflips: mf, bHi, bMid, bLo, widthPct, ym, xm, slope: slp, slopePct, r2, upOff: uo, dnOff };
   }
   return best;
 }
@@ -214,7 +215,6 @@ export function calcSkeleton(rawBars, opts) {
   }
 
   const cs = bars.map((b) => b.c), hs = bars.map((b) => b.h), ls = bars.map((b) => b.l);
-  const logC = cs.map(Math.log), logH = hs.map(Math.log), logL = ls.map(Math.log);
   const limPct = limitPctOf(code), atr = new Array(n).fill(0), locked = new Array(n).fill(false), pathPref = new Array(n + 1).fill(0);
   let curAtr = 0;
   for (let i = 0; i < n; i += 1) {
@@ -338,12 +338,12 @@ export function calcSkeleton(rawBars, opts) {
 
   let boxFit = null, chanFit = null;
   if (normMode !== 'ma_only') {
-    boxFit = fitBestEnvelope(false, cs, hs, ls, logC, logH, logL, atr, locked, pathPref, abovePref.ma20, firstValid.ma20, lb, er30, K);
+    boxFit = fitBestEnvelope(false, cs, hs, ls, atr, locked, pathPref, abovePref.ma20, firstValid.ma20, lb, er30, K);
     if (boxFit) {
       const { bMid, rawScore: boxSc, winCnt: bwins, tests: btot, span } = boxFit;
       envRows.push({ key: 'box', label: '水平箱体', family: 'BOX', familyCn: FAMILY_CN.BOX, effPeriod: span, regime: 'BOX_RANGE', role: 'rail', score: roundN(boxSc, 1), rawScore: boxSc, wins: bwins, tests: btot, winRatePct: btot ? roundN((bwins / btot) * 100, 1) : 0, whipRatePct: 0, price: roundN(bMid, dec), distPct: roundN(((cs[t] - bMid) / bMid) * 100, 2) });
     }
-    chanFit = fitBestEnvelope(true, cs, hs, ls, logC, logH, logL, atr, locked, pathPref, abovePref.ma20, firstValid.ma20, lb, er30, K);
+    chanFit = fitBestEnvelope(true, cs, hs, ls, atr, locked, pathPref, abovePref.ma20, firstValid.ma20, lb, er30, K);
     if (chanFit) {
       const { bMid: mp, rawScore: chSc, winCnt: cwins, tests: ctot, span, mflips, slope } = chanFit;
       envRows.push({ key: 'channel', label: slope >= 0 ? '上升通道' : '下降通道', family: 'CHANNEL', familyCn: FAMILY_CN.CHANNEL, effPeriod: span, regime: 'SLOPE_CHANNEL', role: 'rail', score: roundN(chSc, 1), rawScore: chSc, wins: cwins, tests: ctot, winRatePct: ctot ? roundN((cwins / ctot) * 100, 1) : 0, whipRatePct: roundN((mflips / Math.max(1, span)) * 100, 1), price: roundN(mp, dec), distPct: roundN(((cs[t] - mp) / mp) * 100, 2) });
@@ -430,9 +430,9 @@ export function calcSkeleton(rawBars, opts) {
   } else if (curReg === 'SLOPE_CHANNEL' && chanFit) {
     pairState = 'RANGE_OSC'; direction = chanFit.slope >= 0 ? 'bull' : 'bear';
     const c0 = chanFit.s0, up = new Array(n).fill(null), md = new Array(n).fill(null), dn = new Array(n).fill(null);
-    for (let j = 0; j < n - c0; j += 1) { const ly = chanFit.ym + chanFit.slope * (j - chanFit.xm); md[c0 + j] = roundN(Math.exp(ly), dec); up[c0 + j] = roundN(Math.exp(ly + chanFit.upOff), dec); dn[c0 + j] = roundN(Math.exp(ly + chanFit.dnOff), dec); }
+    for (let j = 0; j < n - c0; j += 1) { const ly = chanFit.ym + chanFit.slope * (j - chanFit.xm); md[c0 + j] = roundN(ly, dec); up[c0 + j] = roundN(ly + chanFit.upOff, dec); dn[c0 + j] = roundN(ly + chanFit.dnOff, dec); }
     const mdM = mapRaw(md); dynRaw = mdM.slice(); biasPct = chanFit.bMid > 0 ? ((lastC - chanFit.bMid) / chanFit.bMid) * 100 : 0;
-    envelope = { kind: 'channel', startIdx: bars[c0].rawIdx, endIdx: bars[lastI].rawIdx, upper: mapRaw(up), mid: mdM, lower: mapRaw(dn), upperPrice: up[lastI], midPrice: md[lastI], lowerPrice: dn[lastI], widthPct: roundN(chanFit.widthPct * 100, 2), slopePctPerBar: roundN(chanFit.slope * 100, 3), r2: roundN(chanFit.r2, 3) };
+    envelope = { kind: 'channel', startIdx: bars[c0].rawIdx, endIdx: bars[lastI].rawIdx, upper: mapRaw(up), mid: mdM, lower: mapRaw(dn), upperPrice: up[lastI], midPrice: md[lastI], lowerPrice: dn[lastI], widthPct: roundN(chanFit.widthPct * 100, 2), slopePctPerBar: roundN(chanFit.slopePct * 100, 3), r2: roundN(chanFit.r2, 3) };
   } else if (curReg === 'BOLL_BAND' && bollUp[lastI] != null && m20[lastI] != null) {
     pairState = 'RANGE_OSC';
     const b0 = Math.max(19, lastI - lb), buL = bollUp[lastI], mdL = m20[lastI], bdL = bollDn[lastI], pv3 = m20[Math.max(0, lastI - 3)];
