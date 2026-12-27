@@ -53,6 +53,8 @@ test('shell AI bridge wires new host/run endpoints, review event, and theme guar
   assert.match(drawer, /snapshot_preview/);
   assert.match(drawer, /data-open-kline/);
   assert.equal(drawer.includes('一键复制含实时快照提示词'), false);
+  assert.equal(drawer.includes('输入追问'), false);
+  assert.equal(drawer.includes('工单深挖'), false);
   assert.match(drawer, /data-aid="copy-prompt"[^>]*>📋 提示词</);
 
   const ledger = read('shell_ledger.js');
@@ -117,4 +119,26 @@ test('groupHostRoster collapses multi-subagent hosts into 1 card with primary se
   const custom = groupHostRoster(hosts, { primaryByGroup: { hana: 'hana::data', hermes: 'hermes::beta' } });
   assert.equal(custom[0].primary.id, 'hana::data');
   assert.equal(custom[1].primary.id, 'hermes::beta');
+});
+
+test('renderSafeMarkdown strips internal mood/think tags, renders financial tables, and links stock chips', async () => {
+  const { renderSafeMarkdown } = await import('../../web/shell_ai_drawer.js');
+  const md = [
+    '<mood>',
+    'Vibe: 好公司但估值偏贵',
+    '</mood>',
+    '<think>internal reasoning</think>',
+    '### 财务体检',
+    '| 指标 | 2024年 | 2025Q3 |',
+    '| --- | --- | --- |',
+    '| 营业收入 | 298.38亿 | **273.01亿** |',
+    '关注 002371.SZ 关键支撑。',
+  ].join('\n');
+  const html = renderSafeMarkdown(md, [{ code: '002371.SZ', code6: '002371', name: '北方华创' }]);
+  assert.equal(html.includes('Vibe:'), false);
+  assert.equal(html.includes('internal reasoning'), false);
+  assert.match(html, /<table class="aid-tbl">/);
+  assert.match(html, /<th>2025Q3<\/th>/);
+  assert.match(html, /<td><strong>273\.01亿<\/strong><\/td>/);
+  assert.match(html, /data-open-kline="002371\.SZ"/);
 });

@@ -268,7 +268,7 @@ def build_stock_context(code: str, name: str = "") -> dict[str, Any]:
     cards = merge_stock_cards(
         list(deck_doc.get("cards") or ()), amv_date=str(amv.get("date") or deck_doc.get("asof") or ""),
         amv_st=amv_st, cap_v=cap_v, sec_name=sec_name, v3_grade=v3_grade, kline_summary=kline_summary,
-        sc=sc, dna_summary=dna_summary, is_hold=is_hold, cost_p=cost_p, news_list=news_list,
+        sc=sc, dna_summary=dna_summary, is_hold=is_hold, cost_p=cost_p, news_list=news_list, stk_name=stk_name,
     )
     facts = {
         "code": ts_code, "code6": c6, "name": stk_name, "kline": kline_summary, "f10": f10_summary,
@@ -278,7 +278,7 @@ def build_stock_context(code: str, name: str = "") -> dict[str, Any]:
         "user_position": {"is_holding": is_hold, "watchlist_group": wl_info.get("group") if (not in_rep and wl_info) else None, "qty": pos.get("qty") if (not in_rep and isinstance(pos, dict)) else None, "cost_price": cost_p},
         "recent_news": news_list,
     }
-    return _pack_ctx("stock", f"{stk_name} · {ts_code}" if stk_name != ts_code else ts_code, facts, [{"code": ts_code, "code6": c6, "name": stk_name}] if c6 else [], degraded, cards=cards)
+    return _pack_ctx("stock", f"{stk_name} · {ts_code}" if stk_name != ts_code else ts_code, facts, [{"code": ts_code, "code6": c6, "name": stk_name}] if c6 else [], degraded, cards=cards, in_replay=in_rep, asof=str(deck_doc.get("asof") or rep_d8))
 
 
 def build_sector_context(code: str, name: str = "") -> dict[str, Any]:
@@ -291,7 +291,7 @@ def build_sector_context(code: str, name: str = "") -> dict[str, Any]:
         sec_info = v3["by_code"].get(code) or next((dict(v, code=k) for k, v in v3["by_code"].items() if name and isinstance(v, dict) and str(v.get("name") or "") == name), {})
     sec_name = str(sec_info.get("name") or name or code)
     facts = {"code": code, "name": sec_name, "mainline_v3": sec_info, "market_amv": {"date": amv.get("date") or amv.get("trade_date") or "", "state": amv.get("state") or amv.get("regime"), "pct": amv.get("pct")}}
-    return _pack_ctx("sector", f"{sec_name} · {code}" if sec_name != code else code, facts, [], ["replay_live_panel_sealed"] if in_rep else [], cards=build_sector_cards(code, sec_name, sec_info, amv))
+    return _pack_ctx("sector", f"{sec_name} · {code}" if sec_name != code else code, facts, [], ["replay_live_panel_sealed"] if in_rep else [], cards=build_sector_cards(code, sec_name, sec_info, amv), in_replay=in_rep, asof=str(sim_clock.daily_watermark() or "") if in_rep else "")
 
 
 def build_news_context(uid: str = "", fallback_title: str = "", fallback_text: str = "") -> dict[str, Any]:
@@ -339,7 +339,7 @@ def build_news_context(uid: str = "", fallback_title: str = "", fallback_text: s
         "hit_watchlist": [e for e in entities if e["code6"] in wl_map and e["code6"] not in holdings],
         "market": build_market_context().get("amv_regime") or {},
     }
-    return _pack_ctx("news", str(item.get("title") or item.get("content") or "快讯分析")[:32], facts, entities[:12], degraded)
+    return _pack_ctx("news", str(item.get("title") or item.get("content") or "快讯分析")[:32], facts, entities[:12], degraded, in_replay=in_rep, asof=str(sim_clock.daily_watermark() or "") if in_rep else "")
 
 
 def build_compare_context(codes: list[str]) -> dict[str, Any]:

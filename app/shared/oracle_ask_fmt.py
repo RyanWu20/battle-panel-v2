@@ -1,45 +1,62 @@
 # -*- coding: utf-8 -*-
-"""纯函数先知信号卡（SignalCard）拼装与随手问提示词契约（零 IO、零网络、零副作用）。"""
+"""纯函数客观信号卡（SignalCard）拼装与零越权数据包信封（零 IO、零网络、零人设劫持）。"""
 from __future__ import annotations
 
 import json
 from typing import Any
 
-MAX_STOCK_CTX_CHARS, MAX_HISTORY_MSGS, MAX_HISTORY_CHARS, MAX_CLIENT_CTX_CHARS = 4000, 6, 2500, 3000
+MAX_STOCK_CTX_CHARS, MAX_HISTORY_MSGS, MAX_HISTORY_CHARS, MAX_CLIENT_CTX_CHARS = 4200, 1, 1200, 3000
 
-GLOBAL_SAFETY_PREAMBLE = (
-    "你是严谨务实的 A 股买方实战投研助手，严格基于下方作战面板提供的只读确定性信号卡（SignalCard）与事实快照回答。\n"
-    "【不可违背铁律】\n"
-    "1. 证据优先级：T1（真金白银量价/骨架/共振/赔率）> T2（板块拥挤分位/筹码峰/大盘门控）> T3（机构底牌/评分/解禁排雷）> T4（新闻快讯，仅核实催化事件，绝不凌驾于 T1 破位之上）。\n"
-    "2. 算术禁令：所有价格、涨跌幅、目标位、防守位与赔率均已由 Python 代码算好，必须原样引述卡片数字，严禁自行心算改写或脑补缺失项（缺失一律写 `—`）。\n"
-    "3. 分歧即核心产出：绝不搞模棱两可的多数派投票；当不同层级信号打架时，直接点明谁与谁冲突、哪个周期级别占主导。\n"
-    "4. 强制可证伪：每次判断必须给出盘中可观测的「证伪触发器」（具体跌破/放量何处则当前剧本立即作废），不输出英文内部枚举名；文末仅附一句：以上基于面板快照分析，不构成投资建议。"
+LIVE_CONTEXT_NOTE = (
+    "以下为作战面板提供的本地前复权客观快照（该卡片已在用户界面展示，请勿简单复述原始数字）。"
+    "请完全发挥你自身的分析体系给出增量判断；若问题涉及快照未覆盖的财报细节、产业链、同行对比或最新公告，请自由调用你的工具或知识库补充核实（未核实的数据请勿编造）。"
 )
+GLOBAL_SAFETY_PREAMBLE = LIVE_CONTEXT_NOTE
+
+
+def build_replay_context_note(asof: str = "") -> str:
+    d_txt = str(asof or "").strip() or "当前回放截面"
+    return (
+        f"【历史回放防未来提示】当前处于历史回放截面（截至 {d_txt}），以下为截至该时点的前复权客观快照（界面已展示，请勿简单复述原始数字）。"
+        f"请按你的分析体系给出增量判断，严禁引用或检索 {d_txt} 之后的未来行情、财报与新闻。"
+    )
+
 
 BUILTIN_PROMPTS: list[dict[str, Any]] = [
-    {"id": "stock_quick", "scope": "stock", "title": "⚡ 闪电定调", "default": True, "requires_holding": False, "max_tokens": 800,
-     "instruction": "在 240 字内严格按 4 行输出实战定调（原样引述信号卡数值，禁心算、禁汤水套话）：\n1) **剧本定性**：买点试错 / 持仓锁盈 / 观望避险 / 反抽离场（明确倾向）；\n2) **共振与分歧**：点明同向共振项，以及当前最尖锐的跨层信号打架（分歧在哪）；\n3) **攻防锚点与赔率**：引述上方目标/压力位、下方防守锚点及客观 R 倍数赔率；\n4) **证伪触发器**：写死 1–2 条可观测的逻辑作废红线（如跌破某具体价位或板块退潮信号）。"},
-    {"id": "stock_deep", "scope": "stock", "title": "📊 深度诊断", "default": False, "requires_holding": False, "max_tokens": 2048,
-     "instruction": "按 4 个小节给出紧凑深度诊断：\n1) **骨架体制与跨维共振**（结合快慢双轨/箱体通道、共振位与筹码主峰）；\n2) **板块身位与大盘门控**（结合主线等级、60日拥挤分位与虚正换手排查）；\n3) **机构底牌与排雷核验**（结合机构/国家队/牛散标签、DNA 毒性、解禁与 T4 快讯催化）；\n4) **量度空间与可证伪剧本**（明确进攻确认条件、部分止盈锚点与破位证伪红线）。"},
-    {"id": "stock_risk", "scope": "stock", "title": "🚨 排雷与异动归因", "default": False, "requires_holding": False, "max_tokens": 1200,
-     "instruction": "重点做排雷与异动归因：交叉核对 DNA 恶庄毒性、大额解禁、筹码高位发散、板块高分位拥挤或下跌日虚正换手陷阱，结合近 7 日快讯判断催化真伪，最后给出风险等级（低/中/高）与规避红线。"},
-    {"id": "stock_holding", "scope": "stock", "title": "🛡 持仓处置剧本", "default": False, "requires_holding": True, "max_tokens": 1400,
-     "instruction": "结合用户持仓成本/浮盈亏、大盘 AMV 总仓上限、个股骨架慢轨与量度目标位，严格按「持有底气与分歧 / 分批锁盈锚点 / 破位证伪止损线」三段给出条件剧本，严禁替用户直接下单。"},
-    {"id": "sector_quick", "scope": "sector", "title": "🧭 板块主线与虚正体检", "default": True, "requires_holding": False, "max_tokens": 1200,
-     "instruction": "评估该板块当前主线成色（S/A/B/C/D）、资金流向与持续性，特别排查是否存在「下跌日 d1>0 虚正换手陷阱」，并指出龙头/中军特征与退潮证伪信号。"},
-    {"id": "news_impact", "scope": "news", "title": "⚡ 快讯影响分析", "default": True, "requires_holding": False, "max_tokens": 1400,
-     "instruction": "按 4 点快速拆解这条快讯：\n1) **性质与持续性**：一次性脉冲 / 短线波段 / 中期催化及理由；\n2) **与我相关**：优先点评命中的用户持仓或自选标的（未命中则一句话带过）；\n3) **受益与受损方向**：列明产业链环节及快照中核验过的个股；\n4) **盘面认账证伪点**：接下来 30 分钟或次日竞价看什么确认资金真认账或证伪兑现。"},
-    {"id": "news_chain", "scope": "news", "title": "🔗 受益链与预期差", "default": False, "requires_holding": False, "max_tokens": 1500,
-     "instruction": "拆解这条快讯的上中下游受益/受损链条，分析市场已定价部分与潜在预期差（新催化首日还是既有逻辑兑现），给出后续跟踪验证指标。"},
+    {"id": "stock_quick", "scope": "stock", "title": "盘面博弈与关键位", "default": True, "requires_holding": False, "max_tokens": 1600,
+     "instruction": "结合快照评判当前多空分歧、关键攻防位置与赔率性价比，指出最容易踩坑的盲点。"},
+    {"id": "stock_fund", "scope": "stock", "title": "拆解基本面与财务", "default": False, "requires_holding": False, "max_tokens": 2048,
+     "instruction": "拆解这家公司的主营业务护城河、最新财报质量（营收利润、现金流、资产负债与大股东动向）及估值性价比，并与当前股价位置交叉印证。"},
+    {"id": "stock_risk", "scope": "stock", "title": "排雷与潜在风险", "default": False, "requires_holding": False, "max_tokens": 1600,
+     "instruction": "重点排查该标的在财务隐患、解禁减持、估值拥挤度、异动毒性或技术破位上的潜在风险点与规避条件。"},
+    {"id": "stock_holding", "scope": "stock", "title": "持仓应对策略", "default": False, "requires_holding": True, "max_tokens": 1600,
+     "instruction": "结合我的持仓情况、当前盘面结构与基本面底色，给出客观的去留评估、关键观察价位与风险底线。"},
+    {"id": "stock_deep", "scope": "stock", "title": "综合深度诊断", "default": False, "requires_holding": False, "max_tokens": 2048,
+     "instruction": "从主营与财务底色、板块与资金身位、技术结构与赔率三个维度，对当前标的做一次有增量的综合诊断。"},
+    {"id": "sector_quick", "scope": "sector", "title": "主线持续性与成色", "default": True, "requires_holding": False, "max_tokens": 1600,
+     "instruction": "结合快照与产业逻辑，评估该板块主线持续性、资金真实度（含下跌日虚正换手排查）、龙头中军分化及退潮风险。"},
+    {"id": "sector_leader", "scope": "sector", "title": "龙头与中军梯队", "default": False, "requires_holding": False, "max_tokens": 1600,
+     "instruction": "梳理该板块核心领涨龙头、容量中军与后排跟风的分化特征及当前参与性价比。"},
+    {"id": "news_impact", "scope": "news", "title": "实质影响与持续性", "default": True, "requires_holding": False, "max_tokens": 1600,
+     "instruction": "评估这条快讯的实质含金量与持续性（真催化还是情绪噪音）、关联标的受益或受损逻辑及后续盘面验证点。"},
+    {"id": "news_chain", "scope": "news", "title": "受益链与预期差", "default": False, "requires_holding": False, "max_tokens": 1600,
+     "instruction": "梳理这条快讯传导的产业链上下游受益与受损环节、市场当前预期差与后续跟踪指标。"},
 ]
 PROMPT_BY_ID: dict[str, dict[str, Any]] = {p["id"]: p for p in BUILTIN_PROMPTS}
 
 
 def pick_prompt(scope: str, prompt_id: str) -> dict[str, Any]:
-    return PROMPT_BY_ID.get(prompt_id) or next((p for p in BUILTIN_PROMPTS if p["scope"] == scope and p.get("default")), BUILTIN_PROMPTS[0])
+    p = PROMPT_BY_ID.get(prompt_id)
+    if p and p["scope"] == scope:
+        return p
+    return next((x for x in BUILTIN_PROMPTS if x["scope"] == scope and x.get("default")), BUILTIN_PROMPTS[0])
 
 
-def pack_oracle_ctx(scope: str, label: str, facts: dict[str, Any], entities: list[dict[str, Any]], degraded: list[str], cards: list[dict[str, str]] | None = None) -> dict[str, Any]:
+def pack_oracle_ctx(
+    scope: str, label: str, facts: dict[str, Any], entities: list[dict[str, Any]],
+    degraded: list[str], cards: list[dict[str, str]] | None = None, *,
+    in_replay: bool = False, asof: str = "",
+) -> dict[str, Any]:
     c_list = list(cards or ())
     if c_list:
         card_blk = "\n".join(f"- [{c['tier']} {c['title']}｜{c['badge']}] {c['summary_line']}" for c in c_list)
@@ -49,13 +66,18 @@ def pack_oracle_ctx(scope: str, label: str, facts: dict[str, Any], entities: lis
         s_txt = (head + (f"\n持仓上下文: {json.dumps(upos, ensure_ascii=False)}" if upos.get("is_holding") else ""))[:MAX_STOCK_CTX_CHARS]
     else:
         s_txt = json.dumps(facts, ensure_ascii=False)[:MAX_STOCK_CTX_CHARS]
-    return {"ok": True, "scope": scope, "target_label": label, "facts": facts, "cards": c_list, "summary_text": s_txt, "entities": entities, "degraded_sources": degraded}
+    return {
+        "ok": True, "scope": scope, "target_label": label, "facts": facts, "cards": c_list,
+        "summary_text": s_txt, "entities": entities, "degraded_sources": degraded,
+        "in_replay": bool(in_replay), "asof": str(asof or ""),
+    }
 
 
 def merge_stock_cards(
     deck_cards: list[dict[str, Any]], *, amv_date: str, amv_st: str, cap_v: Any,
     sec_name: str, v3_grade: str, kline_summary: dict[str, Any], sc: dict[str, Any],
     dna_summary: dict[str, Any], is_hold: bool, cost_p: Any, news_list: list[dict[str, Any]],
+    stk_name: str = "",
 ) -> list[dict[str, str]]:
     cards = [dict(c) for c in (deck_cards or ())]
     if cards:
@@ -75,14 +97,18 @@ def merge_stock_cards(
             {"id": "market_gate", "tier": "T2", "title": "大盘与仓位门控", "badge": f"{amv_st}" + (f"·{cap_v}%" if cap_v is not None else ""), "tone": "up" if "多" in amv_st else ("down" if "空" in amv_st else "neutral"), "summary_line": f"{amv_date or '最新'}｜AMV体制: {amv_st}｜总仓上限: {cap_v if cap_v is not None else '—'}%"},
             {"id": "sector_rank", "tier": "T1", "title": "板块身位与分位", "badge": f"主线 {v3_grade or '—'}级", "tone": "up" if v3_grade in ("S", "A") else "neutral", "summary_line": f"所属板块: {sec_name or '—'}（主线 {v3_grade or '—'}级）"},
             {"id": "skeleton_res", "tier": "T1", "title": "量价与均线位置", "badge": f"收 {kline_summary.get('close', '—')}", "tone": "neutral", "summary_line": f"最新收盘: {kline_summary.get('close', '—')}（当日 {kline_summary.get('pct', '—')}% / 5日 {kline_summary.get('chg_5d_pct', '—')}%）｜MA5 {kline_summary.get('ma5', '—')} / MA20 {kline_summary.get('ma20', '—')}"},
-            {"id": "inst_risk", "tier": "T3", "title": "评分与排雷底牌", "badge": f"评分 {sc.get('grade') or '—'}", "tone": "down" if (r3_v is not None and float(r3_v) >= 0.8) else "neutral", "summary_line": f"综合评分: {sc.get('score') or '—'}({sc.get('grade') or '—'})｜DNA毒性: {r3_v if r3_v is not None else '—'}" + (f"｜持仓成本: {cost_p}" if is_hold and cost_p else "")},
+            {"id": "inst_risk", "tier": "T3", "title": "基本面与机构底牌", "badge": f"评分 {sc.get('grade') or '—'}", "tone": "down" if (r3_v is not None and float(r3_v) >= 0.8) else "neutral", "summary_line": f"综合评分: {sc.get('score') or '—'}({sc.get('grade') or '—'})｜DNA毒性: {r3_v if r3_v is not None else '—'}" + (f"｜持仓成本: {cost_p}" if is_hold and cost_p else "")},
         ]
-    u12 = [n for n in news_list if str(n.get("usability") or "") in ("U1", "U2", "U3")] or [n for n in news_list if not str(n.get("usability") or "").startswith(("U4", "U5"))][:2]
+    u_rank = {"U1": 0, "U2": 1, "U3": 2}
+    u12 = [n for n in news_list if str(n.get("usability") or "") in u_rank] or [n for n in news_list if not str(n.get("usability") or "").startswith(("U4", "U5"))][:2]
+    nm_key = str(stk_name or "").strip()
+    if nm_key and len(u12) > 1:
+        u12 = sorted(u12, key=lambda n: (0 if nm_key in str(n.get("title") or "") else 1, u_rank.get(str(n.get("usability") or ""), 9)))
     cards.append({
         "id": "catalyst_check", "tier": "T4", "title": "事件催化核验",
-        "badge": f"{len(u12)}条有效催化" if u12 else "无硬催化",
+        "badge": f"{len(u12)}条相关事件" if u12 else "无硬催化",
         "tone": "accent" if any(n.get("usability") == "U1" for n in u12) else "neutral",
-        "summary_line": ("；".join(f"[{n.get('usability') or '快讯'} {n.get('time')}] {n['title'][:42]}" for n in u12[:2]) + "（仅核实催化，不覆盖T1量价）") if u12 else "近14日无U1–U3高权重催化（当前纯由量价骨架与资金驱动）",
+        "summary_line": "；".join(f"[{n.get('usability') or '快讯'} {n.get('time')}] {n['title'][:44]}" for n in u12[:2]) if u12 else "近14日无U1–U3高权重事件（以量价结构与基本面为主）",
     })
     return cards
 
@@ -104,30 +130,25 @@ def assemble_ask_messages(scope: str, prompt_spec: dict[str, Any], ctx: dict[str
         raw_cc = json.dumps(client_ctx, ensure_ascii=False)
         if len(raw_cc) > MAX_CLIENT_CTX_CHARS:
             raise ValueError(f"client_ctx 超过 {MAX_CLIENT_CTX_CHARS} 字符上限")
-        extra_ctx_str = f"\n\n【前端补充视图上下文】\n{raw_cc}"
+        extra_ctx_str = f"\n\n【补充视图上下文】\n{raw_cc}"
 
-    sys_prompt = f"{GLOBAL_SAFETY_PREAMBLE}\n\n【本次分析任务：{prompt_spec['title']}】\n{prompt_spec['instruction']}"
-    first_user = f"【作战面板确定性信号卡与事实快照】\n{ctx['summary_text']}{extra_ctx_str}"
-    user_query, history_raw = str(body.get("user_query") or "").strip(), body.get("history")
-    messages: list[dict[str, str]] = [{"role": "system", "content": sys_prompt}]
+    in_rep = bool(ctx.get("in_replay"))
+    note = build_replay_context_note(str(ctx.get("asof") or "")) if in_rep else LIVE_CONTEXT_NOTE
+    user_query = str(body.get("user_query") or "").strip()[:1000]
+    question = user_query or str(prompt_spec.get("instruction") or "请结合以上客观快照与你的分析体系，直接给出有增量的核心判断与风险点。")
+    prompt_title = "自定义提问" if user_query else str(prompt_spec.get("title") or "AI 分析")
 
-    if isinstance(history_raw, list) and history_raw:
-        messages.append({"role": "user", "content": first_user})
-        used = 0
-        for item in history_raw[-MAX_HISTORY_MSGS:]:
-            if isinstance(item, dict) and (role := str(item.get("role") or "").strip()) in ("user", "assistant") and (content := str(item.get("content") or "").strip()) and (remain := MAX_HISTORY_CHARS - used) > 0:
-                chunk = content[:remain]
-                messages.append({"role": role, "content": chunk})
-                used += len(chunk)
-        if user_query:
-            messages.append({"role": "user", "content": user_query[:1000]})
-    else:
-        messages.append({"role": "user", "content": first_user + (f"\n\n【用户补充提问】\n{user_query[:1000]}" if user_query else "\n\n请直接按任务要求输出分析。")})
-
+    full_prompt = (
+        f"【作战面板前复权客观快照】\n{ctx['summary_text']}{extra_ctx_str}\n\n"
+        f"【说明】{note}\n\n"
+        f"【问题】\n{question}"
+    )
+    messages: list[dict[str, str]] = [{"role": "user", "content": full_prompt}]
     return messages, {
-        "scope": scope, "prompt_id": prompt_spec["id"], "prompt_title": prompt_spec["title"],
+        "scope": scope, "prompt_id": prompt_spec["id"], "prompt_title": prompt_title,
+        "question_text": question, "in_replay": in_rep,
         "max_tokens": int(prompt_spec.get("max_tokens") or 1600), "target_label": ctx["target_label"],
         "cards": ctx.get("cards") or [], "entities": ctx["entities"], "degraded_sources": ctx["degraded_sources"],
         "context_chars": len(ctx["summary_text"]), "snapshot_preview": ctx["summary_text"],
-        "copy_prompt": f"{sys_prompt}\n\n---\n\n{first_user}" + (f"\n\n补充问题：{user_query}" if user_query else ""),
+        "copy_prompt": full_prompt,
     }

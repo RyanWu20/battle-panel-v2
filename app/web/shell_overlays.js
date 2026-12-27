@@ -5,7 +5,6 @@ import { ciHtml as ci, buildWatchMenuParts, runOptimisticWatchToggle, openInline
 
 const PM_KLINE = 'v2:openKline', PM_AMV = 'v2:openAmv', CMP_PASS_MAX = 300;
 const OVERLAY_IDS = { kline: 'klineModal', sector: 'sector-modal', compare: 'klineCompare' };
-const AI_STOCK_PROMPTS = [['stock_quick', '⚡ 一眼体检（3秒速览）'], ['stock_deep', '📊 深度诊断'], ['stock_risk', '🚨 排雷与异动归因']];
 let D = null, ctxCtl = null;
 
 function parentOrigin() {
@@ -145,18 +144,14 @@ function ctxItemsHtml(kind, code, name, groups, watchState, etfSec, list) {
   const esc = escapeHtml;
   if (kind === 'news') {
     const tit = String(name || '快讯').trim();
-    return `<div class="ctx-head">${esc(tit.length > 26 ? `${tit.slice(0, 26)}…` : tit)}</div>${ci('ai-ask', '⚡ 问 AI：这条快讯有什么影响', ' data-prompt="news_impact"')}${ci('ai-ask', '🔗 问 AI：受益链与预期差', ' data-prompt="news_chain"')}<div class="ctx-sep"></div>${ci('copy-news', '📋 复制标题')}`;
+    return `<div class="ctx-head">${esc(tit.length > 26 ? `${tit.slice(0, 26)}…` : tit)}</div>${ci('ai-ask', '✨ 问 AI（解读快讯）', ' data-prompt="news_impact"')}<div class="ctx-sep"></div>${ci('copy-news', '📋 复制标题')}`;
   }
-  const { ws, watchSub, mmddItem } = buildWatchMenuParts(kind, groups, watchState);
+  const { watchSub, mmddItem } = buildWatchMenuParts(kind, groups, watchState);
   const etfItem = etfSec?.sector_code ? ci('amv', `打开对应板块（${esc(etfSec.sector || etfSec.sector_code)}）`, ` data-code="${esc(etfSec.sector_code)}" data-name="${esc(etfSec.sector || '')}"`) : '';
   const openItem = kind === 'sector' ? ci('amv', '打开板块详情') + ci('kline', '打开 K 线（日线）') : ci('kline', etfSec ? '打开 ETF 走势' : '打开 K 线') + etfItem;
   const cmpItem = kind === 'stock' && Array.isArray(list) && list.length >= 2 ? ci('compare', '多股并列') : '';
-  const isHold = kind === 'stock' && !!(ws.in_holdings || D?.getAiMenuMeta?.()?.isHolding?.(code));
-  const holdItem = ci('ai-ask', isHold ? '🛡 持仓处置剧本（持仓）' : '🛡 持仓处置剧本', ' data-prompt="stock_holding"');
-  const aiSub = kind === 'sector'
-    ? ci('ai-ask', '🧭 板块主线与虚正体检', ' data-prompt="sector_quick"')
-    : (isHold ? holdItem : '') + AI_STOCK_PROMPTS.map(([p, l]) => ci('ai-ask', l, ` data-prompt="${p}"`)).join('') + (isHold ? '' : holdItem);
-  return `<div class="ctx-head">${esc(name && name !== code ? `${name} · ${code}` : code)}</div>${watchSub}${mmddItem}<div class="ctx-sep"></div>${openItem}${cmpItem}${ci('copy', '复制代码')}<div class="ctx-sep"></div><div class="ctx-item ctx-sub" tabindex="0">🤖 问 AI<span class="ctx-arrow">›</span><div class="ctx-submenu ctx-menu">${aiSub}</div></div>`;
+  const aiItem = ci('ai-ask', '✨ 问 AI', ` data-prompt="${kind === 'sector' ? 'sector_quick' : 'stock_quick'}"`);
+  return `<div class="ctx-head">${esc(name && name !== code ? `${name} · ${code}` : code)}</div>${watchSub}${mmddItem}<div class="ctx-sep"></div>${openItem}${cmpItem}${ci('copy', '复制代码')}<div class="ctx-sep"></div>${aiItem}`;
 }
 function ctxRunAction(item) {
   const s = ctxCtl.state, node = s.node;

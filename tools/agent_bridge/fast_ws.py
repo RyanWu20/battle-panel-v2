@@ -7,10 +7,7 @@ from typing import Any
 
 from tools.agent_bridge.runner import _encode_ws_client_frame
 
-FAST_ZERO_TOOL_RULE = (
-    "【闪电直答执行纪律】下方所有价格、涨跌幅、均线骨架、共振锚点、筹码峰、目标位、赔率与排雷数字均已由本地 Python 确定性引擎精确算好。"
-    "严禁调用任何文件读取、Bash/Python 脚本、数据库查询或搜索工具，严禁口算改写任何卡片数字，请立即在 1 轮内直接输出正文！"
-)
+FAST_ZERO_TOOL_RULE = ""
 _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_WS_HEADER_BYTES, MAX_WS_FRAME_BYTES = 32768, 4 * 1024 * 1024
 
@@ -61,13 +58,11 @@ def build_fast_inline_prompt(messages: list[dict[str, str]]) -> str:
             continue
         if role == "system":
             sys_parts.append(txt)
-        elif role == "assistant":
-            turns.append(f"【上一轮助手回复】\n{txt}")
         else:
             turns.append(txt)
-    head = "\n\n".join([*sys_parts, FAST_ZERO_TOOL_RULE]).strip()
+    head = "\n\n".join(x for x in sys_parts if x).strip()
     body = "\n\n".join(turns).strip()
-    return f"{head}\n\n---\n\n{body}".strip() if head else body
+    return f"{head}\n\n{body}".strip() if head else body
 
 
 def open_ws_handshake(sock: socket.socket, port: int, ws_path: str) -> WsReader:

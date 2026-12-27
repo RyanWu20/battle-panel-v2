@@ -148,3 +148,45 @@ def test_build_oracle_deck_replay_pit_truncation_and_hook_registration(monkeypat
     deck_fb = hooks["kline.oracle_deck"]("603175.SH")
     assert deck_fb["ok"] is True
     assert "获利盘" in next(c for c in deck_fb["cards"] if c["id"] == "chips_cyq")["summary_line"]
+
+
+def test_pit_fundamentals_enrichment_and_lookahead_shield(monkeypatch) -> None:
+    def _fake_db_rows(_ctx, _db, sql, params=()):
+        if "fina_mainbz_pit" in sql:
+            assert "eff_trade_date<=?" in sql
+            lim_dash = str(params[1])
+            rows = [
+                ("2026-10-31", "未来产线A", 30.0, 50.0), ("2026-10-31", "未来产线B", 25.0, 48.0),
+                ("2026-10-31", "未来产线C", 20.0, 45.0), ("2026-10-31", "未来产线D", 15.0, 42.0),
+                ("2026-08-27", "电子工艺装备", 95.3, 39.7),
+            ]
+            return [r for r in rows if r[0] <= lim_dash][:2]
+        if "float_anchor" in sql:
+            return [(728000000.0,)]
+        if "fundamental_extra" in sql:
+            return [("20261023", 58.6)] if str(params[1]) >= "20261023" else []
+        if "inst_holding_pit" in sql:
+            assert "stock_ann_date<?" in sql
+            cut = str(params[1])
+            # 模拟三季报于 20261022 先披露，而公募全口径持仓于 20261030 才披露（双轨错期）
+            rows = [
+                ("20260930", "20261022", "20261030", 38.2, 9.5, 99.0, 11.5, 15.3, 4.3, 102.9e8, 56.2e8, 427.9e8),
+                ("20260630", "20260827", "20260827", 34.0, 8.1, 95.0, 10.8, 22.1, 18.4, 65.0e8, 50.0e8, 400.0e8),
+            ]
+            return [r for r in rows if r[1] < cut]
+        return []
+
+    monkeypatch.setattr(od._C, "_db_rows", _fake_db_rows)
+    # 1) 回放态 asof=20261025：主营 WHERE 下推不受 4 条未来产线挤占；财报取已披露的 26Q3，而买方持仓自动回退上季 34.0%（不丢不穿）；PE 走 PIT static_pe_ttm 而非流通股错除
+    pit_rep = od._query_pit_fundamentals(object(), "002371.SZ", "20261025", 500.0, sim_replay=True)
+    assert "电子工艺装备" in pit_rep["main_bz"] and "未来产线" not in pit_rep["main_bz"]
+    assert pit_rep["fin_line"].startswith("26Q3:")
+    assert "买方机构 34.0%" in pit_rep["buyside_line"]
+    assert pit_rep["pe_ttm"] == 58.6 and "pb" not in pit_rep
+
+    # 2) 实盘态 asof=20261225：26Q3 与公募 38.2% 全生效，基于总股本算出 PE / PB
+    pit_live = od._query_pit_fundamentals(object(), "002371.SZ", "20261225", 493.1, sim_replay=False)
+    assert pit_live["fin_line"].startswith("26Q3:")
+    assert isinstance(pit_live["pe_ttm"], float) and pit_live["pe_ttm"] > 0
+    assert isinstance(pit_live["pb"], float) and pit_live["pb"] > 0
+    assert "买方机构 38.2%" in pit_live["buyside_line"]
