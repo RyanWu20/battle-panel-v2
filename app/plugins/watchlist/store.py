@@ -9,7 +9,11 @@ from fastapi import HTTPException
 
 from app.core.contract import get_sim_context as _core_get_sim_context, is_replay as _core_is_replay
 from app.shared.values import now_str
-from app.shared.watchlist_groups import item_groups as _wl_item_groups, sync_item_groups as _wl_sync_item_groups
+from app.shared.watchlist_groups import (
+    item_groups as _wl_item_groups,
+    item_in_group as _wl_item_in_group,
+    sync_item_groups as _wl_sync_item_groups,
+)
 
 PANEL, PANEL_QUOTES = "watchlist", "watchlist_quotes"
 WATCH_GROUP_DEFAULT, WATCH_GROUP_DEFAULT_NAME = {"stock": "stock_default", "sector": "sector_default"}, {"stock": "自选", "sector": "板块"}
@@ -20,6 +24,7 @@ _CACHE: Dict[str, Tuple[float, Any]] = {}
 _DISK_NAME, _DISK_VERSION, _DISK_RECHECK_S, _DISK_DBS, _MISS = "watchlist_enrich_cache", 1, 30.0, ("amv_board.db", "ths_board.db", "buy_signal.db"), object()
 _DISK: Dict[str, Any] = {"owner": None, "loaded": False, "stamps": {}, "items": {}, "dirty": False, "next_check": 0.0}
 _NAME_BAD = re.compile(r"^[\s?？\ufffd]*$")
+_CODE_AS_NAME_RE = re.compile(r"^[0-9]{4,6}(?:\.(?:SH|SZ|BJ|HK|TI))?$", re.I)
 _GLOBAL_INDEX_FALLBACK: Dict[str, str] = {
     "^N225": "日经225", "^KS11": "韩国KOSPI", "NQ=F": "纳指期货", "^IXIC": "纳斯达克", "^GSPC": "标普500", "^DJI": "道琼斯", "^HSI": "恒生指数",
     "A_DJI": "道琼斯", "A_SPX": "标普500", "A_IXIC": "纳斯达克", "A_NDX": "纳斯达克100", "NK0Y": "日经225期指", "C_NQJP": "纳斯达克日本",
@@ -229,6 +234,8 @@ def _write_doc(ctx: Any, payload: Dict[str, Any]) -> None:
     try:
         ctx.panel_write(PANEL, payload)
     except PermissionError as exc:
+        if "SimReadOnly" in str(exc):
+            raise HTTPException(status_code=503, detail=f"watchlist 写入失败：{exc}")
         raise HTTPException(status_code=500, detail=f"watchlist 未在 data.write 声明：{exc}")
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=503, detail=f"watchlist 写入失败：{exc}")
@@ -276,6 +283,14 @@ def _save(ctx: Any, doc: Dict[str, Any], items: List[Dict[str, Any]], groups: Li
         item["order"] = i
         gs, gid = _wl_item_groups(item, valid_gids=valid_ids), str(item.get("group") or "").strip()
         _wl_sync_item_groups(item, gs, primary=gid if gid in gs else gs[0])
+    gmap = {g["id"]: g for g in groups}
+    for g in groups:
+        if isinstance(raw_ord := g.get("item_order"), list):
+            members = [it["code"] for it in ordered if it.get("kind") == g.get("kind") and _wl_item_in_group(it, g["id"], gmap)]
+            mset = set(members)
+            head = list(dict.fromkeys(str(c).strip() for c in raw_ord if str(c).strip() in mset))
+            hset = set(head)
+            g["item_order"] = head + [c for c in members if c not in hset]
     meta_src = doc.get("meta") if isinstance(doc.get("meta"), dict) else {}
     payload = {**doc, "meta": {**meta_src, "schema_version": meta_src.get("schema_version") or "1.0.0", "document_type": meta_src.get("document_type") or "watchlist", "updated_at": _sim_now_str(ctx), "source": "server"}, "groups": groups, "items": ordered}
     _write_doc(ctx, payload)
@@ -290,12 +305,14 @@ def _search_index(ctx: Any) -> Tuple[Dict[str, str], Dict[str, str]]:
 
 def _resolve_name(ctx: Any, code: str, raw: Any, tables: Optional[Tuple[Dict[str, str], Dict[str, str]]] = None) -> str:
     nm, g = str(raw or "").strip(), _resolve_global_index(code, ctx=ctx)
-    if nm and not _NAME_BAD.match(nm):
+    c_up = str(code or "").strip().upper()
+    c6 = c_up.split(".")[0].strip()
+    is_code_nm = bool(nm) and (nm.upper() in (c_up, c6) or bool(_CODE_AS_NAME_RE.match(nm)))
+    if nm and not _NAME_BAD.match(nm) and not is_code_nm:
         return str(g["name"]).strip() if (g and g.get("name") and nm.upper() == str(g.get("code") or code).strip().upper()) else nm
     if g and g.get("name"):
         return str(g["name"]).strip()
     names, etfs = tables if tables is not None else _search_index(ctx)
-    c6 = str(code or "").split(".")[0].strip().upper()
-    return str(names.get(c6) or names.get(c6.lower()) or etfs.get(c6) or "").strip() or nm or c6
+    return str(names.get(c6) or names.get(c6.lower()) or etfs.get(c6) or etfs.get(c6.lower()) or "").strip() or nm or c6
 
 _name_or_lookup = lambda ctx, code, name: _resolve_name(ctx, code, name)  # noqa: E731

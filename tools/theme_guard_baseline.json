@@ -271,26 +271,6 @@
       "app/plugins/review/frontend.js",
       "T1_RAW_HEX",
       "#ff6b6b"
-    ],
-    [
-      "app/plugins/watchlist/frontend/css.js",
-      "T3_CUSTOM_SCROLLBAR",
-      "::-webkit-scrollbar"
-    ],
-    [
-      "app/plugins/watchlist/frontend/css.js",
-      "T4_HARDCODED_MOTION",
-      "12s"
-    ],
-    [
-      "app/plugins/watchlist/frontend/css.js",
-      "T4_HARDCODED_MOTION",
-      "14s"
-    ],
-    [
-      "app/plugins/watchlist/frontend/css.js",
-      "T4_HARDCODED_MOTION",
-      "15s"
     ]
   ]
 }

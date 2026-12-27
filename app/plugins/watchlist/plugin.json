@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "watchlist",
   "name": "自选池",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "min_core_version": "0.1.1",
   "enabled": true,
   "kind": "domain",

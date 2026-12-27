@@ -131,7 +131,7 @@ def test_refresh_skips_three_cases() -> None:
     assert "S.drag" in body, "拖拽中必须跳过刷新"
     assert "S.editing" in body, "分组名编辑中必须跳过刷新"
     assert "activeElement" in body and ".trim()" in body, "搜索框聚焦/非空必须跳过刷新"
-    assert "S.reload()" in body, "通过时应走同一份 loadAll"
+    assert "S.reload(" in body, "通过时应走同一份 loadAll（静默轮询）"
 
 
 # ---------------------------------------------------------------- 卡片声明
@@ -235,19 +235,23 @@ def test_open_uses_batch_sparks() -> None:
     assert "tail=45" in src and "limit=160" in src, "批量端点窗口应与单票口径一致"
     # 批量端点挂了不能整卡空图：必须保留逐票兜底
     assert "hydrateEodOneByOne" in src, "缺逐票兜底（批量端点故障时整组卡会空图）"
-    m = re.search(r"const hydrateEodStocks = \(stocks\) => \{(.+?)\n      \};", src, re.S)
+    spark_src = (PLUGIN_DIR / "frontend" / "spark.js").read_text(encoding="utf-8")
+    m = re.search(r"const hydrateEodStocks = \(stocks\) => \{(.+?)\n  \};", spark_src, re.S)
     assert m, "找不到 hydrateEodStocks 实现"
     body = m.group(1)
     assert "loadStockSparks" in body, "盘后档主路径必须是批量"
     assert "hydrateEodOneByOne" in body, "批量失败时要退逐票"
+    assert "FIRST_BATCH" in body, "盘后档应支持首屏优先分批加载"
 
 
 def test_dual_view_list_and_card_toggle() -> None:
-    """自选页支持列表（默认、零火花图冷启动）与 M3 卡片双视图切换。"""
+    """自选页支持列表（默认）与 Bento 卡片双视图切换。"""
     src = _src()
     assert "wl_view_v1" in src
     assert "wl-list-tbl" in src and "wl-view-btn" in src
-    assert "if (S.view === 'card') hydrate();" in src
+    assert "if (visible.length) hydrate(visible);" in src
+    assert "window.confirm" not in src and "confirm(" not in src, "应采用二次点击 armed 确认态，禁用原生 confirm"
+    assert "window.prompt" not in src, "应采用内联胶囊输入框，禁用原生 window.prompt"
     assert "await loadAll();" not in src or "loadAll();\n    }," in src
 
 
@@ -271,20 +275,16 @@ def test_summary_bar_and_focus_filters() -> None:
     assert "canReorder" in src, "拖拽改序缺筛选/排序状态守卫"
 
 
-def test_six_column_high_signal_stock_table() -> None:
-    """列表视图精简为 6 列高信号排布，去噪移除主力净额/5日背离/个股旧四态。"""
+def test_high_density_stock_table_with_amount_spark_and_direct_level_price() -> None:
+    """列表视图 8 列紧凑排布：含收盘/现价动态表头、成交额/动量、近20日走势与直显防线价格。"""
     render_src = (PLUGIN_DIR / "frontend" / "render.js").read_text(encoding="utf-8")
-    for col in ("标的", "现价 / 涨跌%", "v6打分 & 板块位", "体检与要点提示", "关键防线"):
-        assert col in render_src, "6 列列表缺表头：%s" % col
-    for sort_key in ("data-sort=\"chg\"" , "data-sort=\"score\"", "data-sort=\"hint_tier\"", "data-sort=\"lv\""):
-        # 表头由 th() 动态拼接，校验 sort key 字面量在 listTableHtml 存在
-        key = sort_key.split('"')[1]
+    for col in ("标的", "现价 / 涨跌%", "收盘 / 涨跌%", "成交额 / 动量", "近20日走势", "v6打分 & 板块位", "体检与要点提示", "关键防线"):
+        assert col in render_src, "列表缺表头：%s" % col
+    for key in ("chg", "amt", "score", "hint_tier", "lv", "order"):
         assert f"'{key}'" in render_src, "缺少排序键：%s" % key
-    # 去噪验证：个股表头不再包含主力/5日背离
-    m = re.search(r"export function listTableHtml\b(.+?)\n\}", render_src, re.S)
-    assert m, "找不到 listTableHtml"
-    tbl_body = m.group(1)
-    assert "5日背离" not in tbl_body and "'flow'" not in tbl_body and "'div'" not in tbl_body
+    assert "num(lv.price, 2)" in render_src, "关键防线列未直显具体价格"
+    assert "wl-list-spark" in render_src, "列表视图缺近20日迷你趋势线 SVG"
+    assert "crossPoolTagsHtml" in render_src and "wl-gtag" in render_src, "缺跨池分组微标"
 
 
 def test_v6_hints_single_source_integration() -> None:
@@ -297,18 +297,22 @@ def test_v6_hints_single_source_integration() -> None:
         assert pill in src, "缺同源体检胶囊或风险行高亮：%s" % pill
 
 
-def test_compact_overlay_card_view_and_no_card_levels() -> None:
-    """个股卡片：名称/代码左上角与价格/涨幅右上角压图毛玻璃底托、去掉独立价格头行、去掉卡片防线行。"""
+def test_bento_three_tier_card_and_font_floor() -> None:
+    """个股卡片：去三层嵌套毛玻璃笼子，采用顶栏+K线主副图+双行底栏（含防线价位与跨池微标），且字号全部 >= 0.6875rem。"""
     src = _src()
-    fe_src = FRONTEND_JS.read_text(encoding="utf-8")
+    render_src = (PLUGIN_DIR / "frontend" / "render.js").read_text(encoding="utf-8")
     css_src = (PLUGIN_DIR / "frontend" / "css.js").read_text(encoding="utf-8")
-    for cls in ("wl-ov-tl", "wl-ov-tr", "wl-ov-act", "wl-wc-ft", "wl-card-sc", "wl-wc-hints", "is-risk", "is-core"):
-        assert cls in fe_src, "个股卡片缺样式类：%s" % cls
-    assert "color-mix(in srgb,var(--card) 74%,transparent)" in css_src, "角标毛玻璃底托未按三主题 color-mix 实现"
-    assert "wl-lvrow" not in src, "个股卡片应彻底移除 .wl-lvrow 防线行"
-    assert 'class="wl-px"' not in src, "应删除独立价格头行 .wl-px"
+    for cls in ("wl-wc-top", "wl-wc-id", "wl-wc-px", "wl-wc-ft", "wl-wc-meta", "wl-card-sc", "wl-card-lv", "wl-wc-hints", "is-broken", "is-risk", "is-core"):
+        assert cls in render_src, "个股卡片缺样式类：%s" % cls
+    assert "wl-ov-tl" not in src and "wl-ov-tr" not in src, "应移除压图毛玻璃嵌套角标盒"
+    assert "wl-src" not in src, "应移除底部冗余说明文字 .wl-src"
+    assert "ALL_STOCK_GID" in src and "'全部'" in render_src, "分组栏缺少去重「全部」总览入口"
+    # 字号底线校验：严禁 < 0.6875rem 的超微 rem 字号
+    rems = [float(v) for v in re.findall(r"font-size\s*:\s*([0-9.]+)rem", css_src)]
+    bad_rems = [v for v in rems if v < 0.6875]
+    assert not bad_rems, f"css.js 存在低于 DESIGN.md 0.6875rem 底线的字号：{bad_rems}"
     data = json.loads(MANIFEST.read_text(encoding="utf-8"))
-    assert data["version"] == "0.4.0", "plugin.json 版本号应为 0.4.0"
+    assert data["version"] == "0.5.0", "plugin.json 版本号应为 0.5.0"
 
 
 def test_card_font_size_control_and_tokens() -> None:
@@ -354,3 +358,201 @@ def test_kline_extent_excludes_ma_and_clips_overflow() -> None:
     assert "* 0.18" in body and "* 0.24" not in body, "顶部角标预留余量应收紧至 0.18"
     main_css = re.search(r"\.wl-main\{([^}]+)\}", css_src)
     assert main_css and "overflow:hidden" in main_css.group(1), ".wl-main 必须设置 overflow:hidden 裁切溢出均线"
+
+
+def test_ctxmenu_http_error_rollback_and_sparks_partial_miss_recovery() -> None:
+    """Node 行为对抗回归：
+    1) 壳层右键菜单收到 HTTP 422/503 JSON `{detail:...}` 时必须回滚 data-on 与 ☆，绝不弹假成功，连续双击乱序返回不串状态；
+    2) `/api/p/kline/sparks` 返回 200 但漏掉 3 只票时，这 3 只不写入 5 分钟 `empty:true` 死缓存，自动回退单票并在瞬时失败后重试恢复出线。
+    """
+    import shutil, subprocess
+    node = shutil.which("node")
+    assert node, "需要 node 环境运行前端 ESM 行为单测"
+    panel_root = PLUGIN_DIR.parents[2]
+    script = r"""
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const root = process.cwd();
+const ctxWatchUrl = pathToFileURL(path.join(root, 'app/web/v2_ctx_watch.js')).href;
+const { postWatchJson, runOptimisticWatchToggle } = await import(ctxWatchUrl);
+
+// --- Part 1: Shell right-click 422/503 rollback & rapid double-click sequence guard ---
+function makeFakeItem(initialOn = false) {
+  const attrs = new Map([['data-act', 'toggle-group'], ['data-group', 'g_dead'], ['data-gname', '已删分组'], ['data-on', initialOn ? '1' : '0']]);
+  const star = {
+    textContent: initialOn ? '★' : '☆',
+    cls: new Set(initialOn ? ['ctx-star', 'is-on'] : ['ctx-star']),
+    classList: { toggle(c, v) { v ? star.cls.add(c) : star.cls.delete(c); }, contains(c) { return star.cls.has(c); } },
+  };
+  const lbl = { textContent: initialOn ? '自选分组 ★' : '加入自选' };
+  const item = {
+    isConnected: true,
+    dataset: {},
+    getAttribute: (k) => attrs.get(k) ?? null,
+    setAttribute: (k, v) => attrs.set(k, String(v)),
+    querySelector: (sel) => (sel === '.ctx-star' ? star : null),
+  };
+  const sub = {
+    querySelector: (sel) => {
+      if (sel === '.ctx-watch-lbl') return lbl;
+      if (sel === '.ctx-submenu .ctx-item[data-on="1"]') return attrs.get('data-on') === '1' ? item : null;
+      return null;
+    },
+  };
+  const node = { querySelector: () => sub };
+  return { node, item, star, lbl };
+}
+
+const toasts = [];
+let invalidated = 0;
+globalThis.document = { dispatchEvent() {} };
+
+// 1A) HTTP 422 FastAPI error body {"detail": "未知分组：g_dead"} -> must return ok:false, rollback star & parent label
+globalThis.fetch = async () => ({
+  ok: false,
+  status: 422,
+  json: async () => ({ detail: '未知分组：g_dead' }),
+});
+const dom1 = makeFakeItem(false);
+runOptimisticWatchToggle({
+  node: dom1.node,
+  item: dom1.item,
+  kind: 'stock',
+  code: '002223.SZ',
+  name: '鱼跃医疗',
+  ctxAddWatch: () => postWatchJson('/api/p/watchlist/add', {}, { toast: (m) => toasts.push(m), okMsg: () => '已加入', failPrefix: '加入失败', onInvalidate: () => { invalidated += 1; } }),
+  ctxRemoveWatch: async () => ({ ok: true }),
+});
+assert.equal(dom1.item.getAttribute('data-on'), '1', 'optimistic state lights up first');
+await new Promise((r) => setTimeout(r, 20));
+assert.equal(dom1.item.getAttribute('data-on'), '0', '422 must rollback data-on to 0');
+assert.equal(dom1.star.textContent, '☆', '422 must rollback star to ☆');
+assert.equal(dom1.lbl.textContent, '加入自选', 'parent label must rollback');
+assert.equal(invalidated, 1, '422 must invalidate stale groups cache');
+assert.ok(toasts.some((t) => t.includes('加入失败：未知分组：g_dead')), `expected error toast, got ${JSON.stringify(toasts)}`);
+assert.ok(!toasts.includes('已加入'), 'must never toast fake success on 422/503');
+
+// 1B) Rapid double-click out-of-order response: click #1 (0->1) fails slowly; click #2 (1->0) succeeds fast -> final state must stay 0!
+const dom2 = makeFakeItem(false);
+let resolveFirst;
+const slowFail = new Promise((res) => { resolveFirst = res; });
+// Click #1: off -> optimistic on (seq=1)
+runOptimisticWatchToggle({
+  node: dom2.node, item: dom2.item, kind: 'stock', code: '002223.SZ', name: '鱼跃医疗',
+  ctxAddWatch: () => slowFail, ctxRemoveWatch: async () => ({ ok: true }),
+});
+assert.equal(dom2.item.getAttribute('data-on'), '1');
+// Click #2 immediately: optimistic on -> off (seq=2), succeeds fast
+runOptimisticWatchToggle({
+  node: dom2.node, item: dom2.item, kind: 'stock', code: '002223.SZ', name: '鱼跃医疗',
+  ctxAddWatch: async () => ({ ok: true }), ctxRemoveWatch: async () => ({ ok: true }),
+});
+assert.equal(dom2.item.getAttribute('data-on'), '0');
+// Now click #1 returns late failure: seq=1 !== current seq=2, so it must NOT overwrite state
+resolveFirst({ ok: false, status: 503, detail: 'SimReadOnly' });
+await new Promise((r) => setTimeout(r, 20));
+assert.equal(dom2.item.getAttribute('data-on'), '0', 'stale click #1 failure must not clobber click #2');
+
+// --- Part 2: spark.js partial missing batch items & transient failure retry ---
+// Load spark.js by rewriting `/web/shared/*.js` specifiers to local file URLs
+const rewriteShared = (code, baseDir) => code
+  .replace(/from\s+['"]\/web\/shared\/([^'"]+)['"]/g, (_, f) => `from '${pathToFileURL(path.join(root, 'app/web/shared', f)).href}'`)
+  .replace(/from\s+['"]\.\/css\.js['"]/g, () => `from '${cssDataUrl}'`);
+
+const cssSrc = rewriteShared(fs.readFileSync(path.join(root, 'app/plugins/watchlist/frontend/css.js'), 'utf8'));
+const cssDataUrl = 'data:text/javascript;base64,' + Buffer.from(cssSrc, 'utf8').toString('base64');
+const sparkSrc = rewriteShared(fs.readFileSync(path.join(root, 'app/plugins/watchlist/frontend/spark.js'), 'utf8'));
+const sparkDataUrl = 'data:text/javascript;base64,' + Buffer.from(sparkSrc, 'utf8').toString('base64');
+const { createSparkHydrator, freshEod } = await import(sparkDataUrl);
+
+const mkBarsObj = () => ({
+  t: '20261225',
+  o: Array.from({ length: 25 }, (_, i) => 10 + i * 0.1),
+  h: Array.from({ length: 25 }, (_, i) => 10.2 + i * 0.1),
+  l: Array.from({ length: 25 }, (_, i) => 9.9 + i * 0.1),
+  c: Array.from({ length: 25 }, (_, i) => 10.1 + i * 0.1),
+  v: Array.from({ length: 25 }, (_, i) => 1000 + i * 10),
+  y: Array.from({ length: 25 }, (_, i) => 10 + i * 0.08),
+  w: Array.from({ length: 25 }, (_, i) => 10.05 + i * 0.09),
+});
+const mkSingleBars = () => Array.from({ length: 30 }, (_, i) => ({
+  t: '202612' + String((i % 28) + 1).padStart(2, '0'),
+  o: 20 + i * 0.1, h: 20.3 + i * 0.1, l: 19.8 + i * 0.1, c: 20.1 + i * 0.1, v: 500 + i, yellow: 20 + i * 0.05, white: 20 + i * 0.07,
+}));
+
+const codes = ['600519.SH', '000001.SZ', '002223.SZ', '300750.SZ'];
+const els = new Map();
+for (const c of codes) {
+  const listSpark = { innerHTML: '' };
+  els.set(c, {
+    dataset: { code: c },
+    querySelector: (sel) => (sel === '.wl-list-spark' ? listSpark : null),
+    _sp: listSpark,
+  });
+}
+const S = {
+  alive: true, mode: 'eod', view: 'list', eodSeq: 0, liveSeq: 0,
+  eod: new Map(), live: new Map(), secEod: new Map(), secLive: new Map(), els,
+};
+let failOnce300750 = true;
+const fakeApi = {
+  // Omit `base` so silentGet routes through fakeApi.get in isolated test
+  async get(url) {
+    if (url.startsWith('/api/p/kline/sparks')) {
+      // Intentionally return ONLY 600519.SH and omit 3 stocks!
+      return { version: 1, items: { '600519.SH': mkBarsObj() } };
+    }
+    if (url.startsWith('/api/kline/300750.SZ')) {
+      if (failOnce300750) {
+        failOnce300750 = false;
+        throw new Error('transient timeout');
+      }
+      return { bars: mkSingleBars() };
+    }
+    if (url.startsWith('/api/kline/')) {
+      return { bars: mkSingleBars() };
+    }
+    return null;
+  },
+};
+const items = codes.map((code) => ({ kind: 'stock', code }));
+const { hydrate } = createSparkHydrator({ S, api: fakeApi, groupItems: () => items });
+hydrate(items);
+await new Promise((r) => setTimeout(r, 40));
+
+// 600519.SH came from batch; 000001.SZ and 002223.SZ were omitted from batch -> automatically recovered via single-stock fallback!
+for (const okCode of ['600519.SH', '000001.SZ', '002223.SZ']) {
+  const rec = S.eod.get(okCode);
+  assert.ok(rec && !rec.empty && !rec.failed, `${okCode} must not be cached as empty`);
+  assert.ok(els.get(okCode)._sp.innerHTML.includes('<path '), `${okCode} must render sparkline path`);
+}
+// 300750.SZ was omitted from batch AND failed single-stock once -> must be marked failed (not empty:true 5m!) and show 重试
+const failRec = S.eod.get('300750.SZ');
+assert.ok(failRec && failRec.failed === true && !failRec.empty, 'transient failure must mark failed:true, never empty:true');
+assert.ok(els.get('300750.SZ')._sp.innerHTML.includes('重试'), `expected 重试, got ${els.get('300750.SZ')._sp.innerHTML}`);
+
+// Age failRec past 10s FAIL_RETRY_TTL (well under 5-minute EOD_TTL!) -> freshEod becomes false -> next hydrate recovers!
+failRec.at -= 11000;
+assert.equal(freshEod(failRec), false, 'failed record must expire after 10s, not 5 minutes');
+hydrate(items);
+await new Promise((r) => setTimeout(r, 40));
+const recovered = S.eod.get('300750.SZ');
+assert.ok(recovered && !recovered.failed && !recovered.empty, '300750.SZ must recover on retry');
+assert.ok(els.get('300750.SZ')._sp.innerHTML.includes('<path '), '300750.SZ must render real sparkline path after retry');
+
+console.log('WL_ADVERSARIAL_OK');
+""".strip()
+    proc = subprocess.run(
+        [node, "--input-type=module", "-e", script],
+        cwd=str(panel_root),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=25,
+    )
+    assert proc.returncode == 0, (proc.stdout or "") + (proc.stderr or "")
+    assert "WL_ADVERSARIAL_OK" in (proc.stdout or "")

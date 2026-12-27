@@ -2,7 +2,7 @@
 """kline 多票 spark 序列与四态/多空背景带（/api/kline_sparks & /api/kline_bg）。"""
 from __future__ import annotations
 
-import copy, threading, time
+import concurrent.futures, copy, threading, time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 from fastapi import HTTPException
 from app.shared.plugin_kit import load_sibling_module
@@ -76,7 +76,7 @@ def build_kline_sparks(ctx: Any, codes: Sequence[str], tail: Any = 45, limit: An
         _sparks_cache_put(key, disk, owner=owner)
         return copy.deepcopy(disk)
 
-    windows, dates, items, last_t = {}, [], {}, None
+    windows, dates, items, last_t, a_jobs = {}, [], {}, None, []
     for code in want:
         if _GB.is_global_kline_code(ctx, code):
             if (g := _GB.build_global_sparks_entry(ctx, code, tl, lim, want_ohlcv)) is not None:
@@ -88,11 +88,25 @@ def build_kline_sparks(ctx: Any, codes: Sequence[str], tail: Any = 45, limit: An
             glb = _C._glb(ctx, code)
         except HTTPException:
             continue
+        a_jobs.append((code, glb))
+
+    want_bars = lim + _C.YELLOW_WARMUP
+    def _pull_one(pair: Tuple[str, str]) -> Tuple[str, List[Dict[str, Any]]]:
+        c_one, g_one = pair
         if sim_scope:
-            sim_hit = _LD._local_daily_with_topup(ctx, _C._to_ts(ctx, code) or code, glb, _C.KLINE_PERIODS["d"], lim + _C.YELLOW_WARMUP, "qfq")
-            bars = sim_hit[0] if sim_hit is not None else []
-        else:
-            bars = _LD._latest_bars(ctx, glb, _C.KLINE_PERIODS["d"], lim + _C.YELLOW_WARMUP, "qfq")
+            sim_hit = _LD._local_daily_with_topup(ctx, _C._to_ts(ctx, c_one) or c_one, g_one, _C.KLINE_PERIODS["d"], want_bars, "qfq")
+            return c_one, (sim_hit[0] if sim_hit is not None else [])
+        if getattr(owner, "LOCAL_DAILY_ON", False) and (loc_hit := _LD._local_daily_with_topup(ctx, _C._to_ts(ctx, c_one) or c_one, g_one, _C.KLINE_PERIODS["d"], want_bars, "qfq", owner=owner)) is not None:
+            return c_one, loc_hit[0]
+        return c_one, _LD._latest_bars(ctx, g_one, _C.KLINE_PERIODS["d"], want_bars, "qfq")
+
+    if not sim_scope and len(a_jobs) >= 3:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(a_jobs))) as pool:
+            pulled = list(pool.map(_pull_one, a_jobs))
+    else:
+        pulled = [_pull_one(jb) for jb in a_jobs]
+
+    for code, bars in pulled:
         if bars:
             cut, yw = _C._trim_yw(ctx, bars, lim, True)
             if yw is None:

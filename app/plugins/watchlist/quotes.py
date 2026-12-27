@@ -43,16 +43,23 @@ def _format_quote(rec: Any, default_src: str, infer_chg: bool = False) -> Option
     out: Dict[str, Any] = {"price": round(px, 3), "change_pct": round(float(chg), 4) if is_finite(chg) else None, "source": str(rec.get("source") or default_src), "asof": str(rec.get("asof") or "")}
     if is_finite(pre) and float(pre) > 0:
         out["pre_close"] = round(float(pre), 3)
+    if is_finite(amt := rec.get("amount")) and float(amt) > 0:
+        out["amount"] = round(float(amt), 2)
+    if is_finite(p5 := rec.get("pct_5m")):
+        out["pct_5m"] = round(float(p5), 4)
     return out
 
 def _eod_quote_one(ctx: Any, code: str) -> Optional[Dict[str, Any]]:
     if _store._is_global_code(code, ctx=ctx) or not (glb := _safe_call(facade := getattr(ctx, "quotes", None), "normalize", str(code))):
         return None
-    bars = sorted((t.strftime("%Y%m%d"), float(c)) for it in (_safe_call(facade, "daily_bars", glb, 2, None) or []) if hasattr(t := getattr(it, "time", None), "strftime") and is_finite(c := getattr(it, "close", None)))
+    bars = sorted((t.strftime("%Y%m%d"), float(c), getattr(it, "amount", None)) for it in (_safe_call(facade, "daily_bars", glb, 2, None) or []) if hasattr(t := getattr(it, "time", None), "strftime") and is_finite(c := getattr(it, "close", None)))
     if len(bars) < 2 or not bars[-2][1]:
         return None
-    (_, prev), (d8, last) = bars[-2], bars[-1]
-    return {"price": round(last, 3), "change_pct": round((last / prev - 1) * 100, 4), "asof": f"{d8[:4]}-{d8[4:6]}-{d8[6:]}", "source": "eltdx:eod"}
+    (_, prev, _), (d8, last, amt) = bars[-2], bars[-1]
+    res: Dict[str, Any] = {"price": round(last, 3), "change_pct": round((last / prev - 1) * 100, 4), "asof": f"{d8[:4]}-{d8[4:6]}-{d8[6:]}", "source": "eltdx:eod"}
+    if is_finite(amt) and float(amt) > 0:
+        res["amount"] = round(float(amt), 2)
+    return res
 
 def _eod_disk_items(ctx: Any, expected8: str) -> Dict[str, Any]:
     doc = _safe_call(ctx, "cache_read", _EOD_DISK) if expected8 else None
@@ -146,11 +153,16 @@ def _pick_stock_quote(ts: str, code6: str, hub_q: Dict[str, Any], live_q: Dict[s
     if _has_px(hq := lookup_quote(hub_q, ts)):
         return _format_quote(hq, "eltdx:live_hub"), "live"
     if isinstance(lq := (live_q.get(ts) or live_q.get(code6)), dict) and is_finite(lq.get("price")):
-        return {"price": lq.get("price"), "change_pct": lq.get("change_pct"), "source": "tick_feed", "asof": live_asof, **({"pre_close": round(float(pre), 3)} if is_finite(pre := lq.get("pre_close")) and float(pre) > 0 else {})}, "live"
+        extra = {**({"pre_close": round(float(pre), 3)} if is_finite(pre := lq.get("pre_close")) and float(pre) > 0 else {}), **({"amount": round(float(amt), 2)} if is_finite(amt := lq.get("amount")) and float(amt) > 0 else {})}
+        return {"price": lq.get("price"), "change_pct": lq.get("change_pct"), "source": "tick_feed", "asof": live_asof, **extra}, "live"
     if _has_px(fq := lookup_quote(frozen_hub_q, ts)):
         return _format_quote(fq, "eltdx:live_hub"), "eod"
     if isinstance(q := (quotes.get(ts) or quotes.get(code6)), dict) and is_finite(q.get("price")):
-        return {"price": q.get("price"), "change_pct": q.get("change_pct"), "source": q.get("source") or "", "asof": q.get("asof") or ""}, "eod"
+        extra = {
+            **({"amount": round(float(amt), 2)} if is_finite(amt := q.get("amount")) and float(amt) > 0 else {}),
+            **({"pct_5m": round(float(p5), 2)} if is_finite(p5 := q.get("pct_5m")) else {}),
+        }
+        return {"price": q.get("price"), "change_pct": q.get("change_pct"), "source": q.get("source") or "", "asof": q.get("asof") or "", **extra}, "eod"
     return None, "eod"
 
 def _build_watchlist(ctx: Any, mode: str = "", owner: Any = None) -> Dict[str, Any]:
