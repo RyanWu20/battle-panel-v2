@@ -304,7 +304,7 @@ export function createHostChrome(store, dataCache, handlers) {
       back: () => h.onClose?.(), search: () => openSearch(''), 'hist-today': () => h.onHistToday?.(),
       'min-btn': () => { closePopovers(); h.onSelectPeriod?.(stNow().minutePick || 'm15'); },
       ind: () => { closePopovers(); h.onOpenInd?.(ab); }, layers: () => { closePopovers(); h.onOpenLayers?.(ab); },
-      'ai-diag': () => { closePopovers(); const st = stNow(); if (!policy.blindMask && st.code && typeof CustomEvent === 'function' && doc.dispatchEvent) doc.dispatchEvent(new CustomEvent('panel:ai-ask', { detail: { scope: st.isTi ? 'sector' : 'stock', promptId: st.isTi ? 'sector_quick' : 'stock_deep', code: st.code, name: headerMeta?.name || st.name || st.code, source: 'kline' } })); },
+      'ai-diag': () => { closePopovers(); const st = stNow(); if (!policy.blindMask && st.code && typeof CustomEvent === 'function' && doc.dispatchEvent) doc.dispatchEvent(new CustomEvent('panel:ai-ask', { detail: { scope: st.isTi ? 'sector' : 'stock', promptId: st.isTi ? 'sector_quick' : 'stock_quick', code: st.code, name: headerMeta?.name || st.name || st.code, source: 'kline' } })); },
       watch: () => { closePopovers(); h.onOpenWatch?.(ab); }, refresh: () => h.onRefresh?.(),
       'toggle-list': () => h.onToggleList?.(), 'toggle-right': () => h.onToggleRight?.(), 'toggle-focus': () => h.onToggleFocus?.(),
     })[ab.dataset.act]?.();

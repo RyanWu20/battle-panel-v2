@@ -9,6 +9,9 @@ from tools.agent_bridge.commit import (
     BP_ENVELOPE_RE, clean_model_output, commit_run_output, compute_file_sha256,
     format_bp_envelope, parse_bp_envelope, validate_task_output,
 )
+from tools.agent_bridge.fast_ask import (
+    build_fast_inline_prompt, clear_fast_host_cache, extract_last_assistant_text, resolve_fast_host, stream_fast_ask,
+)
 from tools.agent_bridge.hosts import (
     HANA_PROBE_TIMEOUT_S, HOST_PRIORITY, HOST_SPECS, detect_hosts, enrich_hosts_snapshot,
     load_host_preferences, probe_host, resolve_active_host, resolve_host_config_path, save_host_preferences,
@@ -48,5 +51,5 @@ __all__ = [
     "remove_thin_locator", "resolve_active_host", "resolve_and_sanitize_cli_bin", "resolve_host_config_path",
     "resolve_locator_dir", "resolve_python_exe", "resolve_registry_path", "resolve_runs_dir",
     "resolve_runtime_port", "resolve_task_target", "save_host_preferences", "set_registry_active_key",
-    "spawn_cli_async", "to_posix_path", "validate_loopback_http_url", "validate_task_output",
+    "spawn_cli_async", "stream_fast_ask", "to_posix_path", "validate_loopback_http_url", "validate_task_output",
 ]

@@ -161,6 +161,118 @@ def test_ask_stream_retired_returns_404(tmp_path: Path, monkeypatch, _empty_app)
         assert client.post("/api/ai/ask/stream", json={"scope": "stock", "code": "603175.SH"}).status_code == 404
 
 
+def test_ask_fast_sse_and_signal_cards_contract(tmp_path: Path, monkeypatch, _empty_app) -> None:
+    from tools.agent_bridge import fast_ask
+
+    _seed_workspace(tmp_path, monkeypatch)
+
+    def _fake_stream(messages, **_kwargs):
+        prompt_inline = fast_ask.build_fast_inline_prompt(messages)
+        assert "严禁调用任何文件读取" in prompt_inline
+        assert "603175" in prompt_inline
+        yield {"type": "meta", "host_id": "hana::hanako", "host_label": "HANA · 夏天", "mode": "hana_ws"}
+        yield {"type": "delta", "text": "1) **剧本定性**：买点试错\n", "first_token_ms": 420}
+        yield {"type": "delta", "text": "4) **证伪触发器**：放量跌破慢轨止损。", "first_token_ms": 420}
+        yield {"type": "done", "host_id": "hana::hanako", "host_label": "HANA · 夏天", "first_token_ms": 420, "elapsed_ms": 980}
+
+    monkeypatch.setattr(fast_ask, "stream_fast_ask", _fake_stream)
+
+    with TestClient(_empty_app) as client:
+        rp = client.post("/api/ai/ask/prompt", json={"scope": "stock", "code": "603175.SH", "prompt_id": "stock_quick"})
+        assert rp.status_code == 200
+        cards = rp.json()["meta"]["cards"]
+        assert isinstance(cards, list) and len(cards) >= 5
+        assert all({"id", "tier", "title", "badge", "tone", "summary_line"} <= set(c.keys()) for c in cards)
+
+        rf = client.post("/api/ai/ask/fast", json={"scope": "stock", "code": "603175.SH", "prompt_id": "stock_quick"})
+        assert rf.status_code == 200
+        assert "text/event-stream" in rf.headers.get("content-type", "")
+        events = [json.loads(line[5:].strip()) for line in rf.text.splitlines() if line.startswith("data:")]
+        assert [e["type"] for e in events] == ["cards", "meta", "delta", "delta", "done"]
+        assert "证伪触发器" in "".join(e.get("text", "") for e in events if e["type"] == "delta")
+
+    tok = sim_clock.set_sim_context(sim_clock.SimContext(mode="replay", as_of_date="20261214", as_of_time="10:30:00", blind=True))
+    try:
+        with TestClient(_empty_app) as client:
+            rb = client.post("/api/ai/ask/fast", json={"scope": "stock", "code": "603175.SH"})
+            assert rb.status_code == 409 and rb.json()["error"] == "sim_blind_blocked"
+    finally:
+        sim_clock.reset_sim_context(tok)
+
+
+def test_non_blind_replay_pit_seals_live_json_and_ws_eof_aborts_hana(tmp_path: Path, monkeypatch, _empty_app) -> None:
+    from tools.agent_bridge import fast_ask, fast_ws
+    from tools.agent_bridge.runner import _encode_ws_client_frame
+
+    _seed_workspace(tmp_path, monkeypatch)
+    # 注入无 asof 的 score/latest.json，验证非双盲回放态必须 Fail-Closed 拦截实盘文件与未来快讯
+    (tmp_path / "ws" / "data" / "panel_v2" / "score" / "latest.json").write_text(
+        json.dumps({"meta": {}, "rows": {"603175.SH": {"score": 99.9, "grade": "S"}}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    tok = sim_clock.set_sim_context(sim_clock.SimContext(mode="replay", as_of_date="20261201", as_of_time="10:30:00", daily_watermark="20261130", blind=False))
+    try:
+        with TestClient(_empty_app) as client:
+            rs = client.post("/api/ai/ask/prompt", json={"scope": "stock", "code": "603175.SH"})
+            assert rs.status_code == 200
+            pt = rs.json()["prompt_text"]
+            assert "99.9" not in pt
+            assert "偏多" not in pt
+            assert "半导体设备国产替代再提速" not in pt
+            rsec = client.post("/api/ai/ask/prompt", json={"scope": "sector", "code": "881121.TI", "name": "半导体"})
+            assert "3.4%" not in rsec.json()["prompt_text"]
+    finally:
+        sim_clock.reset_sim_context(tok)
+
+    # 故障注入：HANA WS 吐 1 个 text_delta 后中途 EOF 断流，必须报 error 且触发 /abort（绝不可误报 done）
+    aborted_sids: list[str] = []
+
+    class FakeResp:
+        def __init__(self, code: int, body: dict):
+            self.status_code, self._b = code, body
+        def json(self) -> dict:
+            return self._b
+
+    def _fake_http(method: str, url: str, **_kw):
+        if url.endswith("/api/sessions/new-detached"):
+            return FakeResp(200, {"sessionId": "sid_eof_1", "path": "/tmp/s1"})
+        if url.endswith("/api/ws-ticket"):
+            return FakeResp(200, {"ticket": "tk1"})
+        if "/abort" in url:
+            aborted_sids.append(url)
+            return FakeResp(200, {"ok": True})
+        return FakeResp(404, {})
+
+    class FakeSock:
+        def __init__(self, raw_frames: bytes):
+            self._buf = bytearray(raw_frames)
+        def settimeout(self, _t): pass
+        def sendall(self, _b): pass
+        def shutdown(self, _h): pass
+        def close(self): pass
+        def recv(self, n: int) -> bytes:
+            if not self._buf:
+                return b""
+            out = bytes(self._buf[:n])
+            del self._buf[:n]
+            return out
+
+    delta_msg = json.dumps({"type": "text_delta", "sessionId": "sid_eof_1", "delta": "半截话"}).encode("utf-8")
+    # 服务端发给客户端的帧不带 mask bit：0x81 + len + payload，随后 EOF
+    server_frame = bytes([0x81, len(delta_msg)]) + delta_msg
+    fake_sock = FakeSock(server_frame)
+
+    evs = list(fast_ask._stream_hana_fast(
+        "test", {"id": "hana::hanako", "label": "HANA", "hana_agent_id": "hanako"},
+        {"port": 30743, "token": "t", "base_url": "http://127.0.0.1:30743"},
+        http_request=_fake_http,
+        ws_connect=lambda _p, _w: fast_ws.WsReader(fake_sock),  # type: ignore[arg-type]
+    ))
+    assert any(e.get("type") == "error" for e in evs)
+    assert not any(e.get("type") == "done" for e in evs)
+    assert len(aborted_sids) == 1 and "sid_eof_1" in aborted_sids[0]
+
+
 def test_blind_replay_blocks_ask_and_mcp(tmp_path: Path, monkeypatch, _empty_app) -> None:
     _seed_workspace(tmp_path, monkeypatch)
     tok = sim_clock.set_sim_context(

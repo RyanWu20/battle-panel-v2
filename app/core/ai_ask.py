@@ -1,44 +1,28 @@
 # -*- coding: utf-8 -*-
-"""核心极简 AI 随手问引擎：单源只读上下文装配 + 提示词渲染（无内置 API Key / 无 SSE 流式）。"""
+"""核心极简 AI 随手问引擎：单源只读信号卡装配 + 提示词渲染 + 无Key宿主单轮SSE快车道。"""
 from __future__ import annotations
 
-import asyncio, json, os, re, sqlite3
+import asyncio, datetime as _dt, json, os, re, sqlite3, threading, time
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from app.core import paths, real_ledger, sim_clock, stock_extract
 from app.core.contract import get_hook
-
-_MAX_STOCK_CTX_CHARS, _MAX_NEWS_TEXT_CHARS, _MAX_HISTORY_MSGS, _MAX_HISTORY_CHARS, _MAX_CLIENT_CTX_CHARS = 4000, 2000, 6, 2500, 3000
-
-GLOBAL_SAFETY_PREAMBLE = (
-    "你是严谨务实的 A 股买方投研助手，严格基于下方作战面板提供的实时只读事实快照回答。\n"
-    "【不可违背铁律】\n"
-    "1. 严禁编造任何未给出的价格、涨跌幅、成交额、财务数据或新闻；缺失项一律写 `—`。\n"
-    "2. 结论直接、精炼、面向实战决策，不输出冗长免责套话或英文内部枚举名。\n"
-    "3. 仅给出条件观察位与风险提示，绝不替用户下买卖指令；文末仅附一句：以上基于面板快照分析，不构成投资建议。"
+from app.shared.oracle_ask_fmt import (
+    BUILTIN_PROMPTS, GLOBAL_SAFETY_PREAMBLE, MAX_CLIENT_CTX_CHARS as _MAX_CLIENT_CTX_CHARS,
+    MAX_HISTORY_CHARS as _MAX_HISTORY_CHARS, MAX_HISTORY_MSGS as _MAX_HISTORY_MSGS,
+    MAX_STOCK_CTX_CHARS as _MAX_STOCK_CTX_CHARS, assemble_ask_messages, build_sector_cards,
+    merge_stock_cards, pack_oracle_ctx as _pack_ctx, pick_prompt as _pick_prompt,
 )
 
-BUILTIN_PROMPTS: list[dict[str, Any]] = [
-    {"id": "stock_quick", "scope": "stock", "title": "⚡ 一眼体检", "default": True, "requires_holding": False, "max_tokens": 900,
-     "instruction": "用不超过 180 字、严格 4 行给出盘中速览：\n1) **定性**：主线核心 / 跟随 / 排雷警戒；\n2) **位置量价**：相对近期高低位与均线位置；\n3) **核心矛盾**：当前最关键的支撑或压制；\n4) **观察禁区**：值得关注的确认条件与防守红线。"},
-    {"id": "stock_deep", "scope": "stock", "title": "📊 深度诊断", "default": False, "requires_holding": False, "max_tokens": 2048,
-     "instruction": "按 4 个小节给出清晰紧凑的深度诊断：\n1) **趋势与关键位**（结合近期日线区间与均线）；\n2) **板块与主线卡位**（结合所属行业/AMV 主线等级）；\n3) **基本面与排雷**（结合 F10、v6 评分、DNA 毒性与近 7 日快讯）；\n4) **攻防条件剧本**（观察确认点与止损底线）。"},
-    {"id": "stock_risk", "scope": "stock", "title": "🚨 排雷与异动归因", "default": False, "requires_holding": False, "max_tokens": 1200,
-     "instruction": "重点做排雷与异动归因：检查是否存在 DNA 高危/恶庄前科、高位放量滞涨或借消息诱多风险，结合近 7 日快讯判断催化真伪，最后给出明确的风险等级（低/中/高）与规避条件。"},
-    {"id": "stock_holding", "scope": "stock", "title": "🛡 持仓处置剧本", "default": False, "requires_holding": True, "max_tokens": 1400,
-     "instruction": "结合用户当前持仓成本/仓位、大盘 AMV 体制与仓位上限，以及个股趋势和排雷信息，只给出「持有条件 / 减仓触发位 / 防守止损底线」三段条件剧本，严禁直接劝买卖或下单。"},
-    {"id": "sector_quick", "scope": "sector", "title": "🧭 板块主线与虚正体检", "default": True, "requires_holding": False, "max_tokens": 1200,
-     "instruction": "评估该板块当前主线成色（S/A/B/C/D）、资金流向与持续性，特别排查是否存在「下跌日 d1>0 虚正换手陷阱」，并指出板块内值得重点观察的龙头/中军特征与退潮信号。"},
-    {"id": "news_impact", "scope": "news", "title": "⚡ 快讯影响分析", "default": True, "requires_holding": False, "max_tokens": 1400,
-     "instruction": "按 4 点快速拆解这条快讯：\n1) **性质与持续性**：一次性脉冲 / 短线波段 / 中期催化，并说明理由；\n2) **与我相关**：优先点评命中的用户持仓或自选标的（若未命中则一句话带过）；\n3) **受益与受损方向**：列明相关产业链环节及快照中核验过的个股；\n4) **盘面认账观测点**：接下来 30 分钟或次日竞价看什么确认资金真认账。"},
-    {"id": "news_chain", "scope": "news", "title": "🔗 受益链与预期差", "default": False, "requires_holding": False, "max_tokens": 1500,
-     "instruction": "拆解这条快讯的上中下游受益/受损链条，分析市场已定价部分与潜在预期差（是新催化首日、还是既有逻辑兑现/证伪），给出后续需要跟踪的关键验证指标。"},
-]
-_PROMPT_BY_ID: dict[str, dict[str, Any]] = {p["id"]: p for p in BUILTIN_PROMPTS}
+_MAX_NEWS_TEXT_CHARS = 2000
+_JSON_MEMO_LOCK = threading.Lock()
+_JSON_MEMO: dict[str, tuple[int, int, Any]] = {}
+_NEWS_MEMO_LOCK = threading.Lock()
+_NEWS_MEMO: dict[tuple[str, str, int], tuple[float, list[dict[str, Any]]]] = {}
 
 
 def _env_path(key: str, default: Path) -> Path:
@@ -49,27 +33,35 @@ def _data_dir() -> Path: return _env_path("PANEL_V2_DATA_DIR", paths.DATA_DIR)
 def _out_dir() -> Path: return _env_path("PANEL_V2_OUT_DIR", paths.OUT_DIR)
 def _panel_dir() -> Path: return _data_dir() / "panel"
 def _news_db_path() -> Path: return _data_dir() / "news" / "news.db"
+def _code6(raw: Any) -> str: return m.group(1) if (m := re.search(r"(\d{6})", str(raw or ""))) else ""
+def _digits8(raw: Any) -> str:
+    d = "".join(c for c in str(raw or "") if c.isdigit())
+    return d[:8] if len(d) >= 8 else ""
 
 
 def _read_json(path: Path) -> Any:
-    if not path.is_file():
-        return None
+    if not path.is_file(): return None
     try:
-        return json.loads(path.read_text(encoding="utf-8-sig"))
-    except Exception:  # noqa: BLE001
-        return None
+        st, key = path.stat(), str(path.resolve())
+        with _JSON_MEMO_LOCK:
+            if (hit := _JSON_MEMO.get(key)) and hit[0] == st.st_mtime_ns and hit[1] == st.st_size: return hit[2]
+        doc = json.loads(path.read_text(encoding="utf-8-sig"))
+        with _JSON_MEMO_LOCK:
+            if len(_JSON_MEMO) > 32: _JSON_MEMO.clear()
+            _JSON_MEMO[key] = (st.st_mtime_ns, st.st_size, doc)
+        return doc
+    except Exception: return None  # noqa: BLE001
 
 
 def _ro_sqlite(path: Path) -> sqlite3.Connection | None:
-    if not path.is_file():
-        return None
+    if not path.is_file(): return None
     for args, kw in (((f"{path.resolve().as_uri()}?mode=ro",), {"uri": True, "timeout": 4}), ((str(path),), {"timeout": 4})):
         try:
             conn = sqlite3.connect(*args, **kw)
+            if sim_clock.is_replay() and path.name == "news.db": sim_clock.apply_sqlite_time_veil(conn, "news.db")
             conn.execute("PRAGMA query_only=ON")
             return conn
-        except sqlite3.Error:
-            continue
+        except sqlite3.Error: continue
     return None
 
 
@@ -78,13 +70,8 @@ def is_blind_replay() -> bool:
     return bool(ctx is not None and ctx.mode == "replay" and ctx.blind)
 
 
-def _code6(raw: Any) -> str:
-    return m.group(1) if (m := re.search(r"(\d{6})", str(raw or ""))) else ""
-
-
 def _read_watchlist() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    if not isinstance(wl := _read_json(_panel_dir() / "watchlist.json"), dict):
-        return [], []
+    if not isinstance(wl := _read_json(_panel_dir() / "watchlist.json"), dict): return [], []
     return [g for g in (wl.get("groups") or ()) if isinstance(g, dict)], [it for it in (wl.get("items") or ()) if isinstance(it, dict)]
 
 
@@ -130,7 +117,14 @@ def _watchlist_map() -> dict[str, dict[str, str]]:
 
 def _load_score_by_c6() -> dict[str, dict[str, Any]]:
     doc = _read_json(_out_dir() / "score" / "latest.json")
-    rows = doc.get("rows") if isinstance(doc, dict) else None
+    if not isinstance(doc, dict):
+        return {}
+    if sim_clock.is_replay():
+        wm8 = _digits8(sim_clock.daily_watermark())
+        sc_d8 = _digits8((doc.get("meta") or {}).get("asof") if isinstance(doc.get("meta"), dict) else "")
+        if len(wm8) != 8 or len(sc_d8) != 8 or sc_d8 > wm8:
+            return {}
+    rows = doc.get("rows")
     if isinstance(rows, dict):
         return {c6: v for k, v in rows.items() if isinstance(v, dict) and (c6 := _code6(k))}
     if isinstance(rows, list):
@@ -139,6 +133,10 @@ def _load_score_by_c6() -> dict[str, dict[str, Any]]:
 
 
 def build_market_context() -> dict[str, Any]:
+    if sim_clock.is_replay():
+        wm8 = _digits8(sim_clock.daily_watermark())
+        d_dash = f"{wm8[:4]}-{wm8[4:6]}-{wm8[6:8]}" if len(wm8) == 8 else ""
+        return {"ok": True, "trade_date": d_dash, "amv_regime": {"state": "回放隔离"}, "position_cap": {"cap_pct": None, "cap": None, "reason": "回放防未来隔离"}, "mainline_top": [], "panic_summary": {}}
     pdir = _panel_dir()
     amv, cap = _read_json(pdir / "amv_regime_latest.json") or {}, _read_json(pdir / "position_cap_latest.json") or {}
     v3, panic = _read_json(pdir / "amv_mainline_v3_latest.json") or {}, _read_json(pdir / "panic_breadth.json") or {}
@@ -157,15 +155,35 @@ def build_market_context() -> dict[str, Any]:
     }
 
 
-def _recent_news_for_code(c6: str, limit: int = 5) -> list[dict[str, Any]]:
+def _recent_news_for_code(c6: str, limit: int = 5, max_d8: str = "") -> list[dict[str, Any]]:
+    in_rep = sim_clock.is_replay()
+    if in_rep and sim_clock.stream_ts() <= 0:
+        return []
+    mkey = (c6, f"{sim_clock.cache_scope()}|{max_d8}|{ _news_db_path() }", limit)
+    now = time.monotonic()
+    with _NEWS_MEMO_LOCK:
+        if (hit := _NEWS_MEMO.get(mkey)) and (now - hit[0]) < 20.0:
+            return hit[1]
     if (conn := _ro_sqlite(_news_db_path())) is None:
         return []
     try:
-        rows = conn.execute(
-            "SELECT r.uid, r.time_text, r.trade_date, r.title, t.usability FROM news_raw r LEFT JOIN news_tag t ON t.uid = r.uid "
-            "WHERE r.stock_codes LIKE ? ORDER BY r.source_ts DESC LIMIT ?", (f"%{c6}%", limit)
-        ).fetchall()
-        return [{"uid": r[0], "time": r[1] or r[2] or "", "title": str(r[3] or "")[:100], "usability": r[4] or ""} for r in rows]
+        sql = "SELECT r.uid, r.time_text, r.trade_date, r.title, t.usability FROM news_raw r LEFT JOIN news_tag t ON t.uid = r.uid WHERE r.trade_date <> '' AND r.stock_codes LIKE ?"
+        params: list[Any] = [f"%{c6}%"]
+        if len(max_d8) == 8:
+            try:
+                lo_d8 = (_dt.datetime.strptime(max_d8, "%Y%m%d") - _dt.timedelta(days=18)).strftime("%Y%m%d")
+                sql += " AND r.trade_date >= ? AND r.trade_date <= ?"
+                params.extend([lo_d8, max_d8])
+            except ValueError:
+                sql += " AND r.trade_date <= ?"
+                params.append(max_d8)
+        rows = conn.execute(sql + " ORDER BY r.source_ts DESC LIMIT ?", (*params, limit)).fetchall()
+        res = [{"uid": r[0], "time": r[1] or r[2] or "", "title": str(r[3] or "")[:100], "usability": r[4] or ""} for r in rows]
+        with _NEWS_MEMO_LOCK:
+            if len(_NEWS_MEMO) > 64:
+                _NEWS_MEMO.clear()
+            _NEWS_MEMO[mkey] = (now, res)
+        return res
     except sqlite3.Error:
         return []
     finally:
@@ -183,17 +201,8 @@ def _summarize_bars(bars: list[dict[str, Any]]) -> dict[str, Any]:
         "last_date": last.get("t") or last.get("date") or "", "close": round(closes[-1], 3),
         "pct": round((closes[-1] / prev_c - 1) * 100, 2) if prev_c and prev_c > 0 else last.get("pct"),
         "chg_5d_pct": round((closes[-1] / closes[-6] - 1) * 100, 2) if len(closes) >= 6 and closes[-6] > 0 else None,
-        "ma5": round(sum(closes[-5:]) / min(len(closes), 5), 3),
-        "ma20": round(sum(closes[-20:]) / min(len(closes), 20), 3),
+        "ma5": round(sum(closes[-5:]) / min(len(closes), 5), 3), "ma20": round(sum(closes[-20:]) / min(len(closes), 20), 3),
         "high_20d": round(max(highs), 3), "low_20d": round(min(lows), 3), "bars_count": len(valid),
-    }
-
-
-def _pack_ctx(scope: str, label: str, facts: dict[str, Any], entities: list[dict[str, Any]], degraded: list[str]) -> dict[str, Any]:
-    return {
-        "ok": True, "scope": scope, "target_label": label, "facts": facts,
-        "summary_text": json.dumps(facts, ensure_ascii=False)[:_MAX_STOCK_CTX_CHARS],
-        "entities": entities, "degraded_sources": degraded,
     }
 
 
@@ -201,14 +210,26 @@ def build_stock_context(code: str, name: str = "") -> dict[str, Any]:
     resolved = stock_extract.resolve_stock_item(code, name, require_in_catalog=False) or {}
     ts_code = str(resolved.get("code") or code or "").strip().upper()
     c6, stk_name, degraded = str(resolved.get("code6") or _code6(ts_code)), str(resolved.get("name") or name or ts_code), []
-
+    in_rep = sim_clock.is_replay()
+    rep_d8 = _digits8(getattr(sim_clock.get_sim_context(), "as_of_date", "")) or _digits8(sim_clock.daily_watermark()) if in_rep else ""
     pdir = _panel_dir()
-    amv, cap = _read_json(pdir / "amv_regime_latest.json") or {}, _read_json(pdir / "position_cap_latest.json") or {}
-    v3 = _read_json(pdir / "amv_mainline_v3_latest.json") or {}
+    amv = (_read_json(pdir / "amv_regime_latest.json") or {}) if not in_rep else {}
+    cap = (_read_json(pdir / "position_cap_latest.json") or {}) if not in_rep else {}
+    v3 = (_read_json(pdir / "amv_mainline_v3_latest.json") or {}) if not in_rep else {}
     score_map, wl_map = _load_score_by_c6(), _watchlist_map()
+    sc = score_map.get(c6) or {}
 
-    kline_summary, dna_summary = {}, {}
-    if callable(snap_fn := get_hook("kline.ai_snapshot")) and ts_code:
+    deck_doc: dict[str, Any] = {}
+    if callable(deck_fn := get_hook("kline.oracle_deck")) and ts_code:
+        try:
+            deck_doc = deck_fn(ts_code) or {}
+        except Exception:  # noqa: BLE001
+            degraded.append("kline.oracle_deck")
+
+    kline_summary, dna_summary, f10_summary = {}, dict(deck_doc.get("dna") or {}), dict(deck_doc.get("f10_fast") or {})
+    if deck_doc.get("ok"):
+        kline_summary = {"last_date": deck_doc.get("asof"), "close": deck_doc.get("close"), "pct": deck_doc.get("chg_1d_pct"), "chg_5d_pct": deck_doc.get("chg_5d_pct"), "skeleton": deck_doc.get("skeleton_brief")}
+    elif callable(snap_fn := get_hook("kline.ai_snapshot")) and ts_code:
         try:
             snap = snap_fn(ts_code) or {}
             kline_summary = _summarize_bars(snap.get("bars") or [])
@@ -219,58 +240,62 @@ def build_stock_context(code: str, name: str = "") -> dict[str, Any]:
     else:
         degraded.append("kline.ai_snapshot")
 
-    f10_summary: dict[str, Any] = {}
-    if callable(f10_fn := get_hook("kline.f10_brief")) and ts_code:
+    if not f10_summary and not in_rep and callable(f10_fn := get_hook("kline.f10_brief")) and ts_code:
         try:
             if isinstance(f10_raw := f10_fn(ts_code), dict):
                 f10_summary = {k: f10_raw[k] for k in ("pe_ttm", "pb", "float_mv", "total_mv", "industry", "concepts", "brief", "name") if f10_raw.get(k) not in (None, "", [])}
         except Exception:  # noqa: BLE001
             degraded.append("kline.f10_brief")
 
-    sc = score_map.get(c6) or {}
-    sec_name = str(((v3.get("stock_summary") or {}).get(c6) or {}).get("role_sector_name") or f10_summary.get("industry") or "") if isinstance(v3, dict) else str(f10_summary.get("industry") or "")
-    v3_grade = next((str(info.get("grade") or "") for info in ((v3.get("by_code") or {}).values() if isinstance(v3, dict) and sec_name else ()) if isinstance(info, dict) and str(info.get("name") or "") == sec_name), "")
+    sec_info = deck_doc.get("sector_info") or {}
+    sec_name = str(sec_info.get("sector") or ((v3.get("stock_summary") or {}).get(c6) or {}).get("role_sector_name") or f10_summary.get("industry") or "") if isinstance(v3, dict) else str(sec_info.get("sector") or f10_summary.get("industry") or "")
+    v3_hit = next((info for info in ((v3.get("by_code") or {}).values() if isinstance(v3, dict) and sec_name else ()) if isinstance(info, dict) and str(info.get("name") or "") == sec_name), {})
+    v3_grade = str(v3_hit.get("grade") or sec_info.get("v3_grade") or "")
 
     wl_info, ledger_info = wl_map.get(c6), {}
-    if callable(ledger_fn := get_hook("real_ledger.for_code")) and ts_code:
+    if not in_rep and callable(ledger_fn := get_hook("real_ledger.for_code")) and ts_code:
         try:
             ledger_info = ledger_fn(ts_code) or {}
         except Exception:  # noqa: BLE001
             pass
     pos = ledger_info.get("position") if isinstance(ledger_info, dict) else None
+    is_hold = (not in_rep) and (bool(pos and float(pos.get("qty") or 0) > 0) or bool(wl_info and wl_info.get("is_holding")))
+    cost_p = pos.get("cost_price") if (not in_rep and isinstance(pos, dict)) else None
+    asof_d8 = rep_d8 if in_rep else _digits8(deck_doc.get("asof") or amv.get("date") or "")
+    news_list = ([] if (in_rep and len(asof_d8) != 8) else _recent_news_for_code(c6, limit=5, max_d8=asof_d8)) if c6 else []
+    amv_st = str(amv.get("state") or amv.get("regime") or "—")
+    cap_v = cap.get("cap_pct") if cap.get("cap_pct") is not None else cap.get("cap")
+    cards = merge_stock_cards(
+        list(deck_doc.get("cards") or ()), amv_date=str(amv.get("date") or deck_doc.get("asof") or ""),
+        amv_st=amv_st, cap_v=cap_v, sec_name=sec_name, v3_grade=v3_grade, kline_summary=kline_summary,
+        sc=sc, dna_summary=dna_summary, is_hold=is_hold, cost_p=cost_p, news_list=news_list,
+    )
     facts = {
         "code": ts_code, "code6": c6, "name": stk_name, "kline": kline_summary, "f10": f10_summary,
-        "score_risk": {
-            "score": sc.get("score") or sc.get("total"), "grade": sc.get("grade"),
-            "dna_r3_tox": sc.get("dna_r3_tox") if sc.get("dna_r3_tox") is not None else dna_summary.get("r3_tox"),
-            "stealth_dist": False, "dna": dna_summary,
-        },
+        "score_risk": {"score": sc.get("score") or sc.get("total"), "grade": sc.get("grade"), "dna_r3_tox": sc.get("dna_r3_tox") if sc.get("dna_r3_tox") is not None else dna_summary.get("r3_tox"), "stealth_dist": False, "dna": dna_summary},
         "sector_mainline": {"sector": sec_name, "v3_grade": v3_grade},
-        "market": {"date": amv.get("date") or amv.get("trade_date") or "", "amv_state": amv.get("state") or amv.get("regime"), "position_cap": cap.get("cap_pct") or cap.get("cap")},
-        "user_position": {
-            "is_holding": bool(pos and float(pos.get("qty") or 0) > 0) or bool(wl_info and wl_info.get("is_holding")),
-            "watchlist_group": wl_info.get("group") if wl_info else None,
-            "qty": pos.get("qty") if isinstance(pos, dict) else None,
-            "cost_price": pos.get("cost_price") if isinstance(pos, dict) else None,
-        },
-        "recent_news": _recent_news_for_code(c6, limit=5) if c6 else [],
+        "market": {"date": amv.get("date") or amv.get("trade_date") or deck_doc.get("asof") or "", "amv_state": amv_st, "position_cap": cap_v},
+        "user_position": {"is_holding": is_hold, "watchlist_group": wl_info.get("group") if (not in_rep and wl_info) else None, "qty": pos.get("qty") if (not in_rep and isinstance(pos, dict)) else None, "cost_price": cost_p},
+        "recent_news": news_list,
     }
-    return _pack_ctx("stock", f"{stk_name} · {ts_code}" if stk_name != ts_code else ts_code, facts, [{"code": ts_code, "code6": c6, "name": stk_name}] if c6 else [], degraded)
+    return _pack_ctx("stock", f"{stk_name} · {ts_code}" if stk_name != ts_code else ts_code, facts, [{"code": ts_code, "code6": c6, "name": stk_name}] if c6 else [], degraded, cards=cards)
 
 
 def build_sector_context(code: str, name: str = "") -> dict[str, Any]:
+    in_rep = sim_clock.is_replay()
     pdir = _panel_dir()
-    amv, v3 = _read_json(pdir / "amv_regime_latest.json") or {}, _read_json(pdir / "amv_mainline_v3_latest.json") or {}
+    amv = (_read_json(pdir / "amv_regime_latest.json") or {}) if not in_rep else {"state": "回放隔离"}
+    v3 = (_read_json(pdir / "amv_mainline_v3_latest.json") or {}) if not in_rep else {}
     sec_info: dict[str, Any] = {}
     if isinstance(v3, dict) and isinstance(v3.get("by_code"), dict):
         sec_info = v3["by_code"].get(code) or next((dict(v, code=k) for k, v in v3["by_code"].items() if name and isinstance(v, dict) and str(v.get("name") or "") == name), {})
     sec_name = str(sec_info.get("name") or name or code)
     facts = {"code": code, "name": sec_name, "mainline_v3": sec_info, "market_amv": {"date": amv.get("date") or amv.get("trade_date") or "", "state": amv.get("state") or amv.get("regime"), "pct": amv.get("pct")}}
-    return _pack_ctx("sector", f"{sec_name} · {code}" if sec_name != code else code, facts, [], [])
+    return _pack_ctx("sector", f"{sec_name} · {code}" if sec_name != code else code, facts, [], ["replay_live_panel_sealed"] if in_rep else [], cards=build_sector_cards(code, sec_name, sec_info, amv))
 
 
 def build_news_context(uid: str = "", fallback_title: str = "", fallback_text: str = "") -> dict[str, Any]:
-    clean_uid, item, degraded = str(uid or "").strip(), {}, []
+    clean_uid, item, degraded, in_rep = str(uid or "").strip(), {}, [], sim_clock.is_replay()
     if clean_uid:
         if (conn := _ro_sqlite(_news_db_path())) is not None:
             try:
@@ -290,7 +315,7 @@ def build_news_context(uid: str = "", fallback_title: str = "", fallback_text: s
                 conn.close()
         else:
             degraded.append("news.db")
-    if not item:
+    if not item and not (in_rep and clean_uid):
         item = {"uid": clean_uid, "title": str(fallback_title or "").strip()[:300], "content": str(fallback_text or "").strip()[:_MAX_NEWS_TEXT_CHARS], "source_authority": "前端页面摘录"}
 
     cat, entities, seen_c6 = stock_extract.load_stock_catalog(), [], set()
@@ -307,7 +332,7 @@ def build_news_context(uid: str = "", fallback_title: str = "", fallback_text: s
     for stk in stock_extract.extract_stocks_from_text(f"{item.get('title', '')}\n{item.get('content', '')}"):
         _add_ent(stk["code"], stk["name"])
 
-    holdings, wl_map = set(get_holding_code6s()), _watchlist_map()
+    holdings, wl_map = (set(), {}) if in_rep else (set(get_holding_code6s()), _watchlist_map())
     facts = {
         "news": item, "linked_stocks": entities[:12],
         "hit_holdings": [e for e in entities if e["code6"] in holdings],
@@ -330,10 +355,6 @@ def build_compare_context(codes: list[str]) -> dict[str, Any]:
     return {"ok": True, "count": len(rows), "market": build_market_context(), "stocks": rows}
 
 
-def _pick_prompt(scope: str, prompt_id: str) -> dict[str, Any]:
-    return _PROMPT_BY_ID.get(prompt_id) or next((p for p in BUILTIN_PROMPTS if p["scope"] == scope and p.get("default")), BUILTIN_PROMPTS[0])
-
-
 def build_ask_bundle(body: dict[str, Any]) -> tuple[list[dict[str, str]], dict[str, Any]]:
     scope = s if (s := str(body.get("scope") or "stock").strip().lower()) in ("stock", "sector", "news") else "stock"
     prompt_spec = _pick_prompt(scope, str(body.get("prompt_id") or "").strip())
@@ -343,39 +364,7 @@ def build_ask_bundle(body: dict[str, Any]) -> tuple[list[dict[str, str]], dict[s
         ctx = build_sector_context(str(body.get("code") or ""), str(body.get("name") or ""))
     else:
         ctx = build_stock_context(str(body.get("code") or ""), str(body.get("name") or ""))
-
-    extra_ctx_str = ""
-    if (client_ctx := body.get("client_ctx")) is not None:
-        raw_cc = json.dumps(client_ctx, ensure_ascii=False)
-        if len(raw_cc) > _MAX_CLIENT_CTX_CHARS:
-            raise ValueError(f"client_ctx 超过 {_MAX_CLIENT_CTX_CHARS} 字符上限")
-        extra_ctx_str = f"\n\n【前端补充视图上下文】\n{raw_cc}"
-
-    sys_prompt = f"{GLOBAL_SAFETY_PREAMBLE}\n\n【本次分析任务：{prompt_spec['title']}】\n{prompt_spec['instruction']}"
-    first_user = f"【作战面板实时事实快照】\n{ctx['summary_text']}{extra_ctx_str}"
-    user_query, history_raw = str(body.get("user_query") or "").strip(), body.get("history")
-    messages: list[dict[str, str]] = [{"role": "system", "content": sys_prompt}]
-
-    if isinstance(history_raw, list) and history_raw:
-        messages.append({"role": "user", "content": first_user})
-        used = 0
-        for item in history_raw[-_MAX_HISTORY_MSGS:]:
-            if isinstance(item, dict) and (role := str(item.get("role") or "").strip()) in ("user", "assistant") and (content := str(item.get("content") or "").strip()) and (remain := _MAX_HISTORY_CHARS - used) > 0:
-                chunk = content[:remain]
-                messages.append({"role": role, "content": chunk})
-                used += len(chunk)
-        if user_query:
-            messages.append({"role": "user", "content": user_query[:1000]})
-    else:
-        messages.append({"role": "user", "content": first_user + (f"\n\n【用户补充提问】\n{user_query[:1000]}" if user_query else "\n\n请直接按任务要求输出分析。")})
-
-    return messages, {
-        "scope": scope, "prompt_id": prompt_spec["id"], "prompt_title": prompt_spec["title"],
-        "max_tokens": int(prompt_spec.get("max_tokens") or 1600), "target_label": ctx["target_label"],
-        "entities": ctx["entities"], "degraded_sources": ctx["degraded_sources"],
-        "context_chars": len(ctx["summary_text"]), "snapshot_preview": ctx["summary_text"],
-        "copy_prompt": f"{sys_prompt}\n\n---\n\n{first_user}" + (f"\n\n补充问题：{user_query}" if user_query else ""),
-    }
+    return assemble_ask_messages(scope, prompt_spec, ctx, body)
 
 
 async def _parse_ask_request(request: Request) -> tuple[dict[str, Any] | None, JSONResponse | None]:
@@ -396,28 +385,34 @@ def ai_ask_prompts() -> dict[str, Any]:
     from app.core import ai_mcp, ai_review  # noqa: PLC0415
     try:
         h = ai_review.get_hosts_snapshot()
+        ai_review.prewarm_bridge_fast_ask()
     except Exception:  # noqa: BLE001
         h = {"active_host": None, "active_host_id": "web_ai", "preferred_host": "", "recommended_host": "web_ai", "hosts": []}
     return {
         "ok": True,
         "prompts": [{"id": p["id"], "scope": p["scope"], "title": p["title"], "default": bool(p.get("default")), "requires_holding": bool(p.get("requires_holding"))} for p in BUILTIN_PROMPTS],
-        "holding_codes": get_holding_code6s(),
-        "active_host_id": h.get("active_host_id"),
-        "active_host": h.get("active_host"),
-        "preferred_host": h.get("preferred_host"),
-        "recommended_host": h.get("recommended_host"),
-        "hosts": h.get("hosts") or [],
-        "mcp": ai_mcp.mcp_status(),
+        "holding_codes": get_holding_code6s(), "active_host_id": h.get("active_host_id"), "active_host": h.get("active_host"),
+        "preferred_host": h.get("preferred_host"), "recommended_host": h.get("recommended_host"), "hosts": h.get("hosts") or [], "mcp": ai_mcp.mcp_status(),
     }
 
 
 @router.post("/ask/prompt")
 async def ai_ask_render_prompt(request: Request) -> JSONResponse:
     body, err = await _parse_ask_request(request)
-    if err is not None:
-        return err
-    try:
-        _, meta = await asyncio.to_thread(build_ask_bundle, body)
-    except ValueError as exc:
-        return JSONResponse({"ok": False, "detail": str(exc)}, status_code=400)
+    if err is not None: return err
+    try: _, meta = await asyncio.to_thread(build_ask_bundle, body)
+    except ValueError as exc: return JSONResponse({"ok": False, "detail": str(exc)}, status_code=400)
+    from app.core import ai_review  # noqa: PLC0415
+    ai_review.prewarm_bridge_fast_ask()
     return JSONResponse({"ok": True, "prompt_text": meta["copy_prompt"], "meta": {k: v for k, v in meta.items() if k != "copy_prompt"}})
+
+
+@router.post("/ask/fast")
+async def ai_ask_fast_sse(request: Request) -> Any:
+    body, err = await _parse_ask_request(request)
+    if err is not None: return err
+    try: messages, meta = await asyncio.to_thread(build_ask_bundle, body)
+    except ValueError as exc: return JSONResponse({"ok": False, "detail": str(exc)}, status_code=400)
+    from app.core import ai_review  # noqa: PLC0415
+    req_host = str(body.get("requested_host") or body.get("host_id") or "").strip().lower()
+    return StreamingResponse(ai_review.stream_bridge_fast_ask(messages, meta, requested_host=req_host, panel_port=int(request.url.port or 8810)), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

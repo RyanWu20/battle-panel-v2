@@ -411,29 +411,21 @@ def get_hosts_snapshot() -> dict[str, Any]:
     from app.core import ai_mcp  # noqa: PLC0415
     from tools.agent_bridge import detect_hosts, enrich_hosts_snapshot  # noqa: PLC0415
     ws, _, _, cfg_path, reg_path = _bridge_paths()
-    snap = detect_hosts(config_path=cfg_path, registry_path=reg_path)
-    return enrich_hosts_snapshot(snap, workspace_dir=ws, mcp_info=ai_mcp.mcp_status())
-
-
+    return enrich_hosts_snapshot(detect_hosts(config_path=cfg_path, registry_path=reg_path), workspace_dir=ws, mcp_info=ai_mcp.mcp_status())
 def select_host_and_locator(body: dict[str, Any]) -> dict[str, Any]:
     from tools.agent_bridge import install_thin_locator, remove_thin_locator, save_host_preferences  # noqa: PLC0415
     ws, _, _, cfg_path, reg_path = _bridge_paths()
     if "host_id" in body or "preferred_host" in body:
         pref = str(body["host_id"] if "host_id" in body else body.get("preferred_host") or "").strip().lower()
-        agent = str(body.get("preferred_hana_agent") or body.get("hana_agent_id") or "").strip()
-        save_host_preferences(pref, preferred_hana_agent=agent, config_path=cfg_path, registry_path=reg_path)
-    loc_res: dict[str, Any] | None = None
-    act = str(body.get("locator_action") or ("install" if body.get("install_locator") else ("remove" if body.get("remove_locator") else ""))).strip().lower()
+        save_host_preferences(pref, preferred_hana_agent=str(body.get("preferred_hana_agent") or body.get("hana_agent_id") or "").strip(), config_path=cfg_path, registry_path=reg_path)
+    loc_res, act = None, str(body.get("locator_action") or ("install" if body.get("install_locator") else ("remove" if body.get("remove_locator") else ""))).strip().lower()
     if act in ("install", "remove"):
         lh = str(body.get("locator_host") or body.get("host_id") or body.get("preferred_host") or "").strip().lower()
-        if lh.startswith("hana::"): lh = "hana"
-        if not lh: lh = str(get_hosts_snapshot().get("active_host_id") or "workbuddy")
+        lh = "hana" if lh.startswith("hana::") else (lh or str(get_hosts_snapshot().get("active_host_id") or "workbuddy"))
         loc_res = install_thin_locator(lh, workspace_dir=ws) if act == "install" else remove_thin_locator(lh, workspace_dir=ws)
     snap = get_hosts_snapshot()
     if loc_res is not None: snap["locator_result"] = loc_res
     return snap
-
-
 def init_host_pairing(body: dict[str, Any] | None = None, panel_port: int | None = None) -> dict[str, Any]:
     from tools.agent_bridge import AgentBridgeError, init_pairing  # noqa: PLC0415
     b, (_, _, _, cfg_path, reg_path) = (body or {}), _bridge_paths()
@@ -446,18 +438,14 @@ def claim_host_pairing(body: dict[str, Any]) -> dict[str, Any]:
     from tools.agent_bridge import claim_pairing  # noqa: PLC0415
     _, _, _, cfg_path, reg_path = _bridge_paths()
     return claim_pairing(body, registry_path=reg_path, config_path=cfg_path)
-
 def confirm_host_pairing(body: dict[str, Any], panel_port: int | None = None) -> dict[str, Any]:
     from tools.agent_bridge import confirm_pairing  # noqa: PLC0415
     _, _, _, cfg_path, reg_path = _bridge_paths()
     return confirm_pairing(body, panel_port=panel_port, registry_path=reg_path, config_path=cfg_path)
-
 def clipboard_host_pairing(body: dict[str, Any]) -> dict[str, Any]:
     from tools.agent_bridge import pair_via_clipboard  # noqa: PLC0415
     _, _, _, cfg_path, reg_path = _bridge_paths()
     return pair_via_clipboard(body, registry_path=reg_path, config_path=cfg_path)
-
-
 def delete_registered_host(agent_key: str) -> dict[str, Any]:
     from tools.agent_bridge import load_host_preferences, remove_registered_agent, save_host_preferences  # noqa: PLC0415
     _, _, _, cfg_path, reg_path = _bridge_paths()
@@ -552,3 +540,11 @@ def cancel_bridge_run(run_id: str) -> dict[str, Any]:
     from tools.agent_bridge import cancel_run  # noqa: PLC0415
     _, dd, runs_dir, _, _ = _bridge_paths()
     return cancel_run(run_id, runs_dir=runs_dir, data_dir=dd, abort_live=True)
+def prewarm_bridge_fast_ask() -> None:
+    from tools.agent_bridge.fast_ask import prewarm_fast_host_async  # noqa: PLC0415
+    _, _, _, cfg_path, reg_path = _bridge_paths()
+    prewarm_fast_host_async(config_path=cfg_path, registry_path=reg_path)
+def stream_bridge_fast_ask(messages: list[dict[str, str]], meta: dict[str, Any], requested_host: str = "", panel_port: int = 8810) -> Any:
+    from tools.agent_bridge.fast_ask import iter_fast_sse_lines  # noqa: PLC0415
+    _, _, _, cfg_path, reg_path = _bridge_paths()
+    return iter_fast_sse_lines(messages, meta, requested_host=requested_host, panel_port=panel_port, config_path=cfg_path, registry_path=reg_path)
