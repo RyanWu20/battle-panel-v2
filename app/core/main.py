@@ -1,7 +1,7 @@
 """核心应用：启动、插件扫描、路由挂载、健康检查、静态壳（只做总线，不认识业务域）。"""
 from __future__ import annotations
 
-import asyncio, contextlib, logging, mimetypes, os, subprocess, sys, time
+import asyncio, contextlib, logging, mimetypes, os, re, subprocess, sys, time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -28,6 +28,46 @@ _SIM_BLOCKED_CONTROL_PATHS: frozenset[str] = frozenset({
     "/api/ai/runs", "/api/themes/import",
 })
 QMT312_DIR = paths.WS / "envs" / "qmt312"
+
+
+def _run_git_short(root: Path, *args: str) -> str:
+    try:
+        res = subprocess.run(  # noqa: S603
+            ["git", *args], cwd=str(root), capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=3, check=False,
+        )
+        return res.stdout.strip() if res.returncode == 0 else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _read_build_info(root: Path | None = None) -> dict[str, str]:
+    base = Path(root) if root is not None else paths.PANEL_V2_DIR
+    app_ver, git_sha = "", ""
+    ver_file = base / "app" / "app_version.txt"
+    if ver_file.is_file():
+        try:
+            lines = [ln.strip() for ln in ver_file.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+        except Exception:  # noqa: BLE001
+            lines = []
+        if lines:
+            app_ver = lines[0]
+            if len(lines) >= 2 and re.fullmatch(r"[0-9a-fA-F]{7,40}", lines[1]):
+                git_sha = lines[1][:7].lower()
+            elif m := re.search(r"(?:[-+]g|\(([0-9a-fA-F]{7,40})\)|sha=([0-9a-fA-F]{7,40}))", app_ver):
+                raw_sha = next((g for g in m.groups() if g), "")
+                if not raw_sha:
+                    if m2 := re.search(r"[-+]g([0-9a-fA-F]{7,40})\b", app_ver):
+                        raw_sha = m2.group(1)
+                git_sha = raw_sha[:7].lower()
+    if not app_ver:
+        app_ver = _run_git_short(base, "describe", "--tags", "--abbrev=7") or "dev"
+    if not git_sha:
+        git_sha = _run_git_short(base, "rev-parse", "--short", "HEAD")
+    return {"app_version": app_ver, "git_sha": git_sha}
+
+
+_BUILD_INFO: dict[str, str] = _read_build_info()
 
 
 def _launcher_python() -> str:
@@ -233,7 +273,7 @@ def create_app(plugins_dir: Path | str | None = None, web_dir: Path | str | None
 
     app.add_api_route("/api/health", lambda: {"ok": True, "version": CORE_VERSION, "plugins": loaded_ids}, methods=["GET"])
     app.add_api_route("/api/prewarm/status", lambda: {"ok": True, **_prewarm.status_snapshot()}, methods=["GET"])
-    app.add_api_route("/_plugins", lambda: {"core_version": CORE_VERSION, "plugins": [r.listing() for r in records if r.listing() is not None], "errors": [{"id": r.id, "error": r.error} for r in records if not r.ok]}, methods=["GET"])
+    app.add_api_route("/_plugins", lambda: {"core_version": CORE_VERSION, "app_version": _BUILD_INFO["app_version"], "git_sha": _BUILD_INFO["git_sha"], "plugins": [r.listing() for r in records if r.listing() is not None], "errors": [{"id": r.id, "error": r.error} for r in records if not r.ok]}, methods=["GET"])
     app.add_api_route("/_plugins/health", lambda: {"ok": all(r.ok for r in records), "core_version": CORE_VERSION, "plugins": [r.health() for r in records]}, methods=["GET"])
     app.add_api_route("/api/notify/status", notify.status, methods=["GET"])
     app.add_api_route("/api/notify/list", lambda n=50: {"ok": True, "items": notify.recent(int(n))}, methods=["GET"])

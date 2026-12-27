@@ -1,5 +1,5 @@
 // 面板 v2 壳：拉取 /_plugins，动态 import 插件 frontend.js，挂载卡片与全局导航/浮层桥。
-import { lsGet, lsSet } from './shared/dom.js';
+import { copyText, lsGet, lsSet } from './shared/dom.js';
 import { createApiClient } from './shared/http.js';
 import { createCaliberController } from './shell_caliber.js';
 import { createStageShield, createReqTracker } from './shell_feedback.js';
@@ -30,6 +30,7 @@ const lsSetAll = (keys, v) => keys.forEach((k) => lsSet(k, v));
 const URL_PREVIEW_THEME = (new URLSearchParams(location.search).get('theme') || '').trim();
 const state = {
   plugins: [], cards: [], allCards: [], modules: new Map(), active: null, selectSeq: 0,
+  coreVersion: '', appVersion: '', gitSha: '',
   theme: URL_PREVIEW_THEME ? normalizeTheme(URL_PREVIEW_THEME, DEFAULT_THEME) : readPersistedTheme(safeStorage(), LS_THEMES, DEFAULT_THEME),
   fs: lsGetAny(LS_FSS, DEFAULT_FS), fx: normalizeFx(lsGetAny(LS_FXS, DEFAULT_FX)),
   engineCode: null, statusTimer: null, note: null, notesPanel: null, singleCard: false,
@@ -37,7 +38,7 @@ const state = {
 
 const byId = (id) => document.getElementById(id);
 const el = { railInk: null, caliberBanner: null, caliberText: null, subtabs: byId('shell-subtabs'), title: byId('main-title'), sub: byId('main-sub'), version: byId('core-version') };
-for (const id of 'rail-tabs rail-util-tabs rail-search rail-note rail-notes rail-gear drawer scrim drawer-close theme-seg fs-seg fx-seg stat stat-lab stat-data stat-factor stat-ts stat-hint btn-restart btn-reload svc-msg main stage stage-shield sh-title sh-sub req-pill req-pill-text empty banner s-panel s-input s-body s-close toast'.split(' ')) {
+for (const id of 'rail-tabs rail-util-tabs rail-search rail-note rail-notes rail-gear drawer scrim drawer-close theme-seg fs-seg fx-seg stat stat-lab stat-data stat-factor stat-ts stat-hint btn-restart btn-reload btn-copy-diag svc-msg main stage stage-shield sh-title sh-sub req-pill req-pill-text empty banner s-panel s-input s-body s-close toast'.split(' ')) {
   el[id.replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = byId(id);
 }
 
@@ -225,7 +226,15 @@ async function boot() {
   state.singleCard = !!wantCard;
   if (wantCard) { state.cards = state.cards.filter((c) => c.key === wantCard || c.id === wantCard); byId('rail').style.display = 'none'; byId('main').style.left = '0'; }
   syncNoteEntry();
-  if (el.version) el.version.textContent = payload.core_version ? `core ${payload.core_version}` : '';
+  state.coreVersion = String(payload.core_version || '');
+  state.appVersion = String(payload.app_version || '');
+  state.gitSha = String(payload.git_sha || '');
+  if (el.version) {
+    const label = state.appVersion ? (state.gitSha ? `${state.appVersion} · ${state.gitSha}` : state.appVersion) : (state.coreVersion ? `core ${state.coreVersion}` : '');
+    el.version.textContent = label;
+    el.version.title = [state.coreVersion && `core ${state.coreVersion}`, `${state.plugins.length} plugins`].filter(Boolean).join(' · ');
+  }
+  if (el.btnCopyDiag) el.btnCopyDiag.hidden = false;
   const errors = Array.isArray(payload.errors) ? payload.errors : [];
   if (errors.length) showBanner('部分插件加载失败（已禁用）：\n' + errors.map((e) => `· ${e.id}: ${e.error}`).join('\n'));
   renderNav();
@@ -245,6 +254,19 @@ async function boot() {
 el.railGear?.addEventListener('click', toggleSettings); el.scrim?.addEventListener('click', closeSettings);
 el.drawerClose?.addEventListener('click', closeSettings); el.btnRestart?.addEventListener('click', doRestart);
 el.btnReload?.addEventListener('click', () => boot().catch((e) => showBanner('刷新失败：' + e.message)));
+el.btnCopyDiag?.addEventListener('click', async () => {
+  const txt = [
+    `app_version: ${state.appVersion || ''}`,
+    `git_sha: ${state.gitSha || ''}`,
+    `core_version: ${state.coreVersion || ''}`,
+    `plugins: ${state.plugins.length}`,
+    `expected_data_date: ${state.dataClock?.expected_data_date || ''}`,
+    `theme: ${state.theme || ''} / fs: ${state.fs || ''}`,
+    `route: ${state.active?.key || location.hash || location.pathname || ''}`,
+    `ua: ${navigator.userAgent || ''}`,
+  ].join('\n');
+  toast((await copyText(txt)) ? '✓ 已复制诊断信息' : '复制失败，请检查剪贴板权限');
+});
 _applyTheme(state, DEFAULT_FX, inferThemeBase(state.theme, { meta: readThemeMeta(safeStorage(), state.theme) }));
 buildThemeSel(); themeStudio.switchTheme(state.theme, { persist: false, silent: true });
 themeEngine.loadCatalog().then(() => themeStudio.syncAfterCatalog());
