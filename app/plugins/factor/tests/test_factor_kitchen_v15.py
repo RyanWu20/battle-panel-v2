@@ -396,3 +396,44 @@ def test_v16_market_gates_factor_roles_arena_and_replay_isolation(
     assert "排雷(剔后20%):vol_atr_norm_14" in live_prompt_md
     assert "大盘总闸门:[gate_amv_non_bear]" in live_prompt_md
     assert "+0.00*" not in live_prompt_md
+
+
+def test_write_fpack_fail_closed_dsr_nan_and_thin_sample_and_nanmean_clean(tmp_path: Path):
+    import json as _json
+    import warnings
+
+    out_dir = tmp_path / "fpacks"
+    base_metrics = {
+        "ic_mean": 0.06, "icir_ann": 1.6, "ann_excess_return": 0.18,
+        "max_zoo_corr": 0.20, "n_trials": 5, "cost_round_trip_bps": 18.0,
+    }
+    cases = [
+        ("missing_dsr", {**base_metrics}, "WARN_OVERFIT"),
+        ("nan_dsr", {**base_metrics, "dsr": float("nan")}, "FAIL"),
+        ("nan_ic", {**base_metrics, "ic_mean": float("nan"), "dsr": 0.99}, "FAIL"),
+        ("thin_days", {**base_metrics, "valid_days": 45, "dsr": 0.99}, "FAIL"),
+        ("valid_pass", {**base_metrics, "valid_days": 90, "dsr": 0.95}, "PASS"),
+    ]
+    for tag, m, expected_gate in cases:
+        pid = f"fp_26m12d25_{tag}"
+        _io.write_fpack(
+            out_dir, pid, "2026-12-25", 5, "ind_and_size", False,
+            {"dl_dist_to_fast": 1.0}, m, list(_reg.EMOTION_V2_REGIMES), [],
+            q_navs=np.ones((5, 5)), bench_nav=np.ones(5), excess_nav=np.ones(5),
+            make_zip=False, created_ts14="20261225213000",
+        )
+        mf = _json.loads((out_dir / f"{pid}.fpack" / "manifest.json").read_text(encoding="utf-8"))
+        assert mf["validation"]["status_gate"] == expected_gate, f"{tag}: got {mf['validation']['status_gate']}"
+
+    # All-NaN cell in combine_factors(mode='equal') must produce NaN without RuntimeWarning
+    _math = _load_sibling(_ANCHOR, "app.plugins.factor", "factor", "factor_math")
+    m1 = np.array([[np.nan, 1.0], [2.0, np.nan]])
+    m2 = np.array([[np.nan, 3.0], [4.0, np.nan]])
+    um = np.ones((2, 2), dtype=bool)
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        comp, _ = _math.combine_factors({"a": m1, "b": m2}, um, mode="equal")
+    assert not [x for x in w if "Mean of empty slice" in str(x.message)]
+    assert np.isnan(comp[0, 0]) and np.isnan(comp[1, 1])
+    np.testing.assert_allclose(comp[0, 1], 2.0)
+    np.testing.assert_allclose(comp[1, 0], 3.0)

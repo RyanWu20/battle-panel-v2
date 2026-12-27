@@ -455,7 +455,13 @@ def combine_factors(
             if mode == "rank_average"
             else [factors[k] for k in names]
         )
-        comp = np.nanmean(np.stack(mats, axis=0), axis=0)
+        stack = np.stack(mats, axis=0)
+        fin = np.isfinite(stack)
+        cnt = np.sum(fin, axis=0)
+        comp = np.full((t_len, n_len), np.nan, dtype=np.float64)
+        has_any = cnt > 0
+        if np.any(has_any):
+            comp[has_any] = np.sum(np.where(fin, stack, 0.0), axis=0)[has_any] / cnt[has_any]
         comp[~universe_mask.astype(bool)] = np.nan
         w_eq = round(1.0 / len(names), 4)
         return comp, {k: w_eq for k in names}

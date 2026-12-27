@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 from typing import Dict, List, Optional, Sequence
@@ -138,15 +139,31 @@ def write_fpack(
         str(g) for g in ((selected_gates if selected_gates is not None else metrics.get("selected_gates")) or ()) if g
     ]
 
-    ic_ok = abs(float(metrics.get("ic_mean", 0.0))) >= 0.03
-    icir_ok = abs(float(metrics.get("icir_ann", 0.0))) >= 0.50
-    ex_ok = float(metrics.get("ann_excess_return", 0.0)) > 0.0
-    corr_ok = float(metrics.get("max_zoo_corr", 0.0)) < 0.70
-    dsr_ok = float(metrics.get("dsr", 1.0)) >= 0.90
+    def _fin(key: str, default: float = 0.0) -> float:
+        raw = metrics.get(key)
+        try:
+            val = float(default if raw is None else raw)
+        except (TypeError, ValueError):
+            return float("nan")
+        return val
 
-    if ic_ok and icir_ok and ex_ok and corr_ok and dsr_ok:
+    ic_v = _fin("ic_mean", 0.0)
+    icir_v = _fin("icir_ann", 0.0)
+    ex_v = _fin("ann_excess_return", 0.0)
+    corr_v = _fin("max_zoo_corr", 1.0)
+    dsr_v = _fin("dsr", 0.0)
+    all_fin = all(math.isfinite(x) for x in (ic_v, icir_v, ex_v, corr_v, dsr_v))
+    sample_ok = True if "valid_days" not in metrics else (metrics.get("valid_days") is not None and int(metrics["valid_days"]) >= 60)
+
+    ic_ok = all_fin and abs(ic_v) >= 0.03
+    icir_ok = all_fin and abs(icir_v) >= 0.50
+    ex_ok = all_fin and ex_v > 0.0
+    corr_ok = all_fin and corr_v < 0.70
+    dsr_ok = all_fin and dsr_v >= 0.90
+
+    if sample_ok and ic_ok and icir_ok and ex_ok and corr_ok and dsr_ok:
         status_gate = "PASS"
-    elif ic_ok and ex_ok and not dsr_ok:
+    elif sample_ok and ic_ok and ex_ok and not dsr_ok:
         status_gate = "WARN_OVERFIT"
     else:
         status_gate = "FAIL"

@@ -135,7 +135,7 @@ export function renderArenaMaster(st, esc) {
       </div>
       <div class="fw-ctrl-row fw-num" style="justify-content:space-between;font-size:0.75rem">
         <span>我的超额 <b class="${Number(me.mean_excess_pct) > 0 ? 'fw-up' : 'fw-down'}">${fmtPct(me.mean_excess_pct)}</b></span>
-        <span class="fw-dim">vs ${esc(s.peer_name)} ${fmtPct(s.peer_mean_excess_pct)} ${beat && me.active_days >= 3 ? '🏆' : ''}</span>
+        <span class="fw-dim">vs ${esc(s.peer_name)} ${fmtPct(s.peer_mean_excess_pct)} ${Number(me.mean_excess_pct) > 0 && beat && me.active_days >= 10 ? '🏆' : ''}</span>
       </div>
     </div>`;
   }).join('')}</div>`;
