@@ -26,7 +26,7 @@ _SESSION_JUMP_TARGETS: frozenset[str] = frozenset({"09:25", "09:30", "10:00", "1
 _SANDBOX_FILES: dict[str, str] = {"watchlist": "watchlist.json", "ui_notes": "ui_notes.json", "alert_plan": "sim_alerts.json", "alert_flow": "sim_alert_flow.jsonl", "selection_pool": "selection_pool.json", "selection_filter": "selection_filter.json"}
 _CMP_OPS: dict[str, Any] = {"<": lambda a, b: a < b, "<=": lambda a, b: a <= b, ">": lambda a, b: a > b, ">=": lambda a, b: a >= b, "==": lambda a, b: abs(a - b) <= 1e-6, "!=": lambda a, b: abs(a - b) > 1e-6}
 _PANIC_HIST_KEYS: tuple[str, ...] = ("q_limit_down_count", "up", "down", "up_pct", "limit_down", "limit_down_pct", "median_pct", "amount_ratio", "amount_kind", "limit_up", "q_limit_up")
-_PANIC_NOTE = "恐慌广度=价三维（跌停占比/上涨占比/全A中位）+ 量一维（当日全天额÷昨日全天额，盘中用预估、只在下跌日计入）250 日滚动分位（越高越恐慌）反向均值；低值=恐慌；涨停家数为展示项，不进分数"
+_PANIC_NOTE = "恐慌广度=价三维（跌停占比/上涨占比/全A中位）250 日滚动分位反向等权均值（低值=恐慌，零平滑）；成交额量比仅作极冰(<10)放量出清辅助确认，涨停家数为展示项，均不计入分数"
 
 def _sandbox_path(store: SimStore, uid: str, key: str) -> Path:
     return store.universe_dir(uid) / _SANDBOX_FILES[key]
@@ -836,7 +836,7 @@ def _assemble_panic_payload(row: dict[str, Any], series_rows: list[dict[str, Any
     vol_confirm = None
     if val is not None and ratio is not None:
         with contextlib.suppress(TypeError, ValueError):
-            vol_confirm = ("放量确认" if float(ratio) >= 1.0 else "缩量未出清") if float(val) < 25.0 else None
+            vol_confirm = ("放量确认" if float(ratio) >= 1.0 else "缩量未出清") if float(val) < 10.0 else None
     items = [
         {"key": "limit_down", "label": "跌停占比", "unit": "%", "value": row.get("limit_down_pct"), "count": row.get("limit_down"), "percentile": row.get("q_limit_down")},
         {"key": "up_ratio", "label": "上涨占比", "unit": "%", "value": row.get("up_pct"), "count": row.get("up"), "percentile": row.get("q_up")},
@@ -845,9 +845,9 @@ def _assemble_panic_payload(row: dict[str, Any], series_rows: list[dict[str, Any
     ]
     _hist_row = lambda it: {"date": it.get("date"), "value": it.get("panic"), **{k: it.get(k) for k in _PANIC_HIST_KEYS}}
     hist = [_hist_row(r) for r in series_rows if r.get("panic") is not None]
-    if not series_rows or str(series_rows[-1].get("date") or "") != str(row.get("date") or ""):
-        hist.append(_hist_row(row))
-    return {"ok": True, "asof": asof_str, "trade_date": row.get("date"), "mode": mode, "live": bool(live), "source": source, "window": int(getattr(legacy, "WINDOW", 250) or 250), "value": val, "state": row.get("state") or _preload._panic_state_of(legacy, val), "items": items, "series": hist[-120:], "stage": stage_info or None, "volume": {"amount": row.get("amount"), "kind": row.get("amount_kind"), "prev_day_amount": row.get("amount_prev"), "ratio": ratio, "ratio_same_time": row.get("amount_ratio_same_time"), "percentile": row.get("q_amount"), "state": vol_state, "source": row.get("amount_source")}, "intraday_series": intraday_pts, "note": _PANIC_NOTE}
+    if (not series_rows or str(series_rows[-1].get("date") or "") != str(row.get("date") or "")) and val is not None: hist.append(_hist_row(row))
+    pv = (hist[-2]["value"] if len(hist) >= 2 else None) if (hist and str(hist[-1].get("date") or "") == str(row.get("date") or "")) else (hist[-1]["value"] if hist else None)
+    return {"ok": True, "asof": asof_str, "trade_date": row.get("date"), "mode": mode, "live": bool(live), "source": source, "window": int(getattr(legacy, "WINDOW", 250) or 250), "value": val, "prev_value": pv, "right_turn": ("右拐脱离" if (pv is not None and val is not None and float(pv) < 10.0 and float(val) >= 10.0 and (float(val) - float(pv)) >= 12.0) else None), "state": row.get("state") or _preload._panic_state_of(legacy, val), "items": items, "series": hist[-250:], "stage": stage_info or None, "volume": {"amount": row.get("amount"), "kind": row.get("amount_kind"), "prev_day_amount": row.get("amount_prev"), "ratio": ratio, "ratio_same_time": row.get("amount_ratio_same_time"), "percentile": row.get("q_amount"), "state": vol_state, "source": row.get("amount_source")}, "intraday_series": intraday_pts, "note": _PANIC_NOTE}
 
 def _build_panic_live_replay(md: SimMarketData, store_doc: dict[str, Any] | None, stage_info: dict[str, Any] | None, legacy: Any, sim_ctx: SimContext) -> dict[str, Any] | None:
     if (parts := _sim_ctx_parts(md, sim_ctx)) is None:
@@ -857,7 +857,7 @@ def _build_panic_live_replay(md: SimMarketData, store_doc: dict[str, Any] | None
     _ret = lambda row, ser, pts, mode, live, src: _assemble_panic_payload(row, ser, pts, mode=mode, live=live, source=src, asof_str=asof_str, stage_info=stage_info, legacy=legacy)
     if cutoff < 930:
         hist_before = _preload.panic_extract_windows(store_doc, d8, legacy)[1]
-        return _ret(dict(hist_before[-1]), hist_before[-130:], [], "closed", False, "store") if hist_before else {"ok": False, "error": "no_data", "asof": asof_str}
+        return _ret(dict(hist_before[-1]), hist_before[-250:], [], "closed", False, "store") if hist_before else {"ok": False, "error": "no_data", "asof": asof_str}
     cutoff_eff = min(cutoff, 1500)
     cached = _preload.get_panic_day_cache(sid, d8, cutoff_hhmm=cutoff_eff, store_doc=store_doc, legacy=legacy) or _preload.build_panic_day_table(md, sid, d8, store_doc=store_doc, legacy=legacy, max_hhmm=1500)
     if cached is not None:

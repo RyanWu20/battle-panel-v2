@@ -1,22 +1,22 @@
 /** K线 v2 全视口工作台主控与零卡顿数据管线。 */
-import { injectV2Css } from './styles.js?v=0.9.72';
-import { d8Of as normD8, lsGet, num, watchTheme } from './theme.js?v=0.9.72';
-import { isCandlePeriod, isGlobalIndex, isIntradayPeriod, isTiIndex, MINUTE_PERIODS } from './store.js?v=0.9.72';
-import { buildIntradayVolSeries, computeVolDiff, isTradingHours } from './data_cache.js?v=0.9.72';
-import { createCandleChart } from './chart_candle.js?v=0.9.72';
-import { createIntradayChart } from './chart_intraday.js?v=0.9.72';
-import { createIntradayTapeStore, stepTradingDay } from './intraday_zoom.js?v=0.9.72';
-import { createCompareView } from './compare_view.js?v=0.9.72';
-import { createDrawingController } from './drawings.js?v=0.9.72';
-import { createOverlayController } from './overlays.js?v=0.9.72';
-import { createIndPanel } from './ind_panel.js?v=0.9.72';
-import { buildScoreModel, emitKlineScoreSignals, renderHudScoreChip } from './drawer_score.js?v=0.9.72';
-import { dispatchOpenSector, renderBoardStrip } from './split_info.js?v=0.9.72';
-import { createHostChrome, describeIntradayEmpty, fmtDate8 } from './host_chrome.js?v=0.9.72';
-import { bindSimClockRefresh, bindSplitLayout, buildHelperLines, buildHostApi, createHostAddons, createNoopHost, fetchCandleProgressive, mountRightDrawers, resolvePrimaryCost } from './host_addons.js?v=0.9.72';
-import { createOverlayDragController } from './overlay_drag.js?v=0.9.72';
-import { createHelperLineDragController, isHelperLineLocked } from './helper_line_drag.js?v=0.9.72';
-import { bindKlineReplayTween } from './replay_tween.js?v=0.9.72';
+import { injectV2Css } from './styles.js?v=0.9.79';
+import { d8Of as normD8, lsGet, num, watchTheme } from './theme.js?v=0.9.79';
+import { isCandlePeriod, isGlobalIndex, isIntradayPeriod, isTiIndex, MINUTE_PERIODS } from './store.js?v=0.9.79';
+import { buildIntradayVolSeries, computeVolDiff, isTradingHours } from './data_cache.js?v=0.9.79';
+import { createCandleChart } from './chart_candle.js?v=0.9.79';
+import { createIntradayChart } from './chart_intraday.js?v=0.9.79';
+import { createIntradayTapeStore, stepTradingDay } from './intraday_zoom.js?v=0.9.79';
+import { createCompareView } from './compare_view.js?v=0.9.79';
+import { createDrawingController } from './drawings.js?v=0.9.79';
+import { createOverlayController } from './overlays.js?v=0.9.79';
+import { createIndPanel } from './ind_panel.js?v=0.9.79';
+import { buildScoreModel, emitKlineScoreSignals, renderHudScoreChip } from './drawer_score.js?v=0.9.79';
+import { dispatchOpenSector, renderBoardStrip } from './split_info.js?v=0.9.79';
+import { createHostChrome, describeIntradayEmpty, fmtDate8 } from './host_chrome.js?v=0.9.79';
+import { bindSimClockRefresh, bindSplitLayout, buildHelperLines, buildHostApi, createHostAddons, createNoopHost, fetchCandleProgressive, mountRightDrawers, resolvePrimaryCost } from './host_addons.js?v=0.9.79';
+import { createOverlayDragController } from './overlay_drag.js?v=0.9.79';
+import { createHelperLineDragController, isHelperLineLocked } from './helper_line_drag.js?v=0.9.79';
+import { bindKlineReplayTween } from './replay_tween.js?v=0.9.79';
 const PERIOD_CYCLE = Object.freeze(['t', 'd', 'w', 'm60', 'm30', 'm15', 'm5', 'm1']), ALT_PERIODS = Object.freeze({ 1: 't', 2: 't5', 3: 'd', 4: 'w', 5: 'm60', 6: 'm30', 7: 'm15', 8: 'm5', 9: 'm1' }), KBD_LS_KEY = 'v2.kline.kbdWizard';
 const todayStr8 = () => { const d = new Date(), p = (n) => (n < 10 ? '0' + n : String(n)); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}`; };
 const isEditable = (el) => !!(el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName || '') || el.closest?.('input,textarea,select,[contenteditable],[contenteditable="true"]')));
@@ -356,7 +356,7 @@ export function createKlineHost(store, dataCache, opts) {
   drawers = mountRightDrawers({ chrome, store, dataCache, customDrawerCfg, openSectorChip, handlePickOrder, setPreviewAll, getLastPrice: getLastPriceNow, onOrderPreview: (p, side, lbl) => { setPreviewAll(p, side, lbl); overlayDrag?.syncLinkedPreview?.(p > 0 ? { price: p, side, label: lbl } : null); }, onOrderClearPreview: () => { overlayDrag?.clearLinkedPreview?.(false); setPreviewAll(null, null, ''); }, onOrderData: (ctx) => { lastOrderCtx = ctx; syncExtraLines(); } });
   splitCtl = bindSplitLayout({ chrome, stNow, keepSplitDrawer }); cleanups.push(() => splitCtl.cleanup()); overlays.mount(chrome.els.stage);
 
-  const schedulePrefetch = () => { if (prefetchTimer) clearTimeout(prefetchTimer); prefetchTimer = setTimeout(() => { prefetchTimer = 0; const st = stNow(); if (!destroyed && st.open && st.viewMode !== 'compare' && st.list.length && st.listIdx >= 0) dataCache.prefetchNeighbors(st.list, st.listIdx, st.period, { includeMf: false }); }, 200); };
+  const schedulePrefetch = () => { if (prefetchTimer) clearTimeout(prefetchTimer); prefetchTimer = setTimeout(() => { prefetchTimer = 0; const st = stNow(); if (!destroyed && st.open && st.viewMode !== 'compare' && st.list.length && st.listIdx >= 0) dataCache.prefetchNeighbors(st.list, st.listIdx, st.period, { includeMf: false, chipsTool: !!st.settings?.tools?.chips }); }, 200); };
   const updateCandleFootNote = (notice) => {
     const st = stNow(), kd = candleChart.getLcHandle()?.bars || [];
     if (!kd.length || (st.viewMode === 'single' && isIntradayPeriod(st.period))) return;
@@ -452,7 +452,7 @@ export function createKlineHost(store, dataCache, opts) {
     const cPeriod = cPeriodOf(st), tasks = [];
     if (showCandle) {
       const chipsOn = !!st.settings?.tools?.chips && !st.isTi && !st.isMarketIndex; lastCandleHasChips = chipsOn;
-      tasks.push(fetchCandleProgressive(dataCache, code, cPeriod, { limit: (cPeriod === 'd' && chipsOn) ? 480 : 240, includeMf: false, includeChipsMeta: chipsOn, isTi: st.isTi, soft: !!o.soft, force: !!o.force, softLive: !!o.softLive }, {
+      tasks.push(fetchCandleProgressive(dataCache, code, cPeriod, { limit: (cPeriod === 'd' && chipsOn) ? 480 : 320, includeMf: false, includeChipsMeta: chipsOn, isTi: st.isTi, soft: !!o.soft, force: !!o.force, softLive: !!o.softLive }, {
         onRevalidate: (d, k) => { if (destroyed || seq !== loadSeq || stNow().code !== code) return; const sig = candleSig(d); if (sig === lastCandleSig && k === lastCandleKey) return; lastCandleSig = sig; lastCandleKey = k; paintCandlePayload(code, cPeriod, d, { soft: true, preserveRange: true }); },
         onMain: (data, key) => {
           if (destroyed || seq !== loadSeq) return false;

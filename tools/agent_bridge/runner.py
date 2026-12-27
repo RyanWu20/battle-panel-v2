@@ -2,16 +2,7 @@
 """tools/agent_bridge/runner.py · TaskRun 单次工单沙箱、槽位租约与 4 类宿主无头派发器。"""
 from __future__ import annotations
 
-import base64
-import contextlib
-import json
-import os
-import shutil
-import socket
-import struct
-import subprocess
-import time
-import uuid
+import base64, contextlib, json, os, shutil, socket, struct, subprocess, threading, time, uuid
 from pathlib import Path
 from typing import Any, Callable, Mapping
 from urllib.parse import quote
@@ -19,29 +10,20 @@ from urllib.parse import quote
 import httpx
 
 from tools.agent_bridge._common import (
-    PANEL_V2_DIR,
-    AgentBridgeError,
-    assert_cwd_not_in_app,
-    atomic_write_json,
-    atomic_write_text,
-    is_pid_alive,
-    now_dt,
-    now_iso,
-    redact_text,
-    resolve_data_dir,
-    resolve_python_exe,
-    resolve_workspace_dir,
-    to_posix_path,
+    PANEL_V2_DIR, AgentBridgeError, assert_cwd_not_in_app, atomic_write_json, atomic_write_text,
+    is_pid_alive, now_dt, now_iso, redact_text, resolve_data_dir, resolve_python_exe,
+    resolve_runtime_port, resolve_workspace_dir, to_posix_path,
 )
 from tools.agent_bridge.commit import commit_run_output, compute_file_sha256, format_bp_envelope
-from tools.agent_bridge.hosts import read_hana_server_info, resolve_active_host
+from tools.agent_bridge.hosts import HANA_PROBE_TIMEOUT_S, read_hana_server_info, resolve_active_host
 from tools.agent_bridge.policies import check_host_admission, get_task_policy, resolve_task_target
+from tools.agent_bridge.registry import validate_loopback_http_url
 
-SLOT_LEASE_TTL_S = 600
-GC_KEEP_FINISHED = 20
-DEFAULT_CLI_TIMEOUT_S = 240.0
+SLOT_LEASE_TTL_S, GC_KEEP_FINISHED, DEFAULT_CLI_TIMEOUT_S = 600, 20, 240.0
 _TERMINAL_STATES = frozenset({"COMMITTED", "DONE", "FAILED", "CANCELLED", "CONFLICT", "EXPIRED"})
 _ACTIVE_STATES = frozenset({"RUNNING", "WAITING_OUTPUT", "WAITING_PASTE"})
+_ACTIVE_CLI_LOCK = threading.Lock()
+_ACTIVE_CLI_PROCS: dict[str, subprocess.Popen[str]] = {}
 
 
 def resolve_runs_dir(runs_dir: Path | str | None = None, *, data_dir: Path | str | None = None, portable_root: Path | str | None = None) -> Path:
@@ -57,54 +39,41 @@ def _save_run(run_dir: Path, doc: dict[str, Any]) -> None:
 
 def _load_run_safe(run_dir: Path) -> dict[str, Any] | None:
     rf = run_dir / "run.json"
-    if not rf.is_file():
-        return None
-    try:
-        doc = json.loads(rf.read_text(encoding="utf-8-sig"))
-        return doc if isinstance(doc, dict) else None
-    except (OSError, ValueError):
-        return None
+    if not rf.is_file(): return None
+    try: return doc if isinstance(doc := json.loads(rf.read_text(encoding="utf-8-sig")), dict) else None
+    except (OSError, ValueError): return None
 
 
 def gc_old_runs(runs_dir: Path, *, keep: int = GC_KEEP_FINISHED) -> list[str]:
     """清理已结束历史工单，仅保留最近 keep 个（绝不清理在途工单）。"""
-    if not runs_dir.is_dir():
-        return []
-    finished: list[tuple[str, Path]] = []
-    for child in runs_dir.iterdir():
-        doc = _load_run_safe(child) if child.is_dir() else None
-        if doc and str(doc.get("status") or "").upper() in _TERMINAL_STATES:
-            stamp = str(doc.get("finished_at") or doc.get("updated_at") or doc.get("created_at") or "")
-            finished.append((stamp, child))
+    if not runs_dir.is_dir(): return []
+    finished = [
+        (str(doc.get("finished_at") or doc.get("updated_at") or doc.get("created_at") or ""), child)
+        for child in runs_dir.iterdir()
+        if child.is_dir() and (doc := _load_run_safe(child)) and str(doc.get("status") or "").upper() in _TERMINAL_STATES
+    ]
     finished.sort(key=lambda item: (item[0], item[1].name), reverse=True)
     removed: list[str] = []
     for _, path in finished[max(0, int(keep)):]:
         with contextlib.suppress(OSError):
-            shutil.rmtree(path, ignore_errors=False)
-            removed.append(path.name)
+            shutil.rmtree(path, ignore_errors=False); removed.append(path.name)
     return removed
 
 
 def _check_slot_lease(runs_dir: Path, slot_key: str, *, ttl_s: int = SLOT_LEASE_TTL_S, pid_checker: Callable[[int | None], bool] | None = None) -> dict[str, Any] | None:
-    if not runs_dir.is_dir():
-        return None
-    check_pid = pid_checker or is_pid_alive
-    now_ts = time.time()
+    if not runs_dir.is_dir(): return None
+    check_pid, now_ts = (pid_checker or is_pid_alive), time.time()
     for child in runs_dir.iterdir():
         doc = _load_run_safe(child) if child.is_dir() else None
         status = str(doc.get("status") or "").upper() if doc else ""
-        if not doc or doc.get("slot_key") != slot_key or status not in (_ACTIVE_STATES | {"CREATED"}):
-            continue
+        if not doc or doc.get("slot_key") != slot_key or status not in (_ACTIVE_STATES | {"CREATED"}): continue
         created_ts = float(doc.get("created_ts") or 0.0)
         if created_ts > 0 and (now_ts - created_ts) > ttl_s:
             doc.update({"status": "EXPIRED", "finished_at": now_iso(), "error_code": "LEASE_EXPIRED", "error": "槽位租约超过 10 分钟已自动过期"})
-            _save_run(child, doc)
-            continue
-        pid = doc.get("pid")
-        if status == "RUNNING" and pid is not None and not check_pid(pid):
+            _save_run(child, doc); continue
+        if status == "RUNNING" and (pid := doc.get("pid")) is not None and not check_pid(pid):
             doc.update({"status": "FAILED", "finished_at": now_iso(), "error_code": "PROCESS_EXITED", "error": f"后台进程已退出 (pid={pid})"})
-            _save_run(child, doc)
-            continue
+            _save_run(child, doc); continue
         return doc
     return None
 
@@ -119,16 +88,12 @@ def _acquire_slot_lock(runs_dir: Path, slot_key: str, run_id: str, *, ttl_s: int
     for _ in range(2):
         try:
             fd = os.open(str(lp), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            try:
-                os.write(fd, f"{run_id}:{os.getpid()}:{time.time():.3f}".encode("utf-8"))
-            finally:
-                os.close(fd)
+            try: os.write(fd, f"{run_id}:{os.getpid()}:{time.time():.3f}".encode("utf-8"))
+            finally: os.close(fd)
             return True
         except FileExistsError:
             with contextlib.suppress(OSError):
-                if (time.time() - lp.stat().st_mtime) > ttl_s:
-                    lp.unlink()
-                    continue
+                if (time.time() - lp.stat().st_mtime) > ttl_s: lp.unlink(); continue
             return False
     return False
 
@@ -139,19 +104,9 @@ def _release_slot_lock(runs_dir: Path, slot_key: str) -> None:
 
 
 def build_task_markdown(
-    *,
-    run_id: str,
-    task_type: str,
-    target_id: str,
-    workspace_dir: Path,
-    data_dir: Path,
-    run_dir: Path,
-    output_path: Path,
-    python_exe: str,
-    user_prompt: str = "",
-    skill_dir: Path | None = None,
-    baseline_path: Path | None = None,
-    sidecar_output_path: Path | None = None,
+    *, run_id: str, task_type: str, target_id: str, workspace_dir: Path, data_dir: Path,
+    run_dir: Path, output_path: Path, python_exe: str, user_prompt: str = "",
+    skill_dir: Path | None = None, baseline_path: Path | None = None, sidecar_output_path: Path | None = None,
 ) -> str:
     policy = get_task_policy(task_type)
     eff_skill = (skill_dir or (PANEL_V2_DIR / "examples" / "agent_skills" / "battle-panel")).resolve()
@@ -187,16 +142,10 @@ def build_task_markdown(
 
 
 def _encode_ws_client_frame(payload_bytes: bytes, opcode: int = 0x1) -> bytes:
-    mask_key, n = os.urandom(4), len(payload_bytes)
-    header = bytearray([0x80 | (opcode & 0x0F)])
-    if n < 126:
-        header.append(0x80 | n)
-    elif n < 65536:
-        header.append(0x80 | 126)
-        header.extend(struct.pack("!H", n))
-    else:
-        header.append(0x80 | 127)
-        header.extend(struct.pack("!Q", n))
+    mask_key, n, header = os.urandom(4), len(payload_bytes), bytearray([0x80 | (opcode & 0x0F)])
+    if n < 126: header.append(0x80 | n)
+    elif n < 65536: header.append(0x80 | 126); header.extend(struct.pack("!H", n))
+    else: header.append(0x80 | 127); header.extend(struct.pack("!Q", n))
     header.extend(mask_key)
     return bytes(header) + bytes(b ^ mask_key[i & 3] for i, b in enumerate(payload_bytes))
 
@@ -233,21 +182,23 @@ def _default_ws_send(port: int, path_with_query: str, message_obj: dict[str, Any
 
 def _default_http_request(method: str, url: str, **kwargs: Any) -> Any:
     timeout = kwargs.pop("timeout", 8.0)
-    with httpx.Client(trust_env=False, timeout=timeout) as cli:
+    with httpx.Client(trust_env=False, follow_redirects=False, timeout=timeout) as cli:
         return cli.request(method, url, **kwargs)
 
 
-def build_cli_command(host_id: str, executable: str, run_dir_posix: str) -> list[str]:
+def build_cli_command(
+    host_id: str, executable: str, run_dir_posix: str,
+    *, cli_args: list[str] | tuple[str, ...] | None = None, allow_custom: bool = False,
+) -> list[str]:
     """构造极短 CLI 参数列表（严禁塞入长正文，防 Windows 8191 字符截断与 .cmd 破壳）。"""
     exe = str(executable)
-    if host_id == "claude_code":
-        args = ["-p", "--output-format", "text", "--add-dir", run_dir_posix]
-    elif host_id == "codex":
-        args = ["exec", "--sandbox", "workspace-write", "-C", run_dir_posix, "-"]
-    elif host_id == "gemini_cli":
-        args = ["-p", ""]
-    else:
-        raise AgentBridgeError("UNSUPPORTED_CLI", f"宿主 {host_id} 不是 CLI 适配器")
+    if cli_args is not None and (allow_custom or host_id not in ("claude_code", "codex", "gemini_cli")):
+        args = [str(a).replace("{run_dir}", run_dir_posix) for a in cli_args]
+    elif host_id == "claude_code": args = ["-p", "--output-format", "text", "--add-dir", run_dir_posix]
+    elif host_id == "codex": args = ["exec", "--sandbox", "workspace-write", "-C", run_dir_posix, "-"]
+    elif host_id == "gemini_cli": args = ["-p", ""]
+    elif allow_custom or "::" in str(host_id): args = [str(a).replace("{run_dir}", run_dir_posix) for a in (cli_args or ())]
+    else: raise AgentBridgeError("UNSUPPORTED_CLI", f"宿主 {host_id} 不是 CLI 适配器")
     return ["cmd.exe", "/d", "/s", "/c", exe, *args] if (os.name == "nt" and exe.lower().endswith((".cmd", ".bat"))) else [exe, *args]
 
 
@@ -302,7 +253,7 @@ class HanaAdapter:
         req_fn, headers = http_request or _default_http_request, {"Authorization": f"Bearer {info['token']}"}
         poll_ok, is_streaming, messages_count = False, True, 0
         try:
-            s_resp = req_fn("GET", f"{info['base_url']}/api/sessions?namespace=all", headers=headers, timeout=4.0)
+            s_resp = req_fn("GET", f"{info['base_url']}/api/sessions?namespace=all", headers=headers, timeout=HANA_PROBE_TIMEOUT_S)
             if int(getattr(s_resp, "status_code", 0)) == 200:
                 s_raw = s_resp.json()
                 s_list = s_raw if isinstance(s_raw, list) else (s_raw.get("sessions") if isinstance(s_raw, dict) else [])
@@ -314,7 +265,7 @@ class HanaAdapter:
         except Exception:  # noqa: BLE001
             poll_ok = False
         with contextlib.suppress(Exception):
-            m_resp = req_fn("GET", f"{info['base_url']}/api/sessions/messages?sessionId={quote(sid)}", headers=headers, timeout=4.0)
+            m_resp = req_fn("GET", f"{info['base_url']}/api/sessions/messages?sessionId={quote(sid)}", headers=headers, timeout=HANA_PROBE_TIMEOUT_S)
             if int(getattr(m_resp, "status_code", 0)) == 200:
                 m_raw = m_resp.json()
                 m_list = m_raw if isinstance(m_raw, list) else (m_raw.get("messages") if isinstance(m_raw, dict) else [])
@@ -322,15 +273,44 @@ class HanaAdapter:
         return {"poll_ok": poll_ok, "is_streaming": is_streaming, "messages_count": messages_count}
 
 
+class HttpAgentAdapter:
+    """自注册本机回环 HTTP 派发适配器（强制回环校验 + trust_env=False + 禁重定向防 SSRF）。"""
+
+    def dispatch(
+        self, run: dict[str, Any], run_dir: Path, *, http_url: str, panel_port: int = 8810,
+        http_request: Callable[..., Any] | None = None,
+    ) -> dict[str, Any]:
+        assert_cwd_not_in_app(run_dir)
+        safe_url = validate_loopback_http_url(http_url, panel_port=panel_port)
+        payload = {
+            "run_id": run["run_id"], "task_type": run["task_type"], "target_id": run["target_id"],
+            "agent_key": run["host_id"], "workspace_dir": run["workspace_dir"], "data_dir": run["data_dir"],
+            "run_dir": to_posix_path(run_dir), "task_path": to_posix_path(run_dir / "task.md"),
+            "output_path": run["output_path"], "sidecar_path": run.get("sidecar_path", ""), "python_exe": run["python_exe"],
+        }
+        try:
+            resp = (http_request or _default_http_request)("POST", safe_url, headers={"Content-Type": "application/json"}, json=payload, timeout=15.0)
+            code = int(getattr(resp, "status_code", 0))
+        except Exception as exc:  # noqa: BLE001
+            run.update({"status": "FAILED", "finished_at": now_iso(), "error_code": "HTTP_DISPATCH_ERROR", "error": redact_text(str(exc), max_len=240)})
+            _save_run(run_dir, run); return run
+        if code not in (200, 201, 202):
+            run.update({"status": "FAILED", "finished_at": now_iso(), "error_code": "HTTP_DISPATCH_FAILED", "error": f"本机 HTTP Agent 返回异常状态 {code}"})
+            _save_run(run_dir, run); return run
+        run.update({"status": "RUNNING", "call_mode": "http", "http_url": safe_url})
+        _save_run(run_dir, run); return run
+
+
 class CliSubprocessAdapter:
-    """Claude Code / Codex / Gemini CLI 订阅制 stdin 管道无头适配器。"""
+    """订阅制 / 自注册 CLI stdin 管道无头适配器。"""
 
     def dispatch(
         self, run: dict[str, Any], run_dir: Path, *, executable: str,
+        cli_args: list[str] | tuple[str, ...] | None = None,
         timeout_s: float = DEFAULT_CLI_TIMEOUT_S, subprocess_runner: Callable[..., Any] | None = None,
     ) -> dict[str, Any]:
         assert_cwd_not_in_app(run_dir)
-        cmd = build_cli_command(str(run["host_id"]), executable, to_posix_path(run_dir))
+        cmd = build_cli_command(str(run["host_id"]), executable, to_posix_path(run_dir), cli_args=cli_args, allow_custom=True)
         stdin_text = (
             f"请读取工单文件 {to_posix_path(run_dir / 'task.md')} 并严格按要求执行。\n"
             f"请把最终完整产物直接写入物理文件：{run['output_path']}（UTF-8 无 BOM）。\n完成后仅输出一句简短确认。\n"
@@ -395,13 +375,66 @@ class ClipboardManualAdapter:
         return run
 
 
+def _kill_proc_tree(proc: subprocess.Popen[str]) -> None:
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        if os.name == "nt": subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, timeout=3.0, check=False)  # noqa: S603
+        else:
+            proc.terminate()
+            try: proc.wait(timeout=1.5)
+            except subprocess.TimeoutExpired: proc.kill()
+
+
+def spawn_cli_async(
+    run: dict[str, Any], *, executable: str, cli_args: list[str] | tuple[str, ...] | None = None,
+    force_overwrite: bool = False, workspace_dir: Path, data_dir: Path, runs_dir: Path,
+    on_committed: Callable[[dict[str, Any]], None] | None = None,
+) -> dict[str, Any]:
+    run_id, run_dir = str(run["run_id"]), Path(str(run["run_dir"]))
+    assert_cwd_not_in_app(run_dir)
+    cmd = prepare_windows_cmd_args(build_cli_command(str(run["host_id"]), executable, to_posix_path(run_dir), cli_args=cli_args, allow_custom=True))
+    stdin_text = f"请读取工单文件 {to_posix_path(run_dir / 'task.md')} 并严格按要求执行。\n请把最终完整产物直接写入物理文件：{run['output_path']}（UTF-8 无 BOM）。\n完成后仅输出一句简短确认。\n"
+    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+    try:
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", cwd=str(run_dir), env=env, shell=False)  # noqa: S603
+    except OSError as exc:
+        run.update({"status": "FAILED", "finished_at": now_iso(), "error_code": "CLI_SPAWN_ERROR", "error": redact_text(str(exc), max_len=240)})
+        _save_run(run_dir, run); return {"ok": False, **run}
+    run.update({"status": "RUNNING", "pid": int(proc.pid), "force_overwrite": bool(force_overwrite)})
+    _save_run(run_dir, run)
+    with _ACTIVE_CLI_LOCK: _ACTIVE_CLI_PROCS[run_id] = proc
+    is_cancelled = lambda: str((_load_run_safe(run_dir) or {}).get("status") or "").upper() == "CANCELLED"
+
+    def _wait() -> None:
+        try:
+            try: out_s, err_s = proc.communicate(input=stdin_text, timeout=DEFAULT_CLI_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                _kill_proc_tree(proc)
+                if not is_cancelled(): run.update({"status": "FAILED", "finished_at": now_iso(), "error_code": "CLI_TIMEOUT", "error": f"CLI 执行超时（>{DEFAULT_CLI_TIMEOUT_S:.0f}s）"}); _save_run(run_dir, run)
+                return
+            if is_cancelled(): return
+            rc, out_file = int(proc.returncode or 0), Path(str(run["output_path"]))
+            if not out_file.is_file() or out_file.stat().st_size == 0:
+                run.update({"status": "FAILED", "finished_at": now_iso(), "exit_code": rc, "error_code": "CLI_FAILED" if rc != 0 else "OUTPUT_MISSING", "error": f"CLI 未产出物理文件 {out_file.name}（exit={rc}）", "error_detail": redact_text(err_s or out_s or "未生成目标产物文件", max_len=600)}); return _save_run(run_dir, run)
+            c_res = commit_run_output(run_id, allow_formal_overwrite=force_overwrite, runs_dir=runs_dir, workspace_dir=workspace_dir, data_dir=data_dir)
+            if on_committed is not None: on_committed(c_res)
+        except Exception as exc:  # noqa: BLE001
+            if not is_cancelled(): run.update({"status": "FAILED", "finished_at": now_iso(), "error_code": "CLI_COMMIT_ERROR", "error": redact_text(str(exc), max_len=240)}); _save_run(run_dir, run)
+        finally:
+            with _ACTIVE_CLI_LOCK: _ACTIVE_CLI_PROCS.pop(run_id, None)
+
+    threading.Thread(target=_wait, name=f"bp-cli-{run_id[-6:]}", daemon=True).start()
+    return {"ok": True, **run}
+
+
 def create_and_dispatch_run(
     task_type: str, *, requested_host: str = "", date: str = "", concept_name: str = "", target_id: str = "",
     user_prompt: str = "", workspace_dir: Path | str | None = None, data_dir: Path | str | None = None,
     portable_root: Path | str | None = None, runs_dir: Path | str | None = None, auto_dispatch: bool = True,
     auto_commit: bool = True, cli_timeout_s: float = DEFAULT_CLI_TIMEOUT_S, hana_agent_id: str = "",
     hana_home: Path | str | None = None, home_dir: Path | None = None, env: Mapping[str, str] | None = None,
-    config_path: Path | str | None = None, pid_checker: Callable[[int | None], bool] | None = None,
+    config_path: Path | str | None = None, registry_path: Path | str | None = None,
+    panel_port: int | None = None, now_fn: Callable[[], float] | None = None,
+    pid_checker: Callable[[int | None], bool] | None = None,
     http_request: Callable[..., Any] | None = None, http_get: Callable[..., Any] | None = None,
     ws_sender: Callable[..., Any] | None = None, which_fn: Callable[[str], str | None] | None = None,
     subprocess_runner: Callable[..., Any] | None = None,
@@ -410,7 +443,8 @@ def create_and_dispatch_run(
     policy = get_task_policy(task_type)
     host_res = resolve_active_host(
         requested_host, hana_home=hana_home, home_dir=home_dir, env=env, pid_checker=pid_checker,
-        http_get=http_get, which_fn=which_fn, config_path=config_path, portable_root=portable_root,
+        http_get=http_get, which_fn=which_fn, config_path=config_path, registry_path=registry_path,
+        portable_root=portable_root, now_fn=now_fn,
     )
     if not host_res.get("ok"):
         return host_res
@@ -453,10 +487,10 @@ def create_and_dispatch_run(
             user_prompt=user_prompt, baseline_path=baseline_copy, sidecar_output_path=sidecar_out,
         )
         atomic_write_text(run_dir / "task.md", task_md)
-
+        call_mode = str(host_info.get("call_mode") or ("hana" if host_info["id"] == "hana" else ("cli" if host_info["id"] in ("claude_code", "codex", "gemini_cli") else ("file-semi-auto" if host_info["id"] == "workbuddy" else "clipboard"))))
         run: dict[str, Any] = {
             "run_id": run_id, "task_type": policy.task_type, "target_id": target["target_id"], "slot_key": target["slot_key"],
-            "host_id": host_info["id"], "host_tier": int(host_info["tier"]), "status": "CREATED", "pid": None,
+            "host_id": host_info["id"], "host_tier": int(host_info["tier"]), "call_mode": call_mode, "status": "CREATED", "pid": None,
             "workspace_dir": to_posix_path(eff_ws), "data_dir": to_posix_path(eff_dd), "run_dir": to_posix_path(run_dir),
             "output_path": to_posix_path(output_path), "target_path": to_posix_path(target_path) if target_path is not None else "",
             "sidecar_path": to_posix_path(sidecar_path) if sidecar_path is not None else "",
@@ -467,16 +501,22 @@ def create_and_dispatch_run(
         _release_slot_lock(eff_runs, target["slot_key"])
 
     if auto_dispatch:
-        hid = host_info["id"]
-        if hid == "hana":
-            eff_agent = hana_agent_id or str(host_res.get("preferred_hana_agent") or "")
+        trans = host_info.get("transport") if isinstance(host_info.get("transport"), Mapping) else {}
+        if call_mode == "hana":
+            eff_agent = hana_agent_id or str(host_info.get("hana_agent_id") or host_res.get("preferred_hana_agent") or "")
             HanaAdapter().dispatch(run, run_dir, hana_home=hana_home, agent_id=eff_agent, http_request=http_request, ws_sender=ws_sender)
-        elif hid in ("claude_code", "codex", "gemini_cli"):
-            CliSubprocessAdapter().dispatch(run, run_dir, executable=host_info["executable"], timeout_s=cli_timeout_s, subprocess_runner=subprocess_runner)
-            if auto_commit and run.get("status") == "RUNNING" and output_path.is_file():
+        elif call_mode == "http":
+            eff_port = int(panel_port or host_info.get("panel_port") or resolve_runtime_port(portable_root=portable_root, default=8810))
+            HttpAgentAdapter().dispatch(run, run_dir, http_url=str(trans.get("http_url") or ""), panel_port=eff_port, http_request=http_request)
+            if auto_commit and run.get("status") == "RUNNING" and output_path.is_file() and output_path.stat().st_size > 0:
                 commit_res = commit_run_output(run_id, runs_dir=eff_runs, workspace_dir=eff_ws, data_dir=eff_dd)
                 return {"ok": bool(commit_res.get("ok")), **(_load_run_safe(run_dir) or run), "commit_result": commit_res}
-        elif hid == "workbuddy":
+        elif call_mode == "cli":
+            CliSubprocessAdapter().dispatch(run, run_dir, executable=host_info["executable"], cli_args=trans.get("cli_args") or None, timeout_s=cli_timeout_s, subprocess_runner=subprocess_runner)
+            if auto_commit and run.get("status") == "RUNNING" and output_path.is_file() and output_path.stat().st_size > 0:
+                commit_res = commit_run_output(run_id, runs_dir=eff_runs, workspace_dir=eff_ws, data_dir=eff_dd)
+                return {"ok": bool(commit_res.get("ok")), **(_load_run_safe(run_dir) or run), "commit_result": commit_res}
+        elif call_mode == "file-semi-auto":
             LocalWatchAdapter().dispatch(run, run_dir)
         else:
             ClipboardManualAdapter().dispatch(run, run_dir, task_md)
@@ -490,17 +530,15 @@ def get_run_status(
 ) -> dict[str, Any]:
     eff_runs = resolve_runs_dir(runs_dir, data_dir=data_dir)
     run_dir = (eff_runs / str(run_id or "").strip()).resolve()
-    if eff_runs not in run_dir.parents:
-        raise AgentBridgeError("INVALID_RUN_ID", f"非法工单 ID: {run_id!r}")
-    run = _load_run_safe(run_dir)
-    if not run:
-        raise AgentBridgeError("RUN_NOT_FOUND", f"未找到工单: {run_id}")
+    if eff_runs not in run_dir.parents: raise AgentBridgeError("INVALID_RUN_ID", f"非法工单 ID: {run_id!r}")
+    if not (run := _load_run_safe(run_dir)): raise AgentBridgeError("RUN_NOT_FOUND", f"未找到工单: {run_id}")
     status, out_file = str(run.get("status") or "").upper(), Path(str(run.get("output_path") or ""))
-    if status == "WAITING_OUTPUT" and auto_commit and out_file.is_file() and out_file.stat().st_size > 0:
+    mode, hid = str(run.get("call_mode") or ""), str(run.get("host_id") or "")
+    if (status == "WAITING_OUTPUT" or (status == "RUNNING" and mode == "http")) and auto_commit and out_file.is_file() and out_file.stat().st_size > 0:
         if max(0.0, time.time() - out_file.stat().st_mtime) >= stability_s:
             commit_res = commit_run_output(run_id, runs_dir=eff_runs, workspace_dir=workspace_dir, data_dir=data_dir)
             return {"ok": bool(commit_res.get("ok")), **(_load_run_safe(run_dir) or run), "commit_result": commit_res}
-    if status == "RUNNING" and run.get("host_id") == "hana":
+    if status == "RUNNING" and (mode == "hana" or hid == "hana" or hid.startswith("hana::")):
         poll_info = HanaAdapter().poll(run, hana_home=hana_home, http_request=http_request)
         if auto_commit and poll_info.get("poll_ok") and not poll_info.get("is_streaming") and out_file.is_file() and out_file.stat().st_size > 0:
             commit_res = commit_run_output(run_id, runs_dir=eff_runs, workspace_dir=workspace_dir, data_dir=data_dir)
@@ -511,22 +549,27 @@ def get_run_status(
 
 def list_runs(*, runs_dir: Path | str | None = None, data_dir: Path | str | None = None, limit: int = 20) -> list[dict[str, Any]]:
     eff_runs = resolve_runs_dir(runs_dir, data_dir=data_dir)
-    if not eff_runs.is_dir():
-        return []
+    if not eff_runs.is_dir(): return []
     rows = [doc for child in eff_runs.iterdir() if child.is_dir() and (doc := _load_run_safe(child))]
     rows.sort(key=lambda r: float(r.get("created_ts") or 0.0), reverse=True)
     return rows[:max(1, int(limit))]
 
 
-def cancel_run(run_id: str, *, runs_dir: Path | str | None = None, data_dir: Path | str | None = None) -> dict[str, Any]:
+def cancel_run(run_id: str, *, runs_dir: Path | str | None = None, data_dir: Path | str | None = None, abort_live: bool = False) -> dict[str, Any]:
     eff_runs = resolve_runs_dir(runs_dir, data_dir=data_dir)
     run_dir = (eff_runs / str(run_id or "").strip()).resolve()
-    if eff_runs not in run_dir.parents:
-        raise AgentBridgeError("INVALID_RUN_ID", f"非法工单 ID: {run_id!r}")
-    run = _load_run_safe(run_dir)
-    if not run:
-        raise AgentBridgeError("RUN_NOT_FOUND", f"未找到工单: {run_id}")
+    if eff_runs not in run_dir.parents: raise AgentBridgeError("INVALID_RUN_ID", f"非法工单 ID: {run_id!r}")
+    if not (run := _load_run_safe(run_dir)): raise AgentBridgeError("RUN_NOT_FOUND", f"未找到工单: {run_id}")
     if str(run.get("status") or "").upper() in _ACTIVE_STATES | {"CREATED"}:
         run.update({"status": "CANCELLED", "finished_at": now_iso()})
         _save_run(run_dir, run)
+    if abort_live:
+        with _ACTIVE_CLI_LOCK: proc = _ACTIVE_CLI_PROCS.pop(str(run_id), None)
+        if proc is not None and proc.poll() is None:
+            _kill_proc_tree(proc)
+        hid, mode = str(run.get("host_id") or ""), str(run.get("call_mode") or "")
+        if (mode == "hana" or hid == "hana" or hid.startswith("hana::")) and run.get("session_id") and (info := read_hana_server_info()):
+            with contextlib.suppress(Exception):
+                with httpx.Client(trust_env=False, timeout=2.0) as cli:
+                    cli.post(f"{info['base_url']}/api/sessions/{run['session_id']}/abort", headers={"Authorization": f"Bearer {info['token']}"})
     return {"ok": True, **run}

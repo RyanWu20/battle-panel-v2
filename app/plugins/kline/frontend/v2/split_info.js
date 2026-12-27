@@ -1,10 +1,10 @@
 /**
  * K线 v2 · 所属板块芯片条、信息密度渲染与分屏/抽屉「概览」四层体检面板（纯 ESM，零裸色值）。
  */
-import { isStockCode, isTiIndex } from './store.js?v=0.9.72';
-import { buildScoreModel } from './drawer_score.js?v=0.9.72';
-import { buildOverviewModel, buildValuationCrossIndex, fmtHolders, fmtSignedYi, fmtYi } from './overview_model.js?v=0.9.72';
-import { esc, fmt, fmtPct, num } from './theme.js?v=0.9.72';
+import { isStockCode, isTiIndex } from './store.js?v=0.9.79';
+import { buildScoreModel } from './drawer_score.js?v=0.9.79';
+import { buildOverviewModel, buildValuationCrossIndex, fmtHolders, fmtSignedYi, fmtYi } from './overview_model.js?v=0.9.79';
+import { esc, fmt, fmtPct, num } from './theme.js?v=0.9.79';
 
 const SCOPE = 'drawer_overview', BASE_CONC_MAX = 4;
 const toneCls = (v) => { const n = num(v); return n == null ? '' : (n > 0 ? 'is-up' : (n < 0 ? 'is-down' : '')); };
@@ -207,7 +207,7 @@ export function mountOverviewPanel(containerEl, store, dataCache, callbacks) {
     const run = (p, ok) => jobs.push(p.then((d) => { if (!unmounted && my === seq && currentCode() === code) ok(d); }).catch(() => {}));
     if (!stateMap.boards && dataCache?.getCandle) {
       const st = stNow(), chipsOn = !!st?.settings?.tools?.chips && !st?.isTi && !st?.isMarketIndex;
-      run(dataCache.getCandle(code, 'd', { limit: chipsOn ? 480 : 240, includeMf: false, includeChipsMeta: chipsOn }), (d) => { if (d?.boards) { cacheSet(boardsCache, code, d.boards); stateMap.boards = d.boards; paint(); } });
+      run(dataCache.getCandle(code, 'd', { limit: chipsOn ? 480 : 320, includeMf: false, includeChipsMeta: chipsOn }), (d) => { if (d?.boards) { cacheSet(boardsCache, code, d.boards); stateMap.boards = d.boards; paint(); } });
     }
     if (isStk && !replay && dataCache?.getScore) run(dataCache.getScore(code, { force: !!force, scope: SCOPE }), (res) => { stateMap.score = buildScoreModel(code, res); paint(); });
     if (!isTi && dataCache?.getQuote5) run(dataCache.getQuote5(code, { force: !!force, scope: SCOPE }), (d) => { if (d) { stateMap.quote = d; paint(); } });

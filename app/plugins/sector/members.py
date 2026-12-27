@@ -51,12 +51,22 @@ def _stock_names(ctx: Any, ds: str, owner: Any = None) -> Dict[str, str]:
             _put(r["stock_code"], r["stock_name"])
     return out
 
-def _signal_map(ctx: Any, owner: Any = None) -> Dict[str, Dict[str, Any]]:
+def _signal_map(ctx: Any, ds: Optional[str] = None, owner: Any = None) -> Dict[str, Dict[str, Any]]:
     out: Dict[str, Dict[str, Any]] = {}
+    ds8 = _live_pct.norm_date8(ds) if ds else None
     with contextlib.suppress(Exception), _store._db_conn(ctx, _store.SIG_DB, owner=owner) as conn:
         for r in _store._fetch(conn, "SELECT stock, daily_date, daily_sigs, weekly_date, weekly_sigs FROM stock_signal", owner=owner):
-            if (sigs := [s for k in ("daily_sigs", "weekly_sigs") for s in str(r.get(k) or "").split(",") if s]):
-                dates = [str(d) for d in (r.get("daily_date"), r.get("weekly_date")) if d]
+            sigs, dates = [], []
+            for dt_k, sg_k in (("daily_date", "daily_sigs"), ("weekly_date", "weekly_sigs")):
+                raw_d = str(r.get(dt_k) or "").strip()
+                d8 = _live_pct.norm_date8(raw_d) if raw_d else None
+                if ds8 and (not d8 or d8 > ds8):
+                    continue
+                if parts := [s for s in str(r.get(sg_k) or "").split(",") if s]:
+                    sigs.extend(parts)
+                    if raw_d:
+                        dates.append(raw_d)
+            if sigs:
                 out[str(r["stock"]).split(".")[0]] = {"sigs": sigs, "date": max(dates) if dates else None}
     return out
 
@@ -150,7 +160,7 @@ def _build_members_full(ctx: Any, code: str, date: Optional[str], period: int, l
             codes, lv = retry, lv2
     if not codes:
         raise HTTPException(status_code=404, detail=f"no members for {code} at {ds}")
-    names, closes, sigs = _stock_names(ctx, ds, owner=owner), _kline_closes(ctx, ds, base, codes, owner=owner), _signal_map(ctx, owner=owner)
+    names, closes, sigs = _stock_names(ctx, ds, owner=owner), _kline_closes(ctx, ds, base, codes, owner=owner), _signal_map(ctx, ds=ds, owner=owner)
     series: Dict[str, Dict[str, float]] = {}
     with _store._db_conn(ctx, _store.AMV_DB, owner=owner) as conn:
         for r in _store._chunked_fetch(conn, "SELECT date, stock, amv FROM stock_amv WHERE stock IN (%s) AND date>=? AND date<=?", codes, (base, ds), owner=owner):
@@ -188,7 +198,8 @@ def _build_members_full(ctx: Any, code: str, date: Optional[str], period: int, l
         row.update(st=stk_st.get(row["stock_code"]), bull=bulls.get(row["stock_code"]), score=sc.get("score"),
                    mkt_rank=sc.get("mkt_rank"), sec_rank=st.get("sec_rank"), trail=st.get("trail") or [], sec_total=len(codes))
     ml_mod = getattr(owner, "_mainline", None)
-    sec_ml = ml_mod.enrich_members(ctx, code, shown) if ml_mod is not None else None
+    pit_cap = ds if (date is not None or _store._is_sim_replay(ctx)) else None
+    sec_ml = ml_mod.enrich_members(ctx, code, shown, max_ds=pit_cap) if ml_mod is not None else None
     out: Dict[str, Any] = {"code": code, "level": lv, "date": ds, "base_date": base, "period": period,
                            "sector_name": sector_name, "n": len(shown), "n_total": len(rows), "source": "full", "full": True, "rows": shown}
     if is_latest and period == 1 and shown:

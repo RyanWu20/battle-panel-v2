@@ -177,9 +177,10 @@ def test_ops_tasks_api_reflects_live_auto_schedule(tmp_path, monkeypatch):
     body = r.json()
     by_id = {t["id"]: t for t in body["tasks"]}
     assert by_id["dragon_penetration"]["auto_schedule"] is True
+    assert by_id["concept_weekly"]["auto_schedule"] is True
     assert by_id["daily_check"]["auto_schedule"] is False
     assert by_id["board_weekly"]["auto_schedule"] is False
     assert by_id["postclose_eod"]["auto_schedule"] is False
-    assert "scheduler" in body and body["scheduler"]["active_jobs"] == ["dragon_penetration"]
-    assert body["auto_jobs_count"] == 1
+    assert "scheduler" in body and body["scheduler"]["active_jobs"] == ["dragon_penetration", "concept_weekly"]
+    assert body["auto_jobs_count"] == 2
     assert task_registry.get_task_spec("daily_check").auto_schedule_default is False

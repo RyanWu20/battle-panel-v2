@@ -149,7 +149,10 @@ export function dsTip(S, code6) {
     if (Array.isArray(sh[2]) && sh[2].length) parts.push(`速览：${sh[2].join(' / ')}`);
   }
   const v7 = (S && S.hints && S.hints.state === 'ok' && S.hints.v7Shadow) ? S.hints.v7Shadow[code6] : null;
-  if (Array.isArray(v7) && v7[0] != null) parts.push(`v7分市值影子 ${Number(v7[0]).toFixed(1)}${v7[1] ? ` (${v7[1]})` : ''}（仅对照）`);
+  if (Array.isArray(v7) && v7[0] != null) {
+    const sameMain = Math.abs(Number(v7[0]) - Number(hit[0])) < 0.05 && String(v7[1] || '') === String(hit[1] || '');
+    if (!sameMain) parts.push(`v7分市值影子 ${Number(v7[0]).toFixed(1)}${v7[1] ? ` (${v7[1]})` : ''}（仅对照）`);
+  }
   return [...parts, head].join(' · ');
 }
 export function scoreInfo(r, S) {
@@ -189,8 +192,8 @@ export function roleBadge(r) {
 }
 export function zgTags(r) {
   if (!r) return '';
-  return (r.zg_tier === 1 ? '<span class="sel-zg t1" title="第一档精纯池：通过 v7 精纯公式 + 3道体检门 + F6跑赢U40均值">精纯</span>'
-    : (r.zg_tier === 2 ? '<span class="sel-zg t2" title="第二档防空池补位：已剔除死鱼/大银行/蜈蚣图/60日翻倍/下跌废砖（含未达精纯或跑输U40均值降级）">补位</span>' : ''))
+  return (r.zg_tier === 1 ? '<span class="sel-zg t1" title="第一档精纯池：通过统一排雷(反向重炮/派发冷却/惯犯蜈蚣/高位天量/重套牢) + 真N型结构与干净度校验">精纯</span>'
+    : (r.zg_tier === 2 ? '<span class="sel-zg t2" title="第二档防空池补位：已剔除死鱼/大银行/高位蜈蚣出货/蜈蚣做T/反向重炮/60日翻倍/下跌废砖（含未达精纯或跑输U40均值降级）">补位</span>' : ''))
     + (r.zg && r.zg.wb ? '<span class="sel-zg wb" title="周线多头参考标签（仅展示，不作硬门槛）">周多</span>' : '');
 }
 export function gapWarnBadge(r, pctVal) {
@@ -245,6 +248,10 @@ export function hintTip(r, S) {
   const h = (S && S.hints && S.hints.state === 'ok') ? S.hints.map[code6Of(r)] : null, parts = [], d = r.defense, trap = v6TrapInfo(r, S);
   if (trap) parts.push(`⚠ 好看的陷阱：纯量价形态匹配度 ${trap.score.toFixed(1)}%，但触发 v6 硬排雷红灯（${trap.reasons.join('、')}），严防高位出货/恶庄陷阱`);
   if (h) { if (h[4]) parts.push(h[4]); if (h[7] != null) parts.push(`板块核心分 ${Number(h[7]).toFixed(1)}${h[8] ? `（板块第${h[8]}名）` : ''}`); }
+  if (r && r.structure_type) {
+    const cleanTxt = isNum(r.candle_clean_score) ? `（净度 ${Number(r.candle_clean_score).toFixed(0)}）` : '';
+    parts.push(`形态结构：${r.structure_type}${cleanTxt}`);
+  }
   if (r && isNum(r.rs_u40_20d)) { const n = Number(r.rs_u40_20d), wk = r.rs_u40_ok === false || n < 0; parts.push(`20日相对U40均值 ${wk ? '' : '+'}${n.toFixed(1)}%（${wk ? '跑输均值，不入精纯Tier-1' : '跑赢均值≥0%，F6达标'}）`); }
   if (d) { const t = d.distance_pct, lb = d.label || d.kind || '防线'; if (d.status === 'broken_all' || (t != null && Number(t) < 0)) parts.push(`止损参考：全破 ${pct(t)}`); else if (t != null) parts.push(`止损参考：${lb} ${pct(t)}`); }
   return parts.join('｜') || '暂无要点提示';

@@ -143,16 +143,90 @@ const card = mod.default.cards[0];
 const host = document.getElementById('host');
 await card.mount(host, {{ api }});
 const afterMount = calls.length;
-await card.onSimClockChange({{ dateChanged: false, revealChanged: false }});
+await card.onSimClockChange({{ dateChanged: false, revealChanged: false, session: {{ as_of_time: '10:02:00' }}, prev: {{ as_of_time: '10:01:00' }} }});
 const afterSameDay = calls.length;
+await card.onSimClockChange({{ dateChanged: false, revealChanged: false, session: {{ as_of_time: '17:35:00' }}, prev: {{ as_of_time: '15:00:00' }} }});
+const afterPitCross = calls.length;
 await card.onSimClockChange({{ dateChanged: true, revealChanged: false }});
 const afterDateChange = calls.length;
 await card.unmount();
-console.log(JSON.stringify({{ afterMount, afterSameDay, afterDateChange }}));
+console.log(JSON.stringify({{ afterMount, afterSameDay, afterPitCross, afterDateChange }}));
 """
     proc = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0, proc.stderr
     out = json.loads(proc.stdout.strip().splitlines()[-1])
     assert out["afterMount"] >= 3
-    assert out["afterSameDay"] == out["afterMount"], "同日 1m 推进应 0 请求"
-    assert out["afterDateChange"] > out["afterSameDay"], "换日应静默重拉"
+    assert out["afterSameDay"] == out["afterMount"], "同日盘中 1m 推进应 0 请求"
+    assert out["afterPitCross"] > out["afterSameDay"], "同日跨 17:30 披露档位应静默重拉"
+    assert out["afterDateChange"] > out["afterPitCross"], "换日应静默重拉"
+
+
+def test_replay_pit_watermarks_seals_dragon_1500_vs_1735_and_margin_t_plus_1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """15:00 回放严禁偷看当日 17:30 龙虎榜与 T+1 两融；17:35 或 reveal=True 解锁龙虎榜，跨日解锁两融。"""
+    from app.core import paths as core_paths
+    from app.plugins.thermometer import backend as TB
+
+    TB.clear_replay_cache()
+    data_dir = tmp_path / "thm_data"
+    cache_dir = tmp_path / "cache"
+    data_dir.mkdir(parents=True)
+    cache_dir.mkdir(parents=True)
+    monkeypatch.setattr(core_paths, "CACHE_DIR", cache_dir)
+
+    dates = [f"202612{d:02d}" for d in (4, 7, 8, 9, 10, 11)]
+    (data_dir / TB.INDEX_FILE).write_text(json.dumps({"series": [{"date": d, "close": 5000.0 + i * 10} for i, d in enumerate(dates)]}), encoding="utf-8")
+    (data_dir / TB.DRAGON_FILE).write_text(json.dumps({"series": [{"date": d, "net_sum": float((i + 1) * 1e8), "n": 40} for i, d in enumerate(dates)]}), encoding="utf-8")
+    (data_dir / TB.MARGIN_FILE).write_text(json.dumps({"series": [{"date": d, "rz_net_yi": float(i * 10 + 5), "rz_net_pct_amt": 0.25} for i, d in enumerate(dates)]}), encoding="utf-8")
+
+    class _PitCtx:
+        def __init__(self) -> None:
+            self.data_dir = data_dir
+            self.sim = sim_clock
+            self.trade_clock = SimpleNamespace(prev_trading_date=lambda d8: dt.date(2026, 12, 10) if str(d8).endswith("11") else dt.date(2026, 12, 9))
+
+        def panel_json(self, name: str) -> dict[str, Any]:
+            if name == "panic_breadth":
+                return {"series": [{"date": d, "panic": 40.0, "median_pct": -1.5 if d == "20261211" else 0.5, "amount_ratio": 1.45} for d in dates]}
+            return {"series": [{"date": d, "zc_pct": 0.5, "main_net_yi": 10.0} for d in dates]}
+
+    ctx = _PitCtx()
+    sc_1500 = sim_clock.SimContext(mode="replay", session_id="pit1", as_of_date="20261211", as_of_time="15:00:00", reveal=False, daily_watermark="20261211")
+    with sim_clock.use_sim_context(sc_1500):
+        src15 = TB._load_dims_src(ctx, True, "20261211")
+    assert src15["index"]["rows"][-1]["date"] == "20261211"
+    assert src15["dragon_series"]["rows"][-1]["date"] == "20261210"
+    assert src15["margin_series"]["rows"][-1]["date"] == "20261210"
+
+    sc_1735 = sim_clock.SimContext(mode="replay", session_id="pit1", as_of_date="20261211", as_of_time="17:35:00", reveal=False, daily_watermark="20261211")
+    with sim_clock.use_sim_context(sc_1735):
+        src17 = TB._load_dims_src(ctx, True, "20261211")
+    assert src17["dragon_series"]["rows"][-1]["date"] == "20261211"
+    assert src17["margin_series"]["rows"][-1]["date"] == "20261210"
+
+    sc_sat = sim_clock.SimContext(mode="replay", session_id="pit1", as_of_date="20261212", as_of_time="10:00:00", reveal=False, daily_watermark="20261211")
+    with sim_clock.use_sim_context(sc_sat):
+        src_sat = TB._load_dims_src(ctx, True, "20261211")
+    assert src_sat["margin_series"]["rows"][-1]["date"] == "20261211"
+    # 无 SimContext 后台线程预热 T-1 水位（20261210）与盘中 T（20261211 09:35）缓存键一致
+    assert TB._replay_pit_watermarks(ctx, "20261210") == (True, "20261210", "20261210", "20261210")
+    sc_intra = sim_clock.SimContext(mode="replay", session_id="pit1", as_of_date="20261211", as_of_time="09:35:00", reveal=False, daily_watermark="20261210")
+    with sim_clock.use_sim_context(sc_intra):
+        assert TB._replay_pit_watermarks(ctx, "20261210") == (True, "20261210", "20261210", "20261210")
+
+
+def test_amount_down_day_inverts_heat_and_dragon_stale_gate() -> None:
+    """放量暴跌日（全A中位 <0）量能热度反转为 low_hot；龙虎榜早于 T-1 时标 stale 不参与打分。"""
+    from app.plugins.thermometer import dims as D
+
+    p_rows = [{"date": f"202611{i + 1:02d}", "amount_ratio": round(0.80 + i * 0.02, 4), "median_pct": 0.4} for i in range(20)]
+    p_rows[-1].update(date="20261211", amount_ratio=1.60, median_pct=-2.35)
+    dg_rows = [{"date": f"202611{i + 1:02d}", "net_sum": float((i + 1) * 1e8), "n": 35} for i in range(10)]
+    emo_rows = [{"trade_date": "20261210"}, {"trade_date": "20261211"}]
+    out = D.build_dims(emo_rows, {"rows": [], "meta": {}}, panic_series={"rows": p_rows}, dragon_series={"rows": dg_rows})
+    cap = next(d for d in out["dims"] if d["key"] == "capital")
+    amt = next(it for it in cap["items"] if it["key"] == "amount")
+    dg = next(it for it in cap["items"] if it["key"] == "dragon")
+    assert amt["direction"] == "low_hot" and amt["percentile"] > 0.9 and amt["oriented"] < 0.1
+    assert dg["stale"] is True and dg["used"] is False and "陈旧" in dg["why"]

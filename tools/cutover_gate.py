@@ -185,6 +185,12 @@ def _check_no_write_code(rows: list[dict]) -> None:
             ".unlink(",
             "shutil.rmtree(",
         }),
+        # factor/*：仅写入 factor 自身 ctx.data_dir 下的缓存/fpack/试验计数/账本（回放态跳过写入）。
+        "factor/backend.py": frozenset({".mkdir(", ".write_text("}),
+        "factor/fpack_io.py": frozenset({".mkdir(", ".write_text("}),
+        "factor/pet_bridge.py": frozenset({".mkdir("}),
+        "factor/strategy_arena.py": frozenset({".mkdir("}),
+        "factor/tensor_store.py": frozenset({".mkdir("}),
     }
     for path in files:
         pid = path.relative_to(plugins_root).parts[0]

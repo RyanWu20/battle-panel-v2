@@ -22,12 +22,17 @@ def test_concept_and_sector_zero_theme_guard_violations() -> None:
 
 def test_sector_container_query_isolated_to_sec_stage_and_rem_scale() -> None:
     fe_dir = SECTOR_DIR / "frontend"
-    for fname in ("legacy.css.js", "mainline_v3.js", "mainline_view.js"):
+    for fname in ("legacy.css.js", "mainline_v3.js", "mainline_view.js", "sector_v2_css.js", "ranking_css.js"):
         src = (fe_dir / fname).read_text(encoding="utf-8")
         assert len(src.splitlines()) <= 600, f"{fname} 超过 600 行上限"
         assert not re.search(r"font-size\s*:\s*[0-9.]+px", src, re.I), f"{fname} 残留 px 字号"
         for m in re.finditer(r"font-size\s*:\s*([0-9.]+)rem", src, re.I):
             assert float(m.group(1)) >= 0.6875, f"{fname} 字号低于 0.6875rem: {m.group(0)}"
+
+    v2_src = (fe_dir / "sector_v2_css.js").read_text(encoding="utf-8")
+    rk_src = (fe_dir / "ranking_css.js").read_text(encoding="utf-8")
+    assert "container-type" not in v2_src, "sector_v2_css.js 严禁重复声明 container-type"
+    assert "container-type" not in rk_src, "ranking_css.js 严禁重复声明 container-type"
 
     legacy_src = (fe_dir / "legacy.css.js").read_text(encoding="utf-8")
     ct_selectors = [

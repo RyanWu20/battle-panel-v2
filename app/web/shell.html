@@ -96,16 +96,16 @@
       <details class="dr-fold" id="ai-settings-fold">
         <summary class="dr-fold-sum"><span class="dr-fold-t">🤖 AI 协作宿主（免 API Key）</span><span class="ai-pill" id="ai-status-pill">嗅探中…</span><span class="dr-fold-chev" aria-hidden="true">▾</span></summary>
         <div class="ai-form">
-          <div class="ai-host-desc">无需填写 Base URL 或 API Key：自动嗅探本机订阅制宿主，按你的选择派发单次工单。</div>
+          <div class="ai-host-desc">无需 API Key：一键复制自注册提示词发给本地或网页端 AI，两步握手即刻挂载。</div>
           <div class="ai-host-list" id="ai-host-list" role="group" aria-label="AI 协作宿主列表"></div>
-          <div class="ai-hana-row" id="ai-hana-agent-wrap" hidden><label class="ai-host-lbl" for="ai-hana-agent">HANA 默认助手</label><select id="ai-hana-agent" class="ai-sel"></select></div>
-          <div class="row"><button type="button" class="btn" id="btn-ai-rescan">↻ 刷新嗅探</button><button type="button" class="btn" id="btn-ai-locator">📌 挂载极轻口头门牌</button></div>
+          <div class="row dr-ops-row"><button type="button" class="btn primary" id="btn-ai-pair-open">+ 接入新 Agent</button><button type="button" class="btn" id="btn-ai-rescan">↻ 刷新状态</button></div>
+          <div class="ai-pair-box" id="ai-pair-box" hidden></div>
         </div>
         <div class="msg" id="ai-msg" aria-live="polite"></div>
         <div class="ai-mcp-box" id="ai-mcp-box"><div class="ai-mcp-hd">🔌 外部 AI 接入（本地只读 MCP）</div><div class="ai-mcp-url" id="ai-mcp-url">http://127.0.0.1:8810/mcp</div><div class="row"><button type="button" class="btn" id="btn-mcp-copy-url">📋 复制地址</button><button type="button" class="btn" id="btn-mcp-copy-cfg">🧩 复制配置 JSON</button></div></div>
       </details>
     </div>
-    <div class="sec"><div class="sec-t">服务与插件</div><div class="row dr-ops-row"><button type="button" class="btn" id="btn-reload">↻ 重新加载插件</button><button type="button" class="btn" id="btn-restart">⚡ 重启面板</button></div><div class="row dr-ops-row" id="launcher-setup-row" hidden><button type="button" class="btn" id="btn-launcher-setup">🧭 引导与更新中心</button></div><div class="msg" id="svc-msg"></div><div class="msg" id="core-version"></div></div>
+    <div class="sec"><div class="sec-t">服务与插件</div><div class="row dr-ops-row"><button type="button" class="btn" id="btn-reload">↻ 重新加载插件</button><button type="button" class="btn" id="btn-restart">⚡ 重启面板</button></div><div class="row dr-ops-row" id="launcher-setup-row" hidden><button type="button" class="btn" id="btn-launcher-setup">🧭 引导与更新中心</button></div><div class="msg" id="svc-msg"></div><div class="msg dr-ver-row"><span id="core-version"></span><button type="button" class="btn dr-ver-copy" id="btn-copy-diag" hidden>复制诊断</button></div></div>
   </div>
   <div class="dr-ft">作战面板 v2 · 开源主题包体系</div>
 </aside>

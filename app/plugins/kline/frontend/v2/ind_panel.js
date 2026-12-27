@@ -1,14 +1,15 @@
 /** K线 v2 顶栏「指标 ▾」与「图层 ▾」双浮层面板（含三套指标模板任选禁用/恢复，纯 ESM，零裸色值）。 */
-import { clampPop, esc, lsGet, lsSet, readCssToken, readPalette } from './theme.js?v=0.9.72';
-import { enabledTplIndices, INTRA_SUB_KEYS, isTplEnabled, MAIN_KEYS, SUB_KEYS, TPL_COUNT, TPL_GLYPHS } from './store.js?v=0.9.72';
+import { clampPop, esc, lsGet, lsSet, readCssToken, readPalette } from './theme.js?v=0.9.79';
+import { enabledTplIndices, INTRA_SUB_KEYS, isTplEnabled, MAIN_KEYS, SUB_KEYS, TPL_COUNT, TPL_GLYPHS } from './store.js?v=0.9.79';
 
 const POP_ID = 'klv2-popover', KBD_LS_KEY = 'v2.kline.kbdWizard';
 const MA_TOKENS = ['var(--accent)', 'var(--signal-main)', 'var(--mf-orange)', 'var(--purple-300)', 'var(--down)', 'var(--cyan-300)'];
-const MAIN_META = { defaultTrend: '黄白线', ma: 'MA 均线组 A', ma2: 'MA 均线组 B', boll: 'BOLL 布林带', supertrend: '超级趋势', chanlun: '缠论全层', struct: '结构划线（撑压/缺口）' };
+const MAIN_META = { defaultTrend: '黄白线', skeleton: '自适应骨架（均线/箱体/结构）', ma: 'MA 均线组 A', ma2: 'MA 均线组 B', boll: 'BOLL 布林带', supertrend: '超级趋势', chanlun: '缠论全层', struct: '结构划线（撑压/缺口）' };
 const SUB_META = { amount: '成交额（五色）', amv: 'AMV 活跃市值', kdj: 'KDJ 指标', brick: '砖形图', macd: 'MACD 指标', rsi: 'RSI 指标', tianyan: '天眼（主力/量价）' };
 const INTRA_SUB_META = { vol: '成交量', macd: 'MACD 指标', kdj: 'KDJ 指标' }, TY_MODES = [['auto', '自动'], ['l2', 'L2紫线'], ['kline', 'K线红线']];
 const CHAN_FLAGS = [['showPens', '笔', true], ['showSegs', '线段', true], ['showMerge', '合并K', false], ['showFractal', '分型', false], ['boxPen', '笔中枢', true], ['boxSeg', '线段中枢', true], ['showSegBSP', '线段买卖', false], ['showPenBSP', '笔买卖', false], ['showTrend', '趋势读数', false], ['penValue', '笔价值区', false]];
 const STRUCT_FLAGS = [['showLines', '斜切线(撑压/转撑)'], ['showGaps', '未补缺口带'], ['showLevels', '前高突破/守低']];
+const SKEL_FLAGS = [['showFast', '快线（进攻节奏）'], ['showAnchors', '触点实证微签'], ['showRails', '箱体/通道包络轨'], ['showDefense', '破底防守横标'], ['showGaps', '未补缺口真空带'], ['showStruct', '斜压/天量底与★共振']];
 const clone = (x) => JSON.parse(JSON.stringify(x)), clampInt = (v, lo, hi, fb) => Math.max(lo, Math.min(hi, Math.round(Number(v) || fb)));
 const seg = (act, items, curV) => `<div class="klv2-seg">${items.map(([v, lb]) => `<button type="button" class="klv2-seg-btn${String(v) === String(curV) ? ' is-on' : ''}" data-act="${act}" data-v="${esc(v)}">${esc(lb)}</button>`).join('')}</div>`;
 const ck = (act, label, on, extra = '') => `<label class="klv2-pop-row"><span>${esc(label)}</span><input type="checkbox" data-act="${act}"${extra}${on ? ' checked' : ''}></label>`;
@@ -36,6 +37,9 @@ const PARAM_SETTERS = {
   chsel: (c, t, _i, f) => { if (f) c[f] = (f === 'bspRange' || f === 'bspAnchor') ? t.value : (Number(t.value) | 0); },
   srck: (c, t, _i, f) => { if (f) c[f] = t.checked; },
   srnum: (c, t, _i, f) => { if (f === 'minTouches') c.minTouches = clampInt(t.value, 2, 5, 3); else if (f === 'minBreak') c.minBreak = clampInt(t.value, 8, 250, 20); else if (f === 'pivotSpan') c.pivotSpan = clampInt(t.value, 2, 6, 3); },
+  skck: (c, t, _i, f) => { if (f) { c[f] = t.checked; if (f === 'showStruct') c.showLines = c.showLevels = t.checked; } },
+  sksel: (c, t) => { c.mode = (t.value === 'ma_only' || t.value === 'box_channel') ? t.value : 'auto'; },
+  sknum: (c, t) => { c.lookback = clampInt(t.value, 30, 120, 60); },
 };
 
 export function createIndPanel(store) {
@@ -60,6 +64,10 @@ export function createIndPanel(store) {
         + popRow('合并宽 / 价值笔', `${nIn('data-p="chnum" data-k="chanlun" data-f="mergeWidth"', cfg.mergeWidth || 14, 2, 40)}${nIn('data-p="chnum" data-k="chanlun" data-f="penValueN"', cfg.penValueN || 3, 2, 10)}`)
         + popRow('档位 / 锚点', `${cSel('bspRange', cfg.bspRange || 'last', [['last', '最新'], ['all', '全部']])}${cSel('bspAnchor', cfg.bspAnchor || 'extreme', [['extreme', '极值日'], ['confirm', '确认日']])}`)
         + popRow('笔 / 段 / 中枢', `${cSel('penAlgo', cfg.penAlgo ?? 0, [[0, '严笔'], [1, '严笔+破']])}${cSel('segAlgo', cfg.segAlgo ?? 2, [[0, '原著'], [1, '改良'], [2, '特征'], [3, '特征+破']])}${cSel('boxAlgo', cfg.boxAlgo ?? 0, [[0, '经典'], [1, '智能']])}`);
+    }
+    if (k === 'skeleton') {
+      return popRow('识别范围 / 窗口', `${sel('data-p="sksel" data-k="skeleton"', cfg.mode || 'auto', [['auto', 'A股共识全自动'], ['ma_only', '仅均线双轨'], ['box_channel', '仅箱体/通道']])}${nIn('data-p="sknum" data-k="skeleton"', cfg.lookback || 60, 30, 120)}`)
+        + `<div class="klv2-pop-grid">${SKEL_FLAGS.map(([f, lb]) => `<label class="klv2-pop-row" style="padding:2px 4px"><span>${lb}</span><input type="checkbox" data-p="skck" data-k="skeleton" data-f="${f}"${(f === 'showFast' ? (cfg.showFast ?? cfg.showTactical) !== false : cfg[f] !== false) ? ' checked' : ''}></label>`).join('')}</div>`;
     }
     if (k === 'struct') {
       return `<div class="klv2-pop-grid">${STRUCT_FLAGS.map(([f, lb]) => `<label class="klv2-pop-row" style="padding:2px 4px"><span>${lb}</span><input type="checkbox" data-p="srck" data-k="struct" data-f="${f}"${cfg[f] !== false ? ' checked' : ''}></label>`).join('')}</div>`
@@ -97,7 +105,7 @@ export function createIndPanel(store) {
         return `<button type="button" class="klv2-seg-btn${act ? ' is-on' : ''}${on ? '' : ' is-tpl-off'}" data-act="tpl" data-v="${i}" data-tpl-enabled="${on ? '1' : '0'}" aria-pressed="${act}" title="${tip}">模板${g}</button>`;
       }).join('')}</div>`;
       const subBox = (body) => `<div style="padding:4px 6px 6px 14px;border-left:2px solid var(--line-soft);margin-bottom:4px">${body}</div>`;
-      const mainRows = mOrd.map((k, i) => { const cfg = m[k]; if (!cfg) return ''; const pOpen = openParamKey === k; return dragRow('main', i, 'm_on', k, !!cfg.enabled, MAIN_META[k] || k, `<button type="button" class="klv2-mini-btn${pOpen ? ' is-on' : ''}" data-act="param" data-k="${k}" title="参数设置">⚙</button>`) + (pOpen ? subBox(paramHtml(k, cfg)) : ''); }).join('');
+      const mainRows = mOrd.map((k, i) => { if (k === 'struct') return ''; const cfg = m[k]; if (!cfg) return ''; const pOpen = openParamKey === k; return dragRow('main', i, 'm_on', k, !!cfg.enabled, MAIN_META[k] || k, `<button type="button" class="klv2-mini-btn${pOpen ? ' is-on' : ''}" data-act="param" data-k="${k}" title="参数设置">⚙</button>`) + (pOpen ? subBox(paramHtml(k, cfg)) : ''); }).join('');
       const subRows = sOrd.map((k, i) => {
         const on = k === 'rsi' ? !!su.rsi?.enabled : !!su[k];
         if (k !== 'tianyan') return dragRow('sub', i, 's_on', k, on, SUB_META[k] || k);

@@ -1,7 +1,7 @@
 /** K线 v2 筹码分布画布绘制层（纯 ESM，零裸色值，零 createRadialGradient，Node 可导入）。 */
-import { mkEl, num, readPalette, withCanvasAlpha } from './theme.js?v=0.9.72';
-import { aCircle, aFill, aStroke, clamp, quadTo, roundRectPath, strokeLine } from './candle_trend_render.js?v=0.9.72';
-import { aggregateIntradayChips } from './chips_calc.js?v=0.9.72';
+import { mkEl, num, readPalette, withCanvasAlpha } from './theme.js?v=0.9.79';
+import { aCircle, aFill, aStroke, clamp, quadTo, roundRectPath, strokeLine } from './candle_trend_render.js?v=0.9.79';
+import { aggregateIntradayChips } from './chips_calc.js?v=0.9.79';
 
 const okNum = (x) => typeof x === 'number' && Number.isFinite(x), fmtP = (v) => (!okNum(v) ? '—' : v.toFixed(v < 5 ? 3 : 2)), profitColOf = (pal) => pal.signalMain || pal.up;
 const safeClipRect = (ctx, x, y, w, h) => (typeof ctx.clip === 'function' && typeof ctx.rect === 'function' ? (ctx.beginPath(), ctx.rect(x, y, Math.max(0, w), Math.max(0, h)), ctx.clip(), true) : false);
@@ -67,22 +67,24 @@ function drawContourLayer(ctx, cd, close, priceToY, rightEdge, maxBarW, H, pal, 
   const coreRange = (y85 != null && y15 != null) ? [Math.min(y85, y15), Math.abs(y15 - y85)] : null;
   paintSplitContour(ctx, pts, rightEdge, maxBarW, 0, rightEdge + 2, 0, H + 2, ycRaw ?? H, pal, { rimTop: pal.isDark ? 0.56 : 0.50, rimBot: pal.isDark ? 0.54 : 0.48, fillTop: pal.isDark ? 0.16 : 0.12, fillBot: pal.isDark ? 0.15 : 0.11, lw: 1.3, coreRange });
   if (coreRange) { const topY = Math.max(0, coreRange[0]), botY = Math.min(H, coreRange[0] + coreRange[1]); if (botY > topY + 1) aFill(ctx, 0.58, pal.purple, () => roundRectPath(ctx, rightEdge - 2.5, topY, 2.5, botY - topY, 1.5)); }
+  const plotEdge = Math.max(16, rightEdge - Math.max(0, (psW || 0) - 2));
   const pocPt = pts.reduce((a, b) => (b.x < a.x ? b : a), pts[0]), yPoc = okNum(cd.pocPrice) ? (priceToY(cd.pocPrice) ?? pocPt.y) : pocPt.y;
-  if (yPoc >= 0 && yPoc <= H) { const xEnd = Math.max(2, pocPt.x - 36); strokeSegA(ctx, rightEdge, yPoc, xEnd, yPoc, hFadeGrad(ctx, pocPt.x, xEnd, pal.warn, 0), 0.58, [3, 3]); safeOrb(ctx, pocPt.x, yPoc, 2.5, pal.warn, pal); }
-  if (ycRaw != null && ycRaw >= 0 && ycRaw <= H) strokeSegA(ctx, rightEdge, ycRaw, Math.max(2, rightEdge - maxBarW * 1.12), ycRaw, hFadeGrad(ctx, rightEdge, Math.max(2, rightEdge - maxBarW * 1.12), pal.warn, 0), 0.42, [3, 3]);
+  if (yPoc >= 0 && yPoc <= H) { const xEnd = Math.max(2, pocPt.x - 36), xSt = Math.max(xEnd + 6, plotEdge); strokeSegA(ctx, xSt, yPoc, xEnd, yPoc, hFadeGrad(ctx, pocPt.x, xEnd, pal.warn, 0), 0.58, [3, 3]); safeOrb(ctx, pocPt.x, yPoc, 2.5, pal.warn, pal); }
+  if (ycRaw != null && ycRaw >= 0 && ycRaw <= H) { const xEndC = Math.max(2, rightEdge - maxBarW * 1.12), xStC = Math.max(xEndC + 6, plotEdge); strokeSegA(ctx, xStC, ycRaw, xEndC, ycRaw, hFadeGrad(ctx, xStC, xEndC, pal.warn, 0), 0.42, [3, 3]); }
   const ya = okNum(cd.avgCost) ? priceToY(cd.avgCost) : null;
-  if (ya != null && ya >= 0 && ya <= H) { const avgEnd = Math.max(6, Math.min(rightEdge - 24, rightEdge - (psW || 0) - 14)); ctx.save(); ctx.lineWidth = 1.5; strokeSegA(ctx, rightEdge, ya, avgEnd, ya, pal.purple, 0.78, null); ctx.restore(); safeOrb(ctx, avgEnd, ya, 2.0, pal.purple, pal); }
+  if (ya != null && ya >= 0 && ya <= H) { const avgEnd = Math.max(6, Math.min(rightEdge - 24, rightEdge - (psW || 0) - 14)), avgSt = Math.max(avgEnd + 6, plotEdge); ctx.save(); ctx.lineWidth = 1.5; strokeSegA(ctx, avgSt, ya, avgEnd, ya, pal.purple, 0.78, null); ctx.restore(); safeOrb(ctx, avgEnd, ya, 2.0, pal.purple, pal); }
   return true;
 }
-function drawStatsBox(ctx, W, H, cd, ghostChips, pal, psW, bottomPad, isClassic) {
-  const hasRich = okNum(cd.p15) && okNum(cd.p85) && okNum(cd.con70), availW = Math.max(0, W - (psW || 0) - 4);
+function drawStatsBox(ctx, W, H, cd, ghostChips, pal, psW, bottomPad, isClassic, yc) {
+  const hasRich = okNum(cd.p15) && okNum(cd.p85) && okNum(cd.con70), availW = Math.max(0, W - (psW || 0) - 16);
   if (!(H >= 115 && availW >= 110 && hasRich)) {
     const parts = [...(okNum(cd.winner) ? ['获利 ' + (cd.winner * 100).toFixed(0) + '%'] : []), ...(okNum(cd.avgCost) ? ['均 ' + fmtP(cd.avgCost)] : [])];
     if (!parts.length) return;
-    ctx.save(); ctx.fillStyle = pal.dim; ctx.font = '10px sans-serif'; ctx.textAlign = 'right'; ctx.textBaseline = 'top'; ctx.fillText(parts.join(' · '), Math.max(40, availW - 4), Math.min(H - 14, 24)); ctx.restore(); return;
+    ctx.save(); ctx.fillStyle = pal.dim; ctx.font = '10px sans-serif'; ctx.textAlign = 'right'; ctx.textBaseline = 'top'; ctx.fillText(parts.join(' · '), Math.max(40, availW - 4), Math.min(H - 14, 34)); ctx.restore(); return;
   }
   const tag = cd.mode === 'vpvr' ? '区间VPVR' : (cd.basis === 'free_float' ? '自由CYQ' : '总流CYQ'), hasCov = cd.mode === 'cyq' && okNum(cd.coverage) && cd.coverage < 0.85;
-  const winVal = okNum(cd.winner) ? clamp(cd.winner, 0, 1) : 0, cardW = Math.min(156, Math.max(110, availW - 2)), cx = Math.max(2, availW - cardW);
+  const winVal = okNum(cd.winner) ? clamp(cd.winner, 0, 1) : 0, cardW = Math.min(152, Math.max(110, availW - 2)), cx = Math.max(2, availW - cardW);
+  const putTop = H >= 190 && (yc == null || yc >= 118);
   const putRow = (y, padX, lf, lCol, lt, rf, rCol, rt) => { ctx.font = lf; ctx.textAlign = 'left'; ctx.fillStyle = lCol; ctx.fillText(lt, cx + padX, y); if (rt) { ctx.font = rf; ctx.textAlign = 'right'; ctx.fillStyle = rCol; ctx.fillText(rt, cx + cardW - padX, y); } };
   ctx.save(); ctx.textBaseline = 'middle';
   if (isClassic) {
@@ -92,11 +94,11 @@ function drawStatsBox(ctx, W, H, cd, ghostChips, pal, psW, bottomPad, isClassic)
       ['70% ' + fmtP(cd.p15) + '-' + fmtP(cd.p85), (cd.con70 * 100).toFixed(1) + '%', pal.dim, pal.fg, '9.5px sans-serif'],
     ];
     if (H >= 158 && okNum(cd.p05) && okNum(cd.p95) && okNum(cd.con90)) lines.push(['90% ' + fmtP(cd.p05) + '-' + fmtP(cd.p95), (cd.con90 * 100).toFixed(1) + '%', pal.dim, pal.fg, '9.5px sans-serif']);
-    const cardH = lines.length * 13 + 8, cy = Math.max(4, H - cardH - (bottomPad || 6));
+    const cardH = lines.length * 13 + 8, cy = putTop ? 34 : Math.max(4, H - cardH - (bottomPad || 6));
     drawBoxFrame(ctx, cx, cy, cardW, cardH, 0, pal, true, 0.86, 0.9);
     lines.forEach(([lt, rt, lc, rc, f], li) => putRow(cy + 10.5 + li * 13, 5, f, lc, lt, f, rc, rt));
   } else {
-    const show70 = H >= 148, cardH = show70 ? 54 : 41, cy = Math.max(4, H - cardH - (bottomPad || 6));
+    const show70 = H >= 148, cardH = show70 ? 54 : 41, cy = putTop ? 34 : Math.max(4, H - cardH - (bottomPad || 6));
     const delta = (ghostChips && okNum(ghostChips.avgCost) && okNum(cd.avgCost)) ? (cd.avgCost - ghostChips.avgCost) : null;
     const deltaTxt = (delta != null && Math.abs(delta) >= 0.05) ? ((delta > 0 ? ' ↑+' : ' ↓') + delta.toFixed(1)) : '';
     drawBoxFrame(ctx, cx, cy, cardW, cardH, 8, pal, false, pal.isDark ? 0.78 : 0.86, 0.65);
@@ -114,7 +116,7 @@ export function drawDailyChips(canvas, chipsData, barClose, priceToY, palette, o
   const pal = palette || readPalette(), o = opts || {}, dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
   const hostW = canvas.parentElement?.clientWidth || canvas.clientWidth || 640, hostH = canvas.parentElement?.clientHeight || canvas.clientHeight || 320;
   const psW = Math.max(64, Math.ceil(Number(o.priceScaleW) || 0) + 2), plotW = Math.max(60, hostW - psW);
-  const W = Math.min(hostW, psW + Math.min(plotW, clamp(Math.round(plotW * 0.18), 114, 156))), H = Math.max(40, o.paneH > 0 ? Math.min(hostH, Math.round(o.paneH)) : hostH), bottomPad = o.reserveBottom ? 22 : 6;
+  const W = Math.min(hostW, psW + Math.min(plotW, clamp(Math.round(plotW * 0.18), 128, 172))), H = Math.max(40, o.paneH > 0 ? Math.min(hostH, Math.round(o.paneH)) : hostH), bottomPad = o.reserveBottom ? (Math.round(clamp(H * 0.155, 34, 72)) + 8) : 6;
   const pw = Math.round(W * dpr), ph = Math.round(H * dpr); if (canvas.width !== pw) canvas.width = pw; if (canvas.height !== ph) canvas.height = ph;
   if (canvas.style) Object.entries({ right: '0px', zIndex: '0', width: W + 'px', height: H + 'px', display: 'block' }).forEach(([k, v]) => { if (canvas.style[k] !== v) canvas.style[k] = v; });
   const ctx = canvas.getContext('2d'); if (!ctx) return false;
@@ -130,11 +132,11 @@ export function drawDailyChips(canvas, chipsData, barClose, priceToY, palette, o
     const yc = priceToY(close), ya = priceToY(chipsData.avgCost);
     if (yc != null && yc >= 0 && yc <= H) strokeSegA(ctx, 0, yc, rightEdge, yc, pal.warn, 0.58, [4, 3]);
     if (ya != null && ya >= 0 && ya <= H) strokeSegA(ctx, 0, ya, rightEdge, ya, pal.purple, 0.78, null);
-    drawStatsBox(ctx, W, H, chipsData, null, pal, psW, bottomPad, true); return true;
+    drawStatsBox(ctx, W, H, chipsData, null, pal, psW, bottomPad, true, yc); return true;
   }
   if (o.ghostChips?.priceBins?.length >= 2) drawContourLayer(ctx, o.ghostChips, close, priceToY, rightEdge, maxBarW, H, pal, true, psW);
   drawContourLayer(ctx, chipsData, close, priceToY, rightEdge, maxBarW, H, pal, false, psW);
-  drawStatsBox(ctx, W, H, chipsData, o.ghostChips || null, pal, psW, bottomPad, false); return true;
+  drawStatsBox(ctx, W, H, chipsData, o.ghostChips || null, pal, psW, bottomPad, false, okNum(close) ? priceToY(close) : null); return true;
 }
 export function drawIntradayChipsOverlay(ctx, layout, chips, curPrice, hoverSlot, pal, opts) {
   const agg = aggregateIntradayChips(chips, hoverSlot, curPrice); if (!agg) return false;

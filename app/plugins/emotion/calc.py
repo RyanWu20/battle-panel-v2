@@ -150,15 +150,20 @@ def build_promotions_detail(prev_zt_streaks: Mapping[str, int], cur_zt_set: Set[
     }
 
 
-def summarize_premium(rets: Sequence[float], open_rets: Optional[Sequence[float]] = None) -> Optional[Dict[str, Any]]:
+def summarize_premium(
+    rets: Sequence[float], open_rets: Optional[Sequence[float]] = None, fade_rets: Optional[Sequence[float]] = None,
+) -> Optional[Dict[str, Any]]:
     if not rets:
         return None
     n = len(rets)
-    return {
+    out: Dict[str, Any] = {
         "mean": round(sum(rets) / n, 2), "median": round(statistics.median(rets), 2),
         "win_rate": round(sum(1 for x in rets if x > 0.0) / n, 4), "base": n,
         "open_mean": round(sum(open_rets) / len(open_rets), 2) if open_rets else None,
     }
+    if fade_rets is not None:
+        out["fade_mean"], out["fade_base"] = (round(sum(fade_rets) / len(fade_rets), 2) if fade_rets else None), len(fade_rets)
+    return out
 
 
 def infer_stage(row: Mapping[str, Any], prev_row: Optional[Mapping[str, Any]] = None) -> Tuple[str, str]:
@@ -166,12 +171,17 @@ def infer_stage(row: Mapping[str, Any], prev_row: Optional[Mapping[str, Any]] = 
     dt, height = int(row.get("dt_total") or 0), int(row.get("height") or 0)
     burst_pct = ((ever - zt) / ever * 100.0) if ever > 0 else 0.0
     prev_zt = int(prev_row.get("zt_total") or 0) if prev_row else 0
+    prev_dt = int(prev_row.get("dt_total") or 0) if prev_row else 0
     prev_height = int(prev_row.get("height") or 0) if prev_row else 0
+    prev_stage = (prev_row.get("stage") if isinstance(prev_row, Mapping) else None) or ""
+    prev_is_ice = bool(prev_row is not None and not prev_stage and (prev_zt <= 25 or (prev_dt >= 25 and prev_dt >= prev_zt) or (prev_zt < 35 and prev_height <= 2)))
     if zt <= 25 or (dt >= 25 and dt >= zt) or (zt < 35 and height <= 2):
         return "冰点", f"涨停 {zt} 家、跌停 {dt} 家、高度 {height} 板（现算兜底）"
     if (dt >= 15 and burst_pct >= 38.0) or (prev_zt >= 60 and zt <= prev_zt * 0.6 and dt >= 10):
         return "退潮", f"跌停 {dt} 家 + 炸板率 {burst_pct:.0f}% + 高度 {height} 板（现算兜底）"
     if zt >= 85 and height >= 5 and burst_pct < 32.0:
+        if prev_stage == "冰点" or prev_is_ice:
+            return "发酵", f"涨停 {zt} 家、高度 {height} 板、炸板率 {burst_pct:.0f}%（冰点次日强修复，先归发酵）"
         return "高潮", f"涨停 {zt} 家、高度 {height} 板、炸板率 {burst_pct:.0f}%（现算兜底）"
     if burst_pct >= 35.0 or dt >= 10 or (prev_height >= 6 and height <= prev_height - 2):
         return "分歧", f"涨停 {zt} 家、炸板率 {burst_pct:.0f}%、跌停 {dt} 家（现算兜底）"
@@ -181,7 +191,8 @@ def infer_stage(row: Mapping[str, Any], prev_row: Optional[Mapping[str, Any]] = 
 def _pack_day_row(
     td: str, zt: int, ever: int, dt: int, up_cnt: int, down_cnt: int,
     cur_zt_set: Set[str], prev_zt_streaks: Mapping[str, int], has_prev_pool: bool,
-    prem_rets: Sequence[float], prem_open: Sequence[float], n_stocks: Optional[int] = None,
+    prem_rets: Sequence[float], prem_open: Sequence[float], prem_fade: Optional[Sequence[float]] = None,
+    n_stocks: Optional[int] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, int]]:
     streaks = {code: prev_zt_streaks.get(code, 0) + 1 for code in cur_zt_set}
     row: Dict[str, Any] = {
@@ -191,7 +202,7 @@ def _pack_day_row(
         "lb2plus": sum(1 for v in streaks.values() if v >= 2),
         "up_cnt": up_cnt, "down_cnt": down_cnt,
         "promotions_detail": build_promotions_detail(prev_zt_streaks, cur_zt_set, has_prev_pool=has_prev_pool),
-        "premium": summarize_premium(prem_rets, prem_open) if has_prev_pool else None,
+        "premium": summarize_premium(prem_rets, prem_open, prem_fade) if has_prev_pool else None,
     }
     if n_stocks is not None:
         row["n_stocks"] = n_stocks
@@ -227,6 +238,7 @@ def compute_daily_metrics(
     zt_sets_d: Dict[str, Set[str]] = {d: set() for d in all_dates}
     prem_rets_d: Dict[str, List[float]] = {d: [] for d in all_dates}
     prem_open_d: Dict[str, List[float]] = {d: [] for d in all_dates}
+    prem_fade_d: Dict[str, List[float]] = {d: [] for d in all_dates}
     recent_ipo_counts: Dict[str, int] = {}
 
     for ts_code, bars in valid_stocks:
@@ -261,6 +273,7 @@ def compute_daily_metrics(
                 o = float(o_raw) if type(o_raw) in (float, int) else _as_float(o_raw)
                 if o is not None and o > 0.0 and math.isfinite(o):
                     prem_open_d[td].append((o - adj_prev) / adj_prev * 100.0)
+                    prem_fade_d[td].append((c - o) / adj_prev * 100.0)
             if c > adj_prev + _EPS:
                 up_cnt_d[td] += 1
             elif c < adj_prev - _EPS:
@@ -286,7 +299,7 @@ def compute_daily_metrics(
     for i, td in enumerate(all_dates[1:]):
         row, prev_zt_streaks = _pack_day_row(
             td, zt_total_d[td], zt_ever_d[td], dt_total_d[td], up_cnt_d[td], down_cnt_d[td],
-            zt_sets_d[td], prev_zt_streaks, i > 0, prem_rets_d[td], prem_open_d[td],
+            zt_sets_d[td], prev_zt_streaks, i > 0, prem_rets_d[td], prem_open_d[td], prem_fade_d[td],
         )
         days.append(row)
     return days, prev_zt_streaks, recent_ipo_counts
@@ -334,6 +347,7 @@ def compute_live_day(
     cur_zt_set: Set[str] = set()
     prem_rets: List[float] = []
     prem_open_rets: List[float] = []
+    prem_fade_rets: List[float] = []
 
     for ts, rec in _iter_normalized_quotes(quotes_map):
         if (wl is not None and ts not in wl) or ipo_map.get(ts, IPO_GUARD_DAYS) < IPO_GUARD_DAYS:
@@ -352,6 +366,7 @@ def compute_live_day(
             prem_rets.append((price - pre) / pre * 100.0)
             if open_px is not None and open_px > 0.0:
                 prem_open_rets.append((open_px - pre) / pre * 100.0)
+                prem_fade_rets.append((price - open_px) / pre * 100.0)
         is_zt, is_zt_ever, is_dt = classify_bar(
             ts, pre, price, high_px, ask_vol1=rec.get("ask_vol1"), bid_vol1=rec.get("bid_vol1"), use_orderbook=use_orderbook,
         )
@@ -365,5 +380,5 @@ def compute_live_day(
         return None
     return _pack_day_row(
         normalize_date8(trade_date), zt_total, zt_ever, dt_total, up_cnt, down_cnt,
-        cur_zt_set, prev_zt_streaks, True, prem_rets, prem_open_rets, n_stocks=n_valid,
+        cur_zt_set, prev_zt_streaks, True, prem_rets, prem_open_rets, prem_fade_rets, n_stocks=n_valid,
     )[0]

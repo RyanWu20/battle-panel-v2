@@ -15,9 +15,10 @@ async function reqJson(method, url, body, { timeoutMs = TIMEOUT_FAST_MS, signal 
     signal.addEventListener('abort', onExtAbort, { once: true });
   }
   const timer = timeoutMs > 0 ? setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs) : null;
-  const opts = method === 'POST'
-    ? { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}), signal: ctrl.signal }
-    : { headers: { Accept: 'application/json' }, signal: ctrl.signal };
+  const hasBody = method === 'POST' || method === 'PUT' || method === 'PATCH';
+  const opts = hasBody
+    ? { method, headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}), signal: ctrl.signal }
+    : { method, headers: { Accept: 'application/json' }, signal: ctrl.signal };
   try {
     const res = await fetch(url, opts), txt = await res.text();
     let data = null, isJson = false;
@@ -34,7 +35,7 @@ async function reqJson(method, url, body, { timeoutMs = TIMEOUT_FAST_MS, signal 
 }
 
 export function initShellAi({ openSettings, closeSettings, selectCard, findCardByPlugin, doRestart, toast }) {
-  let hostsSnap = { hosts: [], by_id: {}, active_host_id: 'web_ai', preferred_host: '', recommended_host: 'web_ai' };
+  let hostsSnap = { hosts: [], ui_hosts: [], by_id: {}, active_host_id: 'clipboard::web_default', preferred_host: '', recommended_host: 'clipboard::web_default' };
   let bundle = null, modal = null, activeTab = 'workshop', loadState = 'idle', loadError = null;
   let openSeq = 0, loadAbortCtrl = null, pollTimer = null, pollToken = 0, lastDetail = null;
   let selectedHostId = '', extraNote = '', confirmOverwrite = false, busyDispatch = false;
@@ -45,7 +46,10 @@ export function initShellAi({ openSettings, closeSettings, selectCard, findCardB
     reqJson, copyText, toast,
     onHostsChange: (next) => {
       hostsSnap = next || hostsSnap;
-      if (!selectedHostId) selectedHostId = hostsSnap.preferred_host || hostsSnap.active_host_id || hostsSnap.recommended_host || 'web_ai';
+      const roster = Array.isArray(hostsSnap.ui_hosts) && hostsSnap.ui_hosts.length ? hostsSnap.ui_hosts : (hostsSnap.hosts || []);
+      if (!selectedHostId || !roster.some((h) => h.id === selectedHostId && h.available)) {
+        selectedHostId = hostsSnap.preferred_host || hostsSnap.active_host_id || hostsSnap.recommended_host || 'clipboard::web_default';
+      }
       if (modal && !modal.hidden) paintModal();
     },
   });
@@ -53,9 +57,10 @@ export function initShellAi({ openSettings, closeSettings, selectCard, findCardB
   const jumpToHostSettings = () => { closeModal(); openSettings?.(); settingsCtl.focusHostPicker(); };
   const resolveExistingKind = (b) => (!b ? 'none' : (b.existing_kind ? String(b.existing_kind) : (!b.exists ? 'none' : (b.existing_is_starter ? 'starter' : 'formal'))));
   const stopPoll = () => { pollToken += 1; if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; } };
+  const rosterHosts = () => (Array.isArray(hostsSnap.ui_hosts) && hostsSnap.ui_hosts.length ? hostsSnap.ui_hosts : (Array.isArray(hostsSnap.hosts) ? hostsSnap.hosts : []));
   const curHostObj = () => {
-    const hosts = Array.isArray(hostsSnap.hosts) ? hostsSnap.hosts : [];
-    return hosts.find((h) => h.id === selectedHostId) || hostsSnap.active_host || hosts.find((h) => h.available) || null;
+    const hosts = rosterHosts();
+    return hosts.find((h) => h.id === selectedHostId) || (hostsSnap.by_id || {})[selectedHostId] || hostsSnap.active_host || hosts.find((h) => h.available) || null;
   };
   const emitReviewGenerated = (res) => {
     try { document.dispatchEvent(new CustomEvent('panel:review-generated', { detail: res })); } catch {}
@@ -72,7 +77,7 @@ export function initShellAi({ openSettings, closeSettings, selectCard, findCardB
   };
 
   const renderHostSwitchBar = () => {
-    const hosts = Array.isArray(hostsSnap.hosts) ? hostsSnap.hosts : [];
+    const hosts = rosterHosts();
     if (!hosts.length) return '';
     const pills = hosts.map((h) => {
       const m = hostStatusMeta(h), on = h.id === selectedHostId;
@@ -96,7 +101,7 @@ export function initShellAi({ openSettings, closeSettings, selectCard, findCardB
   };
 
   const renderWorkshopTab = (kind) => {
-    const dt = esc(bundle.date), host = curHostObj(), tier = Number(host?.tier || 3), hName = esc(host?.label || '豆包 / 网页端');
+    const dt = esc(bundle.date), host = curHostObj(), tier = Number(host?.tier || 3), hName = esc(host?.label || '网页端 / 剪贴板');
     const isPlaceholder = kind === 'starter' || kind === 'demo';
     const isActive = activeRun && ['RUNNING', 'WAITING_OUTPUT', 'WAITING_PASTE', 'CREATED'].includes(String(activeRun.status || '').toUpperCase());
     const statusBlock = kind === 'formal'
@@ -125,13 +130,13 @@ export function initShellAi({ openSettings, closeSettings, selectCard, findCardB
         + `<button type="button" class="btn" data-air="open-review">📖 打开复盘页</button></div>`
         + `${watchCmd ? `<pre class="air-pre">${esc(watchCmd)}</pre>` : ''}`;
     } else {
-      const hasCbRun = activeRun?.host_id === 'web_ai' && activeRun?.clipboard_prompt;
-      const pasteArea = pasteOpen ? `<div class="air-paste-box"><label class="air-lbl" for="air-paste-in">粘贴豆包完整回复（含首尾 BP-RUN 信封）：</label><textarea id="air-paste-in" class="rl-ta" rows="5" placeholder="Ctrl+V 粘贴完整回复…">${esc(pasteDraft)}</textarea><div class="air-ops"><button type="button" class="btn primary" data-air="submit-paste">✓ 校验信封并落盘上屏</button><button type="button" class="btn" data-air="toggle-paste">收起</button></div></div>` : '';
+      const hasCbRun = Boolean(activeRun?.clipboard_prompt) || activeRun?.status === 'WAITING_PASTE';
+      const pasteArea = pasteOpen ? `<div class="air-paste-box"><label class="air-lbl" for="air-paste-in">粘贴外部 AI 完整回复（含首尾 BP-RUN 信封）：</label><textarea id="air-paste-in" class="rl-ta" rows="5" placeholder="Ctrl+V 粘贴完整回复…">${esc(pasteDraft)}</textarea><div class="air-ops"><button type="button" class="btn primary" data-air="submit-paste">✓ 校验信封并落盘上屏</button><button type="button" class="btn" data-air="toggle-paste">收起</button></div></div>` : '';
       bodyBlock = `<div class="air-hint">纯剪贴板闭环：内置紧凑数据包（${Math.round((bundle.digest_bytes || 0) / 102.4) / 10} KB ≤ 15KB）与防串台 <code>BP-RUN</code> 信封，复制回复后一键粘贴即刻入库。</div>`
         + `<div class="air-ops"><button type="button" class="btn primary" data-air="dispatch"${busyDispatch ? ' disabled' : ''}>📋 生成并复制完整提示词（含信封+数据包）</button>`
         + `${hasCbRun ? '<button type="button" class="btn" data-air="copy-clip">↻ 重复制提示词</button>' : ''}`
         + `<button type="button" class="btn" data-air="open-review">📖 打开复盘页</button></div>`
-        + `<div class="air-paste-bar"><span>📥 已在豆包复制回复？点此一键粘贴上屏</span><div class="air-ops"><button type="button" class="btn primary" data-air="paste-commit"${!hasCbRun ? ' disabled' : ''}>📥 一键读取剪贴板并提交</button><button type="button" class="btn" data-air="toggle-paste"${!hasCbRun ? ' disabled' : ''}>展开文本框</button></div></div>${pasteArea}`;
+        + `<div class="air-paste-bar"><span>📥 已在网页端/外部 AI 复制回复？点此一键粘贴上屏</span><div class="air-ops"><button type="button" class="btn primary" data-air="paste-commit"${!hasCbRun ? ' disabled' : ''}>📥 一键读取剪贴板并提交</button><button type="button" class="btn" data-air="toggle-paste"${!hasCbRun ? ' disabled' : ''}>展开文本框</button></div></div>${pasteArea}`;
     }
 
     return `<div class="air-pane">${renderHostSwitchBar()}${statusBlock}${renderRunBanner()}${extraBox}${bodyBlock}`
@@ -215,7 +220,7 @@ export function initShellAi({ openSettings, closeSettings, selectCard, findCardB
         say(statusMsg); schedulePoll(res.run_id, POLL_TIER2_MS);
       } else if (res.status === 'WAITING_PASTE') {
         const copied = await copyText(res.clipboard_prompt || '');
-        statusKind = 'ok'; statusMsg = copied ? '✓ 已复制含 BP-RUN 信封的完整提示词，去豆包生成后点下方回填上屏' : '✓ 提示词已生成，请复制后去豆包生成再回填';
+        statusKind = 'ok'; statusMsg = copied ? '✓ 已复制含 BP-RUN 信封的完整提示词，在外部 AI 生成后点下方回填上屏' : '✓ 提示词已生成，请复制后在外部 AI 生成再回填';
         say(statusMsg);
       } else if (res.status === 'RUNNING') {
         statusMsg = `⏳ 已派发至 ${host.label}（工单 ${res.run_id}），正在轮询结果…`;
@@ -332,6 +337,6 @@ export function initShellAi({ openSettings, closeSettings, selectCard, findCardB
   settingsCtl.loadHosts();
   return {
     loadConfig: settingsCtl.loadHosts, openModal, closeModal, openSettings: jumpToHostSettings,
-    destroy() { closeModal(); docEvs.forEach(([e, fn]) => document.removeEventListener(e, fn)); modal?.remove(); modal = null; },
+    destroy() { closeModal(); settingsCtl.destroy?.(); docEvs.forEach(([e, fn]) => document.removeEventListener(e, fn)); modal?.remove(); modal = null; },
   };
 }

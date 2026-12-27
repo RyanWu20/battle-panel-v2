@@ -196,6 +196,11 @@ def test_mainline_route_and_members_enrichment(tmp_path: Path) -> None:
     assert by_code["300308"]["role"]["key"] == "leader"
     assert by_code["300502"]["role"]["key"] == "core"
 
+    # PIT 历史 date 查询：当 mainline.asof(2026-10-05) > date(2026-10-04) 时必须拦截未来主线 role 与 sector_mainline
+    r_hist = client.get("/api/p/sector/members/881101.TI?full=1&period=1&date=2026-10-04").json()
+    assert "sector_mainline" not in r_hist
+    assert all(row.get("role") is None for row in r_hist["rows"])
+
 
 def test_mainline_view_js_zero_hex_and_line_limit() -> None:
     src = MAINLINE_JS.read_text(encoding="utf-8")
@@ -216,7 +221,7 @@ def test_combat_table_filters_and_crescent_border_fix() -> None:
     assert ".sector-card .seg-btn + .seg-btn{border-left:1px" not in legacy_css
     assert ".sector-card .seg-btn + .seg-btn{border-left:0}" in legacy_css
     assert "this.view = 'mainline'" in frontend_js
-    assert "'主线作战'" in frontend_js and "'资金异动'" in frontend_js
+    assert "'主线雷达'" in frontend_js and "'分位迁移'" in frontend_js and "'全量排行'" in frontend_js
     for label in ("仅主线", "剔走坏"):
         assert label in board_ui
     for removed in ("剔虚涨", "仅齐升", "虚涨"):

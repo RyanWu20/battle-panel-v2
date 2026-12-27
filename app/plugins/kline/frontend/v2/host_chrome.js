@@ -1,9 +1,9 @@
 /** K线 v2 工作台 DOM 骨架、顶栏、左侧栏、内联 HUD、键盘精灵搜股与 Toast。 */
-import { DRAW_TOOLS } from './drawings.js?v=0.9.72';
-import { DRAW_ACT_SVGS } from './drawings_ui.js?v=0.9.72';
-import { formatTplCycleHint, isIntradayPeriod, isStockCode, MINUTE_PERIODS, TPL_GLYPHS } from './store.js?v=0.9.72';
-import { ratioText } from './data_cache.js?v=0.9.72';
-import { clampPop, esc, fmt as fmtPx, fmtPct, lsGet, num } from './theme.js?v=0.9.72';
+import { DRAW_TOOLS } from './drawings.js?v=0.9.79';
+import { DRAW_ACT_SVGS } from './drawings_ui.js?v=0.9.79';
+import { formatTplCycleHint, isIntradayPeriod, isStockCode, MINUTE_PERIODS, TPL_GLYPHS } from './store.js?v=0.9.79';
+import { ratioText } from './data_cache.js?v=0.9.79';
+import { clampPop, esc, fmt as fmtPx, fmtPct, lsGet, num } from './theme.js?v=0.9.79';
 
 const POP_ID = 'klv2-popover', SEARCH_ID = 'klv2-search', TOAST_ID = 'klv2-toast', LS_RECENT = 'shell_recent_v1';
 const MIN_LABELS = Object.freeze({ m60: '60分', m30: '30分', m15: '15分', m5: '5分', m1: '1分' });
@@ -175,11 +175,25 @@ export function createHostChrome(store, dataCache, handlers) {
     const dtTxt = h.formatBarDate?.(bar) || (policy.blindMask ? '盲测' : (bar.t8 ? fmtDate8(bar.t8) : (bar.t || '')));
     els.candleHudLine1.innerHTML = `<span class="klv2-hud-k">${esc(dtTxt)}</span>${kv('开', fmtPx(bar.open))}${kv('高', fmtPx(bar.high))}${kv('低', fmtPx(bar.low))}${kv('收', fmtPx(bar.close) + (pct != null ? ` (${fmtPct(pct)})` : ''), toneCls(pct))}${num(bar.amount) > 0 ? kv('额', fmtHudAmt(bar.amount)) : ''}${num(bar.turnover) != null ? kv('换', `${Number(bar.turnover).toFixed(2)}%`) : ''}`;
     els.candleHudLine1.hidden = false;
-    const main = settings?.main || {}, items = [], dot = (tok, lb, val) => `<span class="klv2-ind-item"><i class="klv2-ind-dot" style="background:${tok}"></i><span>${esc(lb)}</span><span class="klv2-hud-v">${val}</span></span>`;
-    if (main.defaultTrend?.enabled !== false && indicators) {
+    const main = settings?.main || {}, skOn = Boolean(main.skeleton?.enabled), items = [], dot = (tok, lb, val) => `<span class="klv2-ind-item"><i class="klv2-ind-dot" style="background:${tok}"></i><span>${esc(lb)}</span><span class="klv2-hud-v">${val}</span></span>`;
+    if (!skOn && main.defaultTrend?.enabled !== false && indicators) {
       const dtL = main.defaultTrend?.lines || [];
       if (dtL[0]?.visible !== false && num(indicators.yellow) != null) items.push(dot('var(--warn)', '黄线', fmtPx(indicators.yellow)));
       if (dtL[1]?.visible !== false && num(indicators.white) != null) items.push(dot('var(--fg)', '白线', fmtPx(indicators.white)));
+    }
+    if (skOn) {
+      const sk = indicators?.skeleton, showF = (main.skeleton?.showFast ?? main.skeleton?.showTactical) !== false;
+      if (!sk) items.push(dot('var(--accent)', '骨架', '开'));
+      else if (sk.regime === 'NOISY' || sk.regime === 'INSUFFICIENT') items.push(dot('var(--dim)', '骨架', esc(sk.regimeCn || '股性散乱')));
+      else if (sk.regime === 'TREND_MA') {
+        const fTok = (sk.slowKey === 'sys_yellow' && sk.fastKey === 'sys_white') ? 'var(--fg)' : 'var(--accent)';
+        if (showF && sk.fastLabel) items.push(dot(fTok, `快·${sk.fastLabel}`, sk.fastPrice != null ? fmtPx(sk.fastPrice) : '预热'));
+        if (sk.slowLabel) items.push(dot('var(--warn)', `慢·${sk.slowLabel}`, `${sk.slowPrice != null ? fmtPx(sk.slowPrice) : '预热'}${sk.pairStateCn ? ` · ${esc(sk.pairStateCn)}` : ''}`));
+      } else {
+        const eTok = sk.family === 'CHANNEL' ? (sk.direction === 'bear' ? 'var(--down)' : 'var(--up)') : 'var(--cyan-300)';
+        items.push(dot(eTok, sk.label || sk.regimeCn || '骨架', (sk.upperPrice != null && sk.lowerPrice != null) ? `${fmtPx(sk.lowerPrice)}~${fmtPx(sk.upperPrice)}` : esc(sk.pairStateCn || '区间外')));
+      }
+      if (!sk?.isHist && Array.isArray(sk?.resonances)) sk.resonances.slice(0, 2).forEach((r) => items.push(dot('var(--warn)', r.tag, fmtPx(r.price))));
     }
     [['ma', 'MA·A', 'var(--accent)'], ['ma2', 'MA·B', 'var(--purple-300)']].forEach(([k, fb, col]) => {
       if (!main[k]?.enabled) return; const mv = indicators?.[k];
@@ -290,7 +304,7 @@ export function createHostChrome(store, dataCache, handlers) {
       back: () => h.onClose?.(), search: () => openSearch(''), 'hist-today': () => h.onHistToday?.(),
       'min-btn': () => { closePopovers(); h.onSelectPeriod?.(stNow().minutePick || 'm15'); },
       ind: () => { closePopovers(); h.onOpenInd?.(ab); }, layers: () => { closePopovers(); h.onOpenLayers?.(ab); },
-      'ai-diag': () => { closePopovers(); const st = stNow(); if (!policy.blindMask && st.code && typeof CustomEvent === 'function' && doc.dispatchEvent) doc.dispatchEvent(new CustomEvent('panel:ai-ask', { detail: { scope: st.isTi ? 'sector' : 'stock', promptId: st.isTi ? 'sector_quick' : 'stock_deep', code: st.code, name: headerMeta?.name || st.name || st.code, source: 'kline' } })); },
+      'ai-diag': () => { closePopovers(); const st = stNow(); if (!policy.blindMask && st.code && typeof CustomEvent === 'function' && doc.dispatchEvent) doc.dispatchEvent(new CustomEvent('panel:ai-ask', { detail: { scope: st.isTi ? 'sector' : 'stock', promptId: st.isTi ? 'sector_quick' : 'stock_quick', code: st.code, name: headerMeta?.name || st.name || st.code, source: 'kline' } })); },
       watch: () => { closePopovers(); h.onOpenWatch?.(ab); }, refresh: () => h.onRefresh?.(),
       'toggle-list': () => h.onToggleList?.(), 'toggle-right': () => h.onToggleRight?.(), 'toggle-focus': () => h.onToggleFocus?.(),
     })[ab.dataset.act]?.();

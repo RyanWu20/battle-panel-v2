@@ -41,6 +41,16 @@ SCHEDULED_JOBS: Dict[str, Dict[str, Any]] = {
         "timeout_s": SUBPROCESS_TIMEOUT_S,
         "verify_artifact": "intraday/dragon_penetration_latest.json",
     },
+    "concept_weekly": {
+        "enabled": True,
+        "runner_key": "concept_weekly_update",
+        "start_hhmm": (20, 30),
+        "retry_until_hhmm": (23, 30),
+        "weekdays": (4,),
+        "cooldown_s": RETRY_COOLDOWN_S,
+        "timeout_s": SUBPROCESS_TIMEOUT_S,
+        "verify_artifact": "@concept_prep_latest",
+    },
 }
 
 _log = logging.getLogger("panel_v2.ops.task_scheduler")
@@ -139,6 +149,15 @@ def _artifact_as_of_matches(rel_path: str, day_ymd: str) -> tuple[bool, str]:
     import json
     from app.core import paths as _paths
     target_iso = f"{day_ymd[:4]}-{day_ymd[4:6]}-{day_ymd[6:8]}" if len(day_ymd) == 8 else day_ymd
+    if rel_path == "@concept_prep_latest":
+        cdir = _paths.text_dir("concept_tracking") or (_paths.SUMMER_DIR / "概念追踪")
+        p_prep = cdir / "_data" / "concept_prep_latest.json"
+        try:
+            doc = json.loads(p_prep.read_text(encoding="utf-8-sig"))
+            as_of = str(doc.get("effective_trade_date_dash") or "").strip()[:10]
+        except Exception as exc:  # noqa: BLE001
+            return False, f"概念简报不可读：{type(exc).__name__}"
+        return (as_of == target_iso), as_of
     p = _paths.OUT_DIR / rel_path
     try:
         doc = json.loads(p.read_text(encoding="utf-8"))

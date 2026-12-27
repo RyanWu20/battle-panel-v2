@@ -50,6 +50,7 @@ ORIGINAL_13_NAV_KEYS = [
     "thermometer::thermometer.main",
     "sector::sector.board",
     "daxiao::daxiao.main",
+    "factor::factor.main",
     "review::review.main",
     "dashboard::dashboard.main",
     "agent_arena::agent_arena.main",

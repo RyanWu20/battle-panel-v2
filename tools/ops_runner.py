@@ -340,6 +340,14 @@ def check_script(name: str) -> tuple[list[str], str, int]:
         script_path = _require_file(ROOT / "tools/dragon_penetration_build.py")
         py_bin = os.environ.get("PANEL_V2_PYTHON", "").strip() or sys.executable
         return [py_bin, "-X", "utf8", str(script_path), "--update-today", "--wait-retry", "--max-retries", "0"], str(ROOT), 280
+    if key == "concept_weekly_update":
+        script_path = _require_file(ROOT / "tools/concept/concept_weekly_job.py")
+        py_bin = os.environ.get("PANEL_V2_PYTHON", "").strip() or sys.executable
+        return [py_bin, "-X", "utf8", str(script_path)], str(ROOT), 280
+    if key == "concept_prep_refresh":
+        script_path = _require_file(ROOT / "tools/concept/concept_weekly_job.py")
+        py_bin = os.environ.get("PANEL_V2_PYTHON", "").strip() or sys.executable
+        return [py_bin, "-X", "utf8", str(script_path), "--prep-only"], str(ROOT), 120
     if not _TASK_NAME_RE.fullmatch(key):
         raise ValueError(f"非法按需脚本名：{key}")
     scripts = _standalone_manual_scripts() if (_is_standalone_ws() and not Path(LEGACY_OPS_STATUS).is_file()) else (getattr(_load_legacy(), "MANUAL_SCRIPTS", None) or {})

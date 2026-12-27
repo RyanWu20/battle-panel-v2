@@ -1,5 +1,5 @@
 {
-  "version": "pc_v1_20261213",
+  "version": "pc_v2_purified_20261227",
   "model_dir": "tools/perfect_chart/model_v1",
   "out_dir": "data/panel_v2/perfect_chart",
   "volume_anchor": "V[t]/V[t-1] (strictly zero MA5_VOL)",
@@ -16,6 +16,18 @@
     "A": 75.0,
     "B": 65.0,
     "C": 50.0
+  },
+  "purify": {
+    "enabled": true,
+    "model_weight": 0.55,
+    "weakest_link_margin": 16.0,
+    "rev_cannon_cap": 45.0,
+    "hard_dirty_cap": 64.9,
+    "soft_wick_cap": 69.9,
+    "clean_min_for_sa": 55.0,
+    "low_clean_cap": 72.0,
+    "no_n_cap": 72.0,
+    "brick_no_struct_cap": 69.9
   },
   "default_screen_min_score": 75.0,
   "twins_top_k": 3,

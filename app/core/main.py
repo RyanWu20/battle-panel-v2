@@ -1,7 +1,7 @@
 """核心应用：启动、插件扫描、路由挂载、健康检查、静态壳（只做总线，不认识业务域）。"""
 from __future__ import annotations
 
-import asyncio, contextlib, logging, mimetypes, os, subprocess, sys, time
+import asyncio, contextlib, logging, mimetypes, os, re, subprocess, sys, time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -23,9 +23,51 @@ ASSET_PREFIXES: tuple[str, ...] = ("frontend/", "assets/")
 _SIM_BLOCKED_CONTROL_PATHS: frozenset[str] = frozenset({
     "/api/notify/enqueue", "/api/notify/test", "/api/news/ingest",
     "/api/shell/run-script", "/api/shell/restart",
-    "/api/ai/hosts/select", "/api/ai/runs", "/api/themes/import",
+    "/api/ai/hosts/select", "/api/ai/hosts/pair/init", "/api/ai/hosts/pair/claim",
+    "/api/ai/hosts/pair/confirm", "/api/ai/hosts/pair/clipboard",
+    "/api/ai/runs", "/api/themes/import",
 })
 QMT312_DIR = paths.WS / "envs" / "qmt312"
+
+
+def _run_git_short(root: Path, *args: str) -> str:
+    try:
+        res = subprocess.run(  # noqa: S603
+            ["git", *args], cwd=str(root), capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=3, check=False,
+        )
+        return res.stdout.strip() if res.returncode == 0 else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _read_build_info(root: Path | None = None) -> dict[str, str]:
+    base = Path(root) if root is not None else paths.PANEL_V2_DIR
+    app_ver, git_sha = "", ""
+    ver_file = base / "app" / "app_version.txt"
+    if ver_file.is_file():
+        try:
+            lines = [ln.strip() for ln in ver_file.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+        except Exception:  # noqa: BLE001
+            lines = []
+        if lines:
+            app_ver = lines[0]
+            if len(lines) >= 2 and re.fullmatch(r"[0-9a-fA-F]{7,40}", lines[1]):
+                git_sha = lines[1][:7].lower()
+            elif m := re.search(r"(?:[-+]g|\(([0-9a-fA-F]{7,40})\)|sha=([0-9a-fA-F]{7,40}))", app_ver):
+                raw_sha = next((g for g in m.groups() if g), "")
+                if not raw_sha:
+                    if m2 := re.search(r"[-+]g([0-9a-fA-F]{7,40})\b", app_ver):
+                        raw_sha = m2.group(1)
+                git_sha = raw_sha[:7].lower()
+    if not app_ver:
+        app_ver = _run_git_short(base, "describe", "--tags", "--abbrev=7") or "dev"
+    if not git_sha:
+        git_sha = _run_git_short(base, "rev-parse", "--short", "HEAD")
+    return {"app_version": app_ver, "git_sha": git_sha}
+
+
+_BUILD_INFO: dict[str, str] = _read_build_info()
 
 
 def _launcher_python() -> str:
@@ -192,7 +234,7 @@ def create_app(plugins_dir: Path | str | None = None, web_dir: Path | str | None
                     return JSONResponse({"error": "csrf_referer_rejected", "referer": referer[:120]}, status_code=403)
         return await call_next(request)
 
-    from app.core import ai_ask, ai_mcp, ai_review, contract as _contract, live_quotes as _lq, news_scheduler as _ns, notify, prewarm as _prewarm, quotes_protocol as _qp, real_ledger  # noqa: PLC0415
+    from app.core import ai_ask, ai_concept, ai_mcp, ai_review, contract as _contract, live_quotes as _lq, news_scheduler as _ns, notify, prewarm as _prewarm, quotes_protocol as _qp, real_ledger  # noqa: PLC0415
 
     _qp.clear_provider_hooks(_contract._HOOKS)
     register_hook("real_ledger.for_code", real_ledger.get_code_snapshot)
@@ -231,7 +273,7 @@ def create_app(plugins_dir: Path | str | None = None, web_dir: Path | str | None
 
     app.add_api_route("/api/health", lambda: {"ok": True, "version": CORE_VERSION, "plugins": loaded_ids}, methods=["GET"])
     app.add_api_route("/api/prewarm/status", lambda: {"ok": True, **_prewarm.status_snapshot()}, methods=["GET"])
-    app.add_api_route("/_plugins", lambda: {"core_version": CORE_VERSION, "plugins": [r.listing() for r in records if r.listing() is not None], "errors": [{"id": r.id, "error": r.error} for r in records if not r.ok]}, methods=["GET"])
+    app.add_api_route("/_plugins", lambda: {"core_version": CORE_VERSION, "app_version": _BUILD_INFO["app_version"], "git_sha": _BUILD_INFO["git_sha"], "plugins": [r.listing() for r in records if r.listing() is not None], "errors": [{"id": r.id, "error": r.error} for r in records if not r.ok]}, methods=["GET"])
     app.add_api_route("/_plugins/health", lambda: {"ok": all(r.ok for r in records), "core_version": CORE_VERSION, "plugins": [r.health() for r in records]}, methods=["GET"])
     app.add_api_route("/api/notify/status", notify.status, methods=["GET"])
     app.add_api_route("/api/notify/list", lambda n=50: {"ok": True, "items": notify.recent(int(n))}, methods=["GET"])
@@ -301,7 +343,7 @@ def create_app(plugins_dir: Path | str | None = None, web_dir: Path | str | None
         res.setdefault("status", "queued" if res.get("ok") else "failed")
         return JSONResponse(res)
 
-    _BRIDGE_STATUS = {"RUN_NOT_FOUND": 404, "SLOT_BUSY": 409, "CONFLICT": 409, "FORMAL_REVIEW_EXISTS": 409, "CONTENT_SHRINK_GUARD": 409, "HOST_UNAVAILABLE": 503}
+    _BRIDGE_STATUS = {"RUN_NOT_FOUND": 404, "AGENT_NOT_FOUND": 404, "SLOT_BUSY": 409, "CONFLICT": 409, "FORMAL_REVIEW_EXISTS": 409, "CONTENT_SHRINK_GUARD": 409, "HOST_UNAVAILABLE": 503}
 
     async def _bridge_call(fn: Any, *args: Any, ro_msg: str | None = None, block_blind: bool = False) -> JSONResponse:
         if ro_msg and sim_clock.is_replay(): return _sim_ro_resp(ro_msg)
@@ -329,21 +371,43 @@ def create_app(plugins_dir: Path | str | None = None, web_dir: Path | str | None
         async def _ep(request: Request) -> JSONResponse: return await _run_json_post(request, fn, ro_msg, to_thread=to_thread)
         return _ep
 
+    def _srv_port(req: Request) -> int | None:
+        srv = req.scope.get("server")
+        return int(srv[1]) if isinstance(srv, (tuple, list)) and len(srv) >= 2 and srv[0] != "testserver" and srv[1] else (int(req.url.port) if req.url.port else None)
+
+    async def _bridge_json_post(request: Request, fn: Any, ro_msg: str, *, pass_port: bool = False, optional_body: bool = False) -> JSONResponse:
+        if sim_clock.is_replay(): return _sim_ro_resp(ro_msg)
+        body, err = (dict(await _json_opt(request) or {}), None) if optional_body else await _json_dict(request)
+        if err is not None or body is None: return err or _err_resp("需要 JSON 对象")
+        return await (_bridge_call(fn, body, _srv_port(request)) if pass_port else _bridge_call(fn, body))
+
     @app.get("/api/ai/hosts")
     async def ai_hosts_get() -> JSONResponse: return await _bridge_call(ai_review.get_hosts_snapshot)
 
     @app.post("/api/ai/hosts/select")
-    async def ai_hosts_select(request: Request) -> JSONResponse:
-        if sim_clock.is_replay(): return _sim_ro_resp("回放态禁止修改 AI 宿主偏好")
-        body, err = await _json_dict(request)
-        return err if err is not None else await _bridge_call(ai_review.select_host_and_locator, body)
+    async def ai_hosts_select(request: Request) -> JSONResponse: return await _bridge_json_post(request, ai_review.select_host_and_locator, "回放态禁止修改 AI 宿主偏好")
+
+    @app.post("/api/ai/hosts/pair/init")
+    async def ai_hosts_pair_init(request: Request) -> JSONResponse: return await _bridge_json_post(request, ai_review.init_host_pairing, "回放态禁止初始化 AI 宿主配对", pass_port=True, optional_body=True)
+
+    @app.post("/api/ai/hosts/pair/claim")
+    async def ai_hosts_pair_claim(request: Request) -> JSONResponse: return await _bridge_json_post(request, ai_review.claim_host_pairing, "回放态禁止申请接入 AI 宿主")
+
+    @app.post("/api/ai/hosts/pair/confirm")
+    async def ai_hosts_pair_confirm(request: Request) -> JSONResponse: return await _bridge_json_post(request, ai_review.confirm_host_pairing, "回放态禁止确认挂载 AI 宿主", pass_port=True)
+
+    @app.post("/api/ai/hosts/pair/clipboard")
+    async def ai_hosts_pair_clipboard(request: Request) -> JSONResponse: return await _bridge_json_post(request, ai_review.clipboard_host_pairing, "回放态禁止剪贴板挂载 AI 宿主")
+
+    @app.delete("/api/ai/hosts/{agent_key:path}")
+    async def ai_hosts_delete(agent_key: str) -> JSONResponse: return await _bridge_call(ai_review.delete_registered_host, agent_key, ro_msg="回放态禁止解绑 AI 宿主")
 
     @app.post("/api/ai/runs")
     async def ai_runs_create(request: Request) -> JSONResponse:
         if ai_ask.is_blind_replay(): return JSONResponse({"ok": False, "error": "sim_blind_blocked", "detail": "双盲训练模式禁止调用 AI，避免剧透历史走势"}, status_code=409)
         if sim_clock.is_replay(): return _sim_ro_resp("回放态禁止派发 AI 工单")
         body, err = await _json_dict(request)
-        return err if err is not None else await _bridge_call(ai_review.dispatch_bridge_run, body)
+        return err if err is not None else await _bridge_call(ai_review.dispatch_bridge_run, body, _srv_port(request))
 
     @app.get("/api/ai/runs/{run_id}")
     async def ai_runs_get(run_id: str) -> JSONResponse: return await _bridge_call(ai_review.poll_bridge_run, run_id)
@@ -359,6 +423,12 @@ def create_app(plugins_dir: Path | str | None = None, web_dir: Path | str | None
     def ai_review_prompt(date: str = "") -> JSONResponse:
         if ai_ask.is_blind_replay(): return JSONResponse({"ok": False, "error": "sim_blind_blocked", "detail": "双盲训练模式禁止读取实盘复盘包"}, status_code=409)
         try: return JSONResponse(ai_review.build_review_prompt_bundle(date or None))
+        except Exception as exc: return _err_resp(str(exc))  # noqa: BLE001
+
+    @app.get("/api/ai/concept/prompt")
+    def ai_concept_prompt(mode: str = "master", concept_name: str = "", date: str = "") -> JSONResponse:
+        if ai_ask.is_blind_replay(): return JSONResponse({"ok": False, "error": "sim_blind_blocked", "detail": "双盲训练模式禁止读取实盘概念追踪包"}, status_code=409)
+        try: return JSONResponse(ai_concept.build_concept_prompt_bundle(mode=mode, concept_name=concept_name, date=date or None))
         except Exception as exc: return _err_resp(str(exc))  # noqa: BLE001
 
     app.include_router(ai_ask.router)
@@ -506,7 +576,7 @@ def create_app(plugins_dir: Path | str | None = None, web_dir: Path | str | None
         if sim_ctx is None or sim_ctx.mode != "replay":
             return await call_next(request)
         norm_path = path.rstrip("/")
-        if norm_path in _SIM_BLOCKED_CONTROL_PATHS or (request.method in {"POST", "PUT", "DELETE", "PATCH"} and norm_path.startswith("/api/ai/runs/")):
+        if norm_path in _SIM_BLOCKED_CONTROL_PATHS or (request.method in {"POST", "PUT", "DELETE", "PATCH"} and (norm_path.startswith("/api/ai/runs/") or norm_path.startswith("/api/ai/hosts/"))):
             return _sim_ro_resp("回放态禁止触发实盘控制面操作")
         tok = sim_clock.set_sim_context(sim_ctx)
         try:

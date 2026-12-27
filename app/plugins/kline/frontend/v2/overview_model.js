@@ -1,8 +1,8 @@
 /**
  * K线 v2 右侧「概览」四层决策模型、大霄×PEG 交叉印章索引与回放防未来隔离（纯 ESM，零 DOM 依赖，零裸色值）。
  */
-import { amtLimitPct, isEtfCode, isGlobalIndex, isMarketIndex, isStockCode, isTiIndex } from './store.js?v=0.9.72';
-import { fmt, fmtPct, num } from './theme.js?v=0.9.72';
+import { amtLimitPct, isEtfCode, isGlobalIndex, isMarketIndex, isStockCode, isTiIndex } from './store.js?v=0.9.79';
+import { fmt, fmtPct, num } from './theme.js?v=0.9.79';
 
 const DX_SHORT = Object.freeze({ '极品好股': '极品', '优质好股': '优质', '一般好股': '一般', '谨慎观察': '观察', '回避': '回避' });
 const DX_DIMS = Object.freeze([

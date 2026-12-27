@@ -136,6 +136,7 @@ def validate_task_output(
     target_id: str = "",
     baseline_text: str = "",
     force_overwrite: bool = False,
+    concept_dir: Path | None = None,
 ) -> dict[str, Any]:
     policy = get_task_policy(task_type)
     txt = str(content or "").strip()
@@ -152,32 +153,22 @@ def validate_task_output(
         return {"ok": True, "line_count": _effective_line_count(txt)}
 
     if policy.task_type == "concept_master":
-        headings = re.findall(r"^#{2,3}\s+(.+)$", txt, flags=re.M)
-        missing: list[str] = []
-        for label, keys in _CONCEPT_SECTION_GROUPS:
-            if not any(any(k in h for k in keys) for h in headings):
-                missing.append(label)
-        if missing:
-            raise AgentBridgeError(
-                "CONTRACT_VIOLATION",
-                f"概念追踪总表缺少必要分区标题: {'、'.join(missing)}",
-                details={"missing_sections": missing},
-            )
-        orig_lines = _effective_line_count(baseline_text)
-        new_lines = _effective_line_count(txt)
-        if orig_lines >= 20 and not force_overwrite:
-            drop_ratio = (orig_lines - new_lines) / float(orig_lines)
-            if drop_ratio > 0.40:
-                raise AgentBridgeError(
-                    "CONTENT_SHRINK_GUARD",
-                    f"概念总表有效行数从 {orig_lines} 行暴跌至 {new_lines} 行（下降 {drop_ratio * 100:.1f}% > 40%），已触发熔断保护",
-                    details={
-                        "orig_lines": orig_lines,
-                        "new_lines": new_lines,
-                        "drop_ratio": round(drop_ratio, 4),
-                    },
-                )
-        return {"ok": True, "orig_lines": orig_lines, "new_lines": new_lines}
+        from tools.agent_bridge.concept_validate import validate_concept_master_markdown  # noqa: PLC0415
+        return validate_concept_master_markdown(
+            txt,
+            baseline_text=baseline_text,
+            force_overwrite=force_overwrite,
+            concept_dir=concept_dir,
+        )
+
+    if policy.task_type == "concept_card":
+        from tools.agent_bridge.concept_validate import validate_concept_card_markdown  # noqa: PLC0415
+        return validate_concept_card_markdown(
+            txt,
+            target_id=target_id,
+            baseline_text=baseline_text,
+            force_overwrite=force_overwrite,
+        )
 
     if policy.task_type == "ledger_extract":
         try:
@@ -297,7 +288,8 @@ def commit_run_output(
     target_path = Path(target_raw).resolve() if target_raw else None
 
     baseline_text = ""
-    if task_type == "concept_master":
+    eff_concept_dir = (eff_ws / "knowledge" / "概念追踪").resolve()
+    if task_type in ("concept_master", "concept_card"):
         if target_path is not None and target_path.is_file():
             baseline_text = target_path.read_text(encoding="utf-8-sig", errors="replace")
         elif (base_copy := run_dir / "input" / "baseline.md").is_file():
@@ -309,6 +301,7 @@ def commit_run_output(
         target_id=target_id,
         baseline_text=baseline_text,
         force_overwrite=force_overwrite,
+        concept_dir=(eff_concept_dir if task_type == "concept_master" else None),
     )
 
     if policy.commit_mode == "ephemeral_only":
@@ -396,7 +389,20 @@ def commit_run_output(
             "candidate_path": to_posix_path(cand_file),
         }
 
-    atomic_write_text(target_path, cleaned)
+    snapshot_id = ""
+    if task_type in ("concept_master", "concept_card"):
+        from tools.concept.concept_io import concept_process_lock, create_concept_snapshot  # noqa: PLC0415
+        with concept_process_lock(eff_concept_dir / "_data", name="concept_commit", timeout_s=12.0):
+            snap = create_concept_snapshot(
+                [target_path],
+                eff_concept_dir / "_data" / "snapshots",
+                reason=f"commit:{task_type}:{run_id}",
+                base_root=eff_concept_dir,
+            )
+            snapshot_id = str(snap.get("snapshot_id") or "")
+            atomic_write_text(target_path, cleaned)
+    else:
+        atomic_write_text(target_path, cleaned)
     new_sha = compute_file_sha256(target_path)
     sidecar_committed = _commit_sidecar_alerts(run_dir, run)
     run.update({
@@ -404,6 +410,7 @@ def commit_run_output(
         "base_sha256": new_sha,
         "committed_path": to_posix_path(target_path),
         "committed_sha256": new_sha,
+        "snapshot_id": snapshot_id,
         "sidecar_committed": sidecar_committed,
         "error_code": "",
         "error": "",
@@ -419,5 +426,6 @@ def commit_run_output(
         "target_id": target_id,
         "committed_path": to_posix_path(target_path),
         "committed_sha256": new_sha,
+        "snapshot_id": snapshot_id,
         "sidecar_committed": sidecar_committed,
     }

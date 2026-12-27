@@ -355,3 +355,26 @@ def test_p1_fixes_windows_cmd_parens_terminal_commit_and_custom_skill_guard(tmp_
                 config_path=b / "host.json", which_fn=lambda n, _p=str(cmd_f): _p if n == "claude" else None,
             )
             assert run_win["ok"] and run_win["status"] == "COMMITTED", f"Windows .cmd failed under {folder}: {run_win}"
+
+
+def test_probe_hana_uses_cold_start_timeout(tmp_path: Path) -> None:
+    from tools.agent_bridge.hosts import HANA_PROBE_TIMEOUT_S, _probe_hana
+
+    hana_home = tmp_path / ".hanako"
+    _write_hana_info(hana_home, port=19877, pid=4242)
+    seen_timeouts: list[float] = []
+
+    def _slow_ok_get(url: str, *, headers: dict[str, str], timeout: float) -> _FakeResp:
+        seen_timeouts.append(timeout)
+        assert url.endswith("/api/agents") and headers["Authorization"] == "Bearer tok_test_123"
+        return _FakeResp(200, {"agents": [{"id": "exec-helper", "name": "极简助手"}]})
+
+    assert HANA_PROBE_TIMEOUT_S >= 5.0
+    entry = _probe_hana(hana_home=hana_home, pid_checker=lambda pid: pid == 4242, http_get=_slow_ok_get)
+    assert entry["available"] is True and seen_timeouts == [HANA_PROBE_TIMEOUT_S]
+
+    def _timeout_get(url: str, *, headers: dict[str, str], timeout: float) -> _FakeResp:
+        raise TimeoutError(f"timed out after {timeout}s")
+
+    err_entry = _probe_hana(hana_home=hana_home, pid_checker=lambda pid: pid == 4242, http_get=_timeout_get)
+    assert err_entry["available"] is False and "无法直连本机 HANA 服务" in err_entry["reason"]

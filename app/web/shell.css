@@ -160,6 +160,8 @@ body{font-size:0.875rem;line-height:var(--d-rowh,1.6)}
 .dr-ops-row .btn{flex:1 1 0;white-space:nowrap;text-align:center;padding:7px 8px}
 .hint{font-size:0.72rem;color:var(--dim);margin-top:6px;line-height:1.6}
 .msg{font-size:0.75rem;color:var(--dim);margin-top:8px;min-height:16px}
+.dr-ver-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.dr-ver-copy{padding:2px 8px;font-size:0.7rem;min-height:22px;line-height:1.2}
 .msg:empty,.hint:empty,.stat .dd.f-unknown,.sim-hud{display:none}
 .msg.err{color:var(--up-ink,var(--up))}
 .msg.ok{color:var(--down-ink,var(--down))}

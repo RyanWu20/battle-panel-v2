@@ -8,13 +8,13 @@ export const HERO_ZONES = [
   { min: 55, max: 70, key: 'warm', label: '偏热', rawLabel: '偏热', colorVar: '--temp-hot', desc: '主线加速期' },
   { min: 70, max: 100, key: 'hot', label: '过热', rawLabel: '亢奋', colorVar: '--temp-very-hot', desc: '高位亢奋期' },
 ];
-export const EMOTION_WINDOW = 60, PANIC_WINDOW = 250, PCT_MIN_SAMPLE = 5, BREAK_FALLBACK = '20261029';
+export const EMOTION_WINDOW = 60, PANIC_WINDOW = 250, HISTORY_FETCH_DAYS = 250, PCT_MIN_SAMPLE = 5, BREAK_FALLBACK = '20261029';
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const TEMP_TIERS = [[70, 'hot', '--temp-very-hot'], [55, 'warm', '--temp-hot'], [40, 'mid', '--temp-warm'], [25, 'cool', '--temp-mid'], [-Infinity, 'cold', '--temp-cool']];
 const DIM_ITEM_SHORT = {
   up_ratio: '上涨占比', zt_total: '涨停家数', dt_total: '跌停家数', median_pct: '全A中位', height: '最高板', lb2plus: '连板数',
-  promotion: '晋级率', burst: '炸板率', amount: '量能比', main_ratio: '主力资金', dragon: '龙虎榜', margin_net: '两融净买',
+  promotion: '晋级率', burst: '炸板率', pm_fade: '昨板承接', amount: '量能比', main_ratio: '主力资金', dragon: '龙虎榜', margin_net: '两融净买',
   northbound: '北向资金', dev20: 'MA20偏离', dev60: 'MA60偏离', gap250: '距250日高',
 };
 const DIM_ITEM_DIGITS = { zt_total: 0, dt_total: 0, height: 0, lb2plus: 0 };
@@ -52,18 +52,56 @@ export function splitSegments(points, breakDate) {
   return out;
 }
 
-export function decide(score, panic, opts) {
-  const s = num(score), p = num(panic);
-  if (s === null) return { key: 'wait', label: '缺读数', why: '情绪指数缺失，不出判定' };
-  if (s < 25) {
-    if (opts && opts.liveEarly) return { key: 'wait', label: '早盘观察', why: '早盘初期（09:30–09:45）样本波动较大，暂不触发冰点硬警报，待 09:45 后确认' };
-    if (p !== null && p < 25) return { key: 'wait', label: '等信号', why: `冰点共振：情绪指数 ${s.toFixed(2)} 与恐慌广度 ${p.toFixed(1)} 同日都 <25，等止跌与放量确认，不接飞刀` };
-    return { key: 'hold', label: '不加仓', why: `情绪指数 ${s.toFixed(2)} < 25（冰点档），等止跌信号再谈仓位` };
+export function isPanicRightTurn(currPanic, prevPanic) {
+  const p = num(currPanic), prevP = num(prevPanic);
+  return prevP !== null && p !== null && prevP < 10 && p >= 10 && (p - prevP) >= 12;
+}
+
+export function decide_v2(score, panic, opts = {}) {
+  const s = num(score), p = num(panic), o = opts || {};
+  const amv = String(o.amvState || ''), amr = num(o.amtRatio), prevP = num(o.prevPanic), pos = num(o.posScore), liveEarly = Boolean(o.liveEarly);
+  const isRightTurn = isPanicRightTurn(p, prevP);
+  if (s === null) return { key: 'wait', label: '缺读数', refCap: null, why: '情绪指数缺失，不出判定' };
+  if (s < 25 && liveEarly) return { key: 'wait', label: '早盘观察', refCap: null, why: '早盘初期（09:30–09:45）样本波动较大，暂不触发冰点硬警报，待 09:45 后确认' };
+  if (p !== null && p < 10 && (amr === null || amr < 1.0)) {
+    return { key: 'wait', label: '等放量出清', refCap: '0%', why: '恐慌广度 <10 极冰且未放量（量比 <1.0），连续缩量极冰禁接飞刀，等放量或次日右拐确认' };
   }
-  if (p !== null && p >= 70) return { key: 'hold', label: '不加仓', why: `恐慌广度 ${p.toFixed(1)} ≥ 70（乐观/过热档），高位不接力` };
-  return s < 55
-    ? { key: 'struct', label: '做结构', why: `情绪指数 ${s.toFixed(2)} 在中性偏冷区间，只做有承接的结构，不做扩散` }
-    : { key: 'struct', label: '做结构', why: `情绪指数 ${s.toFixed(2)} ≥ 55（偏热档），持股为主、不追高` };
+  const volOut = (p !== null && p < 10 && amr !== null && amr >= 1.0), rtProbe = (isRightTurn && (p === null || p < 70));
+  const posLowProbe = (pos !== null && pos < 15 && s < 25 && p !== null && p >= 10 && p < 70);
+  if (s < 25 && p !== null && p < 25 && !rtProbe && !posLowProbe && !volOut) {
+    return { key: 'wait', label: '等止跌信号', refCap: '0%', why: '情绪与恐慌广度双双 <25 且未见放量/右拐确认，观望等待止跌' };
+  }
+  if (volOut || rtProbe || posLowProbe) {
+    const pWhy = (volOut || rtProbe)
+      ? '极冰放量出清（量比 ≥1.0）或广度右拐脱离（Δ≥12），仅围绕率先回流核心轻仓试错，不追后排'
+      : '指数位置极低（<15）叠加情绪冰点且广度已脱离极冰（10–70），仅围绕抗跌核心轻仓试错，不追后排';
+    return { key: 'probe', label: '试错修复', refCap: '40%–50%', why: pWhy };
+  }
+  if (amv === '空' && ((p !== null && p >= 70) || (pos !== null && pos > 85) || s < 25)) {
+    return { key: 'hold', label: '控仓防守', refCap: '0%–20%', why: '全A AMV 处空头体制，广度脉冲 ≥70 或情绪冰点均属逆风区间，严控仓位不追涨加仓' };
+  }
+  if (p !== null && p >= 90) {
+    return { key: 'lock', label: '锁盈防剧震', refCap: '50%–60%', why: '恐慌广度 ≥90 进入极度亢奋高波动区（历史尾部回撤显著放大），持仓去弱留强锁盈，禁早盘追高开新仓' };
+  }
+  if (amv === '多' && p !== null && p >= 70 && s >= 45) {
+    return { key: 'trend', label: '顺风持股', refCap: '80%–100%', why: '全A AMV 多头 + 广度 70–90 顺风主升区：底仓顺势持有，忌次晨大幅高开追涨，只看分歧承接' };
+  }
+  if (amv !== '多' && p !== null && p >= 70) {
+    return { key: 'hold', label: '高位禁追高', refCap: '50%', why: '恐慌广度 ≥70（AMV 体制未就绪），持仓不盲目追高接力' };
+  }
+  if (s < 25) return { key: 'hold', label: '控仓观察', refCap: '0%–20%', why: `情绪指数 ${s.toFixed(2)} < 25（冰点档），等止跌确认再谈仓位` };
+  if (amv === '多') {
+    return s >= 55
+      ? { key: 'struct', label: '做主线结构', refCap: '60%–80%', why: `全A AMV 多头且情绪指数 ${s.toFixed(2)} ≥ 55，持股为主、汰弱留强` }
+      : { key: 'struct', label: '做分歧结构', refCap: '50%–60%', why: `全A AMV 多头体制内情绪 ${s.toFixed(2)} 分歧温和，优选主线回踩承接` };
+  }
+  return s < 40
+    ? { key: 'struct', label: '控仓做核心', refCap: '20%–30%', why: `情绪指数 ${s.toFixed(2)} 处中性偏冷区间，只做有硬逻辑承接的结构，不做扩散` }
+    : { key: 'struct', label: '均衡做结构', refCap: '30%–50%', why: `情绪指数 ${s.toFixed(2)} 处轮动区间，控仓聚焦前排，不追日内一致高潮` };
+}
+
+export function decide(score, panic, opts) {
+  return decide_v2(score, panic, opts);
 }
 
 export function bandOf(score) {

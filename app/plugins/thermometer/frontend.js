@@ -1,7 +1,7 @@
 // 情绪温度计 · 前端入口（projects/panel-v2，import 期零 DOM 副作用）
 import { injectStyle } from './frontend/css.js';
 import {
-  EMOTION_WINDOW, num, pctRank, burstRate, splitSegments, decide, bandOf,
+  EMOTION_WINDOW, HISTORY_FETCH_DAYS, num, pctRank, burstRate, splitSegments, decide, decide_v2, isPanicRightTurn, bandOf,
   heroZoneOf, buildGaugeGeometry, buildDimRulerModel, buildPrevComparisonModel,
   normDate8, fmtSignedPct, resolveLiveState, el,
 } from './frontend/helpers.js';
@@ -9,7 +9,7 @@ import { extractZtLiveProgress, resolveBurstState } from './frontend/live_panels
 import { renderThermometer } from './frontend/sections.js';
 
 export {
-  num, pctRank, burstRate, splitSegments, decide, bandOf,
+  HISTORY_FETCH_DAYS, num, pctRank, burstRate, splitSegments, decide, decide_v2, isPanicRightTurn, bandOf,
   heroZoneOf, buildGaugeGeometry, buildDimRulerModel, buildPrevComparisonModel,
   normDate8, fmtSignedPct, resolveLiveState, extractZtLiveProgress, resolveBurstState,
   snapshotSignature, buildGuideModel,
@@ -115,11 +115,12 @@ export default {
           root.textContent = ''; root.append(bar, box);
         }
         try {
-          let emotion = null, panic = null, meta = null, emotionErr = null, panicErr = null;
+          let emotion = null, panic = null, meta = null, regime = null, emotionErr = null, panicErr = null;
           await Promise.all([
-            ctx.api.get('/api/p/emotion/payload?history_days=' + EMOTION_WINDOW).then((v) => { emotion = v; }).catch((e) => { emotionErr = e; }),
+            ctx.api.get('/api/p/emotion/payload?history_days=' + HISTORY_FETCH_DAYS).then((v) => { emotion = v; }).catch((e) => { emotionErr = e; }),
             ctx.api.get('/api/panic').then((v) => { panic = v; }).catch((e) => { panicErr = e; }),
             ctx.api.get('/meta').then((v) => { meta = v; }).catch(() => { meta = null; }),
+            ctx.api.get('/api/p/amv/regime').then((v) => { regime = v; }).catch(() => { regime = null; }),
           ]);
           if (!alive || seq !== loadSeq) { if (!alive) clearPoll(); return; }
 
@@ -145,16 +146,23 @@ export default {
           if (!today) {
             clearPoll(); root.textContent = '';
             root.append(bar, el('div', 'thm-msg',
-              `情绪指数取不到，本页不出读数（缺数据不填 0）。\n接口：GET /api/p/emotion/payload?history_days=60\n原因：${emotionErr ? String(emotionErr.message || emotionErr) : '返回里没有 today'}\n补数据：检查 data/track_pool.db::sentiment 是否有 ts='close' 行，或检查 kline 日线与 stock_names.json；新用户请先在引导页 /setup 执行「19 步联网初始化」或在右下角托盘点击「立即执行盘后日更」。`));
+              `情绪指数取不到，本页不出读数（缺数据不填 0）。\n接口：GET /api/p/emotion/payload?history_days=${HISTORY_FETCH_DAYS}\n原因：${emotionErr ? String(emotionErr.message || emotionErr) : '返回里没有 today'}\n补数据：检查 data/track_pool.db::sentiment 是否有 ts='close' 行，或检查 kline 日线与 stock_names.json；新用户请先在引导页 /setup 执行「19 步联网初始化」或在右下角托盘点击「立即执行盘后日更」。`));
             return mountGuideBar(buildGuideModel(meta, dims, null));
           }
-          const hist = (emotion.history || []).slice(-EMOTION_WINDOW), pdates = Object.fromEntries(((panic && panic.series) || []).map((p) => [p.date, p]));
+          const fullHist = Array.isArray(emotion.history) ? emotion.history : [], hist = fullHist.slice(-EMOTION_WINDOW);
+          const pdates = {};
+          for (const p of ((panic && panic.series) || [])) {
+            if (p && p.date) { pdates[p.date] = p; const k8 = normDate8(p.date); if (k8) pdates[k8] = p; }
+          }
           if (panic && normDate8(panic.trade_date) === normDate8(today.date) && num(panic.value) !== null) {
-            [today.date, panic.trade_date].filter(Boolean).forEach((d) => { pdates[d] = { ...(pdates[d] || {}), date: d, value: panic.value }; });
+            const pRatio = panic.volume ? num(panic.volume.ratio) : null;
+            [today.date, panic.trade_date, normDate8(today.date)].filter(Boolean).forEach((d) => {
+              pdates[d] = { ...(pdates[d] || {}), date: d, value: panic.value, ...(pRatio !== null ? { amount_ratio: pRatio } : {}) };
+            });
           }
           const prev = hist.length > 1 ? hist[hist.length - 2] : null, live = resolveLiveState(emotion, today);
           hasPainted = true;
-          activeCleanup = renderThermometer({ root, bar, stamp, hint, d: { emotion, panic, meta, today, hist, prev, pdates, panicErr, dims, dimsErr }, calm: () => { if (activeCleanup) { activeCleanup(); activeCleanup = null; } } });
+          activeCleanup = renderThermometer({ root, bar, stamp, hint, d: { emotion, panic, meta, regime, today, hist, fullHist, prev, pdates, panicErr, dims, dimsErr }, calm: () => { if (activeCleanup) { activeCleanup(); activeCleanup = null; } } });
           mountGuideBar(buildGuideModel(meta, dims, today));
           syncPollTimer(Boolean(live.isLive || live.livePhase === 'PREOPEN'));
           if (manual) emitToast(live.isLive ? '情绪温度计已刷新（实时）' : '情绪温度计已刷新');
@@ -167,7 +175,12 @@ export default {
       await load();
     },
     async refresh() { if (this._thm && typeof this._thm.load === 'function') await this._thm.load({ silent: true }); },
-    async onSimClockChange(ev) { if (ev && (ev.dateChanged || ev.revealChanged) && this._thm && typeof this._thm.load === 'function') await this._thm.load({ silent: true }); },
+    async onSimClockChange(ev) {
+      const pitTier = (t) => (!t ? -1 : (t >= '17:30:00' ? 2 : (t >= '15:00:00' ? 1 : 0)));
+      const curT = ev && ev.session && ev.session.as_of_time, prevT = ev && ev.prev && ev.prev.as_of_time;
+      const pitChanged = Boolean(curT && prevT && pitTier(curT) !== pitTier(prevT));
+      if (ev && (ev.dateChanged || ev.revealChanged || pitChanged) && this._thm && typeof this._thm.load === 'function') await this._thm.load({ silent: true });
+    },
     async unmount() { if (this._thm) { this._thm.dispose(); this._thm = null; } if (activeCleanup) { activeCleanup(); activeCleanup = null; } },
   }],
 };

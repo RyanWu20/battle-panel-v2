@@ -48,10 +48,11 @@ def resolve_locator_dir(
 
 
 def _build_thin_skill_md(locator_json_posix: str, skill_source_posix: str, port: int) -> str:
+    # 保持 <=30 行薄门牌：只写触发词、契约直读路径与 concept_cli 原子入口，不内嵌业务规则正文。
     lines = [
         "---",
         "name: battle-panel",
-        "description: BattlePanel 极轻路由门牌（指向随面板热更的内置只读权威契约）。",
+        "description: BattlePanel 极轻路由门牌（概念追踪、新建概念、观察池、每日复盘、个股随手问）。",
         "---",
         "",
         f"<!-- {LOCATOR_MARKER} -->",
@@ -61,8 +62,9 @@ def _build_thin_skill_md(locator_json_posix: str, skill_source_posix: str, port:
         "",
         f"1. 读取 `{locator_json_posix}` 获取面板 `launcher.json` 与端口（默认 `{port}`）。",
         f"2. 直读内置权威契约源：`{skill_source_posix}/SKILL.md`。",
-        "3. 按工单 `task.md` 指定路径读取对应 `references/*.md`，仅写入工单 `output/`。",
-        "4. 严禁复制全量技能目录或直接覆写生产数据库。",
+        "3. 有工单按 `task.md` 指定路径读取 `references/*.md`，并仅写入工单 `output/`。",
+        f"4. 无工单口头触发（如盘中关注/新建概念）时直读 `{skill_source_posix}/references/concept-tracker.md` + `{skill_source_posix}/references/concept-sop.md`，并经 `{to_posix_path(PANEL_V2_DIR / 'tools' / 'concept' / 'concept_cli.py')}` 原子过检落盘。",
+        "5. 严禁复制全量技能目录、裸写总表或直接覆写生产数据库。",
     ]
     return "\n".join(lines) + "\n"
 

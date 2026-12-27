@@ -1,6 +1,7 @@
 /** K线 v2 副图内联图例层与主图 HUD 实时数值提取器（纯 ESM，零裸色值，Node 可导入）。 */
-import { esc, fmt, mkEl, num } from './theme.js?v=0.9.72';
-import { calcYellowWhite, isNeedleSignal } from './indicators_calc.js?v=0.9.72';
+import { esc, fmt, mkEl, num } from './theme.js?v=0.9.79';
+import { calcYellowWhite, isNeedleSignal } from './indicators_calc.js?v=0.9.79';
+import { summarizeSkeletonHud } from './skeleton_calc.js?v=0.9.79';
 
 const fmtYi = (v) => { const n = num(v); if (n == null) return '—'; const a = Math.abs(n); return a >= 1e8 ? (n / 1e8).toFixed(2) + '亿' : (a >= 1e4 ? (n / 1e4).toFixed(1) + '万' : n.toFixed(0)); };
 const fmtSignedYi = (v) => { const n = num(v); return n == null ? '—' : ((n > 0 ? '+' : '') + fmtYi(n)); };
@@ -17,17 +18,28 @@ export function reconcileAmvMa(bars) {
     return ((v != null && win.length === 10) ? Number((win.reduce((a, x) => a + x, 0) / 10).toFixed(2)) : null) ?? b?.amvMa ?? null;
   });
 }
+export function resolveDefaultTrendVis(main) {
+  const m = main || {}, skOn = Boolean(m.skeleton?.enabled), dt = m.defaultTrend || {}, dtL = dt.lines || [];
+  return { showY: !skOn && dt.enabled !== false && dtL[0]?.visible !== false, showW: !skOn && dt.enabled !== false && dtL[1]?.visible !== false };
+}
 export function buildCandleHudIndicators(ind, idx) {
-  const o = ind || {}, len = Array.isArray(o.yellow) ? o.yellow.length : (Array.isArray(o.white) ? o.white.length : 0);
+  const o = ind || {}, len = Array.isArray(o.closes) ? o.closes.length : (Array.isArray(o.yellow) ? o.yellow.length : (Array.isArray(o.white) ? o.white.length : 0));
   const i = (idx == null || idx < 0 || idx >= len) ? (len - 1) : idx;
-  if (i < 0) return { yellow: null, white: null, ma: [], ma2: [], boll: null, supertrend: null, chanlun: null, struct: null };
+  if (i < 0) return { yellow: null, white: null, ma: [], ma2: [], boll: null, supertrend: null, chanlun: null, struct: null, skeleton: null };
   const mapMa = (a) => (Array.isArray(a) ? a.map((sp) => ({ label: sp.label || '', color: sp.color || 'var(--accent)', val: num(sp.values?.[i]) })) : []), dir = o.supertrend?.dir?.[i];
+  const skHud = o.skeleton ? summarizeSkeletonHud(o.skeleton, i, len, num(o.closes?.[i])) : null;
+  if (skHud && !skHud.isHist && o.fusedStruct) {
+    const hudTags = (o.fusedStruct.resonances || []).map((r) => ({ tag: r.tag, price: r.price }));
+    (o.fusedStruct.targets || []).forEach((tg) => { if (!tg.isRes) hudTags.push({ tag: tg.hudTag, price: tg.price }); });
+    if (hudTags.length) skHud.resonances = hudTags;
+  }
   return {
     yellow: num(o.yellow?.[i]), white: num(o.white?.[i]), ma: mapMa(o.ma), ma2: mapMa(o.ma2),
     boll: o.boll ? { up: num(o.boll.up?.[i]), mid: num(o.boll.mid?.[i]), dn: num(o.boll.dn?.[i]) } : null,
     supertrend: Array.isArray(o.supertrend?.dir) ? { dir, val: num(dir === 1 ? o.supertrend.lower?.[i] : o.supertrend.upper?.[i]) } : null,
     chanlun: o.chanlun ? { pens: o.chanlun.pens?.length || 0, segs: o.chanlun.segs?.length || 0 } : null,
     struct: o.struct?.summary ? { ...o.struct.summary, isHist: i < len - 1 } : null,
+    skeleton: skHud,
   };
 }
 export function buildSubLegendRows(snap) {

@@ -467,3 +467,39 @@ def test_portable_engine_with_bundled_model_and_sqlite(tmp_path):
         assert 0.0 <= float(r["best_score"]) <= 100.0
         assert r["float_mv_yi"] is not None and r["float_mv_yi"] > 0.0
         assert set(r["rulers"].keys()) == set(STRATEGIES)
+        assert "structure_type" in r and "cap_reasons" in r and "raw_model_score" in r
+
+
+def test_purification_caps_small_doji_exempt_and_hygiene_zero_leakage():
+    """验证 2026-12-27 完美图提纯：零泄漏、缩量小十字星豁免、惯犯蜈蚣/无N型硬封顶、防100%虚高。"""
+    from tools.perfect_chart.hygiene import diagnose_candles_and_centipede, purify_perfect_chart_score
+
+    # 1) 物理截断零泄漏覆盖 meta["dims_5d"] / dirty_flags / structure_type
+    o, h, l, c, v = _synth_uptrend(220, seed=31)
+    ser_full = compute_zg_series(o, h, l, c, v)
+    for cut in (140, 175, 210):
+        _, _, m_f = extract_window_and_geo(ser_full, cut, code6="600366")
+        ser_t = compute_zg_series(o[: cut + 1], h[: cut + 1], l[: cut + 1], c[: cut + 1], v[: cut + 1])
+        _, _, m_t = extract_window_and_geo(ser_t, cut, code6="600366")
+        assert m_f["dims_5d"] == m_t["dims_5d"]
+        assert m_f["dirty_flags"] == m_t["dirty_flags"]
+        assert m_f["structure_type"] == m_t["structure_type"]
+
+    # 2) 缩量小十字星绝不误标蜈蚣毛刺
+    n = 150
+    o2, h2, l2, c2 = np.full(n, 10.0), np.full(n, 10.08), np.full(n, 9.92), np.full(n, 10.01)
+    v2 = np.full(n, 1_000_000.0)
+    v2[-10:] = 600_000.0
+    cd = diagnose_candles_and_centipede(o2, h2, l2, c2, v2, n - 1, is_20cm=False)
+    assert cd["is_centipede_habit"] is False and cd["candle_clean_score"] >= 80.0
+
+    # 3) 惯犯蜈蚣与无 N 型均被按在 S/A 线以下，反向重炮 <= 45.0，全优图不打 100.0 满格
+    dims_ok = {"趋势双线": 82.0, "N型关键位": 88.0, "逐日量能呼吸": 86.0, "K线干净度": 88.0, "无出货瑕疵": 96.0}
+    sc_rev, _ = purify_perfect_chart_score(99.0, "B1", dims_ok, ["反向重炮30d冷却"], {"has_valid_n_structure": True})
+    assert sc_rev <= 45.0
+    sc_cent, _ = purify_perfect_chart_score(99.0, "B1", dims_ok, ["高位蜈蚣出货"], {"has_valid_n_structure": True})
+    assert sc_cent <= 64.9
+    sc_non, _ = purify_perfect_chart_score(99.0, "BRICK", {**dims_ok, "N型关键位": 30.0}, [], {"has_valid_n_structure": False, "has_tight_box": False})
+    assert sc_non <= 69.9
+    sc_god, rsns = purify_perfect_chart_score(99.0, "B1", dims_ok, [], {"has_valid_n_structure": True, "has_key_k_anchor": True})
+    assert 85.0 <= sc_god <= 97.5 and not rsns

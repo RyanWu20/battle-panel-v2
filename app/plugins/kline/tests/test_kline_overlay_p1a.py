@@ -175,6 +175,8 @@ def test_no_new_backend_routes():
         "/sparks",
         "/dna/{ts_code}",
         "/tianyan/{ts_code}",
+        "/overview/{ts_code}",
+        "/skeleton/{ts_code}",
     }, paths
     be = _src(PLUGIN / "backend.py")
     for bad in ("@router.post", "@router.put", "@router.delete"):

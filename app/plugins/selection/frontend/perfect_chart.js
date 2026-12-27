@@ -77,7 +77,7 @@ export const isPcTrap = (r, S) => !!v6TrapInfo(r, S);
 
 export function buildPcTrafficLight(traffic, meta, refreshing, replay) {
   const t = traffic || {}, panicDoc = t.panic, regimeDoc = t.regime, breadthDoc = t.breadth;
-  const panicRaw = panicDoc && (panicDoc.panic ?? panicDoc.score ?? (panicDoc.latest && panicDoc.latest.panic));
+  const panicRaw = panicDoc && (panicDoc.value ?? panicDoc.panic ?? panicDoc.score ?? (panicDoc.latest && (panicDoc.latest.value ?? panicDoc.latest.panic)));
   const panicVal = panicRaw != null && isFinite(Number(panicRaw)) ? Number(panicRaw) : null;
   const panicState = (panicDoc && (panicDoc.state || (panicDoc.latest && panicDoc.latest.state))) || '';
   const regState = (regimeDoc && regimeDoc.state) || '';
@@ -85,9 +85,16 @@ export function buildPcTrafficLight(traffic, meta, refreshing, replay) {
   let cls = '', light = '择时数据暂缺', desc = '阶段一纯量价形态匹配不受影响';
   if (panicVal != null) {
     if (panicVal >= 70) {
-      cls = regState === '多' ? 'is-green' : 'is-yellow';
-      light = regState === '多' ? '绿灯 · 顺风窗口' : '黄灯 · 广度脉冲';
-      desc = regState === '多' ? '广度温度计 ≥70 且全A AMV 多头（顺风区）' : '广度 ≥70 但全A AMV 未翻多，精选主线控仓';
+      if (regState === '多') {
+        const over90 = panicVal >= 90;
+        cls = over90 ? 'is-yellow' : 'is-green';
+        light = over90 ? '黄灯 · 亢奋防震' : '绿灯 · 顺风窗口';
+        desc = over90 ? '广度 ≥90 极度亢奋（多头去弱留强锁盈，禁追高开新仓）' : '广度 70–90 且全A AMV 多头（顺风持股，忌次晨大幅高开追涨）';
+      } else {
+        cls = 'is-yellow';
+        light = '黄灯 · 广度脉冲';
+        desc = '广度 ≥70 但全A AMV 未翻多，精选主线控仓';
+      }
     } else if (panicVal < 40) {
       cls = 'is-red'; light = '红灯 · 冰点逆风'; desc = '广度温度计 <40（逆风区，谨防盲目抄飞刀）';
     } else {

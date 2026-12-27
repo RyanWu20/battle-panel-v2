@@ -1,10 +1,11 @@
 /**
  * K线 v2 · v6 个股体检抽屉与画布内联胶囊（消费 /api/p/score/hints_map，纯 ESM，零裸色值）。
  */
-import { isStockCode } from './store.js?v=0.9.72';
-import { mountDnaSection } from './dna_section.js?v=0.9.72';
-import { mountPcSection } from './pc_section.js?v=0.9.72';
-import { esc, mkEl, num } from './theme.js?v=0.9.72';
+import { isStockCode } from './store.js?v=0.9.79';
+import { mountDnaSection } from './dna_section.js?v=0.9.79';
+import { mountPcSection } from './pc_section.js?v=0.9.79';
+import { mountSkeletonSection } from './skeleton_section.js?v=0.9.79';
+import { esc, mkEl, num } from './theme.js?v=0.9.79';
 
 const SCOPE_DRAWER = 'drawer_score', SCOPE_HUD = 'hud_score';
 const WAVE_META = Object.freeze({ 1: { cls: 'good', txt: '1波建仓', desc: '第1波·建仓' }, 2: { cls: 'core', txt: '2波鱼身', desc: '第2波·拉升鱼身' }, 3: { cls: 'warn', txt: '3波鱼尾', desc: '第3波·冲刺鱼尾' } });
@@ -128,9 +129,9 @@ export function mountScoreDrawer(containerEl, store, dataCache) {
   const doc = containerEl?.ownerDocument || (typeof document !== 'undefined' ? document : null);
   if (!doc || !containerEl) return { refresh: () => Promise.resolve(null), unmount: () => {} };
   containerEl.textContent = '';
-  const scoreSlot = addEl(doc, containerEl, 'div', 'klv2-sc-slot'), pcSlot = addEl(doc, containerEl, 'div', 'klv2-pc-slot'), dnaSlot = addEl(doc, containerEl, 'div', 'klv2-dna-slot');
-  pcSlot.hidden = true;
-  const pcSec = mountPcSection(pcSlot, store, dataCache), dnaSec = mountDnaSection(dnaSlot, store, dataCache);
+  const scoreSlot = addEl(doc, containerEl, 'div', 'klv2-sc-slot'), skelSlot = addEl(doc, containerEl, 'div', 'klv2-skel-slot'), pcSlot = addEl(doc, containerEl, 'div', 'klv2-pc-slot'), dnaSlot = addEl(doc, containerEl, 'div', 'klv2-dna-slot');
+  skelSlot.hidden = true; pcSlot.hidden = true;
+  const skelSec = mountSkeletonSection(skelSlot, store, dataCache), pcSec = mountPcSection(pcSlot, store, dataCache), dnaSec = mountDnaSection(dnaSlot, store, dataCache);
   let seq = 0, lastKey = '', unmounted = false;
   const sGet = () => store?.get?.() || null, isActive = () => { const s = sGet(); return !!(s?.open && (s.rightDrawerOpen || s.viewMode === 'split') && s.rightDrawerTab === 'score'); };
   const currentCode = () => String(sGet()?.code || '').trim().toUpperCase(), showMsg = (txt) => { scoreSlot.textContent = ''; if (Array.isArray(scoreSlot.children)) scoreSlot.children.length = 0; addEl(doc, scoreSlot, 'div', 'klv2-empty', txt); };
@@ -138,7 +139,9 @@ export function mountScoreDrawer(containerEl, store, dataCache) {
   function load(force) {
     if (unmounted || !isActive()) return Promise.resolve(null);
     const code = currentCode();
-    if (!code || !isStockCode(code)) { lastKey = code; pcSec.clear(); dnaSec.clear(); dnaSlot.hidden = true; showMsg(code ? '非 A 股个股（ETF / 指数 / 板块）暂无 v6 体检' : '未选择标的'); return Promise.resolve(null); }
+    if (!code) { lastKey = ''; skelSec.clear(); pcSec.clear(); dnaSec.clear(); dnaSlot.hidden = true; showMsg('未选择标的'); return Promise.resolve(null); }
+    skelSec.load(code, { force: !!force });
+    if (!isStockCode(code)) { lastKey = code; pcSec.clear(); dnaSec.clear(); dnaSlot.hidden = true; showMsg('非 A 股个股（ETF / 指数 / 板块）暂无 v6 体检'); return Promise.resolve(null); }
     pcSec.load(code, { force: !!force }); dnaSlot.hidden = false; dnaSec.load(code, { force: !!force });
     if (disabledBy404) { showMsg('v6 体检服务未启用'); return Promise.resolve(null); }
     if (!force && lastKey === code && scoreSlot.querySelector('.klv2-sc-hero')) return Promise.resolve(null);
@@ -153,5 +156,5 @@ export function mountScoreDrawer(containerEl, store, dataCache) {
   }
   const unsub = store?.on ? store.on(['open', 'code', 'viewMode', 'rightDrawerOpen', 'rightDrawerTab'], () => { if (!isActive()) dataCache?.abortScope?.(SCOPE_DRAWER); else load(false); }) : () => {};
   load(false);
-  return { refresh: (force) => load(!!force), unmount() { if (unmounted) return; unmounted = true; seq += 1; unsub(); pcSec.unmount(); dnaSec.unmount(); dataCache?.abortScope?.(SCOPE_DRAWER); } };
+  return { refresh: (force) => load(!!force), unmount() { if (unmounted) return; unmounted = true; seq += 1; unsub(); skelSec.unmount(); pcSec.unmount(); dnaSec.unmount(); dataCache?.abortScope?.(SCOPE_DRAWER); } };
 }

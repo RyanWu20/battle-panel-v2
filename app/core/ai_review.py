@@ -2,7 +2,7 @@
 """核心每日复盘提示词工坊与 tools.agent_bridge 无 API 宿主桥接编排。"""
 from __future__ import annotations
 
-import contextlib, datetime as dt, json, os, re, shutil, sqlite3, subprocess, threading, time
+import contextlib, datetime as dt, json, os, re, shutil, sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -21,9 +21,6 @@ _FALLBACK_CANONICAL_SPEC = (
     "每节先给 1–2 句 `> 💡 **本节判断**：...` 短卡，再列 2–4 条简短要点，严禁密密麻麻大段文字墙。"
 )
 _COMPACT_DIGEST_MAX_BYTES = 15000
-_CLI_HOSTS = frozenset({"claude_code", "codex", "gemini_cli"})
-_ACTIVE_CLI_LOCK = threading.Lock()
-_ACTIVE_CLI_PROCS: dict[str, subprocess.Popen[str]] = {}
 
 
 def _extract_canonical_review_spec(daily_md: str) -> str:
@@ -120,12 +117,9 @@ def _norm_date(raw: str | None) -> tuple[str, str]:
 
 
 def _opt_pos_float(val: Any) -> float | None:
-    if val is None or val == "":
-        return None
-    try:
-        return round(f, 4) if (f := float(val)) > 0 else None
-    except (TypeError, ValueError):
-        return None
+    if val is None or val == "": return None
+    try: return round(f, 4) if (f := float(val)) > 0 else None
+    except (TypeError, ValueError): return None
 
 
 def collect_user_pools(target_dash: str) -> dict[str, Any]:
@@ -398,59 +392,68 @@ def build_review_prompt_bundle(date: str | None = None) -> dict[str, Any]:
     }
 
 
-def _bridge_paths() -> tuple[Path, Path, Path, Path]:
-    from tools.agent_bridge.hosts import resolve_host_config_path  # noqa: PLC0415
+def _bridge_paths() -> tuple[Path, Path, Path, Path, Path]:
+    from tools.agent_bridge import resolve_host_config_path, resolve_registry_path  # noqa: PLC0415
     ws, dd, od = _ws_dir(), _data_dir(), _out_dir()
-    return ws, dd, (od / "agent_runs").resolve(), resolve_host_config_path(out_dir=od)
+    cfg = resolve_host_config_path(out_dir=od)
+    return ws, dd, (od / "agent_runs").resolve(), cfg, resolve_registry_path(config_path=cfg, out_dir=od)
 
 
 def _after_commit_hooks(res: dict[str, Any]) -> None:
-    if str(res.get("status") or "").upper() == "COMMITTED" and res.get("task_type") == "daily_review":
-        if callable(inv := get_hook("review.invalidate_scan")):
-            with contextlib.suppress(Exception):
-                inv()
+    if str(res.get("status") or "").upper() != "COMMITTED":
+        return
+    hk = "review.invalidate_scan" if res.get("task_type") == "daily_review" else ("concept.reset_cache" if res.get("task_type") in ("concept_master", "concept_card") else "")
+    if hk and callable(inv := get_hook(hk)):
+        with contextlib.suppress(Exception): inv()
 
 
 def get_hosts_snapshot() -> dict[str, Any]:
     from app.core import ai_mcp  # noqa: PLC0415
-    from tools.agent_bridge import detect_hosts, inspect_thin_locators  # noqa: PLC0415
-    ws, _, _, cfg_path = _bridge_paths()
-    snap = detect_hosts(config_path=cfg_path)
-    loc_map = (inspect_thin_locators(workspace_dir=ws).get("locators") or {})
-    for h in snap["hosts"]:
-        li = loc_map.get(h["id"])
-        h["locator_supported"] = li is not None
-        h["locator_installed"] = bool(li and li.get("installed"))
-        h["locator_dir"] = str((li or {}).get("locator_dir") or "")
-    pref = str(snap.get("preferred_host") or "")
-    active_id = pref or str(snap.get("recommended_host") or "web_ai")
-    active = snap["by_id"].get(active_id) or snap["by_id"]["web_ai"]
-    snap.update({
-        "active_host_id": active_id, "active_host": active,
-        "active_host_available": bool(active.get("available")),
-        "locators": loc_map, "mcp": ai_mcp.mcp_status(),
-    })
-    return snap
-
-
+    from tools.agent_bridge import detect_hosts, enrich_hosts_snapshot  # noqa: PLC0415
+    ws, _, _, cfg_path, reg_path = _bridge_paths()
+    return enrich_hosts_snapshot(detect_hosts(config_path=cfg_path, registry_path=reg_path), workspace_dir=ws, mcp_info=ai_mcp.mcp_status())
 def select_host_and_locator(body: dict[str, Any]) -> dict[str, Any]:
     from tools.agent_bridge import install_thin_locator, remove_thin_locator, save_host_preferences  # noqa: PLC0415
-    ws, _, _, cfg_path = _bridge_paths()
+    ws, _, _, cfg_path, reg_path = _bridge_paths()
     if "host_id" in body or "preferred_host" in body:
         pref = str(body["host_id"] if "host_id" in body else body.get("preferred_host") or "").strip().lower()
-        agent = str(body.get("preferred_hana_agent") or body.get("hana_agent_id") or "").strip()
-        save_host_preferences(pref, preferred_hana_agent=agent, config_path=cfg_path)
-    loc_res: dict[str, Any] | None = None
-    act = str(body.get("locator_action") or ("install" if body.get("install_locator") else ("remove" if body.get("remove_locator") else ""))).strip().lower()
+        save_host_preferences(pref, preferred_hana_agent=str(body.get("preferred_hana_agent") or body.get("hana_agent_id") or "").strip(), config_path=cfg_path, registry_path=reg_path)
+    loc_res, act = None, str(body.get("locator_action") or ("install" if body.get("install_locator") else ("remove" if body.get("remove_locator") else ""))).strip().lower()
     if act in ("install", "remove"):
         lh = str(body.get("locator_host") or body.get("host_id") or body.get("preferred_host") or "").strip().lower()
-        if not lh:
-            lh = str(get_hosts_snapshot().get("active_host_id") or "workbuddy")
+        lh = "hana" if lh.startswith("hana::") else (lh or str(get_hosts_snapshot().get("active_host_id") or "workbuddy"))
         loc_res = install_thin_locator(lh, workspace_dir=ws) if act == "install" else remove_thin_locator(lh, workspace_dir=ws)
     snap = get_hosts_snapshot()
-    if loc_res is not None:
-        snap["locator_result"] = loc_res
+    if loc_res is not None: snap["locator_result"] = loc_res
     return snap
+def init_host_pairing(body: dict[str, Any] | None = None, panel_port: int | None = None) -> dict[str, Any]:
+    from tools.agent_bridge import AgentBridgeError, init_pairing  # noqa: PLC0415
+    b, (_, _, _, cfg_path, reg_path) = (body or {}), _bridge_paths()
+    try: ttl_s = int(b.get("ttl_s") or 180)
+    except (TypeError, ValueError) as exc: raise AgentBridgeError("INVALID_TTL", f"ttl_s 必须是整数秒: {b.get('ttl_s')!r}") from exc
+    return init_pairing(ttl_s=ttl_s, panel_port=panel_port, registry_path=reg_path, config_path=cfg_path)
+
+
+def claim_host_pairing(body: dict[str, Any]) -> dict[str, Any]:
+    from tools.agent_bridge import claim_pairing  # noqa: PLC0415
+    _, _, _, cfg_path, reg_path = _bridge_paths()
+    return claim_pairing(body, registry_path=reg_path, config_path=cfg_path)
+def confirm_host_pairing(body: dict[str, Any], panel_port: int | None = None) -> dict[str, Any]:
+    from tools.agent_bridge import confirm_pairing  # noqa: PLC0415
+    _, _, _, cfg_path, reg_path = _bridge_paths()
+    return confirm_pairing(body, panel_port=panel_port, registry_path=reg_path, config_path=cfg_path)
+def clipboard_host_pairing(body: dict[str, Any]) -> dict[str, Any]:
+    from tools.agent_bridge import pair_via_clipboard  # noqa: PLC0415
+    _, _, _, cfg_path, reg_path = _bridge_paths()
+    return pair_via_clipboard(body, registry_path=reg_path, config_path=cfg_path)
+def delete_registered_host(agent_key: str) -> dict[str, Any]:
+    from tools.agent_bridge import load_host_preferences, remove_registered_agent, save_host_preferences  # noqa: PLC0415
+    _, _, _, cfg_path, reg_path = _bridge_paths()
+    key = str(agent_key or "").strip().lower()
+    prev_pref = str(load_host_preferences(config_path=cfg_path, registry_path=reg_path).get("preferred_host") or "")
+    remove_registered_agent(key, registry_path=reg_path, config_path=cfg_path)
+    if prev_pref == key: save_host_preferences("", config_path=cfg_path, registry_path=reg_path)
+    return {**get_hosts_snapshot(), "removed_agent_key": key}
 
 
 def _build_run_prompt(task_type: str, tier: int, body: dict[str, Any]) -> tuple[str, str, str]:
@@ -465,75 +468,35 @@ def _build_run_prompt(task_type: str, tier: int, body: dict[str, Any]) -> tuple[
         from app.core import ai_ask  # noqa: PLC0415
         _, meta = ai_ask.build_ask_bundle(ask_payload)
         return date_raw, target_id or str(ask_payload.get("code") or ask_payload.get("uid") or meta.get("target_label") or "ask"), (f"{meta['copy_prompt']}\n\n补充要求：{extra}" if extra else str(meta["copy_prompt"]))
+    if task_type in ("concept_master", "concept_card"):
+        from app.core import ai_concept  # noqa: PLC0415
+        return ai_concept.build_concept_run_prompt(task_type, tier, body)
     return date_raw, target_id, extra
 
 
-def _spawn_cli_async(run: dict[str, Any], executable: str, force_overwrite: bool, ws: Path, dd: Path, runs_dir: Path) -> dict[str, Any]:
-    from tools.agent_bridge._common import assert_cwd_not_in_app, now_iso, redact_text  # noqa: PLC0415
-    from tools.agent_bridge.runner import DEFAULT_CLI_TIMEOUT_S, _load_run_safe, _save_run, build_cli_command, prepare_windows_cmd_args  # noqa: PLC0415
-    from tools.agent_bridge import commit_run_output  # noqa: PLC0415
-    run_id, run_dir = str(run["run_id"]), Path(str(run["run_dir"]))
-    assert_cwd_not_in_app(run_dir)
-    cmd = prepare_windows_cmd_args(build_cli_command(str(run["host_id"]), executable, _posix(run_dir)))
-    stdin_text = f"请读取工单文件 {_posix(run_dir / 'task.md')} 并严格按要求执行。\n请把最终完整产物直接写入物理文件：{run['output_path']}（UTF-8 无 BOM）。\n完成后仅输出一句简短确认。\n"
-    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
-    try:
-        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", cwd=str(run_dir), env=env, shell=False)  # noqa: S603
-    except OSError as exc:
-        run.update({"status": "FAILED", "finished_at": now_iso(), "error_code": "CLI_SPAWN_ERROR", "error": redact_text(str(exc), max_len=240)})
-        _save_run(run_dir, run)
-        return {"ok": False, **run}
-    run.update({"status": "RUNNING", "pid": int(proc.pid), "force_overwrite": bool(force_overwrite)})
-    _save_run(run_dir, run)
-    with _ACTIVE_CLI_LOCK: _ACTIVE_CLI_PROCS[run_id] = proc
-
-    def _is_cancelled() -> bool: return str((_load_run_safe(run_dir) or {}).get("status") or "").upper() == "CANCELLED"
-
-    def _wait() -> None:
-        try:
-            try: out_s, err_s = proc.communicate(input=stdin_text, timeout=DEFAULT_CLI_TIMEOUT_S)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                if not _is_cancelled(): run.update({"status": "FAILED", "finished_at": now_iso(), "error_code": "CLI_TIMEOUT", "error": f"CLI 执行超时（>{DEFAULT_CLI_TIMEOUT_S:.0f}s）"}); _save_run(run_dir, run)
-                return
-            if _is_cancelled(): return
-            rc, out_file = int(proc.returncode or 0), Path(str(run["output_path"]))
-            if not out_file.is_file() or out_file.stat().st_size == 0:
-                run.update({"status": "FAILED", "finished_at": now_iso(), "exit_code": rc, "error_code": "CLI_FAILED" if rc != 0 else "OUTPUT_MISSING", "error": f"CLI 未产出物理文件 {out_file.name}（exit={rc}）", "error_detail": redact_text(err_s or out_s or "未生成目标产物文件", max_len=600)}); return _save_run(run_dir, run)
-            _after_commit_hooks(commit_run_output(run_id, allow_formal_overwrite=force_overwrite, runs_dir=runs_dir, workspace_dir=ws, data_dir=dd))
-        except Exception as exc:  # noqa: BLE001
-            if not _is_cancelled(): run.update({"status": "FAILED", "finished_at": now_iso(), "error_code": "CLI_COMMIT_ERROR", "error": redact_text(str(exc), max_len=240)}); _save_run(run_dir, run)
-        finally:
-            with _ACTIVE_CLI_LOCK: _ACTIVE_CLI_PROCS.pop(run_id, None)
-
-    threading.Thread(target=_wait, name=f"bp-cli-{run_id[-6:]}", daemon=True).start()
-    return {"ok": True, **run}
-
-
-def dispatch_bridge_run(body: dict[str, Any]) -> dict[str, Any]:
-    from tools.agent_bridge import create_and_dispatch_run, resolve_active_host  # noqa: PLC0415
+def dispatch_bridge_run(body: dict[str, Any], panel_port: int | None = None) -> dict[str, Any]:
+    from tools.agent_bridge import create_and_dispatch_run, resolve_active_host, spawn_cli_async  # noqa: PLC0415
     from tools.agent_bridge.runner import _save_run  # noqa: PLC0415
-    ws, dd, runs_dir, cfg_path = _bridge_paths()
+    ws, dd, runs_dir, cfg_path, reg_path = _bridge_paths()
     task_type = str(body.get("task_type") or "daily_review").strip().lower()
     req_host = str(body.get("requested_host") or body.get("host_id") or "").strip().lower()
-    host_res = resolve_active_host(req_host, config_path=cfg_path)
-    if not host_res.get("ok"):
-        return host_res
+    host_res = resolve_active_host(req_host, config_path=cfg_path, registry_path=reg_path)
+    if not host_res.get("ok"): return host_res
     host_info = host_res["host"]
     force_overwrite = bool(body.get("force_overwrite") or body.get("overwrite"))
     date_val, target_id, user_prompt = _build_run_prompt(task_type, int(host_info["tier"]), body)
-    is_cli = str(host_info["id"]) in _CLI_HOSTS
+    is_cli = str(host_info.get("call_mode") or "") == "cli"
     res = create_and_dispatch_run(
         task_type, requested_host=host_info["id"], date=date_val,
         concept_name=str(body.get("concept_name") or "").strip(), target_id=target_id,
         user_prompt=user_prompt, workspace_dir=ws, data_dir=dd, runs_dir=runs_dir,
-        config_path=cfg_path, auto_dispatch=not is_cli, auto_commit=True,
-        hana_agent_id=str(body.get("hana_agent_id") or "").strip(),
+        config_path=cfg_path, registry_path=reg_path, panel_port=panel_port, auto_dispatch=not is_cli, auto_commit=True,
+        hana_agent_id=str(body.get("hana_agent_id") or host_info.get("hana_agent_id") or "").strip(),
     )
-    if not res.get("ok"):
-        return res
+    if not res.get("ok"): return res
     if is_cli:
-        return _spawn_cli_async(res, str(host_info["executable"]), force_overwrite, ws, dd, runs_dir)
+        cli_args = (host_info.get("transport") or {}).get("cli_args") or None
+        return spawn_cli_async(res, executable=str(host_info["executable"]), cli_args=cli_args, force_overwrite=force_overwrite, workspace_dir=ws, data_dir=dd, runs_dir=runs_dir, on_committed=_after_commit_hooks)
     if force_overwrite and res.get("run_dir"):
         res["force_overwrite"] = True
         _save_run(Path(str(res["run_dir"])), {k: v for k, v in res.items() if k != "ok"})
@@ -543,7 +506,7 @@ def dispatch_bridge_run(body: dict[str, Any]) -> dict[str, Any]:
 def poll_bridge_run(run_id: str) -> dict[str, Any]:
     from app.core import sim_clock  # noqa: PLC0415
     from tools.agent_bridge import commit_run_output, get_run_status  # noqa: PLC0415
-    ws, dd, runs_dir, _ = _bridge_paths()
+    ws, dd, runs_dir, _, _ = _bridge_paths()
     in_replay = sim_clock.is_replay()
     res = get_run_status(run_id, runs_dir=runs_dir, workspace_dir=ws, data_dir=dd, auto_commit=not in_replay)
     if not in_replay and res.get("error_code") == "FORMAL_REVIEW_EXISTS" and res.get("force_overwrite"):
@@ -559,7 +522,7 @@ def poll_bridge_run(run_id: str) -> dict[str, Any]:
 def commit_bridge_run(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
     from tools.agent_bridge import commit_run_output, get_task_policy  # noqa: PLC0415
     from tools.agent_bridge.runner import _load_run_safe  # noqa: PLC0415
-    ws, dd, runs_dir, _ = _bridge_paths()
+    ws, dd, runs_dir, _, _ = _bridge_paths()
     pasted = body.get("pasted_text") if "pasted_text" in body and body.get("pasted_text") is not None else None
     force = bool(body.get("force_overwrite") or body.get("overwrite"))
     if pasted is None and force:
@@ -567,8 +530,7 @@ def commit_bridge_run(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
         if runs_dir in run_dir.parents and (run_doc := _load_run_safe(run_dir)):
             out_file = run_dir / "output" / get_task_policy(str(run_doc.get("task_type") or "")).output_filename
             cand_file = run_dir / "output" / "candidate.md"
-            if not out_file.is_file() and cand_file.is_file():
-                shutil.copyfile(cand_file, out_file)
+            if not out_file.is_file() and cand_file.is_file(): shutil.copyfile(cand_file, out_file)
     res = commit_run_output(run_id, pasted_text=(str(pasted) if pasted is not None else None), force_overwrite=force, runs_dir=runs_dir, workspace_dir=ws, data_dir=dd)
     _after_commit_hooks(res)
     return res
@@ -576,19 +538,13 @@ def commit_bridge_run(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
 
 def cancel_bridge_run(run_id: str) -> dict[str, Any]:
     from tools.agent_bridge import cancel_run  # noqa: PLC0415
-    from tools.agent_bridge.hosts import read_hana_server_info  # noqa: PLC0415
-    _, dd, runs_dir, _ = _bridge_paths()
-    res = cancel_run(run_id, runs_dir=runs_dir, data_dir=dd)
-    with _ACTIVE_CLI_LOCK: proc = _ACTIVE_CLI_PROCS.pop(str(run_id), None)
-    if proc is not None and proc.poll() is None:
-        with contextlib.suppress(OSError, subprocess.SubprocessError):
-            if os.name == "nt": subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, timeout=3.0, check=False)  # noqa: S603
-            else:
-                proc.terminate()
-                try: proc.wait(timeout=1.5)
-                except subprocess.TimeoutExpired: proc.kill()
-    if res.get("host_id") == "hana" and res.get("session_id") and (info := read_hana_server_info()):
-        with contextlib.suppress(Exception):
-            import httpx  # noqa: PLC0415
-            with httpx.Client(trust_env=False, timeout=2.0) as cli: cli.post(f"{info['base_url']}/api/sessions/{res['session_id']}/abort", headers={"Authorization": f"Bearer {info['token']}"})
-    return res
+    _, dd, runs_dir, _, _ = _bridge_paths()
+    return cancel_run(run_id, runs_dir=runs_dir, data_dir=dd, abort_live=True)
+def prewarm_bridge_fast_ask() -> None:
+    from tools.agent_bridge.fast_ask import prewarm_fast_host_async  # noqa: PLC0415
+    _, _, _, cfg_path, reg_path = _bridge_paths()
+    prewarm_fast_host_async(config_path=cfg_path, registry_path=reg_path)
+def stream_bridge_fast_ask(messages: list[dict[str, str]], meta: dict[str, Any], requested_host: str = "", panel_port: int = 8810) -> Any:
+    from tools.agent_bridge.fast_ask import iter_fast_sse_lines  # noqa: PLC0415
+    _, _, _, cfg_path, reg_path = _bridge_paths()
+    return iter_fast_sse_lines(messages, meta, requested_host=requested_host, panel_port=panel_port, config_path=cfg_path, registry_path=reg_path)

@@ -178,10 +178,15 @@ def build_mainline(ctx: Any, level: Optional[str] = None, ver: Optional[str] = N
                    live_phase=phase, live_asof=la, live_date=live_meta.get("date"), live_pct_applied=True)
     return out
 
-def enrich_members(ctx: Any, code: str, rows: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+def enrich_members(ctx: Any, code: str, rows: List[Dict[str, Any]], max_ds: Optional[str] = None) -> Optional[Dict[str, Any]]:
     doc, _ = _load_doc(ctx, ver="auto")
     if not doc:
         return None
+    if max_ds is not None:
+        asof8 = _live_pct.norm_date8((doc.get("meta") or {}).get("asof") or doc.get("asof"))
+        cap8 = _live_pct.norm_date8(max_ds)
+        if not asof8 or (cap8 and asof8 > cap8):
+            return None
     sec_info, sec_roles, ssum = (doc.get("by_code") or {}).get(code), (doc.get("sector_roles") or {}).get(code) or {}, doc.get("stock_summary") or {}
     for row in rows:
         c6 = str(row.get("stock_code") or "").split(".")[0]

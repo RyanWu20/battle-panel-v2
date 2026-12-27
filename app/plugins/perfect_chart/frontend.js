@@ -63,17 +63,19 @@ function fmtMatchStamp(score) {
 }
 
 function buildTrafficLight(panicDoc, regimeDoc, breadthDoc) {
-  const panicRaw = panicDoc && (panicDoc.panic ?? panicDoc.score ?? panicDoc.latest?.panic);
+  const panicRaw = panicDoc && (panicDoc.value ?? panicDoc.panic ?? panicDoc.score ?? panicDoc.latest?.value ?? panicDoc.latest?.panic);
   const panicVal = panicRaw != null && isFinite(Number(panicRaw)) ? Number(panicRaw) : null;
   const panicState = panicDoc?.state || panicDoc?.latest?.state || '';
   const regState = regimeDoc?.state || '';
   const bRatio = breadthDoc?.market?.ratio != null ? Number(breadthDoc.market.ratio) : null;
 
-    let [cls, light, desc] = ['', '择时数据暂缺', '阶段一纯量价形态匹配不受影响'];
+  let [cls, light, desc] = ['', '择时数据暂缺', '阶段一纯量价形态匹配不受影响'];
   if (panicVal != null) {
     [cls, light, desc] = panicVal >= 70
       ? (regState === '多'
-        ? ['is-green', '绿灯 · 顺风窗口', '广度温度计 ≥70 且全A AMV 多头（4折WF双时期顺风区）']
+        ? (panicVal >= 90
+          ? ['is-yellow', '黄灯 · 亢奋防震', '广度 ≥90 极度亢奋（多头去弱留强锁盈，禁追高开新仓）']
+          : ['is-green', '绿灯 · 顺风窗口', '广度 70–90 且全A AMV 多头（顺风持股，忌次晨大幅高开追涨）'])
         : ['is-yellow', '黄灯 · 广度脉冲', '广度 ≥70 但全A AMV 体制未翻多，精选主线控仓'])
       : (panicVal < 40
         ? ['is-red', '红灯 · 冰点逆风', '广度温度计 <40（4折WF逆风区，谨防盲目抄飞刀）']
@@ -221,7 +223,15 @@ function mountCard(container, ctx) {
       <div><strong>${esc(tw.name)}</strong> <span class="pc-mut">${esc(tw.code6)}</span><br/><span class="pc-mut" style="font-size:11px">${esc(tw.anchor_date)} · ${esc(tw.sub_prototype)}</span></div>
       <span class="pc-badge">sim ${(Number(tw.sim || 0) * 100).toFixed(0)}%</span></div>`).join('')
       || '<div class="pc-mut" style="font-size:12px;margin-top:6px">暂无同策略孪生记录</div>';
-    const chainParts = [row.confirmed_b1_date && `回溯确认 B1: ${row.confirmed_b1_date}`, row.anchor_b2_date && `前序锚点 B2: ${row.anchor_b2_date}`].filter(Boolean);
+    const chainParts = [
+      row.confirmed_b1_date && `回溯确认 B1: ${row.confirmed_b1_date}`,
+      row.anchor_b2_date && `前序锚点 B2: ${row.anchor_b2_date}`,
+      row.key_k_anchor_date && `关键K锚: ${row.key_k_anchor_date}${row.dist_avwap_pct != null ? ` (距成本 ${Number(row.dist_avwap_pct) >= 0 ? '+' : ''}${Number(row.dist_avwap_pct).toFixed(1)}%)` : ''}`,
+      row.overhead_v20 != null && `上方套牢流 ${Number(row.overhead_v20).toFixed(1)}`,
+    ].filter(Boolean);
+    const capReasons = (ru.cap_reasons?.length ? ru.cap_reasons : row.cap_reasons) || [];
+    const capHtml = capReasons.length ? `<div style="display:flex;gap:4px;flex-wrap:wrap;margin:4px 0"><span class="pc-mut" style="font-size:11px">结构降级/封顶：</span>${capReasons.map((c) => `<span class="pc-badge dirty">${esc(c)}</span>`).join('')}</div>` : '';
+    const stTag = row.structure_type ? `<span class="pc-badge ${row.structure_type === '无结构降级' ? 'mut' : 'ml'}">${esc(row.structure_type)}</span>` : '';
     const v6 = v6InfoOf(row.code6);
     let extHtml = '';
     if (v6 && (v6.score != null || v6.mg || v6.v7)) {
@@ -238,11 +248,13 @@ function mountCard(container, ctx) {
         <div class="pc-mut" style="font-size:11px">${esc(strat)} 尺子 · ${esc(ru.sub_prototype || '')}</div></div>${fmtMatchStamp(scVal)}
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">
+        ${stTag}
         <span class="pc-badge mut">较昨量 ${Number(row.r_vol_1d || 1).toFixed(2)}x</span>
         <span class="pc-badge mut">KDJ-J ${Number(row.kdj_j || 0).toFixed(1)}</span>
         <span class="pc-badge mut">砖 ${Number(row.brick || 0).toFixed(1)}</span>
       </div>
       <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:6px">${(row.resonance_tags || []).map((t) => `<span class="pc-badge res">${esc(t)}</span>`).join(' ')} ${(row.dirty_flags || []).map((d) => `<span class="pc-badge dirty">${esc(d)}</span>`).join(' ')}</div>
+      ${capHtml}
       ${chainParts.length ? `<div style="margin:6px 0;font-size:12px;color:var(--accent-ink,var(--accent))">${esc(chainParts.join(' ｜ '))}</div>` : ''}
       <div style="margin-top:10px;font-weight:600;font-size:12px">五维纯量价美学拆解</div>${dimHtml}
       <div style="margin-top:12px;font-weight:600;font-size:12px">Top-3 历史手工完美图孪生对照</div>${twins}${extHtml}`;
@@ -276,12 +288,13 @@ function mountCard(container, ctx) {
       const v6Cell = v6?.score != null
         ? `<span class="pc-v6-cell"><strong>${v6.score.toFixed(1)}</strong><span class="pc-mut">${esc(v6.grade)}</span>${(v6.mg === 'S' || v6.mg === 'A') ? `<span class="pc-badge ml">${esc(v6.mg)}主线</span>` : ''}${v6.bads.length ? `<span class="pc-badge dirty">${esc(v6.bads[0])}</span>` : ''}</span>`
         : '<span class="pc-mut">—</span>';
+      const stBadge = r.structure_type ? ` <span class="pc-badge ${r.structure_type === '无结构降级' ? 'mut' : 'ml'}">${esc(r.structure_type)}</span>` : '';
       return `<tr class="${state.selected?.code6 === r.code6 ? 'sel' : ''}" data-row-code="${esc(r.code6)}" data-ctx="stock" data-code="${esc(r.ts_code || r.code6)}" data-name="${esc(r.name)}">
         <td data-open-kline="${esc(r.ts_code || r.code6)}" data-open-name="${esc(r.name)}"><strong>${esc(r.name)}</strong> <span class="pc-mut">${esc(r.code6)}</span></td>
         <td>${fmtMatchStamp(sc)}</td><td>${v6Cell}</td>
         <td class="${pct >= 0 ? 'pc-up' : 'pc-dn'}">${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%</td>
         <td><strong>${Number(r.r_vol_1d || 1).toFixed(2)}x</strong></td>
-        <td>${esc(proto)}</td><td>${esc((r.resonance_tags || []).join(' / ') || '-')}</td><td class="pc-mut">${esc(chain)}</td></tr>`;
+        <td>${esc(proto)}${stBadge}</td><td>${esc((r.resonance_tags || []).join(' / ') || '-')}</td><td class="pc-mut">${esc(chain)}</td></tr>`;
     }).join('');
 
     if (metaEl) {

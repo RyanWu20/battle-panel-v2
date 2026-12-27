@@ -2,7 +2,7 @@
 //   node app/plugins/thermometer/tests/js/thermometer_units.mjs
 // 守的是展示层最容易算错的四件事：分位口径、炸板率、断点分段、三态动作。
 import {
-  pctRank, burstRate, splitSegments, decide, bandOf, num,
+  HISTORY_FETCH_DAYS, pctRank, burstRate, splitSegments, decide, decide_v2, isPanicRightTurn, bandOf, num,
   buildPrevComparisonModel, buildDimRulerModel,
   normDate8, fmtSignedPct, resolveLiveState, extractZtLiveProgress, resolveBurstState,
 } from '../../frontend.js';
@@ -69,25 +69,39 @@ eq('炸板率：空行 → null', burstRate(null), null);
   eq('分段：全缺 → 0 段', splitSegments([{ date: '20261029', value: null }], '20261029').length, 0);
 }
 
-// ---------------------------------------------------------------- 三态动作（含早盘初期豁免窗）
-eq('动作：冰点共振 → 等信号', decide(8.26, 23.1).label, '等信号');
-eq('动作：情绪冰点但恐慌不冰 → 不加仓', decide(20, 60).label, '不加仓');
-eq('动作：中性区间 → 做结构', decide(45, 30).label, '做结构');
-eq('动作：偏热 → 做结构（持股为主）', decide(75, 60).label, '做结构');
-eq('动作：恐慌过热压过偏热 → 不加仓', decide(75, 85).label, '不加仓');
+// ---------------------------------------------------------------- 六态体制耦合动作 decide_v2（含早盘护栏与极冰右拐）
+eq('历史拉取窗口：250日', HISTORY_FETCH_DAYS, 250);
+eq('右拐识别：昨<10 今>=10 且 Δ>=12 → true', isPanicRightTurn(22.0, 8.5), true);
+eq('右拐识别：涨幅不足 Δ<12 → false', isPanicRightTurn(19.0, 8.5), false);
+eq('右拐识别：昨>=10 → false', isPanicRightTurn(25.0, 10.5), false);
+eq('动作：极冰未放量 → 等放量出清 (0%)', [decide(18, 7.5, { amtRatio: 0.85 }).key, decide(18, 7.5, { amtRatio: 0.85 }).label, decide(18, 7.5, { amtRatio: 0.85 }).refCap], ['wait', '等放量出清', '0%']);
+eq('动作：双<25无右拐 → 等止跌信号', [decide(8.26, 23.1).key, decide(8.26, 23.1).label], ['wait', '等止跌信号']);
+eq('动作：极冰放量出清 → 试错修复 (40%–50%)', [decide_v2(16, 8.0, { amtRatio: 1.15 }).key, decide_v2(16, 8.0, { amtRatio: 1.15 }).label, decide_v2(16, 8.0, { amtRatio: 1.15 }).refCap], ['probe', '试错修复', '40%–50%']);
+eq('动作：极冰右拐脱离 → 试错修复', decide_v2(32, 22.0, { prevPanic: 7.5 }).key, 'probe');
+eq('动作：位置极低(<15)且情绪<25广度>=10 → 试错修复', [decide_v2(22, 18.0, { posScore: 12.0 }).key, decide_v2(22, 30.0, { posScore: 12.0 }).key, decide_v2(22, 30.0, { posScore: 12.0 }).why.includes('指数位置极低')], ['probe', 'probe', true]);
+eq('动作：位置极低但广度>=70空头脉冲/亢奋 → 严禁误出probe', [decide_v2(20, 92, { posScore: 10.0, amvState: '空' }).key, decide_v2(20, 92, { posScore: 10.0, amvState: '多' }).key], ['hold', 'lock']);
+eq('动作：空头体制广度脉冲>=70 → 控仓防守 (0%–20%)', [decide_v2(60, 75, { amvState: '空' }).key, decide_v2(60, 75, { amvState: '空' }).label], ['hold', '控仓防守']);
+eq('动作：恐慌>=90极度亢奋 → 锁盈防剧震 (50%–60%)', [decide_v2(78, 92, { amvState: '多' }).key, decide_v2(78, 92, { amvState: '多' }).label], ['lock', '锁盈防剧震']);
+eq('动作：多头体制广度70–90且情绪>=45 → 顺风持股 (80%–100%)', [decide_v2(65, 78, { amvState: '多' }).key, decide_v2(65, 78, { amvState: '多' }).label], ['trend', '顺风持股']);
+eq('动作：AMV未就绪且恐慌>=70 → 高位禁追高', [decide(75, 85).key, decide(75, 85).label], ['hold', '高位禁追高']);
+eq('动作：多头常规 >=55 → 做主线结构', decide_v2(62, 55, { amvState: '多' }).label, '做主线结构');
+eq('动作：多头常规 <55 → 做分歧结构', decide_v2(48, 55, { amvState: '多' }).label, '做分歧结构');
+eq('动作：非多头中性偏冷 <40 → 控仓做核心', decide(35, 30).label, '控仓做核心');
+eq('动作：非多头轮动 >=40 → 均衡做结构', decide(45, 30).label, '均衡做结构');
 eq('动作：情绪缺失 → 不出判定', decide(null, 23.1).label, '缺读数');
 {
   const e1 = decide(12.5, 18.0, { liveEarly: true });
   eq('动作：早盘初期 <25（即使恐慌<25）不触发冰点共振 → 早盘观察', e1, {
     key: 'wait',
     label: '早盘观察',
+    refCap: null,
     why: '早盘初期（09:30–09:45）样本波动较大，暂不触发冰点硬警报，待 09:45 后确认',
   });
   const e2 = decide(20.0, 60.0, { liveEarly: true });
-  eq('动作：早盘初期 <25（单侧冰点）不触发不加仓 → 早盘观察', e2.label, '早盘观察');
-  eq('动作：早盘初期 >=25 照常走做结构', decide(45, 40, { liveEarly: true }).label, '做结构');
-  eq('动作：早盘初期恐慌>=70 照常走不加仓', decide(45, 75, { liveEarly: true }).label, '不加仓');
-  eq('动作：liveEarly=false 照常触发冰点共振', decide(12.5, 18.0, { liveEarly: false }).label, '等信号');
+  eq('动作：早盘初期 <25（单侧冰点）不触发控仓 → 早盘观察', e2.label, '早盘观察');
+  eq('动作：早盘初期 >=25 照常走结构', decide(45, 40, { liveEarly: true }).key, 'struct');
+  eq('动作：早盘初期恐慌>=70 照常走高位禁追高', decide(45, 75, { liveEarly: true }).label, '高位禁追高');
+  eq('动作：liveEarly=false 照常触发等止跌信号', decide(12.5, 18.0, { liveEarly: false }).label, '等止跌信号');
 }
 
 // ---------------------------------------------------------------- v2.0 实时态与进度纯函数

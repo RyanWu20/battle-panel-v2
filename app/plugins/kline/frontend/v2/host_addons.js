@@ -1,18 +1,18 @@
 /** K线 v2 工作台扩展组装器、辅助线合成器与回放单飞合并节流器。 */
-import { createTempOverride } from './temp_override.js?v=0.9.72';
-import { createAlertsBar } from './alerts_bar.js?v=0.9.72';
-import { createNewsBulb } from './news_bulb.js?v=0.9.72';
-import { createDnaOverlay } from './dna_overlay.js?v=0.9.72';
-import { createArenaMarksAddon } from './arena_marks.js?v=0.9.72';
-import { mountQuoteDrawer } from './drawer_quote.js?v=0.9.72';
-import { mountScoreDrawer } from './drawer_score.js?v=0.9.72';
-import { mountF10Drawer } from './drawer_f10.js?v=0.9.72';
-import { mountOrderDrawer } from './drawer_order.js?v=0.9.72';
-import { mountOverviewPanel } from './split_info.js?v=0.9.72';
-import { canDragHelperLine, isHelperLineLocked } from './helper_line_drag.js?v=0.9.72';
-import { isCandlePeriod } from './store.js?v=0.9.72';
-import { canFetchTianyanL2, normalizeTianyanMode } from './tianyan_calc.js?v=0.9.72';
-import { lsGet, lsSet, num } from './theme.js?v=0.9.72';
+import { createTempOverride } from './temp_override.js?v=0.9.79';
+import { createAlertsBar } from './alerts_bar.js?v=0.9.79';
+import { createNewsBulb } from './news_bulb.js?v=0.9.79';
+import { createDnaOverlay } from './dna_overlay.js?v=0.9.79';
+import { createArenaMarksAddon } from './arena_marks.js?v=0.9.79';
+import { mountQuoteDrawer } from './drawer_quote.js?v=0.9.79';
+import { mountScoreDrawer } from './drawer_score.js?v=0.9.79';
+import { mountF10Drawer } from './drawer_f10.js?v=0.9.79';
+import { mountOrderDrawer } from './drawer_order.js?v=0.9.79';
+import { mountOverviewPanel } from './split_info.js?v=0.9.79';
+import { canDragHelperLine, isHelperLineLocked } from './helper_line_drag.js?v=0.9.79';
+import { isCandlePeriod } from './store.js?v=0.9.79';
+import { canFetchTianyanL2, normalizeTianyanMode } from './tianyan_calc.js?v=0.9.79';
+import { lsGet, lsSet, num } from './theme.js?v=0.9.79';
 
 const SPLIT_DEF = Object.freeze({ lr: 0.58, rv: 0.46, tb: 0.45 });
 
@@ -105,7 +105,7 @@ export function bindSimClockRefresh(opts) {
     }
     if (sameDay) dataCache.invalidateLive?.(st.code); else dataCache.invalidate?.(st.code);
     await loadCurrent({ soft: true, softLive: true });
-    if (st.rightDrawerOpen || st.viewMode === 'split') { if (st.rightDrawerTab === 'overview') drawers.overview.refresh(false); else if (st.rightDrawerTab === 'quote') drawers.quote.refresh(false); else if (st.rightDrawerTab === 'order') drawers.order.refresh(false); else if (st.rightDrawerTab === 'f10' && !sameDay) drawers.f10.refresh(false); }
+    if (st.rightDrawerOpen || st.viewMode === 'split') { if (st.rightDrawerTab === 'overview') drawers.overview.refresh(false); else if (st.rightDrawerTab === 'quote') drawers.quote.refresh(false); else if (st.rightDrawerTab === 'order') drawers.order.refresh(false); else if (st.rightDrawerTab === 'score') drawers.score?.refresh?.(false); else if (st.rightDrawerTab === 'f10' && !sameDay) drawers.f10.refresh(false); }
   });
   const onSimClock = (ev) => { chrome.syncAll(); const st = stNow(); if (!isDestroyed() && st.open && st.viewMode !== 'compare') { const detail = ev?.detail || null; detail?._track?.(runner.trigger(detail)); } };
   win.addEventListener('panel:sim-clock-change', onSimClock);

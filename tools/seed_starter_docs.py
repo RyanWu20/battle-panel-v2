@@ -78,7 +78,7 @@ def seed_concept_docs(ws_dir: Path, data_dir: Path, panel_dir: Path, *, dry_run:
     active_rows, chain_rows, details = [], [], []
     for b in active:
         slug = _safe_slug(b["name"])
-        stage = "主升 · 首日自动入池" if b["grade"] == "S" else "催化 · 首日自动入池"
+        stage = "主升·首日入池(1d)" if b["grade"] == "S" else "发酵·首日入池(1d)"
         tgt = " / ".join(b["targets"][:3]) if b["targets"] else "—"
         active_rows.append(f"| [{b['name']}](./{slug}/概况.md) | {stage} | 盘面主线（{b['grade']}级 · {b['score']:.1f}分） | 待Agent评估 | {asof} | 结合最新政策/财报催化验证 | {tgt} |")
         chain_rows.append(f"| {b['name']} | 上游材料/设备（待补充） | {'核心标的（' + tgt + '）' if b['targets'] else '待Agent补充中游标的'} | 下游应用场景（待补充） |")

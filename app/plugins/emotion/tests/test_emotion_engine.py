@@ -27,13 +27,15 @@ from app.plugins.emotion import calc, engine  # noqa: E402
 # ---------------------------------------------------------------- 档位 & 常量
 
 def test_v2_caliber_constants():
-    assert engine.CALIBER_VERSION == "v2.0"
-    assert engine.CALIBER_REVISED == "2026-12-14"
+    assert engine.CALIBER_VERSION == "v2.1"
+    assert engine.CALIBER_REVISED == "2026-12-26"
     assert engine.PROMOTION_BASE == pytest.approx(0.20)
     assert engine.MIN_PROMOTION_SAMPLE == 10
-    assert engine.BURST_BASE == pytest.approx(0.20)
+    assert engine.BURST_BASE == pytest.approx(0.31)
+    assert engine.FADE_BASE == pytest.approx(-0.35)
     assert engine.BURST_SIGN == -1
     assert engine.FACTOR_LABELS["promotion"] == "涨停连板率"
+    assert engine.FACTOR_LABELS["pm_fade"] == "昨涨停承接"
 
 
 @pytest.mark.parametrize("score,label", [
@@ -51,20 +53,20 @@ def test_band_none_passthrough():
 
 # ---------------------------------------------------------------- 滚动分位
 
-def test_rolling_median_includes_today_and_uses_available_samples():
-    vals = [10.0, 20.0, 30.0, 40.0]
-    out = engine.rolling_median(vals, window=60)
-    assert out == [10.0, 15.0, 20.0, 25.0]
+def test_rolling_median_is_strictly_causal_without_today():
+    vals = [10.0, 20.0, 30.0, 40.0, 50.0, 60.0]
+    out = engine.rolling_median_prev(vals, window=60, min_sample=5)
+    assert out == [None, None, None, None, None, 30.0]
 
 
 def test_rolling_median_window_length():
-    vals = [1.0, 2.0, 3.0, 100.0]
-    out = engine.rolling_median(vals, window=3)
-    assert out == [1.0, 1.5, 2.0, 3.0]
+    vals = [1.0, 2.0, 3.0, 100.0, 200.0]
+    out = engine.rolling_median_prev(vals, window=3, min_sample=2)
+    assert out == [None, None, 1.5, 2.0, 3.0]
 
 
 def test_rolling_median_skips_none():
-    assert engine.rolling_median([None, 5.0, None], window=60) == [None, 5.0, 5.0]
+    assert engine.rolling_median_prev([None, 5.0, None, 7.0, 9.0], window=60, min_sample=2) == [None, None, None, None, 6.0]
 
 
 def test_pct_rank_ties_count_half():
@@ -89,20 +91,23 @@ def _by_key(factors):
 
 
 def test_six_factors_v2_points():
-    """v2.0 口径：涨停 39 / 曾涨停 64 / 跌停 42 / 最高 4 板 / 连板 10 / 3C 晋级率 25%（分母 60）。"""
+    """v2.1 口径：涨停 39 / 曾涨停 64 / 跌停 42 / 最高 4 板 / 连板 10 / 晋级率 25%（无 premium 时 6 项参与）。"""
+    import math
     factors = _by_key(engine.score_factors(
         TODAY, zt_threshold=60.5, promotion_rate=0.25, lb_percentile=0.2959, promotion_base=60))
-    assert len(factors) == 6
-    assert factors["zt_total"]["points"] == pytest.approx(-8.6)
+    assert len(factors) == 7
+    assert factors["zt_total"]["points"] == pytest.approx(round(math.log(39.0 / 60.5) * 20.0, 2))
     assert factors["promotion"]["participated"] is True
     assert factors["promotion"]["threshold"] == pytest.approx(0.20)
     assert factors["promotion"]["points"] == pytest.approx(5.0)          # (0.25 − 0.20) × 100
     assert "涨停连板率" in factors["promotion"]["note"]
-    assert factors["burst"]["points"] == pytest.approx(-19.06)          # 20 − 39.06
-    assert factors["burst"]["raw"] == pytest.approx(round((64 - 39) / 64, 4))
-    assert factors["dt_vs_zt"]["points"] == pytest.approx(-10.0)
-    assert factors["height"]["points"] == pytest.approx(0.0)
-    assert factors["lb2plus"]["points"] == pytest.approx(-4.08)
+    burst_val = (64 - 39) / 64
+    assert factors["burst"]["points"] == pytest.approx(round(-(burst_val - 0.31) * 60.0, 2))
+    assert factors["burst"]["raw"] == pytest.approx(round(burst_val, 4))
+    assert factors["dt_vs_zt"]["points"] == pytest.approx(round(((39 - 42) / (39 + 42)) * 10.0, 2))
+    assert factors["pm_fade"]["participated"] is False
+    assert factors["height"]["points"] == pytest.approx(2.0)
+    assert factors["lb2plus"]["points"] == pytest.approx(round((0.2959 - 0.5) * 16.0, 2))
     assert sum(1 for f in factors.values() if f["participated"]) == 6
 
 
@@ -117,7 +122,7 @@ def test_promotion_small_sample_guard():
     ok = _by_key(engine.score_factors(
         TODAY, zt_threshold=60.5, promotion_rate=0.35, lb_percentile=0.5, promotion_base=10))
     assert ok["promotion"]["participated"] is True
-    assert ok["promotion"]["points"] == pytest.approx(15.0)             # (0.35 − 0.20) × 100
+    assert ok["promotion"]["points"] == pytest.approx(10.0)             # clamp((0.35 − 0.20) × 100, ±10)
 
 
 def test_promotion_without_sample_still_scores():
@@ -129,10 +134,10 @@ def test_promotion_without_sample_still_scores():
 
 
 @pytest.mark.parametrize("zt,dt,expect", [
-    (39, 42, -10.0),
-    (60, 40, 10.0),
-    (60, 41, 0.0),
-    (60, 40.0, 10.0),
+    (39, 42, round(((39 - 42) / (39 + 42)) * 10.0, 2)),
+    (60, 40, 2.0),
+    (60, 0, 10.0),
+    (0, 40, -10.0),
     (0, 0, 0.0),       # 0 涨停 0 跌停 → 无方向（不误给 +10）
 ])
 def test_dt_vs_zt_directions(zt, dt, expect):
@@ -142,7 +147,7 @@ def test_dt_vs_zt_directions(zt, dt, expect):
     assert factors["dt_vs_zt"]["points"] == pytest.approx(expect)
 
 
-@pytest.mark.parametrize("height,expect", [(2, -10.0), (3, 0.0), (4, 0.0), (5, 10.0), (8, 10.0)])
+@pytest.mark.parametrize("height,expect", [(2, -7.0), (3, -2.0), (4, 2.0), (5, 7.0), (8, 7.0)])
 def test_height_steps(height, expect):
     factors = _by_key(engine.score_factors(
         {"zt_total": 50, "zt_ever": 50, "dt_total": 1, "height": height, "lb2plus": 10},
@@ -154,11 +159,11 @@ def test_zt_points_clamped():
     high = _by_key(engine.score_factors(
         {"zt_total": 300, "zt_ever": 300, "dt_total": 0, "height": 6, "lb2plus": 10},
         zt_threshold=50, promotion_rate=0.20, lb_percentile=0.5))
-    assert high["zt_total"]["points"] == pytest.approx(20.0)
+    assert high["zt_total"]["points"] == pytest.approx(15.0)
     low = _by_key(engine.score_factors(
         {"zt_total": 0, "zt_ever": 0, "dt_total": 0, "height": 6, "lb2plus": 10},
         zt_threshold=100, promotion_rate=0.20, lb_percentile=0.5))
-    assert low["zt_total"]["points"] == pytest.approx(-20.0)
+    assert low["zt_total"]["points"] == pytest.approx(-15.0)
 
 
 def test_missing_factors_do_not_participate():
@@ -217,7 +222,8 @@ def test_live_factor1_scaling_and_burst_guard():
     assert zt_f["threshold"] == pytest.approx(18.0)          # 60 * 0.30
     assert zt_f["raw_threshold"] == pytest.approx(60.0)
     assert zt_f["progress"] == pytest.approx(0.30)
-    assert zt_f["points"] == pytest.approx(0.8)              # (20 - 18) * 0.4
+    import math
+    assert zt_f["points"] == pytest.approx(round(math.log(20.0 / 18.0) * 20.0, 2))
     assert "同时段预期" in zt_f["note"] and "30%" in zt_f["note"]
 
     # 早盘 zt_ever=8 < 10 → 炸板暂不给分
@@ -233,7 +239,7 @@ def test_live_factor1_scaling_and_burst_guard():
         is_live=True, live_progress=0.52,
     ))
     assert f_ok["burst"]["participated"] is True
-    assert f_ok["burst"]["points"] == pytest.approx(0.0)     # burst=20% -> 0
+    assert f_ok["burst"]["points"] == pytest.approx(round(-(0.20 - 0.31) * 60.0, 2))
 
     f_close_small = _by_key(engine.score_factors(
         {"zt_total": 4, "zt_ever": 8, "dt_total": 0, "height": 3, "lb2plus": 2},
@@ -275,14 +281,14 @@ def test_series_total_is_base_plus_factors_and_clamped():
     for point in series:
         parts = sum(f["points"] for f in point["factors"] if f["participated"])
         assert point["score"] == pytest.approx(max(0.0, min(100.0, 50.0 + parts)), abs=0.01)
-    assert [p["n_factors"] for p in series] == [4, 4, 5]
+    assert [p["n_factors"] for p in series] == [3, 3, 5]
 
 
 def test_series_zt_threshold_uses_rolling_window():
     series = engine.score_series(_rows(), {})
-    assert series[0]["zt_threshold"] == pytest.approx(100.0)
-    assert series[1]["zt_threshold"] == pytest.approx(90.0)
-    assert series[2]["zt_threshold"] == pytest.approx(80.0)
+    assert series[0]["zt_threshold"] is None
+    assert series[1]["zt_threshold"] is None
+    assert series[2]["zt_threshold"] == pytest.approx(90.0)
 
 
 def test_series_accepts_dict_samples():
