@@ -37,6 +37,7 @@ from tools.perfect_chart.features import (  # noqa: E402
     MACRO_WARMUP_DAYS, STRATEGIES, align_market_close_causal,
     compute_zg_series, extract_window_and_geo, extract_window_geo_macro, load_all_a_close_map,
 )
+from tools.perfect_chart.hygiene import purify_perfect_chart_score  # noqa: E402
 from tools.perfect_chart.model import PerfectChartModelBundle, score_to_grade  # noqa: E402
 
 utf8_stdout()
@@ -174,16 +175,19 @@ def run_engine(
         if str(dts[-1]) != latest_ymd or not np.isfinite(v[-1]) or float(v[-1]) <= 0.0:
             continue
         o, h, l, c = (g[col].to_numpy(dtype=np.float64) for col in ("open", "high", "low", "close"))
+        code6 = str(ts)[:6]
+        fsh_vec = g["float_shares"].to_numpy(dtype=np.float64) if "float_shares" in g.columns else None
+        turn_pct_vec = np.where(np.isfinite(v) & np.isfinite(fsh_vec) & (fsh_vec > 0.0), v / fsh_vec * 100.0, np.nan) if fsh_vec is not None else None
         ser = compute_zg_series(o, h, l, c, v, dates=dts, mkt_c=align_market_close_causal(dts, all_a_map) if all_a_map else None) if use_v2_ctx else compute_zg_series(o, h, l, c, v)
         idx = len(dts) - 1
         if not np.isfinite(ser["yellow"][idx]):
             continue
         if use_v2_ctx:
-            seq, geo, macro, meta = extract_window_geo_macro(ser, idx)
+            seq, geo, macro, meta = extract_window_geo_macro(ser, idx, code6=code6, dates=dts, turn_pct=turn_pct_vec)
             macros_list.append(macro)
         else:
-            seq, geo, meta = extract_window_and_geo(ser, idx)
-        code6, b1_off, b2_off = str(ts)[:6], int(meta["confirmed_b1_offset"]), int(meta["anchor_b2_offset"])
+            seq, geo, meta = extract_window_and_geo(ser, idx, code6=code6, dates=dts, turn_pct=turn_pct_vec)
+        b1_off, b2_off = int(meta["confirmed_b1_offset"]), int(meta["anchor_b2_offset"])
         c_raw, f_sh, pit_ok = float(g["close_raw"].iloc[idx]) if "close_raw" in g.columns else np.nan, float(g["float_shares"].iloc[idx]) if "float_shares" in g.columns else np.nan, bool(g["pit_trusted"].iloc[idx]) if "pit_trusted" in g.columns else False
         mv = round(float(c_raw * f_sh / 1e8), 2) if (np.isfinite(c_raw) and c_raw > 0.0 and np.isfinite(f_sh) and f_sh > 0.0 and pit_ok) else None
         cap_tier = ("大盘(>=300亿)" if mv >= 300.0 else ("中盘(80-300亿)" if mv >= 80.0 else "小盘(<80亿)")) if mv is not None else "未知"
@@ -196,6 +200,8 @@ def run_engine(
             "gates": meta["gates"], "brick_sub_style": meta["brick_sub_style"], "resonance_tags": meta["resonance_tags"], "dirty_flags": meta["dirty_flags"],
             "dims_5d": meta["dims_5d"], "confirmed_b1_date": _fmt_date(str(dts[idx - b1_off])) if (b1_off > 0 and idx >= b1_off) else "",
             "anchor_b2_date": _fmt_date(str(dts[idx - b2_off])) if (b2_off > 0 and idx >= b2_off) else "",
+            "structure_type": meta.get("structure_type", ""), "key_k_anchor_date": _fmt_date(str(meta.get("key_k_anchor_date", ""))) if meta.get("key_k_anchor_date") else "",
+            "dist_avwap_pct": meta.get("dist_avwap_pct"), "overhead_v20": meta.get("overhead_v20"), "_hygiene": meta.get("hygiene") or {},
         })
 
     n_scored = len(seqs_list)
@@ -203,27 +209,36 @@ def run_engine(
         np.stack(seqs_list) if n_scored else np.zeros((0, 16, 60), dtype=np.float32), np.stack(geos_list) if n_scored else np.zeros((0, 48), dtype=np.float32),
         ctx=(np.stack(macros_list) if n_scored else np.zeros((0, 22), dtype=np.float32)) if use_v2_ctx else None, batch_size=512, top_k_twins=top_k_twins,
     )
+    purify_cfg = cfg.get("purify") or {}
+    purify_on = bool(purify_cfg.get("enabled", True))
     rows, strat_sa_counts, resonance_count = [], {s: {"S": 0, "A": 0, "active": 0} for s in STRATEGIES}, 0
     for i, sm in enumerate(stock_metas):
-        gates, rulers_out, active_strats, best_strat, best_score = sm["gates"], {}, [], "", -1.0
+        gates, rulers_out, active_strats, best_strat, best_score, best_raw, best_caps = sm["gates"], {}, [], "", -1.0, 0.0, []
+        hyg_i = sm.get("_hygiene") or {}
+        n_st_i, cd_i = hyg_i.get("n_struct") or {}, hyg_i.get("candle") or {}
         for sname in STRATEGIES:
             is_act, raw_s = bool(gates[sname]), float(preds[sname]["scores"][i])
-            eff_score = 0.0 if (sname == "B3" and not is_act) else round(raw_s if is_act else min(raw_s * 0.45, 45.0), 1)
+            s_flags = [f for f in sm["dirty_flags"] if not (sname == "NEEDLE" and f == "异常下插针" and not cd_i.get("bad_lower_wick_needle"))]
+            if is_act:
+                eff_score, cap_rsns = purify_perfect_chart_score(raw_s, sname, sm["dims_5d"], s_flags, n_st_i, purify_cfg) if purify_on else (round(raw_s, 1), [])
+            else:
+                eff_score, cap_rsns = (0.0, []) if sname == "B3" else (round(min(raw_s * 0.45, 45.0), 1), [])
             grd = score_to_grade(eff_score, cutoffs)
             sub_lbl = sm["brick_sub_style"] if (sname == "BRICK" and sm["brick_sub_style"]) else bundle.sub_labels[sname][int(preds[sname]["proto_idx"][i])]
-            rulers_out[sname] = {"active": is_act, "score": eff_score, "grade": grd, "sub_prototype": sub_lbl, "twins_top3": preds[sname]["twins"][i] if is_act else []}
+            rulers_out[sname] = {"active": is_act, "score": eff_score, "raw_score": round(raw_s, 1), "grade": grd, "sub_prototype": sub_lbl, "cap_reasons": cap_rsns, "twins_top3": preds[sname]["twins"][i] if is_act else []}
             if is_act:
                 active_strats.append(sname)
                 strat_sa_counts[sname]["active"] += 1
                 if grd in ("S", "A"):
                     strat_sa_counts[sname][grd] += 1
                 if eff_score > best_score:
-                    best_score, best_strat = eff_score, sname
+                    best_score, best_strat, best_raw, best_caps = eff_score, sname, raw_s, cap_rsns
         if best_score < 0.0:
             best_strat, best_score = max(((s, rulers_out[s]["score"]) for s in STRATEGIES), key=lambda kv: kv[1])
+            best_raw, best_caps = rulers_out[best_strat]["raw_score"], rulers_out[best_strat]["cap_reasons"]
         qual_res_tags = [t for t in sm["resonance_tags"] if (t != "B2×砖型图共振" or (rulers_out["B2"]["score"] >= 60.0 and rulers_out["BRICK"]["score"] >= 55.0)) and (t != "B1×砖型图共振" or rulers_out["B1"]["score"] >= 60.0)]
         resonance_count += int(bool(qual_res_tags) and best_score >= 65.0)
-        rows.append({k: v for k, v in sm.items() if k != "gates"} | {"best_strategy": best_strat, "best_score": round(best_score, 1), "best_grade": score_to_grade(best_score, cutoffs), "active_strategies": active_strats, "resonance_tags": qual_res_tags, "rulers": rulers_out})
+        rows.append({k: v for k, v in sm.items() if k not in ("gates", "_hygiene")} | {"best_strategy": best_strat, "best_score": round(best_score, 1), "raw_model_score": round(best_raw, 1), "best_grade": score_to_grade(best_score, cutoffs), "cap_reasons": best_caps, "active_strategies": active_strats, "resonance_tags": qual_res_tags, "rulers": rulers_out})
 
     rows.sort(key=lambda r: (-r["best_score"], r["code6"]))
     payload = {

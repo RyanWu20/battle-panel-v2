@@ -15,8 +15,10 @@ from numpy.lib.stride_tricks import sliding_window_view
 
 try:
     from tools._common import clamp as _clip_s, default_data_dir, norm_d8, read_json
+    from tools.perfect_chart.hygiene import compute_purified_5d_aesthetics, evaluate_full_hygiene
 except ImportError:
     from .._common import clamp as _clip_s, default_data_dir, norm_d8, read_json
+    from .hygiene import compute_purified_5d_aesthetics, evaluate_full_hygiene
 
 SEQ_LEN, MIN_WARMUP, MACRO_WARMUP_DAYS, EPS = 60, 120, 260, 1e-8
 DEFAULT_INDEX_880008_PATH = (
@@ -299,7 +301,8 @@ def _rg_ratio(vals: np.ndarray, is_red: np.ndarray, is_grn: np.ndarray) -> float
     return _clip_s(rv / max(gv, EPS), 0.2, 5.0) if gv > EPS else 1.5
 
 def extract_window_and_geo(
-    ser: Dict[str, np.ndarray], idx: int, seq_len: int = SEQ_LEN,
+    ser: Dict[str, np.ndarray], idx: int, seq_len: int = SEQ_LEN, *,
+    code6: Optional[str] = None, dates: Optional[Sequence[str]] = None, turn_pct: Optional[Sequence[float]] = None,
 ) -> Tuple[np.ndarray, np.ndarray, Dict[str, object]]:
     """Extract causal (16, seq_len) float32 tensor, (48,) float32 geo vector, and metadata at `idx`."""
     if idx < seq_len - 1:
@@ -420,17 +423,27 @@ def extract_window_and_geo(
     geo[40:48] = (centipede, dead_fish, yin_34_5d, float(np.any(high_pos & (heavy_yin | tall_hat))), 1.0 if int(np.sum(heavy_yin)) >= 2 else 0.0, 1.0 if (rg_vol < 0.85 and rg_body < 0.90) else 0.0, sym_knife, pit_kill)
     has_macro = "macro_mat" in ser and "has_macro_mask" in ser and idx < len(ser["has_macro_mask"]) and bool(ser["has_macro_mask"][idx])
     macro_vec = ser["macro_mat"][idx].astype(np.float32, copy=True) if has_macro else None
-    gates, brick_sub_style, resonance_tags, dirty_flags = evaluate_strategy_gates(ser, geo, idx, macro=macro_vec)
+    hyg = evaluate_full_hygiene(
+        o, h, l, c, v, idx, code6=code6, dates=dates, turn_pct=turn_pct,
+        white_t=w_t, yellow_t=y_t, white_slope_5d=white_slope_5d,
+    )
+    gates, brick_sub_style, resonance_tags, dirty_flags = evaluate_strategy_gates(ser, geo, idx, macro=macro_vec, hygiene=hyg)
+    dims_5d = compute_purified_5d_aesthetics(geo, hyg["candle"], hyg["n_struct"], hyg["dist"], hyg["turn"], hyg["overhead"])
     meta = {
         "gates": gates, "brick_sub_style": brick_sub_style, "resonance_tags": resonance_tags, "dirty_flags": dirty_flags,
-        "dims_5d": compute_5d_aesthetics(geo), "confirmed_b1_offset": best_b1_offset if gates["B2"] else 0,
+        "dims_5d": dims_5d, "confirmed_b1_offset": best_b1_offset if gates["B2"] else 0,
         "anchor_b2_offset": anchor_b2_offset if gates["B3"] else 0, "r_vol_1d": rv_t, "macro": macro_vec, "has_macro": has_macro,
+        "structure_type": hyg["n_struct"]["structure_type"], "key_k_anchor_date": hyg["n_struct"]["key_k_anchor_date"],
+        "dist_avwap_pct": hyg["n_struct"]["dist_avwap_pct"], "overhead_v20": hyg["overhead"]["overhead_v20"], "hygiene": hyg,
     }
     return seq, geo, meta
 
-def extract_window_geo_macro(ser: Dict[str, np.ndarray], idx: int, seq_len: int = SEQ_LEN) -> Tuple[np.ndarray, np.ndarray, np.ndarray, Dict[str, object]]:
+def extract_window_geo_macro(
+    ser: Dict[str, np.ndarray], idx: int, seq_len: int = SEQ_LEN, *,
+    code6: Optional[str] = None, dates: Optional[Sequence[str]] = None, turn_pct: Optional[Sequence[float]] = None,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, Dict[str, object]]:
     """V2 explicit extractor returning (seq(16,60), geo(48,), macro(22,), meta)."""
-    seq, geo, meta = extract_window_and_geo(ser, idx, seq_len=seq_len)
+    seq, geo, meta = extract_window_and_geo(ser, idx, seq_len=seq_len, code6=code6, dates=dates, turn_pct=turn_pct)
     m = meta.get("macro")
     if isinstance(m, np.ndarray) and m.shape == (22,):
         return seq, geo, m, meta
@@ -441,12 +454,13 @@ def extract_window_geo_macro(ser: Dict[str, np.ndarray], idx: int, seq_len: int 
     return seq, geo, macro, meta
 
 _DIRTY_FLAG_RULES: Tuple[Tuple[int, float, str], ...] = (
-    (40, 0.45, "蜈蚣毛刺"), (41, 0.5, "死鱼盘"), (42, 0.5, "3/4阴量"), (43, 0.5, "S1大绿帽冷却"),
+    (41, 0.5, "死鱼盘"), (42, 0.5, "3/4阴量"), (43, 0.5, "S1大绿帽冷却"),
     (44, 0.5, "双头巨阴"), (45, 0.5, "绿肥红瘦"), (46, 0.5, "对称下跌飞刀"), (47, 0.5, "放量破坑沿"),
 )
 
 def evaluate_strategy_gates(
-    ser: Dict[str, np.ndarray], geo: np.ndarray, idx: int, macro: Optional[np.ndarray] = None,
+    ser: Dict[str, np.ndarray], geo: np.ndarray, idx: int,
+    macro: Optional[np.ndarray] = None, hygiene: Optional[Dict[str, object]] = None,
 ) -> Tuple[Dict[str, bool], str, List[str], List[str]]:
     """Independent structural gates for the 5 strategy rulers + resonance/dirty tags."""
     c_t, o_t, day_r, amp = float(ser["c"][idx]), float(ser["o"][idx]), float(ser["day_ret"][idx]), float(ser["amp_pct"][idx])
@@ -454,21 +468,28 @@ def evaluate_strategy_gates(
     y_t = float(ser["yellow"][idx]) if np.isfinite(ser["yellow"][idx]) else w_t
     close_pos, brick_red = float(ser["close_pos"][idx]), bool(ser["brick_is_red"][idx])
     w_gt_y, b1_prev8, b2_prev3 = geo[0] > 0.5, geo[18] > 0.5, geo[20] > 0.5
-    gate_b1 = (w_gt_y or c_t >= y_t * 0.98) and c_t >= y_t * 0.96 and j_t <= 32.0 and -0.038 <= day_r <= 0.032 and amp <= 7.8 and (rv <= 0.95 or (rv <= 1.02 and v2p <= 0.35)) and geo[43] < 0.5 and geo[46] < 0.5
-    gate_b2 = (day_r >= 0.036 or (b1_prev8 and day_r >= 0.032)) and c_t > o_t and rv >= 1.22 and close_pos >= 0.58 and j_t <= 85.0 and (w_gt_y or (c_t >= y_t * 0.99 and geo[1] >= -0.5)) and c_t >= w_t * 0.99 and (b1_prev8 or geo[13] <= 20.0 or float(geo[16]) <= 18.0)
-    gate_b3 = b2_prev3 and w_gt_y and rv <= 0.92 and float(geo[31]) <= 0.85 and amp <= 5.5 and abs(day_r) <= 0.030 and abs(float(ser["body_ret"][idx])) <= 0.030 and float(geo[21]) >= -0.35
+    n_st = hygiene["n_struct"] if isinstance(hygiene, dict) else {}
+    cd_h = hygiene["candle"] if isinstance(hygiene, dict) else {}
+    dt_h = hygiene["dist"] if isinstance(hygiene, dict) else {}
+    tn_h = hygiene["turn"] if isinstance(hygiene, dict) else {}
+    ov_h = hygiene["overhead"] if isinstance(hygiene, dict) else {}
+    bot_n = bool(n_st.get("bottom_true_n_ok"))
+    rev_veto = bool(dt_h.get("rev_cannon_cool_30d"))
+    gate_b1 = (not rev_veto) and (w_gt_y or c_t >= y_t * 0.98 or bot_n) and (c_t >= y_t * 0.96 or bot_n) and j_t <= 32.0 and -0.038 <= day_r <= 0.032 and amp <= 7.8 and (rv <= 0.95 or (rv <= 1.02 and v2p <= 0.35)) and geo[43] < 0.5 and geo[46] < 0.5
+    gate_b2 = (not rev_veto) and (day_r >= 0.036 or (b1_prev8 and day_r >= 0.032)) and c_t > o_t and rv >= 1.22 and close_pos >= 0.58 and j_t <= 85.0 and (w_gt_y or (c_t >= y_t * 0.99 and geo[1] >= -0.5) or bot_n) and (c_t >= w_t * 0.99 or bot_n) and (b1_prev8 or geo[13] <= 20.0 or float(geo[16]) <= 18.0 or bot_n)
+    gate_b3 = (not rev_veto) and b2_prev3 and (w_gt_y or bot_n) and rv <= 0.92 and float(geo[31]) <= 0.85 and amp <= 5.5 and abs(day_r) <= 0.030 and abs(float(ser["body_ret"][idx])) <= 0.030 and float(geo[21]) >= -0.35
     brick_s2b = (float(ser["brick"][idx - 1]) if idx >= 1 else 0.0) <= 15.0 and float(ser["brick_delta"][idx]) >= 8.0
-    gate_brick = brick_red and (geo[34] > 0.5 or (geo[36] >= 1.0 and float(geo[35]) >= 0.60) or brick_s2b) and (w_gt_y or (c_t >= y_t * 0.99 and geo[1] > -0.5)) and j_t <= 88.0 and c_t >= y_t * 0.98 and day_r >= -0.005
+    gate_brick = (not rev_veto) and brick_red and (geo[34] > 0.5 or (geo[36] >= 1.0 and float(geo[35]) >= 0.60) or brick_s2b) and (w_gt_y or (c_t >= y_t * 0.99 and geo[1] > -0.5) or bot_n) and j_t <= 88.0 and (c_t >= y_t * 0.98 or bot_n) and day_r >= -0.005
     brick_sub_style = next(
         (lbl for cond, lbl in (
-            (float(geo[16]) <= 15.0 and geo[17] >= -0.15, "横盘起跳砖"),
-            (float(geo[10]) >= 12.0 and 0.20 <= float(geo[11]) <= 0.85, "N型起跳砖"),
+            (bool(n_st.get("has_valid_n_structure")) if n_st else (float(geo[10]) >= 12.0 and 0.20 <= float(geo[11]) <= 0.85), "N型起跳砖"),
+            (bool(n_st.get("has_tight_box")) if n_st else (float(geo[16]) <= 15.0 and geo[17] >= -0.15), "横盘起跳砖"),
             (w_gt_y and geo[7] >= 0.70, "波段延续反包砖"),
         ) if cond), "绿转红起跳砖",
     ) if gate_brick else ""
     lw_ratio = _clip_s(float(ser["lower_wick"][idx] / ser["bar_range"][idx]), 0.0, 1.0)
     rsl_s, rsl_l = float(geo[37]), float(geo[38])
-    gate_needle = w_gt_y and rsl_l >= 72.0 and (rsl_s <= 40.0 or (rsl_s <= 68.0 and lw_ratio >= 0.35 and float(ser["l"][idx]) <= w_t * 1.06)) and rv <= 1.35 and day_r >= -0.055 and float(geo[4]) >= 10.0 and float(geo[5]) >= 0.35 and float(geo[6]) <= 115.0 and c_t >= y_t * 0.99 and geo[43] < 0.5 and geo[44] < 0.5
+    gate_needle = (not rev_veto) and w_gt_y and rsl_l >= 72.0 and (rsl_s <= 40.0 or (rsl_s <= 68.0 and lw_ratio >= 0.35 and float(ser["l"][idx]) <= w_t * 1.06)) and rv <= 1.35 and day_r >= -0.055 and float(geo[4]) >= 10.0 and float(geo[5]) >= 0.35 and float(geo[6]) <= 115.0 and c_t >= y_t * 0.99 and geo[43] < 0.5 and geo[44] < 0.5
     has_m = macro is not None and len(macro) >= 22
     m = [float(x) for x in macro[:22]] if has_m else []
     if has_m:
@@ -490,7 +511,27 @@ def evaluate_strategy_gates(
         (m[7] > 0.5 and m[12] <= 0.35 and m[14] <= 0.0, "周线B1底共振"),
         (m[17] >= 8.0 and m[20] >= 0.70, "强RS领涨共振"),
     ] if has_m else [])
-    dirty_flags = [lbl for gi, thr, lbl in _DIRTY_FLAG_RULES if geo[gi] >= thr] + (["高位周线钝化"] if (has_m and m[1] > 0.95 and m[15] < 0.85) else [])
+    dirty_flags: List[str] = []
+    if isinstance(hygiene, dict):
+        for cond, lbl in (
+            (bool(dt_h.get("rev_cannon_cool_30d")), "反向重炮30d冷却"),
+            (bool(dt_h.get("dist_cool_20d")), "高位派发20d冷却"),
+            (bool(tn_h.get("is_high_dist")), "高位天量派发"),
+            (bool(cd_h.get("is_centipede_habit")), str(cd_h.get("centipede_label") or "蜈蚣做T")),
+            (bool(cd_h.get("bad_upper_wick")), "避雷针长上影"),
+            (bool(cd_h.get("bad_lower_wick")), "异常下插针"),
+            (bool(cd_h.get("unrepaired_pinwheel_5d")), "单日异常大风车"),
+            (bool(ov_h.get("overhead_high")), "上方重套牢"),
+        ):
+            if cond and lbl not in dirty_flags:
+                dirty_flags.append(lbl)
+    elif geo[40] >= 0.45:
+        dirty_flags.append("蜈蚣毛刺")
+    for gi, thr, lbl in _DIRTY_FLAG_RULES:
+        if geo[gi] >= thr and lbl not in dirty_flags:
+            dirty_flags.append(lbl)
+    if has_m and m[1] > 0.95 and m[15] < 0.85:
+        dirty_flags.append("高位周线钝化")
     return gates, brick_sub_style, [lbl for cond, lbl in res_rules if cond], dirty_flags
 
 def _dirty_pen(geo: np.ndarray, weights: Tuple[Tuple[int, float], ...]) -> float:

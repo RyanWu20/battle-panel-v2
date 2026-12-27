@@ -16,6 +16,7 @@ for _p in (str(ROOT), str(TOOLS_DIR)):
         sys.path.insert(0, _p)
 
 from tools._common import default_data_dir, default_ws, fmt_d10, now_str, read_json, ro_connect as ro, safe_float, utf8_stdout  # noqa: E402
+from tools.perfect_chart.hygiene import classify_turnover_regime, compute_overhead_v20_at, detect_symmetric_distribution, diagnose_candles_and_centipede  # noqa: E402
 
 utf8_stdout()
 WS = Path(os.environ.get("PANEL_V2_WS") or os.environ.get("DSH_WORKSPACE") or default_ws()).expanduser().resolve()
@@ -499,13 +500,10 @@ def compute_single_stock_v3_features(
     amp20_p = rec["amp20_pct"] = float((hh20 - ll20) / ll20 * 100.0) if (np.isfinite(ll20) and ll20 > 0) else np.nan
     m1d_p = rec["max1d_ret_20d"] = float(np.nanmax(r1[-20:])) if np.sum(np.isfinite(r1[-20:])) >= 15 else np.nan
     t20m_p = rec["turn20_mean"] = float(np.nanmean(turn_p[-20:])) if np.sum(np.isfinite(turn_p[-20:])) >= 10 else np.nan
-    _cp_m, _cp_cnt = (1.5 if is_20cm_code(code6) else 1.0), 0
-    for _t in range(max(20, n - 10), n):
-        _pc, _v20 = float(c[_t - 1]), float(np.mean(v[_t - 20:_t]))
-        _u, _d = float(h[_t]) - max(float(o[_t]), float(c[_t])), min(float(o[_t]), float(c[_t])) - float(l[_t])
-        if _pc > 0 and float(h[_t]) > float(l[_t]) and np.isfinite(_v20) and _v20 > 0 and np.isfinite(float(v[_t])) and (float(h[_t]) - float(l[_t])) / _pc >= 0.035 * _cp_m and (max(_u, _d) / _pc >= 0.025 * _cp_m or (_u + _d) / _pc >= 0.0375 * _cp_m) and (_u + _d) / (float(h[_t]) - float(l[_t])) >= 0.55 and float(v[_t]) / _v20 >= 0.85: _cp_cnt += 1
+    _hyg_cd, _hyg_dt, _hyg_ov = diagnose_candles_and_centipede(o, h, l, c, v, n - 1, is_20cm=is_20cm_stk), detect_symmetric_distribution(o, h, l, c, v, n - 1, is_20cm=is_20cm_stk), compute_overhead_v20_at(o, h, l, c, v, n - 1)
+    _hyg_tn = classify_turnover_regime(o, h, l, c, v, turn_p, n - 1, is_20cm=is_20cm_stk, yellow_t=float(yellow[-1]) if np.isfinite(yellow[-1]) else None)
     _is_34_k = lambda k: bool(np.isfinite(r1[k - 1]) and r1[k - 1] >= 3.0 and c[k - 1] > o[k - 1] and c[k] < o[k] and v[k] > 0.75 * v[k - 1]); _dead_fish_v = bool((atr20_p < 2.8 and amp20_p < 15.0) or (m1d_p < 3.5 and t20m_p < 0.80))
-    rec.update({"is_dead_fish": _dead_fish_v, "is_low_vol_trend": bool(_dead_fish_v and n >= 121 and c_now > float(c[-121]) and float(np.mean(c[-60:])) > 0 and float(np.mean(c[-120:])) > 0 and c_now > float(np.mean(c[-60:])) > float(np.mean(c[-120:]))), "centipede_score": int(min(100, _cp_cnt * 20)), "is_centipede": bool(_cp_cnt >= 4), "is_34_yin_trap": _is_34_k(n - 1), "is_34_yin_trap_3d": _unrecl(_is_34_k, 3, 2)})
+    rec.update({"is_dead_fish": _dead_fish_v, "is_low_vol_trend": bool(_dead_fish_v and n >= 121 and c_now > float(c[-121]) and float(np.mean(c[-60:])) > 0 and float(np.mean(c[-120:])) > 0 and c_now > float(np.mean(c[-60:])) > float(np.mean(c[-120:]))), "centipede_score": _hyg_cd["centipede_score_10d"], "is_centipede": _hyg_cd["is_centipede_10d"], "is_centipede_habit": _hyg_cd["is_centipede_habit"], "centipede_label": _hyg_cd["centipede_label"], "dist_cool_20d": _hyg_dt["dist_cool_20d"], "rev_cannon_cool_30d": _hyg_dt["rev_cannon_cool_30d"], "turn_regime": _hyg_tn["regime"], "turn_regime_label": _hyg_tn["label"], "overhead_v20": _hyg_ov["overhead_v20"] if _hyg_ov["overhead_v20"] is not None else np.nan, "overhead_high": _hyg_ov["overhead_high"], "is_34_yin_trap": _is_34_k(n - 1), "is_34_yin_trap_3d": _unrecl(_is_34_k, 3, 2)})
     if np.sum(np.isfinite(turn_p[-10:])) >= 5:
         rec["turn_10d"], rec["turn_ok_38"] = (t10s := float(np.nansum(turn_p[-10:]))), bool(t10s < 38.0)
     if (last3 := [i for i in range(max(1, n - 30), n) if np.isfinite(r1[i]) and r1[i] >= 3.0 and c[i] > o[i]][-3:]) and all(np.isfinite(turn_p[i]) for i in last3):
@@ -779,17 +777,18 @@ def compute_v5_row_scores(row_feats: Dict[str, Any], cfg: Dict[str, Any]) -> Dic
     ws, mt, nd60 = int(row_feats.get("f02_wave_stage") or 0), int(row_feats.get("mcap_tier") or 0), bool(row_feats.get("not_doubled_60d", True))
     ml_sa, f17_3d, f15_3d, f16_dn, f20_yg, f19_lg, is_df, is_cent, is_s1_3d, brk, st_flag, any_cap649_v3, p02_s1_cool, p02_s2_cool, p02_s4_dbl = (bool(row_feats.get(k)) for k in ("ml_is_sa", "f17_34_yin_locked_3d", "f15_macd_top_div_3d", "f16_dn_vol_dump", "f20_yaogu_ashar", "f19_late_laggard", "is_dead_fish", "is_centipede", "is_s1_top_bear_3d", "broken_cap", "is_st", "any_cap649_v3", "p02_s1_cool_20d", "p02_s2_cool_10d", "p02_s4_double_top_yin"))
     r20_f, rs_sec_f, f05_f, f18_f, f09_f, f10_f, f11_f, f07_f, t1_f = (_fnum(row_feats.get(k)) for k in ("ret_20d", "rs_in_sec_rank", "f05_overhang_turn", "f18_sec_beat_resilience", "f09_breath_ratio", "f10_down_clv_10d", "f11_bear_exhaust", "f07_room_to_nh", "turn_1d_frac"))
-    p02_hard_red = bool(row_feats.get("p02_hard_red")) or p02_s1_cool or p02_s2_cool or p02_s4_dbl; dna_v = _fnum(row_feats.get("dna_r3_tox")); dna_tox = bool(np.isfinite(dna_v) and dna_v >= 0.90); cap649_hit = bool(row_feats.get("cap649_hit")); c_cap_hit = bool(row_feats.get("c_cap_hit")); d_cap_hit = bool(row_feats.get("d_cap_hit"))
+    p02_hard_red = bool(row_feats.get("p02_hard_red")) or p02_s1_cool or p02_s2_cool or p02_s4_dbl; ov_hi_f = bool(row_feats.get("overhead_high")); dna_v = _fnum(row_feats.get("dna_r3_tox")); dna_tox = bool(np.isfinite(dna_v) and dna_v >= 0.90); cap649_hit = bool(row_feats.get("cap649_hit")); c_cap_hit = bool(row_feats.get("c_cap_hit")); d_cap_hit = bool(row_feats.get("d_cap_hit"))
     fmap = {"f02_wave_gain": row_feats.get("f02_wave_gain_pct"), "f02_is_stage2": 1.0 if ws == 2 else 0.0, "f04_break_qual": row_feats.get("f04_break_quality"), "f05_overhang": row_feats.get("f05_overhang_turn"), "f06_ignite_mid": row_feats.get("f06_ignite_dist_mid"), "f07_stop_sweet": 1.0 if row_feats.get("f07_stop_sweet") else 0.0, "f09_breath": row_feats.get("f09_breath_ratio"), "f10_down_clv": row_feats.get("f10_down_clv_10d"), "f11_bear_exh": row_feats.get("f11_bear_exhaust"), "f18_resil": row_feats.get("f18_sec_beat_resilience")}
     _delta = lambda scfg: float(np.clip(sum(float(fw) * _v5_norm_scalar(fmap.get(fk), norm_p[fk]) for fk, fw in (scfg.get("factors") or {}).items() if fk in norm_p), *map(float, scfg.get("delta_clip", [-12.0, 12.0]))))
     cap_conds = {"f17": f17_3d, "small_mid_w3": ws == 3 and mt in (MCAP_TIER_SMALL, MCAP_TIER_MID_SMALL), "any_w3": ws == 3, "large_top_div": mt == MCAP_TIER_LARGE_CORE and f15_3d, "yaogu": f20_yg, "dn_vol_dump": f16_dn}
+    _thin_ov = (not ov_hi_f) and np.isfinite(f05_f) and f05_f <= 15.0
     strat_tag_rules = {
-        "B1": ((ws == 2, "拉升鱼身回调"), (np.isfinite(f05_f) and f05_f <= 15.0, "上方阻力薄"), (np.isfinite(f18_f) and f18_f > 0.5, "板块挨打抗跌")),
+        "B1": ((ws == 2, "拉升鱼身回调"), (_thin_ov, "上方阻力薄"), (np.isfinite(f18_f) and f18_f > 0.5, "板块挨打抗跌")),
         "B2": ((np.isfinite(f09_f) and f09_f >= 1.25, "红肥绿瘦呼吸顺"), (np.isfinite(f10_f) and f10_f >= 0.55, "下影暗接强"), (np.isfinite(f18_f) and f18_f > 0.5, "板块挨打抗跌")),
         "BRICK": ((ws == 2, "拉升波鱼身"), (int(row_feats.get("f06_ignite_hold_open") or 0) == 1, "守住点火大阳"), (bool(row_feats.get("f04_break_qual_v61")), "蓄势过前高")),
-        "B3": ((ws == 2, "拉升鱼身蓄势"), (np.isfinite(f09_f) and f09_f >= 1.25, "红肥绿瘦"), (np.isfinite(f05_f) and f05_f <= 15.0, "上方阻力薄")),
-        "NEEDLE": ((bool(row_feats.get("support_flip_hold")), "顶底互换"), (bool(row_feats.get("f07_stop_sweet_v61")), "止损防线舒服"), (ws == 2, "拉升波急洗"), (np.isfinite(f05_f) and f05_f <= 15.0, "上方阻力薄")),
-        "F14_LEFT": ((np.isfinite(f11_f) and f11_f >= 0.65, "地量空头衰竭"), (np.isfinite(f05_f) and f05_f <= 15.0, "上方阻力薄"), (np.isfinite(f07_f) and f07_f >= 10.0, "距前高空间足")),
+        "B3": ((ws == 2, "拉升鱼身蓄势"), (np.isfinite(f09_f) and f09_f >= 1.25, "红肥绿瘦"), (_thin_ov, "上方阻力薄")),
+        "NEEDLE": ((bool(row_feats.get("support_flip_hold")), "顶底互换"), (bool(row_feats.get("f07_stop_sweet_v61")), "止损防线舒服"), (ws == 2, "拉升波急洗"), (_thin_ov, "上方阻力薄")),
+        "F14_LEFT": ((np.isfinite(f11_f) and f11_f >= 0.65, "地量空头衰竭"), (_thin_ov, "上方阻力薄"), (np.isfinite(f07_f) and f07_f >= 10.0, "距前高空间足")),
     }
     strat_scores, strat_tags = {}, {}
     for sk, scfg in strats_cfg.items():
@@ -818,7 +817,7 @@ def compute_v5_row_scores(row_feats: Dict[str, Any], cfg: Dict[str, Any]) -> Dic
             pinch, sec_tags = pk, [lbl]
     sc_sec = min(sc_sec_raw + min(p for p, _ in pen_cands), min(c_v for _, c_v in pen_cands)) if pen_cands else sc_sec_raw
     if not pinch and ((ws in (1, 2)) or (bool(row_feats.get("above_lt", False)) and np.isfinite(ywl_f := _fnum(row_feats.get("dim_ywl_trend"))) and ywl_f >= 60.0)):
-        if core_lbl := "流畅拉升中军" if ws == 2 else ("上方阻力薄" if (np.isfinite(f05_f) and f05_f <= 15.0) else ("板块挨打抗跌" if (np.isfinite(f18_f) and f18_f > 0.5) else "")):
+        if core_lbl := "流畅拉升中军" if ws == 2 else ("上方阻力薄" if _thin_ov else ("板块挨打抗跌" if (np.isfinite(f18_f) and f18_f > 0.5) else "")):
             pinch, sec_tags = "core", sec_tags + [core_lbl]
     q_tags = ([V5_WAVE_LABELS[ws]] if ws in (1, 2, 3) else []) + ([sec_tags[0]] if sec_tags and (ws not in (1, 2, 3) or sec_tags[0] != V5_WAVE_LABELS[ws]) else [])
     return {"strat_scores": strat_scores, "strat_tags": strat_tags, "score_in_sector_v5": round(float(np.clip(sc_sec, 0.0, 100.0)), 2), "sector_pinch": pinch, "sector_tags": sec_tags[:2], "v5_quick_tags": q_tags[:2]}
@@ -999,10 +998,10 @@ def assign_grade_v3(
 
 assign_grade_v4 = assign_grade_v3
 
-_PF_FLOAT_COLS = (("bias_w", 2), ("atr20_pct", 2), ("turn_10d", 2), ("llv60_ratio", 2), ("mcap_yi", 1), ("dim_ywl_bull_gated", 2), ("dim_amv_cs_ols20_mcap", 2), ("dim_calm_v7_mcap", 2), ("p04_smoothness", 1), ("p05_b1_peak_shrink_doji", 1), ("p05_shrink_ratio", 3), ("p14_brick_health", 1), ("p15_needle_slope_wash", 1), ("dna_r3_tox", 4), ("dna_r1_pct", 4), ("dna_r2_pct", 4), ("dna_r3_score", 1), ("sec_vol_pct", 4), ("close_raw", 3), ("amt_5d_wan", 1), ("cyq_winner", 4), ("cyq_poc", 2), ("cyq_overhang_15", 4), ("sr250_d_overhead", 4), ("flipped_support", 2))
-_PF_BOOL_COLS = (("is_dead_fish", "is_dead_fish"), ("is_low_vol_trend", "is_low_vol_trend"), ("is_centipede", "is_centipede"), ("f17_yin34_locked_3d", "f17_34_yin_locked_3d"), ("p02_s1_cool_20d", "p02_s1_cool_20d"), ("p02_s2_subpeak_yin", "p02_s2_subpeak_yin"), ("p02_s2_cool_10d", "p02_s2_cool_10d"), ("p02_s3_step_down", "p02_s3_step_down"), ("p02_s4_double_top_yin", "p02_s4_double_top_yin"), ("p02_s5_top_green_fat", "p02_s5_top_green_fat"), ("p02_hard_red", "p02_hard_red"), ("p03_has_down_keyk_20d", "p03_has_down_keyk_20d"), ("p03_pit_rim_hold", "p03_pit_rim_hold"), ("dna_drift_alarm", "dna_drift_alarm"), ("is_limit_down", "is_limit_down"), ("support_flip_hold", "support_flip_hold"), ("f07_stop_sweet_v61", "f07_stop_sweet_v61"), ("f04_break_qual_v61", "f04_break_qual_v61"))
+_PF_FLOAT_COLS = (("bias_w", 2), ("atr20_pct", 2), ("turn_10d", 2), ("llv60_ratio", 2), ("mcap_yi", 1), ("dim_ywl_bull_gated", 2), ("dim_amv_cs_ols20_mcap", 2), ("dim_calm_v7_mcap", 2), ("p04_smoothness", 1), ("p05_b1_peak_shrink_doji", 1), ("p05_shrink_ratio", 3), ("p14_brick_health", 1), ("p15_needle_slope_wash", 1), ("dna_r3_tox", 4), ("dna_r1_pct", 4), ("dna_r2_pct", 4), ("dna_r3_score", 1), ("sec_vol_pct", 4), ("close_raw", 3), ("amt_5d_wan", 1), ("cyq_winner", 4), ("cyq_poc", 2), ("cyq_overhang_15", 4), ("sr250_d_overhead", 4), ("flipped_support", 2), ("overhead_v20", 3))
+_PF_BOOL_COLS = (("is_dead_fish", "is_dead_fish"), ("is_low_vol_trend", "is_low_vol_trend"), ("is_centipede", "is_centipede"), ("is_centipede_habit", "is_centipede_habit"), ("dist_cool_20d", "dist_cool_20d"), ("rev_cannon_cool_30d", "rev_cannon_cool_30d"), ("overhead_high", "overhead_high"), ("f17_yin34_locked_3d", "f17_34_yin_locked_3d"), ("p02_s1_cool_20d", "p02_s1_cool_20d"), ("p02_s2_subpeak_yin", "p02_s2_subpeak_yin"), ("p02_s2_cool_10d", "p02_s2_cool_10d"), ("p02_s3_step_down", "p02_s3_step_down"), ("p02_s4_double_top_yin", "p02_s4_double_top_yin"), ("p02_s5_top_green_fat", "p02_s5_top_green_fat"), ("p02_hard_red", "p02_hard_red"), ("p03_has_down_keyk_20d", "p03_has_down_keyk_20d"), ("p03_pit_rim_hold", "p03_pit_rim_hold"), ("dna_drift_alarm", "dna_drift_alarm"), ("is_limit_down", "is_limit_down"), ("support_flip_hold", "support_flip_hold"), ("f07_stop_sweet_v61", "f07_stop_sweet_v61"), ("f04_break_qual_v61", "f04_break_qual_v61"))
 _PF_INT_COLS = (("centipede_score", "centipede_score", 0), ("wave_stage", "f02_wave_stage", 0), ("mcap_tier", "mcap_tier", 0), ("p02_days_since_s1", "p02_days_since_s1", -1), ("p02_s1_cool_rem", "p02_s1_cool_rem", 0), ("p13_brick_pattern_type", "p13_brick_pattern_type", 0), ("dna_idio_akill_120", "dna_idio_akill_120", 0), ("dna_victim_akill_120", "dna_victim_akill_120", 0), ("dna_idio_fbrk_250", "dna_idio_fbrk_250", 0))
-_PF_STR_COLS = (("p02_s1_trigger_date", ""), ("dna_badge", ""), ("sec_vol_badge", ""), ("dna_ver", "r3_v1"), ("sr250_overhead_src", ""))
+_PF_STR_COLS = (("p02_s1_trigger_date", ""), ("dna_badge", ""), ("sec_vol_badge", ""), ("dna_ver", "r3_v1"), ("sr250_overhead_src", ""), ("centipede_label", ""), ("turn_regime", ""), ("turn_regime_label", ""))
 
 def compose(uni: pd.DataFrame, cfg: Dict[str, Any], dna_events_out: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     codes, asof = uni["code6"].tolist(), latest_amv_date()
@@ -1066,7 +1065,7 @@ def compose(uni: pd.DataFrame, cfg: Dict[str, Any], dna_events_out: Optional[Dic
         _cap(brk, None, "", "broken")
         for cond, lbl, ck in ((m2b, "白线乖离>18%", "m2b_bias18"), (m3a, "ZG高位红线", "m3a_highpos"), (f4c, "高位放量滞涨", "f4c_stall3d"), (sr3b, "弱板孤立暴涨", "sr3b_iso_spike"), (low_d, "有效维<3", "low_dims")):
             _cap(cond, cap649_rsn, lbl, ck)
-        _cap(cent_cap := bool(c_mode == "cap649" and is_cent), cap649_rsn, "蜈蚣图", "centipede")
+        is_cent_eff, cent_lbl = bool(is_cent or _pb("is_centipede_habit")), str(pr.get("centipede_label") or "蜈蚣图"); _cap(cent_cap := bool(c_mode == "cap649" and is_cent_eff), cap649_rsn, cent_lbl, "centipede")
         trap_cap = active_yin34 = False
         if trap_mode in ("f17_locked3d_649", "union3d_649"):
             if (is_f17_3d if trap_mode == "f17_locked3d_649" else is_y34_3d):
@@ -1081,31 +1080,26 @@ def compose(uni: pd.DataFrame, cfg: Dict[str, Any], dna_events_out: Optional[Dic
         _cap(dbl_cap := bool(dbl_mode == "cap649" and dbl60), cap649_rsn, "60日翻倍高位", "doubled_60d")
         if df_mode in ("cap699", "cap779"):
             _cap(is_df, cap699_rsn if df_mode == "cap699" else cap779_rsn, ("低波稳爬（低弹性）" if _lvt else "低波死鱼") if df_mode == "cap699" else "低波死鱼", "dead_fish")
-        if turn_cap := bool((turn_mode == "turn10d_779" and not t10_ok) or (turn_mode == "ty3_779" and not ty3_ok)):
+        turn_reg = str(pr.get("turn_regime") or "")
+        if turn_cap := bool((turn_reg != "LOW_ACTIVATE") and ((turn_mode == "turn10d_779" and not t10_ok) or (turn_mode == "ty3_779" and not ty3_ok))):
             _cap(True, cap779_rsn, "10日换手>=38%" if turn_mode == "turn10d_779" else "3阳换手>=38%", "turn_high")
         cr_v, a5_v, t1d_v, t10f_v = (_pf(k) for k in ("close_raw", "amt_5d_wan", "turn_1d_frac", "turn_10d_frac"))
-        dt_hit, yz_zt, fg_zt, short_ipo, zb5_hit, ak_hit, yg_hit, p02_s1_c, p02_s2_c, p02_s4_c = (_pb(k) for k in ("is_limit_down", "is_yizi_zt", "is_feng_zt", "is_short_ipo", "zhaban_5d", "akill_now", "f20_yaogu_ashar", "p02_s1_cool_20d", "p02_s2_cool_10d", "p02_s4_double_top_yin"))
-        p02_hr_c, turn_hi = bool(_pb("p02_hard_red") or p02_s1_c or p02_s2_c or p02_s4_c), (np.isfinite(t1d_v) and t1d_v >= t1d_cap) or (np.isfinite(t10f_v) and t10f_v >= t10d_cap)
-        if np.isfinite(cr_v) and 0 < cr_v < px_warn:
-            (d_cap_rsn if cr_v < px_d_cap else (c_cap_rsn if cr_v < px_c_cap else adv_flags)).append("面值退市红线" if cr_v < px_d_cap else ("低价面值风险" if cr_v < px_c_cap else "低价警惕"))
-        if dt_hit:
-            d_cap_rsn.append("跌停锁死")
-        if np.isfinite(a5_v) and 0 < a5_v < amt_warn:
-            (c_cap_rsn if a5_v < amt_c_cap else adv_flags).append("流动性枯竭" if a5_v < amt_c_cap else "低流动性提示")
-        cap649_rsn.extend(lbl for cond, lbl in ((p02_s1_c, "出货冷却期"), (p02_s2_c, "次高点巨阴"), (p02_s4_c, "双头巨量阴"), (p02_hr_c and not (p02_s1_c or p02_s2_c or p02_s4_c), "出货冷却期"), (short_ipo, "次新样本不足"), (turn_hi, "天量换手派发"), (zb5_hit, "近5日炸板"), (yg_hit, "连板妖股防A杀"), (ak_hit, "短期A杀中"), (yz_zt, "一字不可买")) if cond)
-        if yz_zt or fg_zt:
-            adv_flags.append("一字不可买" if yz_zt else "涨停慎追")
-        if (not turn_hi) and np.isfinite(t1d_v) and t1d_v >= t1d_warn:
-            adv_flags.append("换手过热")
+        dt_hit, yz_zt, fg_zt, short_ipo, zb5_hit, ak_hit, yg_hit, p02_s1_c, p02_s2_c, p02_s4_c, rev_c30, dist_c20, ov_hi = (_pb(k) for k in ("is_limit_down", "is_yizi_zt", "is_feng_zt", "is_short_ipo", "zhaban_5d", "akill_now", "f20_yaogu_ashar", "p02_s1_cool_20d", "p02_s2_cool_10d", "p02_s4_double_top_yin", "rev_cannon_cool_30d", "dist_cool_20d", "overhead_high"))
+        turn_hi = (turn_reg == "HIGH_DIST") if turn_reg else ((np.isfinite(t1d_v) and t1d_v >= t1d_cap) or (np.isfinite(t10f_v) and t10f_v >= t10d_cap)); p02_hr_c = bool(_pb("p02_hard_red") or p02_s1_c or p02_s2_c or p02_s4_c or rev_c30)
+        if np.isfinite(cr_v) and 0 < cr_v < px_warn: (d_cap_rsn if cr_v < px_d_cap else (c_cap_rsn if cr_v < px_c_cap else adv_flags)).append("面值退市红线" if cr_v < px_d_cap else ("低价面值风险" if cr_v < px_c_cap else "低价警惕"))
+        if dt_hit: d_cap_rsn.append("跌停锁死")
+        if np.isfinite(a5_v) and 0 < a5_v < amt_warn: (c_cap_rsn if a5_v < amt_c_cap else adv_flags).append("流动性枯竭" if a5_v < amt_c_cap else "低流动性提示")
+        cap649_rsn.extend(lbl for cond, lbl in ((p02_s1_c, "出货冷却期"), (p02_s2_c, "次高点巨阴"), (p02_s4_c, "双头巨量阴"), (rev_c30, "反向重炮30d冷却"), (dist_c20, "高位派发20d冷却"), (p02_hr_c and not (p02_s1_c or p02_s2_c or p02_s4_c or rev_c30), "出货冷却期"), (short_ipo, "次新样本不足"), (turn_hi, "高位天量派发" if turn_reg == "HIGH_DIST" else "天量换手派发"), (zb5_hit, "近5日炸板"), (yg_hit, "连板妖股防A杀"), (ak_hit, "短期A杀中"), (yz_zt, "一字不可买")) if cond)
+        adv_flags.extend(lbl for cond, lbl in ((yz_zt, "一字不可买"), ((not yz_zt) and fg_zt, "涨停慎追"), (turn_reg == "HIGH_OVERHEAT", "高位换手过热"), (turn_reg == "LOW_ACTIVATE", "低位换手激活"), ((not turn_reg) and (not turn_hi) and np.isfinite(t1d_v) and t1d_v >= t1d_warn, "换手过热"), (ov_hi, "上方重套牢")) if cond)
         c_now_i, lt_now_i, st_now_i, ywl_now_v, above_ma20_i, ml_grade_i = _pf("close"), _pf("lt_t1"), _pf("st_t1"), _pf("dim_ywl_trend"), _pb("above_ma20"), str(mr.get("mainline_grade", "D"))
         g, sc_fin, rsn = assign_grade_v4(sc_val, ml_grade_i, brk, above_ma20_i, c_now_i, lt_now_i, st_now_i, cap649_rsn, th, caps, cap699_reasons=cap699_rsn, cap779_reasons=cap779_rsn, st_cap=st_cap_hit, d_cap_reasons=d_cap_rsn, c_cap_reasons=c_cap_rsn, broken_concept_soft=bool(mr.get("broken_concept_soft")), broken_c_names=list(mr.get("broken_c_names") or []) if isinstance(mr.get("broken_c_names"), list) else [], dim_ywl_trend=ywl_now_v, grade_a_requires_ywl_pos=grade_a_bull_gate)
         if np.isfinite(qv := float(q_raw[idx_i])):
             qv = round(min(min(qv, float(caps.get("broken", 49.9))) if (st_cap_hit or brk) else qv, float(caps.get("risk", 64.9))) if low_d else (min(qv, float(caps.get("broken", 49.9))) if (st_cap_hit or brk) else qv), 2)
         above_lt_i = bool(np.isfinite(c_now_i) and np.isfinite(lt_now_i) and c_now_i >= lt_now_i)
-        psb_ok, hard_x_hit = above_lt_i and (not p02_hr_c) and (_pf("usr_now", 0.0) < 0.45) and (not _pb("zhaban_today")), bool(st_cap_hit or d_cap_rsn or f4c or sr3b or cent_cap or trap_cap)
+        psb_ok, hard_x_hit = above_lt_i and (not p02_hr_c) and (_pf("usr_now", 0.0) < 0.45) and (not _pb("zhaban_today")), bool(st_cap_hit or d_cap_rsn or f4c or sr3b or cent_cap or trap_cap or rev_c30 or dist_c20)
         pt, at = (("", "") if not vb else (("O", "O") if (m2b or m3a or dbl_cap) else (("X", "X" if hard_x_hit else "") if (brk or hard_x_hit) else (("B", "B") if (_pb("s2_valid_breakout") and psb_ok) else (("P", "P") if (_pb("s3_breakout_pullback") and psb_ok) else (("R", "R") if _pb("s1_near_resist") else (("S", "S") if (_pb("m4_ywl_pullback") and psb_ok) else ("N", ""))))))))
-        rz_rules = ((f4c, "高位放量滞涨", ""), (sr3b, "弱板孤立暴涨", ""), (is_cent, "蜈蚣图", "蜈"), (active_yin34, "突破口3/4阴量假突破" if trap_mode == "f17_locked3d_649" else "3/4阴量假突破", "假"), (is_s1_3d or (trap_mode == "s1_5d_649" and is_s1_5d), "高位放量长阴", "假"), (dbl60, "60日翻倍高位", "高"), (turn_cap, "换手发散>=38%", "散"), (is_df, ("低波稳爬" if _lvt else "低波死鱼"), "慢"), (_pb("v1_unreclaimed"), "V1巨阴未复", ""))
-        rflags = list(dict.fromkeys((["ST股"] if st_flag else []) + d_cap_rsn + c_cap_rsn + [rl for cond, rl, _ in rz_rules if cond and rl] + [rf for rf in ("天量换手派发", "近5日炸板", "连板妖股防A杀", "短期A杀中", "次新样本不足") if rf in cap649_rsn]))
+        rz_rules = ((f4c, "高位放量滞涨", ""), (sr3b, "弱板孤立暴涨", ""), (is_cent_eff, cent_lbl, "蜈"), (rev_c30, "反向重炮30d冷却", "炮"), (dist_c20, "高位派发20d冷却", "派"), (active_yin34, "突破口3/4阴量假突破" if trap_mode == "f17_locked3d_649" else "3/4阴量假突破", "假"), (is_s1_3d or (trap_mode == "s1_5d_649" and is_s1_5d), "高位放量长阴", "假"), (dbl60, "60日翻倍高位", "高"), (turn_cap and (turn_reg not in ("HIGH_DIST", "HIGH_OVERHEAT", "LOW_ACTIVATE")), "换手发散>=38%", "散"), (is_df, ("低波稳爬" if _lvt else "低波死鱼"), "慢"), (_pb("v1_unreclaimed"), "V1巨阴未复", ""))
+        rflags = list(dict.fromkeys((["ST股"] if st_flag else []) + d_cap_rsn + c_cap_rsn + [rl for cond, rl, _ in rz_rules if cond and rl] + [rf for rf in ("高位天量派发", "天量换手派发", "近5日炸板", "连板妖股防A杀", "短期A杀中", "次新样本不足") if rf in cap649_rsn]))
         zflags = list(dict.fromkeys((["ST"] if st_flag else []) + [zl for cond, _, zl in rz_rules if cond and zl]))
         sc_clean, g_clean = _soft_cap(sc_fin, g, v6_new5_cap_val) if (v6_new5_soft_cap and vb and np.isfinite(sc_fin) and p02_hr_c) else (sc_fin, g)
         if v6_new5_soft_cap and vb and np.isfinite(sc_fin) and p02_hr_c:

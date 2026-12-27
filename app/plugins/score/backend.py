@@ -38,11 +38,15 @@ _PAYLOAD_CACHE: Dict[str, Any] = {"key": None, "doc": None}
 _HINTS_CACHE: Dict[str, Any] = {k: None for k in ("key", "map", "cards", "clean_caps", "v7_shadow", "mainline_grades", "meta")}
 
 _BAD_RULES = (
+    ("rev_cannon_cool_30d", "反向重炮30d冷却", "反向重炮30d", "高位双派发重炮夹缩量反抽(30日硬冷却封顶64.9)"),
+    ("dist_cool_20d", "高位派发20d冷却", "派发冷却20d", "高位放量派发关键K未收复(20日冷却封顶64.9)"),
     ("p02_s2_cool_10d", None, "次高点巨阴", "加速后次高点巨量长阴派发(10日冷却)"),
     ("p02_s2_subpeak_yin", None, "次高点巨阴", "加速后次高点巨量长阴派发(10日冷却)"),
     ("p02_s4_double_top_yin", None, "双头巨量阴", "近40日高位双头双巨量长阴出货"),
     ("is_st", "ST股", "ST股", "ST股风控封顶"),
     ("f17_yin34_locked_3d", "突破口3/4阴量假突破", "假突破阴", "60日高点突破口3/4阴量假突破(硬封顶64.9)"),
+    (None, "高位蜈蚣出货", "高位蜈蚣出货", "高位反复放量长影/大风车出货惯犯(硬封顶64.9)"),
+    (None, "蜈蚣做T", "蜈蚣做T", "反复放量长影/大风车来回做T惯犯(硬封顶64.9)"),
     ("is_centipede", "蜈蚣图", "蜈蚣图", "上影频繁/蜈蚣图(硬封顶64.9)"),
     ("is_dead_fish", "低波死鱼", "低波死鱼", "低波无趋势·短线低弹性(禁入S级)"),
     (None, "高位放量长阴", "高位长阴", "高位放量长阴出货风险"),
@@ -52,6 +56,7 @@ _BAD_RULES = (
     (None, "低价面值风险", "低价风险", "股价低于1.50元低价面值风险(C封顶49.9)"),
     (None, "流动性枯竭", "流动性枯竭", "近5日均额低于1000万流动性枯竭(C封顶49.9)"),
     ("is_limit_down", "跌停锁死", "跌停锁死", "封跌停/一字跌停流动性锁死(D封顶34.9)"),
+    (None, "高位天量派发", "高位天量派发", "高位巨换手伴滞涨/砸盘派发(硬封顶64.9)"),
     (None, "天量换手派发", "天量派发", "单日换手>=20%或10日>=150%派发风险(硬封顶64.9)"),
     (None, "近5日炸板", "近5日炸板", "近5日出现涨停炸板大面风险(硬封顶64.9)"),
     (None, "连板妖股防A杀", "连板防A杀", "高位连板妖股防A杀(硬封顶64.9)"),
@@ -59,7 +64,7 @@ _BAD_RULES = (
     (None, "次新样本不足", "次新不足", "上市不足119根K线黄线样本不足(硬封顶64.9)"),
     (None, "60日翻倍高位", "60日翻倍", "近60日低点已翻倍，高位慎追"),
 )
-_X_COVERED = frozenset({"出货冷却期", "次高点巨阴", "双头巨量阴", "假突破阴", "蜈蚣图", "高位长阴", "放量滞涨", "弱板孤拉", "跌停锁死", "面值退市"})
+_X_COVERED = frozenset({"出货冷却期", "反向重炮30d", "派发冷却20d", "次高点巨阴", "双头巨量阴", "假突破阴", "高位蜈蚣出货", "蜈蚣做T", "蜈蚣图", "高位天量派发", "高位长阴", "放量滞涨", "弱板孤拉", "跌停锁死", "面值退市"})
 # 2026-12-19 三大窗口态标签 → 引擎 win_tag_meta 键（高位长阴=s1 / 放量滞涨=f4c / 假突破阴=f17）
 _WIN_TAG_META_KEYS = {"高位长阴": "s1", "放量滞涨": "f4c", "假突破阴": "f17"}
 _ADV_WARN_RULES = (
@@ -67,7 +72,9 @@ _ADV_WARN_RULES = (
     ("低流动性提示", "低流动性", "近5日均额1000-3000万，注意冲击成本"),
     ("一字不可买", "一字涨停", "一字涨停板买不进(禁入S/A)"),
     ("涨停慎追", "涨停慎追", "封涨停次日追高回撤大，慎追"),
+    ("高位换手过热", "高位换手过热", "高位巨换手但仍强阳收盘，严防次日分歧兑现"),
     ("换手过热", "换手过热", "单日换手15%-20%偏热，注意筹码松动"),
+    ("上方重套牢", "上方重套牢", "上方筹码套牢流OVERHEAD_V20>6，拉升阻力偏大易出上影"),
 )
 _META_COPY_KEYS = (
     "asof", "generated_at", "coverage", "distribution", "grades",
@@ -291,14 +298,21 @@ def _row_to_hint(row: Dict[str, Any]) -> tuple[list, Dict[str, Any]]:
             has_bad |= (kind == "bad")
             has_warn |= (kind != "bad")
 
-    # 1) 硬排雷红灯
-    if row.get("p02_s1_cool_20d"):
+    # 1) 硬排雷红灯（4大重叠家族收口：派发冷却 / 惯犯蜈蚣 / 分级换手 / 重套牢）
+    has_new_dist = bool(row.get("rev_cannon_cool_30d") or row.get("dist_cool_20d") or ("反向重炮30d冷却" in risk_flags) or ("高位派发20d冷却" in risk_flags))
+    if row.get("p02_s1_cool_20d") and not has_new_dist:
         _add("bad", "出货冷却期", _s1_cool_detail(row))
     dna_tox, dna_sc = _fnum(row.get("dna_r3_tox")), _fnum(row.get("dna_r3_score"))
     for rkey, rflag, lbl, det in _BAD_RULES:
         if rkey == "is_st" and dna_tox is not None and dna_tox >= 0.90:
             ak = int(row.get("dna_idio_akill_120") or 0)
             _add("bad", "独立恶庄", f"近250日独立恶庄毒性{dna_tox * 100:.0f}%(健康分{dna_sc:.0f},近120日独立A杀{ak}次)" if dna_sc is not None else f"近250日独立恶庄毒性{dna_tox * 100:.0f}%")
+        if rkey == "is_centipede" and ({"高位蜈蚣出货", "蜈蚣做T"} & alert_seen):
+            continue
+        if lbl == "高位长阴" and ({"反向重炮30d", "派发冷却20d"} & alert_seen):
+            continue
+        if lbl == "天量派发" and "高位天量派发" in alert_seen:
+            continue
         if rkey == "is_dead_fish" and row.get("is_low_vol_trend"):
             continue
         if (rkey and row.get(rkey)) or (rflag and rflag in risk_flags):
@@ -313,6 +327,8 @@ def _row_to_hint(row: Dict[str, Any]) -> tuple[list, Dict[str, Any]]:
         _add("bad", "板块走坏", "所属板块走坏(C级)，逆风降级封顶")
 
     # 2) 橙色警示
+    adv_flags = set(row.get("advisory_flags") or []) if isinstance(row.get("advisory_flags"), list) else set()
+    has_graded_turn = bool(("高位天量派发" in alert_seen) or ({"高位换手过热", "低位换手激活"} & adv_flags))
     for cond, lbl, det in (
         (row.get("p02_s5_top_green_fat"), "顶部绿肥红瘦", "高位顶部阴量大于阳量(绿肥红瘦警惕)"),
         (bool(row.get("is_dead_fish")) and bool(row.get("is_low_vol_trend")), "低波稳爬", "低波趋势上行·短线低弹性(禁入S级)"),
@@ -322,15 +338,16 @@ def _row_to_hint(row: Dict[str, Any]) -> tuple[list, Dict[str, Any]]:
         (pinch == "head" or "妖股/冲刺防A杀" in sec_tags or "中小盘冲刺防A杀" in all_st, "冲刺防A杀", "第3波冲刺/中小盘高位防A杀"),
         ("连板妖股防A杀" in all_st and "冲刺防A杀" not in alert_seen, "连板防A杀", "短期连板妖股，谨防A杀"),
         ("右肩顶背离警惕" in all_st, "顶背离警惕", "右肩放量顶背离，防见顶回落"),
-        ("换手发散>=38%" in risk_flags, "换手偏躁", f"10日换手{float(row['turn_10d']):.0f}%偏躁(禁入S级)" if row.get("turn_10d") is not None else "换手偏躁(禁入S级)"),
+        ("换手发散>=38%" in risk_flags and not has_graded_turn, "换手偏躁", f"10日换手{float(row['turn_10d']):.0f}%偏躁(禁入S级)" if row.get("turn_10d") is not None else "换手偏躁(禁入S级)"),
         (atag == "B" or ptag == "B", "突破慎追", "突破次日追高胜率偏低，等回踩"),
         ((bw := row.get("bias_w")) is not None and float(bw) >= 12.0 and "过热封顶" not in alert_seen, "偏离白线", f"距白线偏离+{float(bw or 0):.1f}%，注意追高回撤"),
         (row.get("broken_concept_soft") or "关联概念走坏" in grade_reason, "概念逆风", f"关联概念走坏(C级: {'、'.join(str(x) for x in broken_c[:2]) if broken_c else '部分概念'})，柔和扣分"),
     ):
         if cond:
             _add("warn", lbl, det)
-    adv_flags = set(row.get("advisory_flags") or []) if isinstance(row.get("advisory_flags"), list) else set()
     for af, at, ad in _ADV_WARN_RULES:
+        if at == "换手过热" and ("高位天量派发" in alert_seen or "高位换手过热" in alert_seen):
+            continue
         if af in adv_flags:
             _add("warn", at, ad)
     if row.get("p02_s3_step_down"):
@@ -351,13 +368,15 @@ def _row_to_hint(row: Dict[str, Any]) -> tuple[list, Dict[str, Any]]:
     above_lt, ywl = row.get("above_lt"), _fnum(row.get("dim_ywl_trend"))
     bull_ok = (above_lt is None or bool(above_lt)) and (ywl is None or ywl > 0.0)
     if not has_bad and pinch != "red":
+        if "低位换手激活" in adv_flags:
+            _hl("低位换手激活")
         if bool(row.get("support_flip_hold")) and bull_ok:
             _hl("顶底互换")
         if pinch == "core":
             _hl("流畅中军" if "流畅拉升中军" in sec_tags else "板块核心")
         if "板块挨打抗跌" in sec_tags and bull_ok:
             _hl("板块抗跌")
-        if ("上方阻力薄" in sec_tags or "上方阻力薄" in all_st) and bull_ok:
+        if ("上方阻力薄" in sec_tags or "上方阻力薄" in all_st) and bull_ok and not (row.get("overhead_high") or "上方重套牢" in alert_seen):
             _hl("阻力较薄")
         if bool(row.get("f14_left_signal")) and wave == 0:
             _hl("左侧底背离")
