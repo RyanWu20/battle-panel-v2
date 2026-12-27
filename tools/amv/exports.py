@@ -199,7 +199,10 @@ def export_all_a_880008(
     if bars is not None:
         series, source_label = [dict(x) for x in bars], "injected"
     else:
-        cands = [panel_dir / "index_880008_series.json"] + ([data_dir / "index_880008_series.json"] if data_dir else [])
+        cands = [panel_dir / "index_880008_series.json"]
+        if data_dir:
+            # 活数据的 880008 序列由温度计刷新写到 panel_v2/thermometer，panel 下通常没有这份文件。
+            cands.extend((data_dir / "panel_v2" / "thermometer" / "index_880008_series.json", data_dir / "index_880008_series.json"))
         series = _load_880008_from_json(cands)
         source_label = "index_880008_series.json" if series else "eltdx:sh880008"
         if not series:

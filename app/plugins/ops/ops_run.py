@@ -105,7 +105,7 @@ _SYNC_STATE: dict[str, Any] = {"queue": [], "current": None, "done": [], "failed
 def data_sync_progress() -> dict[str, Any]:
     with _SCRIPT_GUARD: return {k: (list(v) if isinstance(v, list) else v) for k, v in _SYNC_STATE.items()}
 
-# 补数 / 「全部刷新」之后的重算链：先算页面直接读的派生结果，打分放在选股之前，后台监控快照收尾，大霄最慢放最后。
+# 补数 / 「全部刷新」之后的重算链：先算页面直接读的派生结果，打分放在选股之前，后台监控快照后跑概念预处理，大霄最慢放最后。
 def _selection_session_open() -> bool:
     """最近交易日且未到 15:00，选股走盘中现算；其余时间写盘后定稿。"""
     now = datetime.now()
@@ -121,6 +121,7 @@ def refresh_chain() -> tuple[tuple[str, str, str, float], ...]:
         ("selection", "script", selection, 270.0),
         ("etf", "script", "etf_snapshot_refresh", 330.0),
         ("ops_snapshot", "action", "ops_snapshot", 200.0),
+        ("concept", "script", "concept_prep_refresh", 150.0),
         ("daxiao", "script", "daxiao_refresh", 1805.0),
     )
 _REFRESH_STATE: dict[str, Any] = {"active": False, "phase": "", "step": "", "done": [], "failed": []}

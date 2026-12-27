@@ -43,6 +43,7 @@ from tools.concept.concept_io import (  # noqa: E402
 from tools.concept.concept_metrics import ConceptDateMismatchError  # noqa: E402
 from tools.concept.concept_migrate import run_migration  # noqa: E402
 from tools.concept.concept_prep import run_concept_prep  # noqa: E402
+from tools.concept.concept_weekly_job import run_weekly_job  # noqa: E402
 
 
 def _seed_concept_fixture(tmp_path: Path) -> tuple[Path, Path, Path]:
@@ -534,3 +535,32 @@ def test_render_xss_hardening_two_char_stock_and_friday_scheduler() -> None:
     # 周五 20:30 -> 准点触发
     ok_due, reason_due = task_scheduler.should_run("concept_weekly", cfg, dt.datetime(2026, 12, 25, 20, 30, tzinfo=cst), {})
     assert ok_due is True and reason_due == "due"
+
+
+def test_prep_only_aligns_stale_all_a_from_thermometer_and_keeps_master(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ws, dd, cdir = _seed_concept_fixture(tmp_path)
+    panel = dd / "panel"
+    raw = json.loads((panel / "index_880008_series.json").read_text(encoding="utf-8"))
+    (panel / "index_880008_series.json").unlink()
+    thermo = dd / "panel_v2" / "thermometer"
+    thermo.mkdir(parents=True)
+    (thermo / "index_880008_series.json").write_text(
+        json.dumps({"series": raw.get("series") or raw.get("points")}, ensure_ascii=False), encoding="utf-8",
+    )
+    (panel / "all_a_latest.json").write_text(
+        json.dumps({"date": "2026-12-21", "close": 1270.77}, ensure_ascii=False), encoding="utf-8",
+    )
+    master = cdir / "概念与催化总表.md"
+    before = master.read_text(encoding="utf-8")
+    monkeypatch.setenv("PANEL_V2_WS", str(ws))
+    monkeypatch.setenv("PANEL_V2_DATA_DIR", str(dd))
+
+    with pytest.raises(ConceptDateMismatchError):
+        run_weekly_job(date="20261225", prep_only=True)
+
+    res = run_weekly_job(date="20261225", prep_only=True, align_all_a=True)
+    all_a = json.loads((panel / "all_a_latest.json").read_text(encoding="utf-8"))
+    assert res["ok"] is True and res["mode"] == "prep_only" and res["effective_trade_date"] == "20261225"
+    assert all_a["date"] == "2026-12-25" and all_a["source"] == "index_880008_series.json"
+    assert master.read_text(encoding="utf-8") == before
+    assert (cdir / "_data" / "concept_prep_latest.json").is_file()

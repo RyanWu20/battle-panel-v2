@@ -12,8 +12,8 @@ export function createDataCalendar(host, { api, isDead, onMsg }) {
   const st = { open: false, month: '', doc: null, focus: '', picked: new Set(), sync: {}, error: '', poll: null, sawSync: false, sawRefresh: false };
   host.className = 'ops-sec ops-cal';
   const busy = () => Boolean(st.sync?.busy);
-  const STEP_LABEL = { thermometer: '温度计', valuation: '估值', perfect_chart: '完美图', score: '打分', selection: '选股', etf: 'ETF', ops_snapshot: '后台快照', daxiao: '大霄' };
-  const STEP_TOTAL = 8;
+  const STEP_LABEL = { thermometer: '温度计', valuation: '估值', perfect_chart: '完美图', score: '打分', selection: '选股', etf: 'ETF', ops_snapshot: '后台快照', concept: '概念', daxiao: '大霄' };
+  const STEP_TOTAL = 9;
   const gaps = () => (st.doc?.days || []).filter((d) => SYNCABLE.has(d.state)).map((d) => d.date);
 
   const layerCell = (lab, flag, n) => `<span class="ops-cal-layer ${flag === true ? 'is-ok' : flag === false ? 'is-bad' : 'is-na'}">${esc(lab)} ${flag === true ? '✓' : flag === false ? '✗' : '—'}${flag && n > 1 ? ` <i>${n}</i>` : ''}</span>`;
@@ -42,7 +42,7 @@ export function createDataCalendar(host, { api, isDead, onMsg }) {
     return `<div class="ops-cal-bar"><button type="button" class="ops-btn subtle" data-cal-all${inMonth && !b ? '' : ' disabled'}>全选本月缺口 (${inMonth})</button>`
       + `<button type="button" class="ops-btn subtle" data-cal-clear${n && !b ? '' : ' disabled'}>清空选择</button>`
       + `<button type="button" class="ops-btn" data-cal-sync${n && !b ? '' : ' disabled'}>${b ? (st.sync?.refresh?.active ? '刷新中…' : '补数中…') : `补数所选 (${n})`}</button>`
-      + `<button type="button" class="ops-btn subtle" data-cal-refresh-all${b ? ' disabled' : ''} title="不补数，只重算温度计、估值、完美图、打分、选股、ETF、后台快照与大霄，并刷新所有页面">全部刷新</button>${prog}</div>`;
+      + `<button type="button" class="ops-btn subtle" data-cal-refresh-all${b ? ' disabled' : ''} title="不补数，只重算温度计、估值、完美图、打分、选股、ETF、后台快照、概念预处理与大霄，并刷新所有页面">全部刷新</button>${prog}</div>`;
   }
 
   const shortDay = (d8) => `${d8.slice(4, 6)}-${d8.slice(6)}`;
@@ -58,7 +58,7 @@ export function createDataCalendar(host, { api, isDead, onMsg }) {
     return `<div class="ops-cal-recent">${chips || '<span class="ops-cal-hint">暂无交易日数据</span>'}</div>`
       + `<div class="ops-cal-hint">${bad ? `最近 ${recent.length} 个交易日有 ${bad} 天数据不完整，点日期展开并选择补数` : `最近 ${recent.length} 个交易日数据完整`}</div>`
       + (busy() ? `<div class="ops-cal-busy">${progressText()}</div>` : '')
-      + `<div class="ops-cal-bar"><button type="button" class="ops-btn subtle" data-cal-refresh-all${busy() ? ' disabled' : ''} title="不补数，只重算温度计、估值、完美图、打分、选股、ETF、后台快照与大霄，并刷新所有页面">全部刷新</button></div>`;
+      + `<div class="ops-cal-bar"><button type="button" class="ops-btn subtle" data-cal-refresh-all${busy() ? ' disabled' : ''} title="不补数，只重算温度计、估值、完美图、打分、选股、ETF、后台快照、概念预处理与大霄，并刷新所有页面">全部刷新</button></div>`;
   }
 
   function render() {

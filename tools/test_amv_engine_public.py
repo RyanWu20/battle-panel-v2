@@ -368,6 +368,24 @@ def test_amv_engine_e2e_and_plugin_caliber(tmp_path: Path) -> None:
     assert bf and bf.get("date") == dates[-1]
 
 
+def test_export_all_a_reads_thermometer_series_when_panel_copy_missing(tmp_path: Path) -> None:
+    data_dir = tmp_path / "panel_data"
+    panel_dir = data_dir / "panel"
+    thermo = data_dir / "panel_v2" / "thermometer"
+    panel_dir.mkdir(parents=True)
+    thermo.mkdir(parents=True)
+    (thermo / "index_880008_series.json").write_text(
+        json.dumps({"series": [
+            {"date": "2026-12-24", "close": 1200.0, "amount": 1.1e12},
+            {"date": "2026-12-25", "close": 1190.56, "amount": 1.2e12},
+        ]}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    payload = export_all_a_880008(panel_dir, data_dir=data_dir, dry_run=True)
+    assert payload["date"] == "2026-12-25" and payload["close"] == 1190.56
+    assert payload["source"] == "index_880008_series.json"
+
+
 # ---------------------------------------------------------------- 4. 生产库防误覆盖护栏
 def test_production_db_full_guard(tmp_path: Path) -> None:
     data_dir, panel_dir, _dates = _make_synth_workspace(tmp_path, n_days=15)
