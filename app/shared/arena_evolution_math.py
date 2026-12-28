@@ -230,11 +230,53 @@ def _resolve_matched_playbook(
     return raw_tag or "未标注"
 
 
+def _hms_of(ts: Any) -> str:
+    s = str(ts or "").strip()
+    if not s:
+        return ""
+    if "T" in s:
+        s = s.split("T", 1)[1]
+    elif " " in s:
+        s = s.split(" ", 1)[1]
+    parts = s.split(":")
+    if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+        return f"{int(parts[0]):02d}:{int(parts[1]):02d}"
+    return ""
+
+
+def _slice_intraday_extrema(
+    ibars: list[dict[str, Any]],
+    *,
+    min_hm: str = "",
+    max_hm: str = "",
+    scale: float = 1.0,
+    offset: float = 0.0,
+) -> tuple[list[float], list[float]]:
+    lows: list[float] = []
+    highs: list[float] = []
+    for ib in ibars:
+        if not isinstance(ib, dict):
+            continue
+        bt = _hms_of(ib.get("time") or ib.get("t") or ib.get("ts"))
+        if min_hm and (not bt or bt < min_hm):
+            continue
+        if max_hm and (not bt or bt > max_hm):
+            continue
+        lo_raw = _sf(ib.get("low") if ib.get("low") is not None else ib.get("price"))
+        hi_raw = _sf(ib.get("high") if ib.get("high") is not None else ib.get("price"))
+        if lo_raw is not None and lo_raw > 0:
+            lows.append(max(0.01, lo_raw * scale + offset))
+        if hi_raw is not None and hi_raw > 0:
+            highs.append(max(0.01, hi_raw * scale + offset))
+    return lows, highs
+
+
 def build_position_episodes(
     executions: list[dict[str, Any]],
     decisions: list[dict[str, Any]] | None = None,
     *,
     price_series_fn: Callable[[str, str, str], list[dict[str, Any]]] | None = None,
+    intraday_series_fn: Callable[[str, str], list[dict[str, Any]]] | None = None,
     daily_regime_map: dict[str, dict[str, Any]] | None = None,
     max_date: str | None = None,
     registered_playbooks: list[dict[str, Any]] | None = None,
@@ -294,7 +336,7 @@ def build_position_episodes(
             ep["open_qty"] += qty
             ep["bought_qty"] += qty
             ep["buy_notional"] += qty * px
-            ep["buy_legs"].append((d8, qty, px))
+            ep["buy_legs"].append((d8, str(ex.get("ts") or ""), qty, px))
             ep["buy_fees"] += fee
             ep["fees"] += fee
             ep["legs"] += 1
@@ -309,11 +351,11 @@ def build_position_episodes(
             ep["open_qty"] -= take
             ep["sold_qty"] += take
             ep["sell_notional"] += take * px
-            ep["sell_legs"].append((d8, take, px))
+            ep["sell_legs"].append((d8, str(ex.get("ts") or ""), take, px))
             ep["fees"] += fee * (take / qty) if qty > 0 else 0.0
             ep["exit_date"] = d8 or ep["exit_date"]
             if ep["open_qty"] <= 0:
-                episodes.append(_finalize_episode(open_ep.pop(code), len(episodes) + 1, price_series_fn, daily_regime_map, md8))
+                episodes.append(_finalize_episode(open_ep.pop(code), len(episodes) + 1, price_series_fn, daily_regime_map, md8, intraday_series_fn=intraday_series_fn))
     return episodes
 
 
@@ -321,6 +363,8 @@ def _finalize_episode(
     ep: dict[str, Any], idx: int,
     price_series_fn: Callable[[str, str, str], list[dict[str, Any]]] | None,
     daily_regime_map: dict[str, dict[str, Any]] | None, md8: str,
+    *,
+    intraday_series_fn: Callable[[str, str], list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     qty = max(1, int(ep["sold_qty"] or ep["bought_qty"] or 1))
     raw_entry_px = round(ep["buy_notional"] / max(1, ep["bought_qty"]), 4)
@@ -345,10 +389,10 @@ def _finalize_episode(
             bars = []
         if bars:
             if ep.get("buy_legs"):
-                q_bnot = sum(q * (qfq_price_on_date(bars, ld, lp) or lp) for ld, q, lp in ep["buy_legs"])
+                q_bnot = sum(q * (qfq_price_on_date(bars, ld, lp) or lp) for ld, _ts, q, lp in ep["buy_legs"])
                 entry_px = round(q_bnot / max(1, ep["bought_qty"]), 4)
             if ep.get("sell_legs"):
-                q_snot = sum(q * (qfq_price_on_date(bars, ld, lp) or lp) for ld, q, lp in ep["sell_legs"])
+                q_snot = sum(q * (qfq_price_on_date(bars, ld, lp) or lp) for ld, _ts, q, lp in ep["sell_legs"])
                 exit_px = round(q_snot / qty, 4)
             sl = qfq_price_on_date(bars, ep["entry_date"], raw_sl) if raw_sl is not None else None
             sl_d8 = ep.get("stop_override_date") or ep["entry_date"]
@@ -360,8 +404,43 @@ def _finalize_episode(
             (hold_b if ep["entry_date"] <= bd <= ep["exit_date"] else post_b).append(b) if bd >= ep["entry_date"] else None
         if hold_b:
             day0_bar, day1_bar = hold_b[0], (hold_b[1] if len(hold_b) >= 2 else (post_b[0] if post_b else None))
-            lo = min((_sf(b.get("low")) or entry_px) for b in hold_b)
-            hi = max((_sf(b.get("high")) or entry_px) for b in hold_b)
+            entry_d8, exit_d8 = ep["entry_date"], ep["exit_date"]
+            buy_hms = sorted(hm for ld, ts, _q, _p in ep.get("buy_legs", ()) if ld == entry_d8 and (hm := _hms_of(ts)))
+            sell_hms = sorted(hm for ld, ts, _q, _p in ep.get("sell_legs", ()) if ld == exit_d8 and (hm := _hms_of(ts)))
+            first_buy_hm, last_sell_hm = (buy_hms[0] if buy_hms else ""), (sell_hms[-1] if sell_hms else "")
+            lo_cands, hi_cands = [entry_px], [entry_px]
+            for b in hold_b:
+                bd = norm_d8(b.get("trade_date") or b.get("date"))
+                sc = float(_sf(b.get("qfq_scale")) or 1.0)
+                off = float(_sf(b.get("qfq_offset")) or 0.0)
+                if entry_d8 == exit_d8:
+                    ibars = (intraday_series_fn(ep["ts_code"], bd) or []) if (callable(intraday_series_fn) and first_buy_hm) else []
+                    ilo, ihi = _slice_intraday_extrema(ibars, min_hm=first_buy_hm, max_hm=last_sell_hm, scale=sc, offset=off) if ibars else ([], [])
+                    lo_cands.extend(ilo + [exit_px])
+                    hi_cands.extend(ihi + [exit_px])
+                elif bd == entry_d8:
+                    ibars = (intraday_series_fn(ep["ts_code"], bd) or []) if (callable(intraday_series_fn) and first_buy_hm) else []
+                    ilo, ihi = _slice_intraday_extrema(ibars, min_hm=first_buy_hm, scale=sc, offset=off) if ibars else ([], [])
+                    if ilo or ihi:
+                        lo_cands.extend(ilo)
+                        hi_cands.extend(ihi)
+                    else:
+                        d0_c = _sf(b.get("close")) or entry_px
+                        lo_cands.append(min(entry_px, d0_c))
+                        hi_cands.append(max(entry_px, d0_c))
+                elif bd == exit_d8:
+                    ibars = (intraday_series_fn(ep["ts_code"], bd) or []) if (callable(intraday_series_fn) and last_sell_hm) else []
+                    ilo, ihi = _slice_intraday_extrema(ibars, max_hm=last_sell_hm, scale=sc, offset=off) if ibars else ([], [])
+                    if ilo or ihi:
+                        lo_cands.extend(ilo + [exit_px])
+                        hi_cands.extend(ihi + [exit_px])
+                    else:
+                        lo_cands.append(exit_px)
+                        hi_cands.append(exit_px)
+                else:
+                    lo_cands.append(_sf(b.get("low")) or entry_px)
+                    hi_cands.append(_sf(b.get("high")) or entry_px)
+            lo, hi = min(lo_cands), max(hi_cands)
             mae = round(min(0.0, (lo / entry_px - 1.0) * 100.0), 2)
             mfe = round(max(0.0, (hi / entry_px - 1.0) * 100.0), 2)
             hold_tdays = max(0, len(hold_b) - 1)

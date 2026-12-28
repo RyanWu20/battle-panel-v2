@@ -224,7 +224,7 @@ def _normalize_custom_return(ret: Any, default_sig: str) -> Tuple[List[str], str
         return ([raw_sigs.strip()] if raw_sigs.strip() else []), hint
     return (list(dict.fromkeys(s for x in raw_sigs if (s := str(x or "").strip()))), hint) if isinstance(raw_sigs, (list, tuple, set)) else ([], hint)
 
-def _fetch_live_bars_map(ts_codes: Sequence[str], log=print) -> Dict[str, Tuple[str, float, float, float, float, float, float]]:
+def _fetch_live_bars_map(ts_codes: Sequence[str], log=print) -> Dict[str, Tuple[str, float, float, float, float, float, float, float]]:
     try:
         from eltdx import TdxClient  # noqa: PLC0415
     except ImportError:
@@ -240,7 +240,10 @@ def _fetch_live_bars_map(ts_codes: Sequence[str], log=print) -> Dict[str, Tuple[
                         ts, last = full_to_ts.get(str(getattr(s, "full_code", "") or "").lower()), float(getattr(s, "last_price", 0) or 0)
                         if ts and last > 0:
                             op = float(getattr(s, "open_price", 0) or 0) or last
-                            out[ts] = (today8, op, float(getattr(s, "high_price", 0) or 0) or max(op, last), float(getattr(s, "low_price", 0) or 0) or min(op, last), last, float(getattr(s, "total_hand", 0) or 0) * 100.0, last)
+                            amt_raw = getattr(s, "amount", None)
+                            if amt_raw is None:
+                                amt_raw = getattr(s, "total_amount", 0)
+                            out[ts] = (today8, op, float(getattr(s, "high_price", 0) or 0) or max(op, last), float(getattr(s, "low_price", 0) or 0) or min(op, last), last, float(getattr(s, "total_hand", 0) or 0) * 100.0, last, float(amt_raw or 0.0))
     except Exception as exc:  # noqa: BLE001
         log(f"[selection][live] eltdx 快照拉取异常（回退收盘口径）：{type(exc).__name__}: {exc}")
     return out
@@ -451,7 +454,8 @@ def build_selection_snapshot(
             ):
                 raw_seq = raw_bars_by_ts[ts_code]
                 if lb is not None and raw_seq:
-                    lb_raw = {"trade_date": lb[0], "raw_open": lb[1], "raw_high": lb[2], "raw_low": lb[3], "raw_close": lb[6], "vol": lb[5], "amount": 0.0, "qfq_scale": 1.0, "qfq_offset": 0.0, "float_shares": sh}
+                    lb_amt = float(lb[7]) if (len(lb) > 7 and lb[7] is not None) else (float(raw_seq[-1].get("amount") or 0.0) if raw_seq[-1]["trade_date"] == lb[0] else 0.0)
+                    lb_raw = {"trade_date": lb[0], "raw_open": lb[1], "raw_high": lb[2], "raw_low": lb[3], "raw_close": lb[6], "vol": lb[5], "amount": lb_amt, "qfq_scale": 1.0, "qfq_offset": 0.0, "float_shares": sh}
                     raw_seq = (list(raw_seq[:-1]) + [lb_raw]) if raw_seq[-1]["trade_date"] == lb[0] else (list(raw_seq) + [lb_raw])
                 sp_dec = t30_mod.evaluate_candidate_spatial_for_top30(
                     raw_seq, signal_date=signal_date, code=ts_code, eligible_strats=elig_strats,

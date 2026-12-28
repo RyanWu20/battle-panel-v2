@@ -166,7 +166,7 @@ def fit_wake_budget(packet: dict[str, Any], *, max_tokens: int = WAKE_TOKEN_BUDG
     if estimate_tokens(out) > max_tokens:
         if isinstance(out.get("market_latest"), dict):
             ml = out["market_latest"]
-            out["market_latest"] = {k: ml.get(k) for k in ("trade_date", "amv_regime", "trend_baseline_ref_pct", "position_cap_pct", "emotion_score", "panic_state")}
+            out["market_latest"] = {k: ml.get(k) for k in ("trade_date", "amv_regime", "trend_baseline_ref_pct", "position_cap_pct", "emotion_score", "emotion_band", "panic_state")}
         if isinstance(out.get("target_snapshot"), dict):
             ts = out["target_snapshot"]
             out["target_snapshot"] = {k: ts.get(k) for k in ("ts_code", "sector_code", "last", "change_pct", "pct", "fresh")}

@@ -352,8 +352,10 @@ def classify_spatial_resonance(
 
     c_t, h_t, l_t, v_t = float(nb[-1]["c"]), float(nb[-1]["h"]), float(nb[-1]["l"]), float(nb[-1]["v"])
     c_p1, l_p1, v_p1 = float(nb[-2]["c"]), float(nb[-2]["l"]), float(nb[-2]["v"])
-    vol_ma20 = sum(float(nb[k]["v"]) for k in range(max(0, n - 21), n - 1)) / max(1, min(20, n - 1))
-    vol_expand = (v_t >= 1.15 * max(1.0, min(v_p1, vol_ma20))) if (v_p1 > 0.0 or vol_ma20 > 0.0) else False
+    prior_vols = [float(nb[k]["v"]) for k in range(max(0, n - 21), n - 1) if float(nb[k]["v"]) > 0.0]
+    vol_ma20 = (sum(prior_vols) / len(prior_vols)) if prior_vols else 0.0
+    v_refs = [x for x in (v_p1, vol_ma20) if x > 0.0]
+    vol_expand = (v_t > 0.0 and bool(v_refs) and v_t >= 1.15 * min(v_refs))
 
     reg = str(sk.get("regime") or "NOISY")
     p_state = str(sk.get("pairState") or "NOISY_WAIT")

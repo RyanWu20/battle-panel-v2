@@ -149,8 +149,10 @@ def compute_causal_spatial_factor_matrices(
     hit_skel = hit_fast | hit_slow | hit_env
     hit_chip = (~ma_bear) & np.isfinite(chip_px) & (d_chip >= -0.20) & ((np.abs(l_d_chip) <= 0.60) | ((d_chip >= 0.0) & (d_chip <= 0.75)))
 
-    v_ref = np.maximum(1.0, np.minimum(np.where(prev_v > 0, prev_v, 1.0), np.where(np.isfinite(vol_ma20) & (vol_ma20 > 0), vol_ma20, 1.0)))
-    vol_expand = traded & (vol_m >= 1.15 * v_ref)
+    has_pv = np.isfinite(prev_v) & (prev_v > 0.0)
+    has_ma = np.isfinite(vol_ma20) & (vol_ma20 > 0.0)
+    v_ref = np.where(has_pv & has_ma, np.minimum(prev_v, vol_ma20), np.where(has_pv, prev_v, np.where(has_ma, vol_ma20, np.nan)))
+    vol_expand = traded & (has_pv | has_ma) & (vol_m >= 1.15 * v_ref)
     rail_brk = vol_expand & (
         (np.isfinite(prior_wick_lo) & (c_q < prior_wick_lo))
         | (np.isfinite(ma60) & (c_q < ma60 - 0.35 * s_atr) & (c_q < prev_c))

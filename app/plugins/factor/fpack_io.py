@@ -32,7 +32,7 @@ def evaluate_reaction_status_gate(metrics: Dict[str, object]) -> str:
         return "FAIL"
     if not all(math.isfinite(x) for x in (ex_v, d_ex20, oos_d, corr_v, dsr_v)):
         return "FAIL"
-    base_ok = (r_days >= 30) and (d_ex20 > 0.0) and (oos_d >= 0.0) and (ex_v > 0.0 or d_ex20 > 0.0)
+    base_ok = (r_days >= 30) and (d_ex20 > 0.0) and (oos_d >= 0.0)
     if base_ok and (corr_v < 0.70) and (dsr_v >= 0.85):
         return "PASS"
     return "WARN_OVERFIT" if base_ok else "FAIL"

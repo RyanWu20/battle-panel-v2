@@ -258,6 +258,32 @@ def test_spatial_factor_cards_registered_and_strictly_causal() -> None:
     assert 9.7 <= float(poc_bi[-1, 0]) <= 10.3
 
 
+def test_spatial_vol_expand_guards_suspended_resumed_stock() -> None:
+    """停牌复牌股：前一日 vol=0 时不得把 v_ref 退化为 1.0 误判放量破轨。"""
+    t_len, n_stk = 80, 2
+    c_q = np.full((t_len, n_stk), 20.0, dtype=np.float64)
+    # 末尾略跌破前低，但复牌成交量远低于历史正常均量（1e7）
+    c_q[-1, :] = 19.0
+    o_q = c_q.copy()
+    h_q = c_q + 0.1
+    l_q = c_q - 0.1
+    vol_m = np.full((t_len, n_stk), 1e7, dtype=np.float64)
+    flt = np.full((t_len, n_stk), 5e8, dtype=np.float64)
+    traded = np.ones((t_len, n_stk), dtype=bool)
+    # 第 0 只股票：停牌 10 天后缩量复牌（5e5 << 1e7）
+    vol_m[t_len - 11 : t_len - 1, 0] = 0.0
+    traded[t_len - 11 : t_len - 1, 0] = False
+    vol_m[t_len - 1, 0] = 5e5
+    # 第 1 只股票：正常放量（1.5e7 >= 1.15 * 1e7）
+    vol_m[t_len - 1, 1] = 1.5e7
+    res, _grd = _spatial.compute_causal_spatial_factor_matrices(
+        o_q, h_q, l_q, c_q, vol_m, flt, traded, _store._rolling_mean_2d
+    )
+    assert np.isfinite(res[-1, 0]) and np.isfinite(res[-1, 1])
+    # 缩量复牌不得被罚 -1.85 放量破轨；正常放量破轨必须明显更低
+    assert res[-1, 0] > res[-1, 1] + 1.0
+
+
 def test_four_source_user_strategies_mode_a_conservation_scan_and_fpack_roundtrip(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

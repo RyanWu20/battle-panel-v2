@@ -288,6 +288,7 @@ def build_market_overview(
         "position_cap_date": None if eod_backfilled_on_intraday else (cap_obj.get("trade_date") or eff_trade_date),
         "position_cap_is_reference": True,
         "emotion_score": emo.get("score"),
+        "emotion_band": emo.get("band"),
         "emotion_stage": emo.get("stage") or emo.get("band"),
         "emotion_asof": emo.get("asof"),
         "emotion_is_prev_close": emo_is_prev,

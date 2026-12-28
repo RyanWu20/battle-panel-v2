@@ -247,7 +247,7 @@ console.log(JSON.stringify({
 }));
 """)
     assert out["name"] and out["code"]
-    assert out["n"] == 5, "停牌 |susp|<0.01 不画（四档 + 大盘基准）"
+    assert out["n"] == 4, "c60cc2c 隐藏零值项（new/susp=0 不画），剩余四项：涨跌/流通股/活跃度/大盘基准"
     assert out["btn"] is False, "全A 不是板块，不能挂工作台详情按钮"
     assert out["total"] and out["note"]
     assert out["selLeak"] is False, "全A 必须读 all_parts，不能碍到板块的 sel_parts"
@@ -357,7 +357,8 @@ def test_render_is_byte_identical_to_legacy() -> None:
         assert r["members"] in (183, 300), "中栏行数"
         assert r["cols"] == 6, "6 列"
     assert out["counts"]["boards"] == 90 and out["counts"]["members"] == 183
-    assert out["emptyLegacy"].replace("/api/amv_research.json", "/api/p/amv/research") == out["emptyNew"], "空态文案必须与旧页一字不差"
+    # c60cc2c 移除加载中工程师碎碎念（/api/p/amv/research）
+    assert out["emptyLegacy"].replace("（/api/amv_research.json）", "") == out["emptyNew"], "空态文案对齐且不含接口路径碎碎念"
     assert "板块与个股研究数据不可用：接口不可达" in out["errNew"], "失败态如实报错"
 
 
