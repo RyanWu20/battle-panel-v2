@@ -1,6 +1,41 @@
-// 盘中第 4 Tab「个股盯盘」(watch) 纯函数层：A 股交易时钟状态机、除权/停牌防丢行归一、昨收对称锚定分时路径（零 DOM / 零 IO）
+// 盘中第 4 Tab「个股盯盘」(watch) 纯函数层：A 股交易时钟、自选分组/指标列自定义排序归一、5分涨速/量比/除权停牌归一、对称分时路径
 import { intradayPath, sparkPath } from '../../../web/shared/svg.js';
 import { code6, num, pct } from './format.js';
+
+export const SNAP_BATCH_SIZE = 80;
+export const WATCH_VIEW_W = 600, WATCH_PRICE_H = 156, WATCH_VOL_H = 38, WATCH_SLOT_N = 241;
+export const MIN_STOCK_HALF_PCT = 1.2, MIN_ETF_HALF_PCT = 0.6;
+export const SPLIT_MIN_PCT = 18, SPLIT_MAX_PCT = 72;
+
+export const WATCH_ANCHORS = [
+  { code: '000001.SH', name: '上证指数' },
+  { code: '399006.SZ', name: '创业板指' },
+  { code: '000300.SH', name: '沪深300' },
+  { code: '880008.SH', name: '全A等权' },
+];
+
+export const WATCH_COLUMNS = [
+  { id: 'chg', label: '现价 / 涨跌', shortLabel: '涨跌', sortable: true, align: 'r', minW: 112 },
+  { id: 'p5', label: '5分涨速', shortLabel: '5分涨速', sortable: true, align: 'r', minW: 68 },
+  { id: 'vr', label: '量比', shortLabel: '量比', sortable: true, align: 'r', minW: 56 },
+  { id: 'rs', label: '强弱 RS', shortLabel: '强弱RS', sortable: true, align: 'r', minW: 66 },
+  { id: 'amt', label: '成交额', shortLabel: '成交额', sortable: true, align: 'r', minW: 68 },
+  { id: 'st', label: '状态 / 共振', shortLabel: '共振', sortable: false, align: 'l', minW: 96 },
+  { id: 'lv', label: '距预警 / 止损', shortLabel: '距止损', sortable: true, align: 'r', minW: 80 },
+];
+export const DEFAULT_COL_ORDER = WATCH_COLUMNS.map((c) => c.id);
+const COL_MAP = new Map(WATCH_COLUMNS.map((c) => [c.id, c]));
+
+const LV_LABELS = {
+  stop_loss: '止损', defense: '防线', support: '支撑', breakout: '突破',
+  target: '目标', alert: '预警', ma5: '5日线', ma10: '10日线', ma20: '20日线',
+};
+
+export const finite = (v) => {
+  if (v == null || v === '' || typeof v === 'boolean') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
 
 export function fmtStockAmount(v) {
   const n = finite(v);
@@ -10,31 +45,6 @@ export function fmtStockAmount(v) {
   if (n >= 1e4) return `${(n / 1e4).toFixed(n >= 1e6 ? 0 : 1)}万`;
   return String(Math.round(n));
 }
-
-export const SNAP_BATCH_SIZE = 80;
-export const WATCH_VIEW_W = 600, WATCH_PRICE_H = 156, WATCH_VOL_H = 38, WATCH_SLOT_N = 241;
-export const MIN_STOCK_HALF_PCT = 1.2, MIN_ETF_HALF_PCT = 0.6;
-
-export const WATCH_POOLS = [
-  { id: 'watchlist', label: '自选池' },
-  { id: 'selection', label: '最新选股' },
-  { id: 'public_classic', label: '通用选股' },
-];
-
-export const WATCH_ANCHORS = [
-  { code: '000001.SH', name: '上证指数' },
-  { code: '399006.SZ', name: '创业板指' },
-  { code: '000300.SH', name: '沪深300' },
-  { code: '880008.SH', name: '全A等权' },
-];
-
-const LV_LABELS = { stop_loss: '止损', defense: '防线', support: '支撑', breakout: '突破', target: '目标', alert: '预警', ma5: '5日线', ma10: '10日线', ma20: '20日线' };
-
-export const finite = (v) => {
-  if (v == null || v === '' || typeof v === 'boolean') return null;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : null;
-};
 
 export const normDate8 = (raw) => {
   const d = String(raw || '').replace(/\D/g, '');
@@ -71,37 +81,98 @@ export function cleanUiReason(raw, fb = '暂无分时数据') {
   return cleanSpatialTipText(s) || fb;
 }
 
+export function reorderIds(list, fromId, toId) {
+  const arr = Array.isArray(list) ? list.slice() : [];
+  const fi = arr.indexOf(fromId), ti = arr.indexOf(toId);
+  if (fi < 0 || ti < 0 || fi === ti) return arr;
+  const [picked] = arr.splice(fi, 1);
+  arr.splice(ti, 0, picked);
+  return arr;
+}
+
+export function stepIdOrder(list, targetId, delta) {
+  const arr = Array.isArray(list) ? list.slice() : [];
+  const idx = arr.indexOf(targetId);
+  const next = idx + delta;
+  if (idx < 0 || next < 0 || next >= arr.length) return arr;
+  const tmp = arr[idx];
+  arr[idx] = arr[next];
+  arr[next] = tmp;
+  return arr;
+}
+
+export function normalizeColumnPrefs(savedOrder, savedHidden) {
+  const seen = new Set();
+  const order = [];
+  for (const id of (Array.isArray(savedOrder) ? savedOrder : [])) {
+    if (COL_MAP.has(id) && !seen.has(id)) { seen.add(id); order.push(id); }
+  }
+  for (const id of DEFAULT_COL_ORDER) {
+    if (!seen.has(id)) { seen.add(id); order.push(id); }
+  }
+  const hiddenSet = new Set((Array.isArray(savedHidden) ? savedHidden : []).filter((id) => COL_MAP.has(id)));
+  if (hiddenSet.size >= order.length) hiddenSet.delete(order[0]);
+  const activeCols = order.filter((id) => !hiddenSet.has(id)).map((id) => COL_MAP.get(id));
+  return { order, hidden: Array.from(hiddenSet), activeCols };
+}
+
+/**
+ * 仅提取自选池自身的股票分组（拒绝混入选股页策略分组造成视觉污染），并按用户保存顺序与顶栏置顶偏好归一。
+ */
+export function normalizeWatchGroups(doc, savedOrder, savedPins) {
+  const items = Array.isArray(doc?.items) ? doc.items : [];
+  const stockCount = items.filter((it) => it && it.kind === 'stock' && it.code).length;
+  const rawMap = new Map([['', { id: '', rawName: '全部分组', count: stockCount }]]);
+  for (const g of (Array.isArray(doc?.groups) ? doc.groups : [])) {
+    if (g && g.kind === 'stock' && g.id) {
+      const id = String(g.id).trim();
+      if (id && !rawMap.has(id)) {
+        rawMap.set(id, { id, rawName: String(g.name || id).trim(), count: finite(g.count) ?? 0 });
+      }
+    }
+  }
+  const seen = new Set();
+  const orderedIds = [];
+  for (const id of (Array.isArray(savedOrder) ? savedOrder : [])) {
+    const k = String(id ?? '');
+    if (rawMap.has(k) && !seen.has(k)) { seen.add(k); orderedIds.push(k); }
+  }
+  for (const k of rawMap.keys()) {
+    if (!seen.has(k)) { seen.add(k); orderedIds.push(k); }
+  }
+  const hasSavedPins = Array.isArray(savedPins);
+  const defaultPins = orderedIds.filter((id) => id === '' || (rawMap.get(id)?.count ?? 0) > 0).slice(0, 5);
+  const pinSet = new Set(
+    (hasSavedPins ? savedPins.map((x) => String(x ?? '')) : defaultPins).filter((id) => rawMap.has(id)),
+  );
+  const groups = orderedIds.map((id) => {
+    const g = rawMap.get(id);
+    const label = `${g.rawName}${g.count != null ? ` (${g.count})` : ''}`;
+    return { id, rawName: g.rawName, count: g.count, name: label, pinned: pinSet.has(id) };
+  });
+  return { order: orderedIds, pins: Array.from(pinSet), groups };
+}
+
 /**
  * A 股交易时钟状态机（P0-1.3）：
  * 仅在连续竞价时段（09:25–11:32、12:58–15:02）且 !docHidden 且 tabActive 且 !replay 时允许轮询。
  */
 export function classifyWatchClock(opt = {}) {
   const d = (opt.now instanceof Date) ? opt.now : new Date();
-  const alive = opt.alive !== false;
-  const tabActive = !!opt.tabActive;
-  const docHidden = !!opt.docHidden;
-  const replay = !!opt.replay;
+  const alive = opt.alive !== false, tabActive = !!opt.tabActive, docHidden = !!opt.docHidden, replay = !!opt.replay;
   const serverPhase = String(opt.serverPhase || '').trim().toLowerCase();
   const frozenClose = !!opt.frozenClose;
-
-  if (replay) {
-    return { phase: 'replay', label: '回放定格', allowPoll: false, frozen: true, reason: 'sim-replay' };
-  }
+  if (replay) return { phase: 'replay', label: '回放定格', allowPoll: false, frozen: true, reason: 'sim-replay' };
   const wd = d.getDay();
   if (wd === 0 || wd === 6 || serverPhase === 'non_trading' || serverPhase === 'holiday' || serverPhase === 'weekend') {
     return { phase: 'non_trading', label: '非交易日', allowPoll: false, frozen: true, reason: 'non-trading-day' };
   }
   const hm = d.getHours() * 60 + d.getMinutes();
-  if (hm < 565) {
-    return { phase: 'pre_open', label: '盘前定格', allowPoll: false, frozen: true, reason: 'pre-open' };
-  }
-  if (hm > 692 && hm < 778) {
-    return { phase: 'lunch', label: '午休', allowPoll: false, frozen: true, reason: 'lunch-break' };
-  }
+  if (hm < 565) return { phase: 'pre_open', label: '盘前定格', allowPoll: false, frozen: true, reason: 'pre-open' };
+  if (hm > 692 && hm < 778) return { phase: 'lunch', label: '午休', allowPoll: false, frozen: true, reason: 'lunch-break' };
   if (hm > 902 || frozenClose || serverPhase === 'post_close_solidified') {
     return { phase: 'post_close', label: '盘后定格', allowPoll: false, frozen: true, reason: 'post-close' };
   }
-  // 09:25–11:32 (565..692) 或 12:58–15:02 (778..902)
   const canPoll = alive && tabActive && !docHidden;
   const why = !alive ? 'unmounted' : (!tabActive ? 'tab-inactive' : (docHidden ? 'doc-hidden' : 'continuous-session'));
   return { phase: 'trading', label: '交易中', allowPoll: canPoll, frozen: false, reason: why };
@@ -113,8 +184,7 @@ export function prevTradingDayOf(tradeDate8, calendarDates = []) {
   const sorted = Array.from(new Set((calendarDates || []).map(normDate8).filter((x) => x.length === 8))).sort();
   const prior = sorted.filter((x) => x < td);
   if (prior.length) return prior[prior.length - 1];
-  const y = Number(td.slice(0, 4)), m = Number(td.slice(4, 6)) - 1, day = Number(td.slice(6, 8));
-  const dt = new Date(y, m, day);
+  const dt = new Date(Number(td.slice(0, 4)), Number(td.slice(4, 6)) - 1, Number(td.slice(6, 8)));
   if (Number.isNaN(dt.getTime())) return '';
   do { dt.setDate(dt.getDate() - 1); } while (dt.getDay() === 0 || dt.getDay() === 6);
   return `${dt.getFullYear()}${String(dt.getMonth() + 1).padStart(2, '0')}${String(dt.getDate()).padStart(2, '0')}`;
@@ -128,7 +198,6 @@ export function detectCrossDayXdxr(opt = {}) {
     if (hit) return true;
   }
   if (!entryD8 || !tradeD8 || tradeD8 <= entryD8) return false;
-  // 除权判断只能比对昨日未复权收盘基准与今日除权后 preClose，严禁拿用户买入成交价作基准。
   const base = finite(opt.prevRawClose ?? opt.baselineClose), pre = finite(opt.preClose);
   if (base != null && base > 0 && pre != null && pre > 0) {
     const tol = Math.max(0.015, base * 0.0015);
@@ -148,14 +217,12 @@ export function isEtfOrIndexCode(code) {
   return mkt === 'SZ' && c6.startsWith('399');
 }
 
-function resolveLevelMeta(code, price, levelsMap, holdingsMap, rowDefense) {
+function resolveLevelMeta(code, price, levelsMap, holdingsMap) {
   const c6 = code6(code);
   const lv = (levelsMap && (levelsMap[code] || levelsMap[c6])) || null;
   if (lv) {
     const lvPx = finite(lv.price);
-    const dist = (price != null && price > 0 && lvPx != null && lvPx > 0)
-      ? ((price / lvPx - 1) * 100)
-      : finite(lv.distance_pct);
+    const dist = (price != null && price > 0 && lvPx != null && lvPx > 0) ? ((price / lvPx - 1) * 100) : finite(lv.distance_pct);
     if (dist != null) {
       const broken = lv.effective === false || (lv.level_type === 'stop_loss' && dist < 0);
       const near = !broken && Math.abs(dist) <= 2.0;
@@ -170,48 +237,24 @@ function resolveLevelMeta(code, price, levelsMap, holdingsMap, rowDefense) {
     const txt = `${broken ? '破 ' : ''}${d >= 0 ? '+' : ''}${d.toFixed(1)}%`;
     return { text: txt, cls: broken ? 'is-broken' : (near ? 'is-near' : ''), tip: `持仓止损锚距离 ${txt}`, dist: d, broken };
   }
-  if (rowDefense && finite(rowDefense.distance_pct) != null) {
-    const d = Number(rowDefense.distance_pct), broken = rowDefense.status === 'broken_all' || d < 0, near = !broken && Math.abs(d) <= 2.0;
-    const lbl = rowDefense.label || rowDefense.kind || '防线';
-    const txt = `${broken ? '破 ' : ''}${d >= 0 ? '+' : ''}${d.toFixed(1)}%`;
-    return { text: txt, cls: broken ? 'is-broken' : (near ? 'is-near' : ''), tip: `${lbl}距离 ${txt}`, dist: d, broken };
-  }
   return { text: '—', cls: '', tip: '', dist: null, broken: false };
 }
 
-function extractSpatialAndBadges(item, isSelection, lvBroken) {
+function extractSpatialAndBadges(item, lvBroken) {
   const pills = [];
   const hasRisk = !!(item?.risk_badge && (item.risk_badge.level === 'bad' || item.risk_badge.bad));
   const muteBuy = hasRisk || !!lvBroken;
-  if (!isSelection) {
-    const sb = item?.spatial_badge;
-    if (sb?.active && sb.label) {
-      const isVeto = sb.kind === 'veto' || sb.tone === 'warn';
-      pills.push({
-        label: String(sb.label),
-        cls: isVeto ? 'is-sp-veto' : (sb.tone === 'up' ? 'is-sp-up' : 'is-sp-acc') + (!isVeto && muteBuy ? ' is-muted' : ''),
-        tip: cleanSpatialTipText(sb.tip || sb.label),
-      });
-    }
-    for (const b of (Array.isArray(item?.badges) ? item.badges : []).slice(0, pills.length ? 1 : 2)) {
-      if (b?.label) pills.push({ label: String(b.label), cls: 'is-sig' + (muteBuy ? ' is-muted' : ''), tip: cleanSpatialTipText(b.desc || b.label) });
-    }
-  } else {
-    const sp = item?.spatial_resonance;
-    if (sp?.vetoed) {
-      pills.push({ label: String(sp.veto_badge || '降观察'), cls: 'is-sp-veto', tip: cleanSpatialTipText(sp.veto_reason || '空间压制观察') });
-    } else if (Array.isArray(sp?.badges) && sp.badges[0]?.label) {
-      pills.push({ label: String(sp.badges[0].label), cls: 'is-sp-up' + (muteBuy ? ' is-muted' : ''), tip: cleanSpatialTipText(sp.badges[0].tip || sp.badges[0].desc || sp.badges[0].label) });
-    }
-    const seen = new Set(pills.map((p) => p.label));
-    const rawSigs = [item?.badge, ...(Array.isArray(item?.badges) ? item.badges : [])];
-    for (const b of rawSigs) {
-      if (pills.length >= 2) break;
-      if (b?.label && !seen.has(b.label)) {
-        seen.add(b.label);
-        pills.push({ label: String(b.label), cls: 'is-sig' + (muteBuy ? ' is-muted' : ''), tip: cleanSpatialTipText(b.desc || b.label) });
-      }
-    }
+  const sb = item?.spatial_badge;
+  if (sb?.active && sb.label) {
+    const isVeto = sb.kind === 'veto' || sb.tone === 'warn';
+    pills.push({
+      label: String(sb.label),
+      cls: isVeto ? 'is-sp-veto' : (sb.tone === 'up' ? 'is-sp-up' : 'is-sp-acc') + (!isVeto && muteBuy ? ' is-muted' : ''),
+      tip: cleanSpatialTipText(sb.tip || sb.label),
+    });
+  }
+  for (const b of (Array.isArray(item?.badges) ? item.badges : []).slice(0, pills.length ? 1 : 2)) {
+    if (b?.label) pills.push({ label: String(b.label), cls: 'is-sig' + (muteBuy ? ' is-muted' : ''), tip: cleanSpatialTipText(b.desc || b.label) });
   }
   return pills;
 }
@@ -220,8 +263,9 @@ export function normalizeWatchlistRows(doc, opt = {}) {
   const items = Array.isArray(doc?.items) ? doc.items : [];
   const gFilter = String(opt.groupId || '').trim();
   const bench = finite(opt.benchPct);
-  const rows = [];
-  const seen = new Set();
+  const metricsMap = opt.metricsMap || {};
+  const rows = [], seen = new Set();
+
   for (const it of items) {
     if (!it || it.kind !== 'stock') continue;
     const code = String(it.code || '').trim().toUpperCase();
@@ -230,19 +274,26 @@ export function normalizeWatchlistRows(doc, opt = {}) {
     if (gFilter && !igs.includes(gFilter)) continue;
     if (seen.has(code)) continue;
     seen.add(code);
+
+    const c6 = code6(code);
     const q = it.quote || {};
+    const mx = metricsMap[code] || metricsMap[c6] || {};
     const rawPx = finite(q.price), pre = finite(q.pre_close ?? q.prev_close);
     const susp = it.suspended === true || q.suspended === true || !(rawPx != null && rawPx > 0);
     const xdxrUnaligned = !susp && (it.xdxr === true || q.xdxr === true) && !(pre != null && pre > 0);
+
     let chg = !susp && !xdxrUnaligned ? finite(q.change_pct ?? q.pct) : null;
     if (chg == null && !susp && !xdxrUnaligned && rawPx != null && pre != null && pre > 0) chg = ((rawPx / pre) - 1) * 100;
-    const hasValidChg = !susp && !xdxrUnaligned && chg != null && (pre == null || pre > 0);
-    const effChg = hasValidChg ? chg : null;
+    const effChg = (!susp && !xdxrUnaligned && chg != null && (pre == null || pre > 0)) ? chg : null;
+
+    const p5 = (!susp && !xdxrUnaligned) ? (finite(mx.pct_5m) ?? finite(q.pct_5m)) : null;
+    const vr = !susp ? (finite(mx.vol_ratio) ?? finite(q.vol_ratio ?? q.vr)) : null;
     const amt = !susp && finite(q.amount) > 0 ? Number(q.amount) : null;
     const rs = (effChg != null && bench != null) ? (effChg - bench) : null;
-    const lv = resolveLevelMeta(code, susp ? null : rawPx, opt.levelsMap, opt.holdingsMap, null);
-    const isHold = igs.includes('stock_holdings') || Boolean(opt.holdingsMap && (opt.holdingsMap[code] || opt.holdingsMap[code6(code)]));
-    const c6 = code6(code), rawNm = String(it.name || '').trim();
+    const lv = resolveLevelMeta(code, susp ? null : rawPx, opt.levelsMap, opt.holdingsMap);
+    const isHold = igs.includes('stock_holdings') || Boolean(opt.holdingsMap && (opt.holdingsMap[code] || opt.holdingsMap[c6]));
+    const rawNm = String(it.name || '').trim();
+
     rows.push({
       code, code6: c6, name: (!rawNm || rawNm.toUpperCase() === code) ? c6 : rawNm,
       groups: igs, dotCls: isHold ? 'is-hold' : '',
@@ -251,11 +302,16 @@ export function normalizeWatchlistRows(doc, opt = {}) {
       chgPct: effChg,
       chgText: xdxrUnaligned ? '除权·—' : (effChg != null ? pct(effChg, 2) : '—'),
       chgCls: xdxrUnaligned ? 'is-xdxr' : (effChg > 0 ? 'is-up' : (effChg < 0 ? 'is-dn' : '')),
-      crossText: '', crossXdxr: xdxrUnaligned,
+      p5Pct: p5,
+      p5Text: p5 != null ? `${p5 > 0 ? '+' : ''}${p5.toFixed(2)}%` : '—',
+      p5Cls: p5 == null ? 'is-mut' : (p5 >= 1.0 ? 'is-hot' : (p5 <= -1.0 ? 'is-cold' : (p5 > 0 ? 'is-up' : (p5 < 0 ? 'is-dn' : 'is-mut')))),
+      vrVal: (vr != null && vr > 0) ? vr : null,
+      vrText: (vr != null && vr > 0) ? vr.toFixed(2) : '—',
+      vrCls: !(vr != null && vr > 0) ? 'is-mut' : (vr >= 1.8 ? 'is-hot' : (vr < 0.7 ? 'is-mut' : '')),
       rsPct: rs, rsText: rs != null ? `${rs > 0 ? '+' : ''}${rs.toFixed(2)}%` : '—',
       rsCls: rs > 0 ? 'is-up' : (rs < 0 ? 'is-dn' : 'is-mut'),
       amount: amt, amountText: amt != null ? fmtStockAmount(amt) : '—',
-      pills: extractSpatialAndBadges(it, false, lv.broken),
+      pills: extractSpatialAndBadges(it, lv.broken),
       lv, suspended: susp, xdxr: xdxrUnaligned,
       quoteAsof: String(q.asof || doc?.quote_asof || ''),
     });
@@ -286,26 +342,16 @@ export function normalizeSelectionRows(doc, quotesDoc, opt = {}) {
       const rawC = String(r.code || r.ts_code || r.code6 || '').trim().toUpperCase();
       if (!rawC) continue;
       const code = rawC.includes('.') ? rawC : (rawC.startsWith('6') ? `${rawC}.SH` : ((rawC.startsWith('4') || rawC.startsWith('8') || rawC.startsWith('92')) ? `${rawC}.BJ` : `${rawC}.SZ`));
-      if (!byCode.has(code)) {
-        byCode.set(code, { ...r, code, _gkeys: [gKey] });
-      } else {
-        const cur = byCode.get(code);
-        if (gKey && !cur._gkeys.includes(gKey)) cur._gkeys.push(gKey);
-        const merged = [...(Array.isArray(cur.badges) ? cur.badges : []), r.badge, ...(Array.isArray(r.badges) ? r.badges : [])].filter(Boolean);
-        cur.badges = merged;
-      }
+      if (!byCode.has(code)) byCode.set(code, { ...r, code, _gkeys: [gKey] });
     }
   }
 
   const rows = [];
   for (const [code, r] of byCode.entries()) {
-    const c6 = code6(code);
-    const tk = trackingMap[code] || trackingMap[c6] || {};
-    const lq = qMap[code] || qMap[c6] || null;
+    const c6 = code6(code), tk = trackingMap[code] || trackingMap[c6] || {}, lq = qMap[code] || qMap[c6] || null;
     const entryD8 = normDate8(r.entry_date || tk.entry_date || snapDate8);
-    const entryPx = finite(r.entry_price ?? tk.entry_price ?? (! doc?.meta?.live_pct_applied ? (r.close ?? r.price) : null));
+    const entryPx = finite(r.entry_price ?? tk.entry_price ?? (!doc?.meta?.live_pct_applied ? (r.close ?? r.price) : null));
     const isCrossDay = Boolean(entryD8 && tradeDate8 && tradeDate8 > entryD8);
-
     const lqPx = finite(lq?.last ?? lq?.price), lqPre = finite(lq?.pre ?? lq?.pre_close);
     const lqVol = finite(lq?.vol ?? lq?.volume), lqAmt = finite(lq?.amount);
     const suspFromQuote = lq != null && ((lq.suspended === true) || (lqVol != null && lqVol <= 0 && (lqAmt == null || lqAmt <= 0)) || !(lqPx > 0));
@@ -315,75 +361,44 @@ export function normalizeSelectionRows(doc, quotesDoc, opt = {}) {
       : (lqPx ?? finite(r.curr_price ?? tk.curr_price ?? r.price ?? r.close));
     const prevRawClose = finite(opt.prevCloseMap?.[code] ?? opt.prevCloseMap?.[c6] ?? r.prev_raw_close ?? r.raw_close ?? r.prev_close_raw ?? (entryD8 && entryD8 === prevTradeD8 ? r.close : null));
     const hasXdxr = detectCrossDayXdxr({
-      entryDate8: entryD8, tradeDate8, prevTradeDate8: prevTradeD8, prevRawClose,
-      preClose: lqPre,
-      explicitXdxr: Boolean(r.xdxr || r.has_xdxr || lq?.xdxr),
-      xdxrDates: r.xdxr_dates || opt.xdxrMap?.[code],
+      entryDate8: entryD8, tradeDate8, prevTradeDate8: prevTradeD8, prevRawClose, preClose: lqPre,
+      explicitXdxr: Boolean(r.xdxr || r.has_xdxr || lq?.xdxr), xdxrDates: r.xdxr_dates || opt.xdxrMap?.[code],
     });
     const susp = r.suspended === true || tk.suspended === true || suspFromQuote || (!hasXdxr && missingFromLiveBatch) || !(fallbackPx != null && fallbackPx > 0);
-
     let chgPct = null, chgText = hasXdxr ? '除权·—' : '—', chgCls = hasXdxr ? 'is-xdxr' : '', crossText = '', crossXdxr = hasXdxr;
     if (!susp) {
       if (lqPre != null && lqPre > 0) {
         chgPct = finite(lq?.pct) ?? (((fallbackPx / lqPre) - 1) * 100);
-        if (isCrossDay && hasXdxr) {
-          crossText = '除权·—';
-          crossXdxr = true;
-        } else if (isCrossDay && entryPx != null && entryPx > 0 && entryD8 !== prevTradeD8) {
+        if (isCrossDay && hasXdxr) { crossText = '除权·—'; crossXdxr = true; }
+        else if (isCrossDay && entryPx != null && entryPx > 0 && entryD8 !== prevTradeD8) {
           const sp = ((fallbackPx / entryPx) - 1) * 100;
           crossText = `累${sp >= 0 ? '+' : ''}${sp.toFixed(1)}%`;
         }
       } else if (isCrossDay) {
-        if (hasXdxr) {
-          chgText = '除权·—'; chgCls = 'is-xdxr'; crossXdxr = true;
-        } else if (!hasLiveBatch && (doc?.meta?.live_pct_applied || !hasLiveData) && finite(r.pct) != null) {
-          chgPct = Number(r.pct);
-        }
-      } else {
-        chgPct = finite(lq?.pct ?? r.pct);
-      }
-      if (chgPct != null) {
-        chgText = pct(chgPct, 2);
-        chgCls = chgPct > 0 ? 'is-up' : (chgPct < 0 ? 'is-dn' : '');
-      } else if (hasXdxr) {
-        chgText = '除权·—'; chgCls = 'is-xdxr'; crossXdxr = true;
-      }
+        if (hasXdxr) { chgText = '除权·—'; chgCls = 'is-xdxr'; crossXdxr = true; }
+        else if (!hasLiveBatch && (doc?.meta?.live_pct_applied || !hasLiveData) && finite(r.pct) != null) chgPct = Number(r.pct);
+      } else chgPct = finite(lq?.pct ?? r.pct);
+      if (chgPct != null) { chgText = pct(chgPct, 2); chgCls = chgPct > 0 ? 'is-up' : (chgPct < 0 ? 'is-dn' : ''); }
     }
-
     const amt = !susp ? (lqAmt != null && lqAmt > 0 ? lqAmt : (finite(r.amount) > 0 ? Number(r.amount) : null)) : null;
     const rs = (chgPct != null && bench != null) ? (chgPct - bench) : null;
-    const lv = resolveLevelMeta(code, susp ? null : fallbackPx, opt.levelsMap, opt.holdingsMap, r.defense);
-    const isHold = Boolean(opt.holdingsMap && (opt.holdingsMap[code] || opt.holdingsMap[c6]));
     const rawNm = String(r.name || '').trim();
-
     rows.push({
       code, code6: c6, name: (!rawNm || rawNm.toUpperCase() === code) ? c6 : rawNm,
-      groups: r._gkeys, dotCls: isHold ? 'is-hold' : 'is-sel',
       price: susp ? null : fallbackPx, preClose: (lqPre != null && lqPre > 0) ? lqPre : null,
-      priceText: susp ? '—' : num(fallbackPx, 2),
-      chgPct, chgText, chgCls, crossText, crossXdxr,
+      priceText: susp ? '—' : num(fallbackPx, 2), chgPct, chgText, chgCls, crossText, crossXdxr,
       rsPct: rs, rsText: rs != null ? `${rs > 0 ? '+' : ''}${rs.toFixed(2)}%` : '—',
-      rsCls: rs > 0 ? 'is-up' : (rs < 0 ? 'is-dn' : 'is-mut'),
-      amount: amt, amountText: amt != null ? fmtStockAmount(amt) : '—',
-      pills: extractSpatialAndBadges(r, true, lv.broken),
-      lv, suspended: susp, xdxr: hasXdxr,
-      entryDate8: entryD8, entryPrice: entryPx,
-      quoteAsof: String(quotesDoc?.asof || doc?.meta?.live_asof || snapDate8 || ''),
+      amount: amt, amountText: amt != null ? fmtStockAmount(amt) : '—', suspended: susp, xdxr: hasXdxr,
     });
   }
   return rows;
 }
 
-/**
- * 分时昨收基准（P0-2.1）：优先取实时快照 pre_close_price，防止除权日被未复权 daily_bars 昨收覆盖。
- */
 export function resolveIntradayPreClose(payload, snapshotQuote) {
   const snapPre = finite(snapshotQuote?.preClose ?? snapshotQuote?.pre_close ?? snapshotQuote?.pre);
   const payDate8 = normDate8(payload?.date);
   const snapDate8 = normDate8(snapshotQuote?.quoteAsof ?? snapshotQuote?.asof ?? snapshotQuote?.trade_date);
-  if (snapPre != null && snapPre > 0 && (!payDate8 || !snapDate8 || payDate8 === snapDate8)) {
-    return snapPre;
-  }
+  if (snapPre != null && snapPre > 0 && (!payDate8 || !snapDate8 || payDate8 === snapDate8)) return snapPre;
   const payPre = finite(payload?.pre_close ?? payload?.prev_close);
   return (payPre != null && payPre > 0) ? payPre : ((snapPre != null && snapPre > 0) ? snapPre : null);
 }
@@ -396,9 +411,6 @@ function defaultSlots241() {
   return out;
 }
 
-/**
- * 构建个股分时对称锚定模型（复用 /web/shared/svg.js::intradayPath，纵轴严格按昨收对称锚定）。
- */
 export function buildStockIntradayModel(payload, snapshotQuote, w = WATCH_VIEW_W, priceH = WATCH_PRICE_H, volH = WATCH_VOL_H) {
   const p = (payload && typeof payload === 'object') ? payload : {};
   const slots = (Array.isArray(p.session?.slots) && p.session.slots.length) ? p.session.slots.slice() : defaultSlots241();
@@ -409,9 +421,7 @@ export function buildStockIntradayModel(payload, snapshotQuote, w = WATCH_VIEW_W
   const slotPoints = [];
   let maxDevPct = 0, maxAmt = 0, filled = 0, firstIdx = -1, lastIdx = -1, lastPt = null, cLo = null, cHi = null;
   slots.forEach((t, i) => {
-    const pt = byT[t];
-    const c = pt ? finite(pt.close) : null;
-    const rawAvg = pt ? finite(pt.avg) : null;
+    const pt = byT[t], c = pt ? finite(pt.close) : null, rawAvg = pt ? finite(pt.avg) : null;
     const amt = pt ? (finite(pt.amount) ?? finite(pt.volume) ?? 0) : 0;
     if (c != null && c > 0) {
       filled += 1;
@@ -435,32 +445,27 @@ export function buildStockIntradayModel(payload, snapshotQuote, w = WATCH_VIEW_W
       sp.pct = ((sp.close / preClose) - 1) * 100;
       maxDevPct = Math.max(maxDevPct, Math.abs(sp.pct));
       lastPt = sp;
-    } else {
-      sp.pct = null;
-    }
+    } else sp.pct = null;
     if (sp.avg != null) maxDevPct = Math.max(maxDevPct, Math.abs(((sp.avg / preClose) - 1) * 100));
   });
 
   const codeStr = String(p.code || snapshotQuote?.code || '');
   const minHalf = isEtfOrIndexCode(codeStr) ? MIN_ETF_HALF_PCT : MIN_STOCK_HALF_PCT;
   const halfPct = Math.max(minHalf, Math.ceil(Math.max(minHalf, maxDevPct * 1.1) * 100) / 100);
-  const lo = preClose * (1 - halfPct / 100);
-  const hi = preClose * (1 + halfPct / 100);
+  const lo = preClose * (1 - halfPct / 100), hi = preClose * (1 + halfPct / 100);
 
   const priceD = intradayPath(slotPoints, 'close', lo, hi, priceH, w);
   const avgD = intradayPath(slotPoints, 'avg', lo, hi, priceH, w);
   const n = slotPoints.length, midY = (priceH / 2).toFixed(2);
   let areaD = '';
   if (priceD && lastIdx > firstIdx && n > 1) {
-    const x0 = ((firstIdx / (n - 1)) * w).toFixed(2), x1 = ((lastIdx / (n - 1)) * w).toFixed(2);
-    areaD = `${priceD} L${x1} ${midY} L${x0} ${midY} Z`;
+    areaD = `${priceD} L${((lastIdx / (n - 1)) * w).toFixed(2)} ${midY} L${((firstIdx / (n - 1)) * w).toFixed(2)} ${midY} Z`;
   }
 
   const volUp = [], volDn = [];
   let prevC = preClose;
   for (let i = 0; i < n; i += 1) {
-    const sp = slotPoints[i];
-    const up = sp.close != null ? (sp.close >= prevC) : true;
+    const sp = slotPoints[i], up = sp.close != null ? (sp.close >= prevC) : true;
     if (sp.close != null) prevC = sp.close;
     if (maxAmt > 0 && sp.amount > 0) {
       const x = (n > 1 ? (i / (n - 1)) * w : 0).toFixed(1);
@@ -471,8 +476,7 @@ export function buildStockIntradayModel(payload, snapshotQuote, w = WATCH_VIEW_W
 
   return {
     ok: true, date: String(p.date || ''), preClose, halfPct, lo, hi, slots, slotPoints,
-    priceD, avgD, areaD, volUpD: volUp.join(' '), volDnD: volDn.join(' '),
-    filled, lastIdx, lastPt,
+    priceD, avgD, areaD, volUpD: volUp.join(' '), volDnD: volDn.join(' '), filled, lastIdx, lastPt,
   };
 }
 

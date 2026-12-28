@@ -1,10 +1,12 @@
-// 盘中第 4 Tab「个股盯盘」(watch) 顶带 + 左表渲染层（原地单格 patch 零跳行、克制微闪、毛玻璃分组胶囊）
+// 盘中第 4 Tab「个股盯盘」(watch) 顶带 + 左表与向下抽屉渲染层（去代码/去行内K线钮、分组自由勾选排序抽屉、指标列动态排序、零跳行 patch）
 import { esc, fmtAmount, num, pct } from './format.js';
 import {
-  WATCH_ANCHORS, WATCH_POOLS, buildAnchorMiniPath, classifyWatchClock,
-  finite, fmtClockStamp, normDate8, normalizeSelectionRows, normalizeWatchlistRows,
+  WATCH_ANCHORS, WATCH_COLUMNS, buildAnchorMiniPath, classifyWatchClock,
+  finite, fmtClockStamp, normalizeColumnPrefs, normalizeWatchGroups, normalizeWatchlistRows,
 } from './watch_calc.js';
 import { buildPreviewHtml, paintPreviewHeader } from './watch_preview.js';
+
+const COL_META = new Map(WATCH_COLUMNS.map((c) => [c.id, c]));
 
 export function buildLevelsLookup(doc) {
   const out = Object.create(null);
@@ -40,25 +42,38 @@ export const calendarDatesOf = (shared) => (Array.isArray(shared?.allA?.rows) ? 
 export function getClockState(st) {
   const shared = st.getShared() || {};
   const docHidden = typeof document !== 'undefined' && !!document.hidden;
-  const sessPhase = shared.intraday?.session?.phase || st.rawQuotesDoc?.phase || st.rawPoolDoc?.meta?.live_phase || '';
-  const frozen = Boolean(st.rawQuotesDoc?.frozen_close || st.rawPoolDoc?.meta?.frozen_close);
+  const sessPhase = shared.intraday?.session?.phase || st.rawPoolDoc?.meta?.live_phase || '';
+  const frozen = Boolean(st.rawMetricsDoc?.frozen || st.rawPoolDoc?.meta?.frozen_close);
   return classifyWatchClock({
     now: st.nowFn(), alive: st.alive, tabActive: st.active, docHidden,
     replay: st.isReplay(), serverPhase: sessPhase, frozenClose: frozen,
   });
 }
 
+export function syncPrefsState(st) {
+  const colPref = normalizeColumnPrefs(st.colOrder, st.colHidden);
+  st.colOrder = colPref.order;
+  st.colHidden = colPref.hidden;
+  st.activeCols = colPref.activeCols;
+  const grpPref = normalizeWatchGroups(st.rawPoolDoc, st.grpOrder, st.grpPins);
+  if (st.rawPoolDoc) {
+    st.grpOrder = grpPref.order;
+    st.grpPins = grpPref.pins;
+    if (st.groupId && !grpPref.groups.some((g) => g.id === st.groupId)) st.groupId = '';
+  }
+  st.groupOptions = grpPref.groups;
+}
+
 export function rebuildRowsFromRaw(st) {
+  syncPrefsState(st);
   const shared = st.getShared() || {};
-  const opt = {
-    groupId: st.groupId, benchPct: benchPctOf(shared),
-    levelsMap: st.levelsMap, holdingsMap: holdingsLookup(shared),
-    calendarDates: calendarDatesOf(shared),
-    fallbackTradeDate8: normDate8(shared.intraday?.session?.date || shared.breadth?.date || ''),
-  };
-  st.rows = st.pool === 'watchlist'
-    ? normalizeWatchlistRows(st.rawPoolDoc, opt)
-    : normalizeSelectionRows(st.rawPoolDoc, st.rawQuotesDoc, opt);
+  st.rows = normalizeWatchlistRows(st.rawPoolDoc, {
+    groupId: st.groupId,
+    benchPct: benchPctOf(shared),
+    levelsMap: st.levelsMap,
+    holdingsMap: holdingsLookup(shared),
+    metricsMap: st.rawMetricsDoc?.metrics || {},
+  });
   st.rowMap = new Map(st.rows.map((r) => [r.code, r]));
 }
 
@@ -101,19 +116,7 @@ export function paintTopStrip(st) {
     + `<div class="itw-mkt-sub">${diffPct != null ? `较昨同刻 ${esc(pct(diffPct, 1))}` : (bt.limit_up != null ? `涨停 ${esc(bt.limit_up)} · 跌停 ${esc(bt.limit_down ?? 0)}` : '全市场成交')}</div></div>`;
 
   const clk = getClockState(st);
-  const qDoc = st.rawQuotesDoc;
-  const qHasQuotes = qDoc?.quotes && Object.keys(qDoc.quotes).length > 0;
-  const qTd8 = normDate8(qDoc?.trade_date);
-  const qAsof8 = normDate8(qDoc?.asof);
-  const useQAsof = qHasQuotes && qDoc?.asof && (!clk.frozen || !qTd8 || !qAsof8 || qAsof8 <= qTd8);
-  const rawTs = (useQAsof ? qDoc.asof : '')
-    || st.rawPoolDoc?.quote_asof
-    || st.rawPoolDoc?.meta?.live_asof
-    || shared.amv?.asof
-    || qDoc?.trade_date
-    || st.rawPoolDoc?.date
-    || shared.intraday?.session?.date
-    || '';
+  const rawTs = st.rawPoolDoc?.quote_asof || st.rawMetricsDoc?.asof || shared.amv?.asof || shared.intraday?.session?.date || '';
   const tsTxt = fmtClockStamp(rawTs) || '待同步';
   const sig = [ancHtml, mktHtml, clk.phase, clk.label, tsTxt].join('#');
   if (sig === st.topSig) return;
@@ -125,37 +128,86 @@ export function paintTopStrip(st) {
   st.dom.clockTs.textContent = tsTxt;
 }
 
-export function extractGroupOptions(pool, doc) {
-  const opts = [{ id: '', name: '全部分组' }];
-  if (!doc || typeof doc !== 'object') return opts;
-  for (const g of (Array.isArray(doc.groups) ? doc.groups : [])) {
-    if (pool === 'watchlist') {
-      if (g && g.kind === 'stock' && g.id) opts.push({ id: String(g.id), name: `${g.name || g.id}${g.count != null ? ` (${g.count})` : ''}` });
-    } else {
-      const id = String(g?.key || g?.name || '').trim();
-      if (id) opts.push({ id, name: `${String(g.name || id).replace(/精选Top30/g, '精选池')}${Array.isArray(g.rows) ? ` (${g.rows.length})` : ''}` });
-    }
+export function fitPinnedGroupsDom(st) {
+  const bar = st.dom.grpBar, trig = st.dom.grpTrigger, pinsBox = st.dom.grpPins;
+  if (!bar || !trig || !pinsBox) return;
+  const pills = Array.from(pinsBox.querySelectorAll('.itw-pin-pill'));
+  if (!pills.length) return;
+  pills.forEach((p) => { p.hidden = false; });
+  const barW = bar.getBoundingClientRect().width || 0;
+  const trigW = trig.getBoundingClientRect().width || 0;
+  if (!(barW > 0)) return;
+  let used = trigW + 6;
+  for (const p of pills) {
+    const pw = (p.getBoundingClientRect().width || 58) + 4;
+    if (used + pw <= barW) used += pw;
+    else p.hidden = true;
   }
-  return opts;
 }
 
-export function syncGroupPillDom(st) {
-  if (!st.dom.dropLbl || !st.dom.dropMenu) return;
+export function syncToolbarAndDrawerDom(st) {
+  if (!st.dom.grpLbl) return;
+  syncPrefsState(st);
   const cur = st.groupOptions.find((g) => g.id === st.groupId) || st.groupOptions[0] || { id: '', name: '全部分组' };
-  st.dom.dropLbl.textContent = cur.name;
-  st.dom.dropPill?.classList.toggle('is-filtered', !!st.groupId);
-  st.dom.dropWrap?.classList.toggle('open', !!st.menuOpen);
-  st.dom.dropPill?.setAttribute('aria-expanded', st.menuOpen ? 'true' : 'false');
-  st.dom.dropMenu.hidden = !st.menuOpen;
-  if (st.menuOpen) {
-    st.dom.dropMenu.innerHTML = st.groupOptions.map((g) => `<button type="button" class="itw-drop-opt${g.id === st.groupId ? ' on' : ''}" data-watch-grp="${esc(g.id)}"><span>${esc(g.name)}</span><i class="itw-drop-chk">${g.id === st.groupId ? '✓' : ''}</i></button>`).join('');
+  st.dom.grpLbl.textContent = cur.name;
+  const isGrpOpen = st.drawerMode === 'groups', isColOpen = st.drawerMode === 'cols';
+  st.dom.grpTrigger?.classList.toggle('is-filtered', !!st.groupId);
+  st.dom.grpTrigger?.setAttribute('aria-expanded', isGrpOpen ? 'true' : 'false');
+  st.dom.colTrigger?.setAttribute('aria-expanded', isColOpen ? 'true' : 'false');
+
+  if (st.dom.grpPins) {
+    const pinnedRest = st.groupOptions.filter((g) => g.pinned && g.id !== st.groupId);
+    const pinHtml = pinnedRest.map((g) => `<button type="button" class="itw-pin-pill" data-watch-grp="${esc(g.id)}" aria-pressed="false" title="切换至 ${esc(g.name)}">${esc(g.rawName)}</button>`).join('');
+    if (st.pinsSig !== pinHtml) { st.pinsSig = pinHtml; st.dom.grpPins.innerHTML = pinHtml; }
+    fitPinnedGroupsDom(st);
+  }
+
+  if (!st.dom.drawer) return;
+  const open = isGrpOpen || isColOpen;
+  st.dom.drawer.hidden = !open;
+  if (!open) return;
+
+  st.dom.drwTabGrp?.setAttribute('aria-selected', isGrpOpen ? 'true' : 'false');
+  st.dom.drwTabCol?.setAttribute('aria-selected', isColOpen ? 'true' : 'false');
+  if (st.dom.drwSearch && st.dom.drwSearch.value !== st.query) st.dom.drwSearch.value = st.query;
+
+  if (isGrpOpen) {
+    const n = st.groupOptions.length;
+    st.dom.drwList.innerHTML = st.groupOptions.map((g, idx) => `<div class="itw-drw-row${g.id === st.groupId ? ' is-active' : ''}" draggable="true" data-drw-kind="grp" data-drw-id="${esc(g.id)}">`
+      + `<span class="itw-drw-grip" title="拖拽调整分组顺序">⋮⋮</span>`
+      + `<button type="button" class="itw-drw-main" data-watch-grp="${esc(g.id)}"><span class="itw-drw-nm">${esc(g.rawName)}</span><span class="itw-drw-cnt">${g.id === st.groupId ? '✓ ' : ''}${esc(g.count)}</span></button>`
+      + `<button type="button" class="itw-drw-pin${g.pinned ? ' is-on' : ''}" data-watch-gpin="${esc(g.id)}" title="是否在顶栏显示快捷胶囊">${g.pinned ? '顶栏✓' : '置顶'}</button>`
+      + `<button type="button" class="itw-drw-mv" data-watch-gmv="${esc(g.id)}" data-dir="-1"${idx === 0 ? ' disabled' : ''} title="上移">↑</button>`
+      + `<button type="button" class="itw-drw-mv" data-watch-gmv="${esc(g.id)}" data-dir="1"${idx === n - 1 ? ' disabled' : ''} title="下移">↓</button>`
+      + `</div>`).join('');
+  } else {
+    const hiddenSet = new Set(st.colHidden);
+    const n = st.colOrder.length;
+    st.dom.drwList.innerHTML = st.colOrder.map((cid, idx) => {
+      const col = COL_META.get(cid);
+      const on = !hiddenSet.has(cid);
+      return `<div class="itw-drw-row${on ? ' is-active' : ''}" draggable="true" data-drw-kind="col" data-drw-id="${esc(cid)}">`
+        + `<span class="itw-drw-grip" title="拖拽调整指标列顺序">⋮⋮</span>`
+        + `<button type="button" class="itw-drw-main" data-watch-ctog="${esc(cid)}"><span class="itw-drw-nm">${esc(col.label)}</span><span class="itw-drw-cnt">${on ? '显示 ✓' : '隐藏'}</span></button>`
+        + `<button type="button" class="itw-drw-mv" data-watch-cmv="${esc(cid)}" data-dir="-1"${idx === 0 ? ' disabled' : ''} title="前移">↑</button>`
+        + `<button type="button" class="itw-drw-mv" data-watch-cmv="${esc(cid)}" data-dir="1"${idx === n - 1 ? ' disabled' : ''} title="后移">↓</button>`
+        + `</div>`;
+    }).join('');
   }
 }
 
 function sortRowsOnce(rows, sort) {
   if (!sort?.key) return rows.slice();
   const k = sort.key, mul = sort.dir === 'asc' ? 1 : -1;
-  const valOf = (r) => (k === 'chg' ? r.chgPct : (k === 'rs' ? r.rsPct : (k === 'amt' ? r.amount : (k === 'lv' && r.lv?.dist != null ? Math.abs(r.lv.dist) : null))));
+  const valOf = (r) => {
+    if (k === 'chg') return r.chgPct;
+    if (k === 'p5') return r.p5Pct;
+    if (k === 'vr') return r.vrVal;
+    if (k === 'rs') return r.rsPct;
+    if (k === 'amt') return r.amount;
+    if (k === 'lv') return r.lv?.dist != null ? Math.abs(r.lv.dist) : null;
+    return null;
+  };
   return rows.slice().sort((a, b) => {
     const va = valOf(a), vb = valOf(b), na = va == null || !Number.isFinite(va), nb = vb == null || !Number.isFinite(vb);
     if (na && nb) return 0;
@@ -175,29 +227,54 @@ export function visibleRowsOf(st, keepOrder) {
   return ordered;
 }
 
-function rowCellsHtml(r) {
-  const xday = r.crossText ? `<span class="itw-xday${r.crossXdxr ? ' is-xdxr' : ''}" title="跨日选股参考">${esc(r.crossText)}</span>` : '';
-  const badges = (r.pills || []).length
-    ? r.pills.map((p) => `<span class="itw-bd ${esc(p.cls)}" title="${esc(p.tip || p.label)}">${esc(p.label)}</span>`).join('')
-    : '<span class="itw-num is-mut">—</span>';
-  return `<td class="l"><div class="itw-stk-cell"><i class="itw-gdot ${esc(r.dotCls)}" aria-hidden="true"></i>`
-    + `<span class="itw-nm" title="${esc(`${r.name} (${r.code})`)}">${esc(r.name)}</span><span class="itw-cd">${esc(r.code6)}</span>`
-    + `<button type="button" class="itw-row-kbtn" data-open-kline="${esc(r.code)}" data-open-name="${esc(r.name)}" title="打开完整 K 线">K线↗</button></div></td>`
-    + `<td><div class="itw-px-wrap"><span class="itw-px">${esc(r.priceText)}</span><span class="itw-chg ${esc(r.chgCls)}">${esc(r.chgText)}</span>${xday}</div></td>`
-    + `<td><span class="itw-num ${esc(r.rsCls)}">${esc(r.rsText)}</span></td>`
-    + `<td><span class="itw-num${r.amount == null ? ' is-mut' : ''}">${esc(r.amountText)}</span></td>`
-    + `<td class="l"><div class="itw-badges">${badges}</div></td>`
-    + `<td><span class="itw-lv ${esc(r.lv?.cls || '')}" title="${esc(r.lv?.tip || '')}">${esc(r.lv?.text || '—')}</span></td>`;
+function renderTableHeadDom(st) {
+  if (!st.dom.colgroup || !st.dom.theadTr) return;
+  const cols = st.activeCols || WATCH_COLUMNS;
+  const sig = cols.map((c) => c.id).join(',') + '|' + (st.sort?.key || '') + ':' + (st.sort?.dir || '');
+  if (st.headSig === sig) return;
+  st.headSig = sig;
+  st.dom.colgroup.innerHTML = `<col style="min-width:82px"/>` + cols.map((c) => `<col style="min-width:${c.minW}px"/>`).join('');
+  st.dom.theadTr.innerHTML = `<th class="l is-sticky">标的</th>` + cols.map((c) => {
+    const isSort = st.sort?.key === c.id;
+    const ind = isSort ? `<i class="itw-sort-ind">${st.sort.dir === 'asc' ? '↑' : '↓'}</i>` : '';
+    const cls = c.align === 'l' ? ' class="l"' : '';
+    const sAttr = c.sortable ? ` data-watch-sort="${esc(c.id)}"` : '';
+    return `<th${cls} draggable="true" data-watch-col="${esc(c.id)}"${sAttr} title="点击排序 · 拖拽表头可调整列顺序">${esc(c.label)}${ind}</th>`;
+  }).join('');
+}
+
+function colCellHtml(r, colId) {
+  if (colId === 'chg') {
+    return `<td><div class="itw-px-wrap"><span class="itw-px">${esc(r.priceText)}</span><span class="itw-chg ${esc(r.chgCls)}">${esc(r.chgText)}</span></div></td>`;
+  }
+  if (colId === 'p5') return `<td><span class="itw-num ${esc(r.p5Cls)}">${esc(r.p5Text)}</span></td>`;
+  if (colId === 'vr') return `<td><span class="itw-num ${esc(r.vrCls)}">${esc(r.vrText)}</span></td>`;
+  if (colId === 'rs') return `<td><span class="itw-num ${esc(r.rsCls)}">${esc(r.rsText)}</span></td>`;
+  if (colId === 'amt') return `<td><span class="itw-num${r.amount == null ? ' is-mut' : ''}">${esc(r.amountText)}</span></td>`;
+  if (colId === 'st') {
+    const badges = (r.pills || []).length
+      ? r.pills.map((p) => `<span class="itw-bd ${esc(p.cls)}" title="${esc(p.tip || p.label)}">${esc(p.label)}</span>`).join('')
+      : '<span class="itw-num is-mut">—</span>';
+    return `<td class="l"><div class="itw-badges">${badges}</div></td>`;
+  }
+  return `<td><span class="itw-lv ${esc(r.lv?.cls || '')}" title="${esc(r.lv?.tip || '')}">${esc(r.lv?.text || '—')}</span></td>`;
+}
+
+function rowCellsHtml(r, cols) {
+  const head = `<td class="l is-sticky"><div class="itw-stk-cell"><i class="itw-gdot ${esc(r.dotCls)}" aria-hidden="true"></i>`
+    + `<span class="itw-nm" title="${esc(`${r.name} (${r.code}) · 右键或双击打开 K 线`)}">${esc(r.name)}</span></div></td>`;
+  return head + cols.map((c) => colCellHtml(r, c.id)).join('');
 }
 
 function syncKlineListsOnDom(st, vis) {
   const pass = vis.map((r) => ({ code: r.code, name: r.name }));
-  st.dom.tbody?.querySelectorAll('tr.itw-tr, [data-open-kline]').forEach((n) => { n._klineList = pass; });
+  st.dom.tbody?.querySelectorAll('tr.itw-tr').forEach((n) => { n._klineList = pass; });
   if (st.pv?.kbtn) st.pv.kbtn._klineList = pass;
   return pass;
 }
 
-function patchRowsInPlace(st, vis) {
+function patchRowsInPlace(st, vis, cols, colsSig) {
+  if (st.bodyColsSig !== colsSig) return false;
   const trs = st.dom.tbody?.querySelectorAll('tr.itw-tr');
   if (!trs?.length || trs.length !== vis.length) return false;
   for (let i = 0; i < vis.length; i += 1) {
@@ -206,7 +283,7 @@ function patchRowsInPlace(st, vis) {
   for (let i = 0; i < vis.length; i += 1) {
     const r = vis[i], tr = trs[i], prevPx = st.prevPrices.get(r.code);
     tr.classList.toggle('is-sel', r.code === st.selected);
-    tr.innerHTML = rowCellsHtml(r);
+    tr.innerHTML = rowCellsHtml(r, cols);
     if (prevPx != null && r.price != null && r.price !== prevPx) {
       const cls = r.price > prevPx ? 'is-tick-up' : 'is-tick-dn';
       tr.classList.remove('is-tick-up', 'is-tick-dn'); void tr.offsetWidth; tr.classList.add(cls);
@@ -219,17 +296,20 @@ function patchRowsInPlace(st, vis) {
 
 export function renderList(st, opts = {}, onNeedPreview = null) {
   if (!st?.alive || !st.dom.tbody) return;
+  syncToolbarAndDrawerDom(st);
+  renderTableHeadDom(st);
+  const cols = st.activeCols || WATCH_COLUMNS;
+  const colsSig = cols.map((c) => c.id).join(',');
   const vis = visibleRowsOf(st, !!opts.livePatch);
-  if (st.dom.cnt) st.dom.cnt.textContent = `${vis.length} 只`;
+
   st.dom.root?.classList.toggle('is-compact', !!st.compact);
   st.dom.compactBtn?.setAttribute('aria-pressed', st.compact ? 'true' : 'false');
-  st.dom.poolBtns?.forEach((b) => b.setAttribute('aria-pressed', b.getAttribute('data-watch-pool') === st.pool ? 'true' : 'false'));
-  syncGroupPillDom(st);
 
   if (!vis.length) {
     st.dom.tbody.innerHTML = '';
+    st.bodyColsSig = colsSig;
     st.dom.empty.hidden = false;
-    st.dom.empty.textContent = st.listLoading ? '正在同步池内行情快照…' : (st.query ? '当前筛选无匹配标的' : '当前池暂无股票标的');
+    st.dom.empty.textContent = st.listLoading ? '正在同步自选行情快照…' : (st.query ? '当前筛选无匹配标的' : '当前自选分组暂无股票标的');
     paintPreviewHeader(st, null, []);
     return;
   }
@@ -238,8 +318,9 @@ export function renderList(st, opts = {}, onNeedPreview = null) {
   if (!prevSel || !vis.some((r) => r.code === prevSel)) st.selected = vis[0].code;
   const selChanged = st.selected !== prevSel;
 
-  if (!opts.livePatch || !patchRowsInPlace(st, vis)) {
-    st.dom.tbody.innerHTML = vis.map((r) => `<tr class="itw-tr${r.code === st.selected ? ' is-sel' : ''}" data-ctx="stock" data-code="${esc(r.code)}" data-name="${esc(r.name)}" tabindex="-1">${rowCellsHtml(r)}</tr>`).join('');
+  if (!opts.livePatch || !patchRowsInPlace(st, vis, cols, colsSig)) {
+    st.dom.tbody.innerHTML = vis.map((r) => `<tr class="itw-tr${r.code === st.selected ? ' is-sel' : ''}" data-ctx="stock" data-code="${esc(r.code)}" data-name="${esc(r.name)}" tabindex="-1">${rowCellsHtml(r, cols)}</tr>`).join('');
+    st.bodyColsSig = colsSig;
     vis.forEach((r) => { if (r.price != null) st.prevPrices.set(r.code, r.price); });
     syncKlineListsOnDom(st, vis);
   }
@@ -249,31 +330,48 @@ export function renderList(st, opts = {}, onNeedPreview = null) {
 }
 
 export function buildWatchShellHtml(st) {
-  const poolBtns = WATCH_POOLS.map((p) => `<button type="button" class="itw-seg-btn" data-watch-pool="${esc(p.id)}" aria-pressed="${p.id === st.pool ? 'true' : 'false'}">${esc(p.label)}</button>`).join('');
+  const splitStyle = st.splitPct != null ? ` style="--itw-left-w:${Number(st.splitPct).toFixed(2)}%"` : '';
   return `<div class="itw-root${st.compact ? ' is-compact' : ''}" tabindex="-1">`
     + `<div class="itw-top-strip"><div class="itw-anchors"></div><div class="itw-mkt-cluster"><div class="itw-mkt-box" style="display:flex;gap:6px"></div>`
     + `<div class="itw-clock-pill" data-phase="post_close"><i class="itw-clock-dot"></i><span class="itw-clock-st">待同步</span><span class="itw-clock-ts"></span></div></div></div>`
-    + `<div class="itw-stage"><div class="itw-left"><div class="itw-toolbar"><div class="itw-tb-l">`
-    + `<div class="itw-seg" role="group" aria-label="盯盘股票池">${poolBtns}</div>`
-    + `<div class="itw-drop-wrap"><button type="button" class="itw-drop-pill" aria-expanded="false"><span class="itw-drop-lbl">全部分组</span><i class="itw-drop-caret">▾</i></button><div class="itw-drop-menu" hidden></div></div>`
-    + `</div><div class="itw-tb-r">`
-    + `<input type="search" class="itw-search" placeholder="筛代码 / 简称…" autocomplete="off" spellcheck="false" aria-label="筛选池内标的"/>`
+    + `<div class="itw-stage"${splitStyle}>`
+    + `<div class="itw-left"><div class="itw-toolbar">`
+    + `<div class="itw-grp-bar">`
+    + `<button type="button" class="itw-drop-pill itw-grp-trigger" data-watch-drawer="groups" aria-expanded="false" title="点击展开自选分组抽屉 · 右键快捷轮换分组"><span class="itw-drop-lbl">全部分组</span><i class="itw-drop-caret">▾</i></button>`
+    + `<div class="itw-grp-pins"></div>`
+    + `</div>`
+    + `<div class="itw-tb-r">`
+    + `<button type="button" class="itw-drop-pill itw-col-trigger" data-watch-drawer="cols" aria-expanded="false" title="调整指标列顺序与显隐"><span class="itw-col-lbl">指标</span><i class="itw-drop-caret">▾</i></button>`
+    + `<input type="search" class="itw-search itw-tb-search" placeholder="筛简称…" autocomplete="off" spellcheck="false" aria-label="筛选自选标的"/>`
     + `<button type="button" class="itw-pill-btn itw-compact-btn" aria-pressed="${st.compact ? 'true' : 'false'}" title="切换标准/紧致行高">紧致</button>`
-    + `<span class="itw-cnt">0 只</span></div></div>`
-    + `<div class="itw-tbl-wrap"><table class="itw-tbl"><colgroup><col class="c-stk"/><col class="c-px"/><col class="c-rs"/><col class="c-amt"/><col class="c-st"/><col class="c-lv"/></colgroup>`
-    + `<thead><tr><th class="l">标的</th><th data-watch-sort="chg">现价 / 涨跌</th><th data-watch-sort="rs">强弱 RS</th><th data-watch-sort="amt">成交额</th><th class="l">状态 / 共振</th><th data-watch-sort="lv">距预警 / 止损</th></tr></thead>`
-    + `<tbody></tbody></table><div class="itw-empty">切换至个股盯盘后自动同步池快照</div></div></div>`
+    + `</div></div>`
+    + `<div class="itw-drawer" hidden>`
+    + `<div class="itw-drw-hd"><div class="itw-drw-tabs" role="tablist">`
+    + `<button type="button" class="itw-drw-tab" role="tab" data-watch-dtab="groups" aria-selected="true">分组选择与排序</button>`
+    + `<button type="button" class="itw-drw-tab" role="tab" data-watch-dtab="cols" aria-selected="false">指标顺序与显隐</button>`
+    + `</div><div class="itw-drw-acts">`
+    + `<button type="button" class="itw-drw-act" data-watch-dreset="1">恢复默认</button>`
+    + `<button type="button" class="itw-drw-act" data-watch-dclose="1">收起</button>`
+    + `</div></div>`
+    + `<div class="itw-drw-filter"><input type="search" class="itw-search itw-drw-search" placeholder="筛简称 / 代码…" autocomplete="off" spellcheck="false" aria-label="抽屉内筛选标的"/></div>`
+    + `<div class="itw-drw-list"></div>`
+    + `</div>`
+    + `<div class="itw-tbl-wrap"><table class="itw-tbl"><colgroup></colgroup><thead><tr></tr></thead><tbody></tbody></table>`
+    + `<div class="itw-empty">切换至个股盯盘后自动同步自选快照</div></div></div>`
+    + `<div class="itw-splitter" role="separator" aria-orientation="vertical" aria-label="拖动调整左右面板比例" title="拖动调整左右宽度（双击恢复默认比例）"><i class="itw-splitter-grip" aria-hidden="true"></i></div>`
     + `<div class="itw-right">${buildPreviewHtml()}</div></div></div>`;
 }
 
 export function queryWatchDom(host) {
   const q = (s) => host.querySelector(s);
   return {
-    root: q('.itw-root'), anchors: q('.itw-anchors'), mkt: q('.itw-mkt-box'),
+    root: q('.itw-root'), stage: q('.itw-stage'), left: q('.itw-left'), right: q('.itw-right'), splitter: q('.itw-splitter'),
+    anchors: q('.itw-anchors'), mkt: q('.itw-mkt-box'),
     clock: q('.itw-clock-pill'), clockSt: q('.itw-clock-st'), clockTs: q('.itw-clock-ts'),
-    poolBtns: Array.from(host.querySelectorAll('[data-watch-pool]')),
-    dropWrap: q('.itw-drop-wrap'), dropPill: q('.itw-drop-pill'), dropLbl: q('.itw-drop-lbl'), dropMenu: q('.itw-drop-menu'),
-    search: q('.itw-search'), compactBtn: q('.itw-compact-btn'), cnt: q('.itw-cnt'),
-    tbody: q('.itw-tbl tbody'), empty: q('.itw-empty'), right: q('.itw-right'),
+    grpBar: q('.itw-grp-bar'), grpTrigger: q('.itw-grp-trigger'), grpLbl: q('.itw-grp-trigger .itw-drop-lbl'), grpPins: q('.itw-grp-pins'),
+    colTrigger: q('.itw-col-trigger'), search: q('.itw-tb-search'), compactBtn: q('.itw-compact-btn'),
+    drawer: q('.itw-drawer'), drwTabGrp: q('[data-watch-dtab="groups"]'), drwTabCol: q('[data-watch-dtab="cols"]'),
+    drwSearch: q('.itw-drw-search'), drwList: q('.itw-drw-list'),
+    colgroup: q('.itw-tbl colgroup'), theadTr: q('.itw-tbl thead tr'), tbody: q('.itw-tbl tbody'), empty: q('.itw-empty'),
   };
 }

@@ -26,7 +26,9 @@
     ]
   },
   "data": {
-    "read": [],
+    "read": [
+      "track_pool.db"
+    ],
     "panel": [
       "amv_live_sector_track",
       "etf_snapshot_latest"

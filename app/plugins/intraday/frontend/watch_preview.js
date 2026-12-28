@@ -1,4 +1,4 @@
-// 盘中第 4 Tab「个股盯盘」(watch) 右侧联动预览舱（1440p 单主图一键切换 / 1920p 双图上下堆叠，锁高零跳变十字读数）
+// 盘中第 4 Tab「个股盯盘」(watch) 右侧联动预览舱（分时 / 55日K / 双图自由切换，锁高零跳变十字读数）
 import { esc, num, pct } from './format.js';
 import { KLINE_FETCH_LIMIT, KLINE_SHOW_N, buildKlineSvgPaths, prepareKlineBars } from './indexgrid_kline.js';
 import { WATCH_PRICE_H, WATCH_VIEW_W, WATCH_VOL_H, buildStockIntradayModel, fmtStockAmount } from './watch_calc.js';
@@ -21,7 +21,7 @@ export function buildPreviewHtml() {
     + `<div class="itw-seg" role="group" aria-label="预览图模式">`
     + `<button type="button" class="itw-seg-btn" data-watch-cmode="intraday" aria-pressed="true">分时</button>`
     + `<button type="button" class="itw-seg-btn" data-watch-cmode="kline" aria-pressed="false">55日K</button>`
-    + `<button type="button" class="itw-seg-btn itw-dual-btn" data-watch-cmode="dual" aria-pressed="false" hidden>双图</button>`
+    + `<button type="button" class="itw-seg-btn itw-dual-btn" data-watch-cmode="dual" aria-pressed="false">双图</button>`
     + `</div>`
     + `<button type="button" class="itw-kbtn" data-open-kline="" data-open-name="">完整K线 ↗</button>`
     + `</div></div>`
@@ -98,14 +98,14 @@ function klineReadoutHtml(prep, idx) {
 
 export function effectiveChartMode(st) {
   if (st.wideLayout) return (st.userChartMode === 'intraday' || st.userChartMode === 'kline') ? st.userChartMode : 'dual';
-  return st.chartMode === 'kline' ? 'kline' : 'intraday';
+  return (st.chartMode === 'kline' || st.chartMode === 'dual') ? st.chartMode : 'intraday';
 }
 
 export function syncPreviewVisibility(st) {
   const pv = st.pv;
   if (!pv) return;
   const eff = effectiveChartMode(st);
-  if (pv.dualBtn) pv.dualBtn.hidden = !st.wideLayout;
+  if (pv.dualBtn) pv.dualBtn.hidden = false;
   pv.modeBtns.forEach((b) => {
     const m = b.getAttribute('data-watch-cmode');
     b.setAttribute('aria-pressed', m === eff ? 'true' : 'false');
@@ -223,8 +223,7 @@ export function bindPreviewHover(st, signalOpt) {
       pv.roIntra.innerHTML = intraReadoutHtml(m, idx);
     }, signalOpt);
     pv.colIntra.addEventListener('pointerleave', () => {
-      st.intraHoverIdx = null;
-      pv.curIntra.hidden = true;
+      st.intraHoverIdx = null; pv.curIntra.hidden = true;
       if (st.intraModel?.ok) pv.roIntra.innerHTML = intraReadoutHtml(st.intraModel, null);
     }, signalOpt);
   }
@@ -240,8 +239,7 @@ export function bindPreviewHover(st, signalOpt) {
       pv.roKline.innerHTML = klineReadoutHtml(prep, idx);
     }, signalOpt);
     pv.colKline.addEventListener('pointerleave', () => {
-      st.kHoverIdx = null;
-      pv.curKline.hidden = true;
+      st.kHoverIdx = null; pv.curKline.hidden = true;
       if (st.kPrep?.ok) pv.roKline.innerHTML = klineReadoutHtml(st.kPrep, null);
     }, signalOpt);
   }
