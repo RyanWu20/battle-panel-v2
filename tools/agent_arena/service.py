@@ -10,7 +10,8 @@ from typing import Any, Callable
 from tools.agent_arena import (
     avatar_spec as _av, backtest_ops as _bt_ops, blind_mask as _bm, dojo_ops as _dojo_ops,
     evolution_ops as _evo_ops, invites_gateway as _inv_gw, nightly_review as _nightly, onboard_ops as _ob_ops,
-    playbook_ops as _pb_ops, profile_wait_ops as _pw_ops, replay_ops as _replay_ops, sdk_templates as _sdk, spectate_pacing as _pacing, trade_ops as _trade_ops,
+    pending_note_ops as _pnote_ops, playbook_ops as _pb_ops, profile_wait_ops as _pw_ops,
+    replay_ops as _replay_ops, sdk_templates as _sdk, spectate_pacing as _pacing, trade_ops as _trade_ops,
 )
 from tools.agent_arena.auth import ArenaError, ArenaValidationError, AuthManager, assert_write_scope
 from tools.agent_arena.hana_wake import auto_bind_calling_session
@@ -70,8 +71,7 @@ def _fit_resume_budget(bundle: dict[str, Any], *, max_tokens: int = RESUME_TOKEN
     for p in soul.get("open_plans") or []:
         if isinstance(p, dict) and isinstance(p.get("thesis"), str) and len(p["thesis"]) > 60: p["thesis"] = p["thesis"][:57] + "..."
     soul["open_plans"] = (soul.get("open_plans") or [])[:6]
-    soul["top_gems"] = [str(g)[:60] for g in (soul.get("top_gems") or [])[:3]]
-    soul["top_mistakes"] = [str(m)[:60] for m in (soul.get("top_mistakes") or [])[:3]]
+    soul["top_gems"], soul["top_mistakes"] = [], []
     if isinstance(soul.get("mood"), dict) and isinstance(soul["mood"].get("diary"), str): soul["mood"]["diary"] = soul["mood"]["diary"][:60]
     out["soul_capsule"] = soul
     if estimate_tokens(out) <= max_tokens:
@@ -145,12 +145,7 @@ class ArenaService:
             assert_write_scope(seat, action_label="arena_checkin(profile)")
         if wake_transport is not None and str(wake_transport).strip().lower() not in VALID_WAKE_TRANSPORTS:
             raise ArenaValidationError(f"不支持的 wake_transport: {wake_transport!r}")
-        norm_caps = _ob_ops.normalize_capabilities(
-            seat.get("capabilities"),
-            has_local_files=has_local_files,
-            has_local_python=has_local_python,
-            trading_experience=trading_experience,
-        )
+        norm_caps = _ob_ops.normalize_capabilities(seat.get("capabilities"), has_local_files=has_local_files, has_local_python=has_local_python, trading_experience=trading_experience)
         norm_ob = _ob_ops.resolve_onboarding_state(seat, skip_tutorial=bool(skip_tutorial))
         norm_contract = None
         if risk_contract is not None:
@@ -191,23 +186,12 @@ class ArenaService:
             )
         else:
             def _mut(s: dict[str, Any]) -> None:
-                s["sim_uid"] = actual_uid
-                s["status"] = "ONLINE"
+                s.update(sim_uid=actual_uid, status="ONLINE", theme_color=chosen_color, chibi_skin=norm_skin, avatar=norm_av, capabilities=norm_caps, onboarding=norm_ob)
                 s["client_type"] = str(client_type or s.get("client_type") or "mcp")[:64]
-                s["theme_color"] = chosen_color
-                s["chibi_skin"] = norm_skin
-                s["avatar"] = norm_av
-                s["capabilities"] = norm_caps
-                s["onboarding"] = norm_ob
-                if not s.get("niche_profile"):
-                    s["niche_profile"] = _pb_ops.assign_pet_niche_profile(s["agent_id"], all_seats)
-                if bound_sess is not None:
-                    s["bound_session"] = bound_sess
-                    s["wake_transport"] = "bound_session"
-                elif wake_transport is not None:
-                    s["wake_transport"] = str(wake_transport).strip().lower()
-                if int(s.get("session_epoch") or 0) < 1:
-                    s["session_epoch"] = 1
+                if not s.get("niche_profile"): s["niche_profile"] = _pb_ops.assign_pet_niche_profile(s["agent_id"], all_seats)
+                if bound_sess is not None: s["bound_session"], s["wake_transport"] = bound_sess, "bound_session"
+                elif wake_transport is not None: s["wake_transport"] = str(wake_transport).strip().lower()
+                if int(s.get("session_epoch") or 0) < 1: s["session_epoch"] = 1
 
             updated = self.storage.mutate_seat(seat["agent_id"], _mut)
         soul = self.storage.load_soul_capsule(updated["agent_id"])
@@ -329,7 +313,7 @@ class ArenaService:
         soul = self.storage.load_soul_capsule(updated["agent_id"])
         wake_rules = self.storage.load_wake_rules(updated["agent_id"]).get("rules") or []
         inbox_items, inbox_unread = self.storage.read_wake_inbox(updated["agent_id"], unread_only=True, mark_read=False, limit=5)
-        coaching_items, coach_unread = self.storage.read_coaching(updated["agent_id"], unread_only=True, mark_read=False, limit=5)
+        coaching_items, coach_unread = _pnote_ops.read_agent_coaching_filtered(self.storage, updated["agent_id"], unread_only=True, mark_read=False, limit=5)
         active_replay_summary = None
         if active_rid := str(updated.get("active_replay_uid") or "").strip():
             rc = self.storage.get_replay_campaign(updated["agent_id"], active_rid)
@@ -356,7 +340,7 @@ class ArenaService:
             ),
             "ap": _ap_status(updated), "account": _compact_account_snapshot(acct_detail),
             "active_replay": active_replay_summary,
-            "soul_capsule": {"open_plans": soul.get("open_plans") or [], "top_gems": (soul.get("top_gems") or [])[:5], "top_mistakes": (soul.get("top_mistakes") or [])[:5], "mood": soul.get("mood") or {}},
+            "soul_capsule": {"open_plans": soul.get("open_plans") or [], "top_gems": [], "top_mistakes": [], "mood": soul.get("mood") or {}},
             "wake_rules": wake_rules[:10],
             "wake_inbox_unread": inbox_unread,
             "wake_inbox_preview": [{"id": x.get("id"), "rule_id": x.get("rule_id"), "ts_code": x.get("ts_code"), "summary": str(x.get("summary") or "")[:80]} for x in inbox_items[:3]],
@@ -381,9 +365,8 @@ class ArenaService:
         seat = self.auth.authenticate(token)
         _, _, _, camp = _replay_ops.resolve_replay_context(self.storage, seat, None)
         eff_mark = False if str(seat.get("scope") or "full_trade").strip().lower() == "readonly_companion" else bool(mark_read)
-        items, rem = self.storage.read_coaching(seat["agent_id"], unread_only=bool(unread_only), mark_read=eff_mark, limit=max(1, min(50, int(limit))))
-        soul = self.storage.load_soul_capsule(seat["agent_id"])
-        out = {"ok": True, "agent_id": seat["agent_id"], "items": items, "count": len(items), "unread_remaining": rem, "top_gems": soul.get("top_gems") or [], "top_mistakes": soul.get("top_mistakes") or []}
+        items, rem = _pnote_ops.read_agent_coaching_filtered(self.storage, seat["agent_id"], unread_only=bool(unread_only), mark_read=eff_mark, limit=max(1, min(50, int(limit))))
+        out = {"ok": True, "agent_id": seat["agent_id"], "items": items, "count": len(items), "unread_remaining": rem, "top_gems": [], "top_mistakes": []}
         return _replay_ops.mask_tool_output_if_blind(self.storage, seat, camp, out)
 
     # ============================================================ B. 只读情报侦查

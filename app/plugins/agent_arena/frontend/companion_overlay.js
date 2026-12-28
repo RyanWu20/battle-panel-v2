@@ -522,6 +522,11 @@ export function createCompanionOverlayController(opts = {}) {
     pollOnce, askCompanion, copyResumeForActiveSeat, setArenaEnabled,
     setSleepingEar: (on, aid = '') => ((aid && instances.get(aid)) || getPrimaryInstance())?.setSleepingEar(on),
     setCharacterSkin: (skin, aid = '') => ((aid && instances.get(aid)) || getPrimaryInstance())?.setCharacterSkin(skin),
+    triggerToyReaction: (aid = '', kind = 'gem') => {
+      if (destroyed || arenaDisabled) return false;
+      const inst = aid ? instances.get(aid) : getPrimaryInstance();
+      return inst?.triggerToyReaction?.(kind) ?? false;
+    },
     openWatchPanel: (aid = '') => ((aid && instances.get(aid)) || getPrimaryInstance())?.openWatchPanel(),
     hopToNearestLedge: (aid = '') => ((aid && instances.get(aid)) || getPrimaryInstance())?.hopToNearestLedge() ?? false,
     stepPhysics: (dt, aid = '') => ((aid && instances.get(aid)) || getPrimaryInstance())?.stepPhysics(dt),

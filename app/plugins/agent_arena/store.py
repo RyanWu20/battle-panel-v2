@@ -24,6 +24,7 @@ _OB = load_sibling_module(__file__, __package__ or "", "agent_arena", "onboard_m
 _LIFE = load_sibling_module(__file__, __package__ or "", "agent_arena", "seat_lifecycle")
 _SKINS = load_sibling_module(__file__, __package__ or "", "agent_arena", "skin_packs")
 _SEAT_PATHS = load_sibling_module(__file__, __package__ or "", "agent_arena", "seat_paths")
+_PNOTE = load_sibling_module(__file__, __package__ or "", "agent_arena", "pending_note")
 
 TZ_SH = _dt.timezone(_dt.timedelta(hours=8))
 _AGENT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
@@ -122,7 +123,7 @@ def read_jsonl_safe(path: Path, *, tail_bytes: int = 0) -> list[dict[str, Any]]:
 
 
 def default_soul_capsule(agent_id: str) -> dict[str, Any]:
-    return {"schema_version": 1, "agent_id": agent_id, "updated_at": now_str(), "open_plans": [], "top_gems": [], "top_mistakes": [], "mood": {"state": "CALM", "diary": "刚踏入赛场，静待开盘观察。"}}
+    return {"schema_version": 1, "agent_id": agent_id, "updated_at": now_str(), "open_plans": [], "top_gems": [], "top_mistakes": [], "reaction_tallies": {}, "mood": {"state": "CALM", "diary": "刚踏入赛场，静待开盘观察。"}}
 
 
 def render_invite_prompt(
@@ -387,12 +388,15 @@ class ArenaPluginStore:
         rows = read_jsonl_safe(self.coaching_path(agent_id))
         return rows[-int(limit):] if limit > 0 else rows
 
+    def pending_note_path(self, agent_id: str) -> Path: return _PNOTE.pending_note_path(self, agent_id)
+    def get_pending_note(self, agent_id: str) -> dict[str, Any] | None: return _PNOTE.get_pending_note(self, agent_id)
+
     def apply_coach_action(
         self,
         agent_id: str,
         *,
         action: str,
-        text: str,
+        text: str = "",
         ts_code: str = "",
         ref_event_ts: str = "",
         count: int = 1,
@@ -401,66 +405,43 @@ class ArenaPluginStore:
         if seat is None:
             raise KeyError(f"席位不存在: {agent_id}")
         act = str(action or "").strip().lower()
-        clean_text = str(text or "").strip()
-        if act not in ("gem", "mistake", "note"):
-            raise ValueError(f"不支持的批改动作: {action!r}（可选 gem/mistake/note）")
-        if len(clean_text) < 2:
-            raise ValueError("批改/投喂内容至少 2 个字")
-        clean_text = clean_text[:240]
+        if act == "revoke_note":
+            revoked = _PNOTE.revoke_pending_note(self, seat["agent_id"])
+            return {"ok": True, "action": "revoke_note", "revoked": revoked, "pending_note": None}
+        if act == "note":
+            pnote = _PNOTE.set_pending_note(self, seat["agent_id"], text, redact_fn=redact_tokens)
+            return {"ok": True, "action": "note", "pending_note": pnote}
+        if act not in ("gem", "mistake"):
+            raise ValueError(f"不支持的互动动作: {action!r}（可选 gem/mistake/note/revoke_note）")
+        clean_text = str(text or "").strip()[:240]
         n = max(1, min(999, int(count or 1)))
         ts_clean = str(ts_code or "").strip().upper()
         ref_clean = str(ref_event_ts or "").strip()
-        stamp_name = {"gem": "fish_gem", "mistake": "woodfish_mistake", "note": "feed_note"}[act]
-
-        c_path = self.coaching_path(agent_id)
-        rec: dict[str, Any]
-        merged = False
-        if act in ("gem", "mistake"):
-            with self._tlock, exclusive_lock(c_path):
-                rows = read_jsonl_safe(c_path)
-                match_idx = -1
-                for idx in range(len(rows) - 1, -1, -1):
-                    row = rows[idx]
-                    if row.get("read"):
-                        break
-                    if (
-                        str(row.get("kind") or "") == act
-                        and str(row.get("note") or "") == clean_text
-                        and str(row.get("ref_event_ts") or "") == ref_clean
-                    ):
-                        match_idx = idx
-                        break
-                if match_idx >= 0:
-                    target = rows.pop(match_idx)
-                    target["count"] = int(target.get("count") or 1) + n
-                    target["ts"] = now_str()
-                    rows.append(target)
-                    text_out = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
-                    atomic_write_json_file(c_path, text_out)
-                    rec = copy.deepcopy(target)
-                    merged = True
-        if not merged:
-            rec = self._append_jsonl_locked(c_path, {
-                "id": f"ch_{int(time.time() * 1000)}", "ts": now_str(), "read": False, "kind": act,
-                "stamp": stamp_name, "ts_code": ts_clean, "ref_event_ts": ref_clean, "count": n, "note": clean_text,
-            })
+        stamp_name = "fish_gem" if act == "gem" else "woodfish_mistake"
 
         capsule = self.load_soul_capsule(agent_id)
+        capsule["top_gems"] = []
+        capsule["top_mistakes"] = []
         if act == "gem":
-            gems = [str(x) for x in (capsule.get("top_gems") or []) if str(x) != clean_text]
-            capsule["top_gems"] = ([clean_text] + gems)[:5]
             capsule["fish_count"] = int(capsule.get("fish_count") or 0) + n
-            capsule = self.save_soul_capsule(agent_id, capsule)
-            self.append_event(seat, "COACH_STAMP", {"stamp": "fish_gem", "ts_code": ts_clean, "count": n, "note": clean_text})
-        elif act == "mistake":
-            mistakes = [str(x) for x in (capsule.get("top_mistakes") or []) if str(x) != clean_text]
-            capsule["top_mistakes"] = ([clean_text] + mistakes)[:5]
-            capsule["woodfish_count"] = int(capsule.get("woodfish_count") or 0) + n
-            capsule = self.save_soul_capsule(agent_id, capsule)
-            self.append_event(seat, "COACH_STAMP", {"stamp": "woodfish_mistake", "ts_code": ts_clean, "count": n, "note": clean_text})
         else:
-            self.append_event(seat, "COACH_NOTE", {"ts_code": ts_clean, "note": clean_text})
-        return {"ok": True, "item": rec, "soul_capsule": capsule}
+            capsule["woodfish_count"] = int(capsule.get("woodfish_count") or 0) + n
+        tallies = dict(capsule.get("reaction_tallies") or {}) if isinstance(capsule.get("reaction_tallies"), dict) else {}
+        row_count = n
+        if ref_clean:
+            prev_t = tallies.get(ref_clean) if isinstance(tallies.get(ref_clean), dict) else {}
+            fish_v = int(prev_t.get("fish") or 0) + (n if act == "gem" else 0)
+            wf_v = int(prev_t.get("woodfish") or 0) + (n if act == "mistake" else 0)
+            tallies.pop(ref_clean, None)
+            tallies[ref_clean] = {"fish": fish_v, "woodfish": wf_v}
+            if len(tallies) > 200:
+                for old_k in list(tallies.keys())[:-200]:
+                    tallies.pop(old_k, None)
+            row_count = fish_v if act == "gem" else wf_v
+        capsule["reaction_tallies"] = tallies
+        capsule = self.save_soul_capsule(agent_id, capsule)
+        rec = {"kind": act, "stamp": stamp_name, "ts_code": ts_clean, "ref_event_ts": ref_clean, "count": row_count, "note": clean_text}
+        return {"ok": True, "action": act, "item": rec, "soul_capsule": capsule, "reaction_tallies": tallies}
 
     def lifeline_status(self, agent_id: str, *, replay_uid: str = "", trade_date: str = "") -> dict[str, Any]:
         ruid = str(replay_uid or "").strip()

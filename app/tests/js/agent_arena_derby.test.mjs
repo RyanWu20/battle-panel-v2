@@ -188,8 +188,10 @@ test('renderCampaignTabs, renderDerbyWorkspace, unified renderCampaignLaunchModa
   const soulHtml = renderPetSoulCard(state);
   assert.doesNotMatch(soulHtml, /data-aa-lifeline-form|师父锦囊/);
   const hwHtml = renderHomeworkCard(state, {});
-  assert.match(hwHtml, /data-aa-feed-form/);
-  assert.match(hwHtml, /轻投喂/);
+  assert.match(hwHtml, /盘中捎话与交易互动/);
+  assert.match(hwHtml, /data-aa-note-host/);
+  assert.match(hwHtml, /💌 捎句话/);
+  assert.doesNotMatch(hwHtml, /data-aa-feed-form|轻投喂|小鱼干绝学|敲木鱼错题/);
 
   const recLockHtml = renderModal({ kind: 'recruit', draftSkin: '' }, state);
   assert.match(recLockHtml, /猛虎猫已选/);

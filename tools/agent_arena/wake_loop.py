@@ -21,9 +21,16 @@ from tools.agent_arena.auth import ArenaError, TokenRedactingFilter
 from tools.agent_arena.hana_wake import deliver_bound_session_wake
 from tools.agent_arena.nightly_review import is_evening_pulse_window, run_evening_reviews, update_wake_state_atomic
 from tools.agent_arena.panel_client import DEFAULT_PANEL_URL, PanelClient, normalize_ts_code
+from tools.agent_arena.pending_note_ops import (
+    ack_pending_note,
+    claim_pending_note,
+    collect_wake_focus_codes,
+    extract_wake_attach_extras,
+    has_active_replay_campaign,
+)
 from tools.agent_arena.skill_sync import prepare_seat_skill_before_wake
 from tools.agent_arena.storage import (
-    ArenaStorage, TZ_SH, atomic_write_json, exclusive_lock, now_sh, read_json_safe, read_jsonl_safe, redact_tokens,
+    ArenaStorage, TZ_SH, atomic_write_json, exclusive_lock, now_sh, read_json_safe, redact_tokens,
 )
 from tools.agent_arena.style_profiles import MIN_GLOBAL_COOLDOWN_MIN
 from tools.agent_arena.trade_calendar import is_trading_day as _is_trading_day
@@ -179,40 +186,6 @@ def build_wake_packet(
         now_dt=now_dt, is_tier_a=(str(rule.get("rule_id") or "") in FIXED_PULSE_ID_SET),
         max_tokens=WAKE_TOKEN_BUDGET,
     )
-
-
-def _collect_focus_codes(storage: ArenaStorage, aid: str, positions: list[dict[str, Any]]) -> list[str]:
-    codes: list[str] = []
-    for p in positions:
-        if isinstance(p, dict) and (c := normalize_ts_code(str(p.get("ts_code") or ""))):
-            codes.append(c)
-    for row in read_jsonl_safe(storage.agent_dir(aid) / "journal.jsonl")[-2:]:
-        for call in (row.get("tomorrow_calls") or []):
-            if isinstance(call, dict) and (c := normalize_ts_code(str(call.get("symbol") or call.get("ts_code") or ""))):
-                codes.append(c)
-    deb = read_json_safe(storage.agent_dir(aid) / "latest_debrief.json", None)
-    if isinstance(deb, dict):
-        for fs in (deb.get("focus_stocks") or []):
-            tok = str(fs.get("ts_code") or fs.get("code") or "") if isinstance(fs, dict) else str(fs or "").split()[0]
-            if c := normalize_ts_code(tok):
-                codes.append(c)
-    return list(dict.fromkeys(codes))[:6]
-
-
-def _extract_attach_extras(brief: dict[str, Any], sections: set[str]) -> dict[str, str]:
-    extras: dict[str, str] = {}
-    if "news" in sections:
-        n_items = ((brief.get("news") or {}).get("items") or []) if isinstance(brief.get("news"), dict) else []
-        titles = [str(x.get("title") or x.get("title_show") or "")[:36] for x in n_items[-3:] if isinstance(x, dict)]
-        if titles:
-            extras["news"] = " | ".join(titles)
-    if "chips" in sections and isinstance(brief.get("chips"), dict) and brief["chips"].get("asof"):
-        ch = brief["chips"]
-        extras["chips"] = f"asof={ch.get('asof')} total_v={ch.get('total_v')} max_v={ch.get('max_v')}"
-    if "f10" in sections and isinstance(brief.get("f10"), dict):
-        f10 = brief["f10"]
-        extras["f10"] = f"PE={f10.get('pe_ttm')} PB={f10.get('pb_mrq')} ROE={f10.get('roe')} 板块={f10.get('sector')}"
-    return extras
 
 
 def _is_loopback_url(url: str) -> bool:
@@ -449,11 +422,11 @@ def run_once(
                     ext_b = panel.get_stock_brief(ts_r, daily_limit=5, include_news=("news" in a_secs), compact=True, sections=sorted(a_secs | {"quote"}))
                 except (ArenaError, TypeError):
                     ext_b = stock_briefs_map.get(ts_r) or {}
-                if ex_d := _extract_attach_extras(ext_b, a_secs):
+                if ex_d := extract_wake_attach_extras(ext_b, a_secs):
                     attach_extras[ts_r] = ex_d
         focus_quotes: list[str] = []
         if any_fixed:
-            for fc in _collect_focus_codes(storage, aid, positions):
+            for fc in collect_wake_focus_codes(storage, aid, positions):
                 fb = _get_stock(fc)
                 fq = fb.get("quote") if isinstance(fb.get("quote"), dict) else {}
                 if fq.get("last") not in (None, ""):
@@ -469,6 +442,8 @@ def run_once(
             preview_seat["ap_used_today"] = int(preview_seat.get("ap_used_today") or 0) + 1
         mkt_ov = _get_market()
         sec_ov = _get_sector() if any_fixed else None
+        wake_id = f"wk_{int(now_dt.timestamp() * 1000)}_{m_rids[0] or 'hit'}"
+        claimed_note = None if has_active_replay_campaign(storage, seat) else claim_pending_note(storage, aid, wake_id, now_dt)
         packet = build_tiered_wake_packet(
             seat=preview_seat, rules=m_rules, summaries=m_sums, target_snapshots=m_snaps,
             market_overview=mkt_ov, sector_doc=sec_ov, acct_detail=acct_detail, now_dt=now_dt,
@@ -476,6 +451,7 @@ def run_once(
             attach_extras=attach_extras, prev_market_snap=wstate.get("last_market_snap") or {},
             route_already_loaded=route_loaded, is_tier_a=any_fixed,
             max_tokens=WAKE_TOKEN_BUDGET, skill_sync_note=skill_note,
+            wake_id=wake_id, pending_note=claimed_note,
         )
         packet["ap_exempt"] = not tick_costs_ap
         delivery = deliver_wake(seat, packet, allow_cli_transport=allow_cli_transport, http_post=http_post, bound_deliver_fn=bound_deliver_fn)
@@ -510,6 +486,8 @@ def run_once(
         ml_now = (mkt_ov or {}).get("latest") if isinstance(mkt_ov, dict) else {}
         mkt_snap = {"emotion_score": ml_now.get("emotion_score"), "breadth": ml_now.get("breadth") or {}}
         delivered_ok = bool(delivery.get("delivered"))
+        if delivered_ok and isinstance(claimed_note, dict) and claimed_note.get("note_id"):
+            ack_pending_note(storage, aid, note_id=str(claimed_note["note_id"]), wake_id=packet["id"], now_dt=now_dt)
         def _upd_ws(st: dict[str, Any], fp=fired_now, ip=in_push, sid=bs_sid, rt=r_tag, ms=mkt_snap, ok=delivered_ok) -> None:
             st["fired"].update(fp)
             cur_ip = st.setdefault("inline_pushed", {})

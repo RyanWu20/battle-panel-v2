@@ -27,6 +27,7 @@ _STRENGTH = load_sibling_module(__file__, __package__ or "", "agent_arena", "pet
 _INV = load_sibling_module(__file__, __package__ or "", "agent_arena", "invites")
 _CDET = load_sibling_module(__file__, __package__ or "", "agent_arena", "campaign_detail")
 _EVO = load_sibling_module(__file__, __package__ or "", "agent_arena", "evolution")
+_PNOTE = load_sibling_module(__file__, __package__ or "", "agent_arena", "pending_note")
 
 
 class CreateSeatBody(BaseModel):
@@ -63,8 +64,8 @@ class DeleteSeatBody(BaseModel):
 
 
 class CoachBody(BaseModel):
-    action: str = Field(..., description="gem | mistake | note")
-    text: str = Field(..., min_length=2, max_length=240)
+    action: str = Field(..., description="gem | mistake | note | revoke_note")
+    text: str = Field(default="", max_length=240)
     ts_code: str = Field(default="")
     ref_event_ts: str = Field(default="")
     count: int = Field(default=1, ge=1, le=999)
@@ -148,31 +149,21 @@ def register(ctx: Any, *, sim_base_dir: Optional[Path] = None) -> APIRouter:
 
         if seat is None:
             return {
-                "ok": True,
-                "arena_enabled": _COMP.is_arena_enabled(store),
-                "mcp_port": mcp_port,
-                "seats": [],
-                "active_agent_id": "",
-                "seat": None,
-                "account": None,
-                "wake_rules": [],
-                "wake_inbox": [],
-                "unread_wake_count": 0,
+                "ok": True, "arena_enabled": _COMP.is_arena_enabled(store), "mcp_port": mcp_port,
+                "seats": [], "active_agent_id": "", "seat": None, "account": None,
+                "wake_rules": [], "wake_inbox": [], "unread_wake_count": 0,
                 "funnel": {"stage1_wake": [], "stage2_scans": [], "stage3_rejects": [], "stage4_verdict": []},
-                "soul_capsule": None,
-                "mood": _ALPHA.derive_pet_mood(None, None, None, None),
+                "soul_capsule": None, "pending_note": None, "mood": _ALPHA.derive_pet_mood(None, None, None, None),
                 "lifeline": {"daily_limit": 1, "used_today": False, "remaining": 1, "last_used": None},
                 "homework_summary": {"total_decisions": 0, "compared_pairs": 0, "avg_pick_alpha_pct": None, "win_vs_rejected_count": 0, "hallucinated_count": 0},
-                "active_replay": None,
-                "style_meta": _STYLE.get_style_meta("balanced"),
+                "active_replay": None, "style_meta": _STYLE.get_style_meta("balanced"),
                 "sentinel": _STYLE.build_sentinel_status(store, None),
                 "discipline_summary": _DISC.build_discipline_audit(ctx, store, None, sim_base_dir=sim_base_dir)["summary"],
                 "derby_brief": {"seat_count": 0, "active_replay_seats": 0, "crossfire_count": 0},
                 "theme_colors": _AV.list_theme_color_availability([], exclude_agent_id=""),
                 "avatar_presets": _AV.list_avatar_preset_availability([], exclude_agent_id=""),
                 "chibi_skins": _AV.list_chibi_skin_availability([], exclude_agent_id="", extra_skins=_SKINS.list_skin_packs(store).get("skins")),
-                "skin_packs": _SKINS.public_skin_packs_summary(store),
-                "pet_profile": None,
+                "skin_packs": _SKINS.public_skin_packs_summary(store), "pet_profile": None,
                 "pending_invites": _INV.list_pending_invites(store),
             }
 
@@ -182,7 +173,9 @@ def register(ctx: Any, *, sim_base_dir: Optional[Path] = None) -> APIRouter:
         wake_rules = _ALPHA.enrich_wake_rules(ctx, store.load_wake_rules(active_id), names)
         wake_inbox_all = store.read_wake_inbox(active_id, limit=30)
         wake_inbox = [w for w in wake_inbox_all if str(w.get("mode") or "live_paper") != "replay_campaign"][-20:]
-        soul = store.load_soul_capsule(active_id)
+        soul = dict(store.load_soul_capsule(active_id))
+        soul["top_gems"], soul["top_mistakes"] = [], []
+        pnote = _PNOTE.get_pending_note(store, active_id)
         account = _ALPHA.read_sim_account(seat["sim_uid"], sim_base_dir=sim_base_dir)
         hw = _ALPHA.build_pick_alpha_homework(ctx, all_events, names)
         funnel = _ALPHA.build_scout_funnel(events, wake_inbox, names)
@@ -201,7 +194,7 @@ def register(ctx: Any, *, sim_base_dir: Optional[Path] = None) -> APIRouter:
             "ok": True, "arena_enabled": _COMP.is_arena_enabled(store), "mcp_port": mcp_port, "seats": seats,
             "active_agent_id": active_id, "seat": seat, "account": account, "wake_rules": wake_rules,
             "wake_inbox": list(reversed(wake_inbox[-12:])), "unread_wake_count": unread_cnt,
-            "funnel": funnel, "soul_capsule": soul, "mood": mood, "lifeline": store.lifeline_status(active_id),
+            "funnel": funnel, "soul_capsule": soul, "pending_note": pnote, "mood": mood, "lifeline": store.lifeline_status(active_id),
             "homework_summary": hw["summary"], "active_replay": active_replay_brief, "campaign_stats": camp_ov.get("stats"),
             "style_meta": _STYLE.get_style_meta(seat.get("style_profile")),
             "sentinel": _STYLE.build_sentinel_status(store, seat, events=events, wake_inbox=wake_inbox),
@@ -303,16 +296,18 @@ def register(ctx: Any, *, sim_base_dir: Optional[Path] = None) -> APIRouter:
             hw = _ALPHA.build_pick_alpha_homework(ctx, events, names)
             soul = store.load_soul_capsule(seat["agent_id"])
             raw_coaching = store.read_coaching(seat["agent_id"], limit=40)
-            coaching = list(reversed([c for c in raw_coaching if str(c.get("mode") or "live_paper") != "replay_campaign"][-30:]))
+            coaching = list(reversed([
+                c for c in raw_coaching
+                if str(c.get("mode") or "live_paper") != "replay_campaign"
+                and str(c.get("kind") or "").lower() not in ("gem", "mistake")
+                and str(c.get("stamp") or "").lower() not in ("fish_gem", "woodfish_mistake")
+            ][-30:]))
+            tallies = soul.get("reaction_tallies") if isinstance(soul.get("reaction_tallies"), dict) else {}
             return {
-                "ok": True,
-                "agent_id": seat["agent_id"],
-                "items": hw["items"],
-                "summary": hw["summary"],
-                "top_gems": soul.get("top_gems") or [],
-                "top_mistakes": soul.get("top_mistakes") or [],
-                "fish_count": int(soul.get("fish_count") or 0),
-                "woodfish_count": int(soul.get("woodfish_count") or 0),
+                "ok": True, "agent_id": seat["agent_id"], "items": hw["items"], "summary": hw["summary"],
+                "top_gems": [], "top_mistakes": [],
+                "fish_count": int(soul.get("fish_count") or 0), "woodfish_count": int(soul.get("woodfish_count") or 0),
+                "reaction_tallies": tallies, "pending_note": _PNOTE.get_pending_note(store, seat["agent_id"]),
                 "coaching": coaching,
             }
         except Exception as exc:  # noqa: BLE001
@@ -340,13 +335,8 @@ def register(ctx: Any, *, sim_base_dir: Optional[Path] = None) -> APIRouter:
                     td = td or str(st_doc.get("trade_date") or "")
                     tm = tm or str(st_doc.get("sim_time") or "")
             return store.use_lifeline(
-                agent_id,
-                lifeline_type=body.lifeline_type,
-                message=body.message,
-                ts_code=body.ts_code,
-                replay_uid=ruid,
-                trade_date=td,
-                sim_time=tm,
+                agent_id, lifeline_type=body.lifeline_type, message=body.message,
+                ts_code=body.ts_code, replay_uid=ruid, trade_date=td, sim_time=tm,
             )
         except Exception as exc:  # noqa: BLE001
             _handle_err(exc)
@@ -393,14 +383,7 @@ def register(ctx: Any, *, sim_base_dir: Optional[Path] = None) -> APIRouter:
                 )
                 if body.auto_wake else {"auto_wake": False, "wake_status": "MANUAL_COPY", "wake_label": "📋 手动复制开考指令", "req_id": ""}
             )
-            return {
-                "ok": True,
-                "agent_id": seat["agent_id"],
-                "exam_prompt": prompt,
-                "notified_inbox": notified,
-                **ticket_info,
-                **wake_info,
-            }
+            return {"ok": True, "agent_id": seat["agent_id"], "exam_prompt": prompt, "notified_inbox": notified, **ticket_info, **wake_info}
         except Exception as exc:  # noqa: BLE001
             _handle_err(exc)
             raise
@@ -444,11 +427,8 @@ def register(ctx: Any, *, sim_base_dir: Optional[Path] = None) -> APIRouter:
 
     @router.get("/seats/{agent_id}/spectate/poll")
     def get_spectate_poll(
-        agent_id: str,
-        since_seq: int = Query(default=0),
-        ticket_id: str = Query(default=""),
-        replay_uid: str = Query(default=""),
-        heartbeat: bool = Query(default=True),
+        agent_id: str, since_seq: int = Query(default=0), ticket_id: str = Query(default=""),
+        replay_uid: str = Query(default=""), heartbeat: bool = Query(default=True),
     ) -> dict[str, Any]:
         try:
             seat = store.get_seat(agent_id)
@@ -457,8 +437,7 @@ def register(ctx: Any, *, sim_base_dir: Optional[Path] = None) -> APIRouter:
             names = _ALPHA.load_stock_names(ctx)
             return _SPEC.poll_spectate(
                 store, seat, since_seq=since_seq, ticket_id=ticket_id,
-                replay_uid=replay_uid, heartbeat=bool(heartbeat),
-                sim_base_dir=sim_base_dir, stock_names=names,
+                replay_uid=replay_uid, heartbeat=bool(heartbeat), sim_base_dir=sim_base_dir, stock_names=names,
             )
         except Exception as exc:  # noqa: BLE001
             _handle_err(exc)
@@ -471,11 +450,8 @@ def register(ctx: Any, *, sim_base_dir: Optional[Path] = None) -> APIRouter:
             if seat is None:
                 raise KeyError(f"席位不存在: {agent_id}")
             ctrl = _SPEC.update_control(
-                store, seat["agent_id"],
-                spectate_active=body.spectate_active,
-                paused=body.paused,
-                pace=body.pace,
-                clear_ticket=body.clear_ticket,
+                store, seat["agent_id"], spectate_active=body.spectate_active,
+                paused=body.paused, pace=body.pace, clear_ticket=body.clear_ticket,
             )
             return {"ok": True, "agent_id": seat["agent_id"], "control": ctrl}
         except Exception as exc:  # noqa: BLE001
@@ -483,16 +459,10 @@ def register(ctx: Any, *, sim_base_dir: Optional[Path] = None) -> APIRouter:
             raise
 
     @router.get("/derby")
-    def get_derby(
-        scope: str = Query(default="live"),
-        window_key: str = Query(default=""),
-    ) -> dict[str, Any]:
+    def get_derby(scope: str = Query(default="live"), window_key: str = Query(default="")) -> dict[str, Any]:
         try:
             names = _ALPHA.load_stock_names(ctx)
-            data = _DERBY.build_derby_dashboard(
-                ctx, store, scope=scope, window_key=window_key,
-                sim_base_dir=sim_base_dir, stock_names=names,
-            )
+            data = _DERBY.build_derby_dashboard(ctx, store, scope=scope, window_key=window_key, sim_base_dir=sim_base_dir, stock_names=names)
             return {"ok": True, **data}
         except Exception as exc:  # noqa: BLE001
             _handle_err(exc)
@@ -573,4 +543,5 @@ def register(ctx: Any, *, sim_base_dir: Optional[Path] = None) -> APIRouter:
     _INV.register_invite_routes(router, store, sim_base_dir=sim_base_dir)
     _CDET.register_campaign_detail_routes(router, ctx, store, sim_base_dir=sim_base_dir)
     _EVO.register_evolution_routes(router, ctx, store, sim_base_dir=sim_base_dir)
+    _PNOTE.register_pending_note_routes(router, store)
     return router

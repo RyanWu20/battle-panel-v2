@@ -3,7 +3,8 @@ import { ensureArenaCss } from './frontend/css.js?v=0.9.2';
 import { readGhostPref, writeGhostPref, renderGhostView } from './frontend/ghost_pill.js?v=0.9.2';
 import { renderTopbar, renderPetSoulCard, renderModal } from './frontend/pet_view.js?v=0.9.2';
 import { renderSniperCard } from './frontend/funnel.js?v=0.9.2';
-import { renderHomeworkCard, patchHomeworkTailDom } from './frontend/homework.js?v=0.9.2';
+import { renderHomeworkParts, patchHomeworkTailDom } from './frontend/homework.js?v=0.9.2';
+import { renderLiveViewPreservingNoteInput, shouldIgnoreNoteEnter, syncNoteDraftFromInput, submitPendingNote, revokePendingNote } from './frontend/note_bar.js?v=0.9.2';
 import { renderCampaignTabs, renderActiveCampaignBanner, renderCampaignWorkspace } from './frontend/campaign_view.js?v=0.9.2';
 import { spawnFloatPop, commitStampBatch, enqueueStampClick } from './frontend/stamps.js?v=0.9.2';
 import { bindPerfChartTheme, drawPerfChart, formatHoverSummary, hitTestChartX } from './frontend/perf_chart.js?v=0.9.2';
@@ -30,23 +31,17 @@ export default {
 
     async mount(host, ctx) {
       ensureArenaCss();
-      this._host = host;
-      this._ctx = ctx;
-      this._unmounted = false;
-      this._activeId = '';
-      this._state = null;
-      this._homework = null;
-      this._campaigns = null;
-      this._perf = null;
-      this._evolution = null;
-      this._derby = null;
+      this._host = host; this._ctx = ctx; this._unmounted = false; this._activeId = '';
+      this._state = null; this._homework = null; this._campaigns = null;
+      this._perf = null; this._evolution = null; this._derby = null;
       const reqTab = String(ctx?.card?.args?.tab || '');
       this._tab = VALID_TABS.has(reqTab) ? reqTab : 'live';
       this._derbyScope = 'campaign'; this._derbyWindow = ''; this._cfFilter = 'all';
       this._benchMode = 'both'; this._discFilter = 'all'; this._hoverIdx = -1; this._hostTier = 'full_local';
       this._chartModel = null; this._derbyChartModel = null; this._modal = null;
-      this._ghost = readGhostPref(); this._showCoachLog = false; this._folds = new Set();
-      this._fishDelta = 0; this._woodfishDelta = 0;
+      this._ghost = readGhostPref(); this._folds = new Set();
+      this._noteDrafts = new Map(); this._noteComposing = false; this._noteBusy = false;
+      this._fishDelta = 0; this._woodfishDelta = 0; this._rowStampDeltas = new Map();
       this._stampBatches = new Map(); this._popTimers = new Set();
       this._checkinTimer = null; this._polling = false;
       this._hsTimer = null; this._hsEnterTimer = null; this._hsBusy = false;
@@ -68,19 +63,13 @@ export default {
       this._onSubmit = (ev) => this._handleSubmit(ev);
       this._onMouseMove = (ev) => this._handleMouseMove(ev);
       this._onMouseLeave = (ev) => this._handleMouseLeave(ev);
+      this._onCompStart = (ev) => { if (ev.target?.matches?.('[data-aa-note-input]')) this._noteComposing = true; };
+      this._onCompEnd = (ev) => { if (ev.target?.matches?.('[data-aa-note-input]')) { this._noteComposing = false; syncNoteDraftFromInput(this, ev.target); } };
+      this._onNoteKey = (ev) => { if (ev.target?.matches?.('[data-aa-note-input]') && !shouldIgnoreNoteEnter(ev, this._noteComposing)) { ev.preventDefault(); void submitPendingNote(this, emitToast); } };
       this._onKeyDown = (ev) => {
-        if (ev.key === 'Escape' && this._modal) {
-          stopHandshakePoller(this);
-          stopInvitePoller(this);
-          this._modal = null;
-          this._render();
-        }
+        if (ev.key === 'Escape' && this._modal) { stopHandshakePoller(this); stopInvitePoller(this); this._modal = null; this._render(); }
       };
-      this._root.addEventListener('click', this._onClick);
-      this._root.addEventListener('change', this._onChange);
-      this._root.addEventListener('input', this._onInput);
-      this._root.addEventListener('submit', this._onSubmit);
-      this._root.addEventListener('mousemove', this._onMouseMove);
+      [['click', this._onClick], ['change', this._onChange], ['input', this._onInput], ['submit', this._onSubmit], ['mousemove', this._onMouseMove], ['compositionstart', this._onCompStart], ['compositionend', this._onCompEnd], ['keydown', this._onNoteKey]].forEach(([ev, fn]) => this._root.addEventListener(ev, fn));
       this._root.addEventListener('mouseleave', this._onMouseLeave, true);
       document.addEventListener('keydown', this._onKeyDown);
       this._unsubTheme = bindPerfChartTheme(() => {
@@ -105,11 +94,7 @@ export default {
       for (const tid of this._popTimers) clearTimeout(tid);
       this._popTimers.clear();
       if (this._root) {
-        this._root.removeEventListener('click', this._onClick);
-        this._root.removeEventListener('change', this._onChange);
-        this._root.removeEventListener('input', this._onInput);
-        this._root.removeEventListener('submit', this._onSubmit);
-        this._root.removeEventListener('mousemove', this._onMouseMove);
+        [['click', this._onClick], ['change', this._onChange], ['input', this._onInput], ['submit', this._onSubmit], ['mousemove', this._onMouseMove], ['compositionstart', this._onCompStart], ['compositionend', this._onCompEnd], ['keydown', this._onNoteKey]].forEach(([ev, fn]) => this._root.removeEventListener(ev, fn));
         this._root.removeEventListener('mouseleave', this._onMouseLeave, true);
         this._root.remove();
       }
@@ -191,20 +176,32 @@ export default {
         if (stage) stage.scrollTop = prevTop;
         return;
       }
-      const modalHtml = `<div class="aa-modal-scrim"${this._modal ? '' : ' hidden'}>${renderModal(this._modal, this._state, { hostTier: this._hostTier })}</div>`;
+      const modalInner = renderModal(this._modal, this._state, { hostTier: this._hostTier });
+      const modalHtml = `<div class="aa-modal-scrim"${this._modal ? '' : ' hidden'}>${modalInner}</div>`;
       const spUid = this._spectate?.getState?.()?.replayUid || '';
+      if (this._tab === 'live') {
+        renderLiveViewPreservingNoteInput(this, {
+          activeAgentId: this._activeId,
+          topHtml: renderTopbar(this._state),
+          invitesHtml: renderPendingInvitesBar(this._state),
+          tabsHtml: renderCampaignTabs(this._state, this._tab),
+          bannerHtml: renderActiveCampaignBanner(this._state, spUid),
+          leftHtml: `${renderPetSoulCard(this._state)}${renderSniperCard(this._state, { hostTier: this._hostTier })}`,
+          hwParts: renderHomeworkParts(this._state, this._homework, {
+            folds: this._folds, fishDelta: this._fishDelta, woodfishDelta: this._woodfishDelta,
+            rowStampDeltas: this._rowStampDeltas, noteDrafts: this._noteDrafts, noteBusy: this._noteBusy,
+          }),
+          hasModal: Boolean(this._modal),
+          modalInnerHtml: modalInner,
+        });
+        if (stage) stage.scrollTop = prevTop;
+        return;
+      }
       let bodyHtml = '';
       if (this._tab === 'campaign') bodyHtml = renderCampaignWorkspace(this._state, this._campaigns, spUid, this._campReplay);
       else if (this._tab === 'perf') bodyHtml = renderPerformanceWorkspace(this._state, this._perf, { benchMode: this._benchMode, discFilter: this._discFilter, hoverIdx: this._hoverIdx, evolution: this._evolution });
-      else if (this._tab === 'derby') bodyHtml = renderDerbyWorkspace(this._state, this._derby, { derbyScope: this._derbyScope, benchMode: this._benchMode, cfFilter: this._cfFilter, hoverIdx: this._hoverIdx, spectateUid: spUid });
-      else bodyHtml = `${renderActiveCampaignBanner(this._state, spUid)}<div class="aa-grid"><div class="aa-col">${renderPetSoulCard(this._state)}${renderSniperCard(this._state, { hostTier: this._hostTier })}</div><div class="aa-col">${renderHomeworkCard(this._state, this._homework, { showCoachLog: this._showCoachLog, folds: this._folds, fishDelta: this._fishDelta, woodfishDelta: this._woodfishDelta })}</div></div>`;
-      this._view.innerHTML = `
-        ${renderTopbar(this._state)}
-        ${renderPendingInvitesBar(this._state)}
-        ${renderCampaignTabs(this._state, this._tab)}
-        ${bodyHtml}
-        ${modalHtml}
-      `;
+      else bodyHtml = renderDerbyWorkspace(this._state, this._derby, { derbyScope: this._derbyScope, benchMode: this._benchMode, cfFilter: this._cfFilter, hoverIdx: this._hoverIdx, spectateUid: spUid });
+      this._view.innerHTML = `${renderTopbar(this._state)}${renderPendingInvitesBar(this._state)}${renderCampaignTabs(this._state, this._tab)}${bodyHtml}${modalHtml}`;
       if (this._tab === 'perf') this._drawPerfChart();
       if (this._tab === 'derby') this._drawDerbyChart();
       if (this._tab === 'campaign' && this._campReplay) drawReplayCharts(this);
@@ -268,6 +265,7 @@ export default {
     },
 
     _handleInput(ev) {
+      if (ev.target?.matches?.('[data-aa-note-input]')) { syncNoteDraftFromInput(this, ev.target); return; }
       const sl = ev.target?.closest?.('[data-aa-rep-slider]');
       if (sl && this._campReplay) seekReplayCursor(this, Number(sl.value || 0), { scrollRow: false, syncStock: true });
     },
@@ -295,12 +293,15 @@ export default {
       this._updateHoverBar();
     },
 
-    _patchHomeworkTail() { patchHomeworkTailDom(this._view, this._homework, this._state, this._showCoachLog, this._fishDelta, this._woodfishDelta); },
+    _patchHomeworkTail() { patchHomeworkTailDom(this._view, this._homework, this._state, this._fishDelta, this._woodfishDelta, this._rowStampDeltas); },
     _spawnFloatPop(ev, btn, action) { spawnFloatPop(this._popLayer || this._root, ev, btn, action, this._popTimers, () => this._unmounted); },
-    _bumpCounterDom(action) {
+    _bumpCounterDom(action, refTs = '') {
       if (action === 'gem') this._fishDelta += 1; else this._woodfishDelta += 1;
-      const el = this._view?.querySelector?.(action === 'gem' ? '[data-aa-fish-total]' : '[data-aa-woodfish-total]');
-      if (el) el.textContent = String(Number(el.textContent || 0) + 1);
+      if (refTs) {
+        const cur = this._rowStampDeltas.get(refTs) || { fish: 0, woodfish: 0 };
+        this._rowStampDeltas.set(refTs, { fish: (cur.fish || 0) + (action === 'gem' ? 1 : 0), woodfish: (cur.woodfish || 0) + (action === 'gem' ? 0 : 1) });
+      }
+      this._patchHomeworkTail();
     },
 
     _flushStampBatches(fireAndForget = false) {
@@ -394,7 +395,12 @@ export default {
       if (handleHostGuardAction(this, act, actBtn, emitToast)) return;
       if (await handleInviteAction(this, act, actBtn)) return;
       if (await handleReplayAction(this, act, actBtn)) return;
+      if (act === 'submit-note') { await submitPendingNote(this, emitToast); return; }
+      if (act === 'revoke-note') { await revokePendingNote(this, emitToast); return; }
       if (act === 'switch-tab') {
+        const livInp = this._view?.querySelector?.('[data-aa-note-input]');
+        if (livInp) syncNoteDraftFromInput(this, livInp);
+        this._noteComposing = false;
         const nextTab = String(actBtn.getAttribute('data-aa-tab') || 'live');
         if (nextTab !== 'campaign' && this._campReplay) stopReplayTimer(this);
         this._tab = VALID_TABS.has(nextTab) ? nextTab : 'live';
@@ -406,26 +412,27 @@ export default {
       if (act === 'set-cf-filter') { this._cfFilter = actBtn.getAttribute('data-aa-cf') || 'all'; this._render(); return; }
       if (act === 'select-seat') {
         const aid = actBtn.getAttribute('data-aa-agent') || '', keepTab = actBtn.getAttribute('data-aa-keep-tab') === '1';
-        if (aid && (!keepTab || aid !== this._activeId)) { this._activeId = aid; if (!keepTab) this._tab = 'live'; await this._loadAll(); }
+        if (aid && (!keepTab || aid !== this._activeId)) {
+          const livInp = this._view?.querySelector?.('[data-aa-note-input]');
+          if (livInp) syncNoteDraftFromInput(this, livInp);
+          this._noteComposing = false;
+          this._flushStampBatches(true);
+          this._fishDelta = 0; this._woodfishDelta = 0; this._rowStampDeltas.clear();
+          this._activeId = aid; if (!keepTab) this._tab = 'live'; await this._loadAll();
+        }
         return;
       }
       if (act === 'spectate-seat') {
         const aid = actBtn.getAttribute('data-aa-agent') || this._activeId, ruid = actBtn.getAttribute('data-aa-replay-uid') || '';
         if (!aid || !ruid) return;
-        stopHandshakePoller(this);
-        this._modal = null;
-        this._render();
+        stopHandshakePoller(this); this._modal = null; this._render();
         const poll = await this._ctx.api.get(`/seats/${encodeURIComponent(aid)}/spectate/poll?since_seq=-1&replay_uid=${encodeURIComponent(ruid)}&heartbeat=1`);
         await this._launchSpectateFromPoll(poll, 'intraday.main');
         return;
       }
       if (act === 'finish-multi-to-derby') {
-        stopHandshakePoller(this);
-        this._modal = null;
-        this._tab = 'derby';
-        this._derbyScope = 'campaign';
-        await this._loadDerby(true);
-        this._render();
+        stopHandshakePoller(this); this._modal = null; this._tab = 'derby'; this._derbyScope = 'campaign';
+        await this._loadDerby(true); this._render();
         return;
       }
       if (act === 'set-bench') { const b = actBtn.getAttribute('data-aa-bench') || 'both'; this._benchMode = b === 'sh' || b === 'alla' ? b : 'both'; this._render(); return; }
@@ -440,9 +447,7 @@ export default {
       }
       if (act === 'enter-handshake-now') {
         const poll = this._modal?.connectedPoll;
-        stopHandshakePoller(this);
-        this._modal = null;
-        this._render();
+        stopHandshakePoller(this); this._modal = null; this._render();
         if (poll) await this._launchSpectateFromPoll(poll, 'intraday.main');
         return;
       }
@@ -466,11 +471,6 @@ export default {
         return;
       }
       if (act === 'toggle-fold') { const k = actBtn.getAttribute('data-aa-fold') || '', on = !this._folds.has(k); if (on) this._folds.add(k); else this._folds.delete(k); actBtn.closest('[data-aa-fold-box]')?.classList.toggle('is-open', on); actBtn.setAttribute('aria-expanded', String(on)); return; }
-      if (act === 'toggle-coach-log') {
-        this._showCoachLog = !this._showCoachLog;
-        this._patchHomeworkTail();
-        return;
-      }
       if (act === 'refresh') { await this._loadAll(); emitToast('✓ 伙伴管理台状态已刷新'); }
       else if (act === 'disable-arena') {
         if (this._companion?.setArenaEnabled) await this._companion.setArenaEnabled(false);
@@ -550,12 +550,6 @@ export default {
           this._modal = null;
           await this._loadAll(true);
           emitToast('🎨 战袍主题色与 16×16 像素头像已更新（K 线同图买卖点同步生效）');
-        } else if (form.matches('[data-aa-feed-form]') && this._activeId) {
-          const text = String(fd.get('text') || '').trim();
-          if (!text) return;
-          await this._ctx.api.post(`/seats/${encodeURIComponent(this._activeId)}/coach`, { action: 'note', text });
-          emitToast('📮 已投喂给宠物，下次唤醒自动吸收');
-          await this._loadAll(true);
         } else if (form.matches('[data-aa-campaign-form]')) {
           await submitCampaignLaunchForm(this, fd, (poll) => this._launchSpectateFromPoll(poll, 'intraday.main'));
         }

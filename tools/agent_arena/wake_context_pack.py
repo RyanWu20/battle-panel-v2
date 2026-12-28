@@ -172,10 +172,29 @@ def fit_wake_budget(packet: dict[str, Any], *, max_tokens: int = WAKE_TOKEN_BUDG
             out["target_snapshot"] = {k: ts.get(k) for k in ("ts_code", "sector_code", "last", "change_pct", "pct", "fresh")}
         if isinstance(acct, dict): acct["positions"] = []
     wp = str(out.get("wake_prompt") or "")
+    note_marker = "\n- 💌 主人顺路捎话（留于 "
+    note_tail = ""
+    if (m_idx := wp.rfind(note_marker)) >= 0:
+        note_tail = wp[m_idx:]
+        wp = wp[:m_idx]
     while estimate_tokens(out) > max_tokens and len(wp) > 80:
-        wp = wp[: max(80, len(wp) - 120)] + "..."; out["wake_prompt"] = wp
+        wp = wp[: max(80, len(wp) - 120)] + "..."
+        out["wake_prompt"] = wp + note_tail
+    if note_tail and not str(out.get("wake_prompt") or "").endswith(note_tail):
+        out["wake_prompt"] = wp + note_tail
     out["token_estimate"] = estimate_tokens(out)
     return out
+
+
+def format_pending_note_line(pending_note: dict[str, Any] | None) -> str:
+    if not isinstance(pending_note, dict):
+        return ""
+    note_text = " ".join(str(pending_note.get("text") or "").replace("\r", " ").replace("\n", " ").split()).strip()[:140]
+    if not note_text:
+        return ""
+    raw_ts = str(pending_note.get("created_at") or "").strip()
+    created_hm = raw_ts[11:16] if len(raw_ts) >= 16 else (raw_ts[:5] or "--:--")
+    return f"- 💌 主人顺路捎话（留于 {created_hm}）：{note_text}"
 
 
 def _macro_3tier(ml: dict[str, Any], sector_doc: dict[str, Any] | None) -> str:
@@ -263,7 +282,7 @@ def build_tiered_wake_packet(
     attach_quotes: list[str] | None = None, attach_extras: dict[str, dict[str, str]] | None = None,
     prev_market_snap: dict[str, Any] | None = None, route_already_loaded: bool = False,
     rollover_info: dict[str, Any] | None = None, is_tier_a: bool = False, max_tokens: int = WAKE_TOKEN_BUDGET,
-    skill_sync_note: str = "",
+    skill_sync_note: str = "", wake_id: str = "", pending_note: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     aid, name = str(seat.get("agent_id") or ""), str(seat.get("name") or seat.get("agent_id") or "")
     epoch, ap_b, ap_u = int(seat.get("session_epoch") or 0), int(seat.get("ap_daily_budget") or 8), int(seat.get("ap_used_today") or 0)
@@ -355,8 +374,11 @@ def build_tiered_wake_packet(
                 if aq.strip() and (ac := _norm_code(aq.split()[0])): inline_pushed.setdefault(ac, ["quote"])
         lines.append("- [盘中快决模式] 上方已内联最新盘口与5日K线（免调 resume、免先调 get_stock_brief），核对后直接 1 步调用 place_order / manage_cond_order / record_pass。本轮最终文字回复严控 ≤ 60 字。")
 
+    if note_line := format_pending_note_line(pending_note):
+        lines.append(note_line)
+
     raw = {
-        "id": f"wk_{int(now_dt.timestamp() * 1000)}_{rule0.get('rule_id') or 'hit'}",
+        "id": str(wake_id or f"wk_{int(now_dt.timestamp() * 1000)}_{rule0.get('rule_id') or 'hit'}"),
         "rule_id": str(rule0.get("rule_id") or ""), "rule_ids": rids, "coalesced_count": len(rules),
         "rule_type": str(rule0.get("type") or ""),
         "ts_code": str(rule0.get("ts_code") or (target_snapshots[0].get("ts_code") if target_snapshots else "") or ""),
