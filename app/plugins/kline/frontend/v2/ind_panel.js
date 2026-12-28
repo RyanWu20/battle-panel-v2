@@ -44,7 +44,7 @@ const PARAM_SETTERS = {
 };
 
 export function createIndPanel(store) {
-  let kind = null, anchorEl = null, openParamKey = null, dragFrom = -1, renderedTpl = -1, docBound = false, ciEditorOpen = false, ciDraft = '', ciErr = '';
+  let kind = null, anchorEl = null, openParamKey = null, dragFrom = -1, renderedTpl = -1, docBound = false, ciEditorOpen = false, ciDraft = '', ciErr = '', lastCiHtml = '';
   const ciStore = getSharedCustomIndStore();
   const ciHtml = () => {
     const st = ciStore.getState(), rows = (st.items || []).map((it) => {
@@ -56,6 +56,15 @@ export function createIndPanel(store) {
     return `<div class="klv2-pop-sec" style="display:flex;align-items:center;justify-content:space-between"><span>自定义指标</span><span style="display:flex;gap:4px"><button type="button" class="klv2-mini-btn" data-act="ci_refresh" title="刷新">↻</button><button type="button" class="klv2-mini-btn${ciEditorOpen ? ' is-on' : ''}" data-act="ci_new">+ 新建</button></span></div>${rows}${editor}`;
   };
   const getPop = () => (typeof document !== 'undefined' ? document.getElementById(POP_ID) : null);
+  const updateCiBox = () => {
+    if (!isOpen() || kind !== 'indicators') return;
+    const box = getPop()?.querySelector?.('[data-ci-box]');
+    if (!box) return;
+    const nextHtml = ciHtml();
+    if (nextHtml === lastCiHtml) return;
+    lastCiHtml = nextHtml;
+    box.innerHTML = nextHtml;
+  };
   const stNow = () => (store?.get?.() || { settings: { tpl: { active: 0, saved: [] }, main: {}, sub: {}, tools: {} }, visibleBars: 60, volDiffOn: true, volDiffBase: 'prev' });
   const curTplIdx = () => { const n = Number(stNow().activeTpl); return Number.isInteger(n) && n >= 0 && n < TPL_COUNT ? n : 0; };
   const commitTpl = (mutator) => { const st = stNow().settings, idx = curTplIdx(), saved = clone(st.tpl.saved); mutator(saved[idx].main, saved[idx].sub); store?.applySettings?.({ tpl: { active: idx, saved } }); };
@@ -123,8 +132,8 @@ export function createIndPanel(store) {
         return dragRow('sub', i, 's_on', k, on, SUB_META[k], `<button type="button" class="klv2-mini-btn${openParamKey === 'tianyan' ? ' is-on' : ''}" data-act="param" data-k="tianyan" title="版本切换">⚙</button>`) + ((on || openParamKey === 'tianyan') ? subBox(`${popRow('版本', seg('ty_mode', TY_MODES, su.tianyanP?.mode || 'auto'))}<div style="font-size:11px;color:var(--dim);padding:2px 2px 0">自动：日线优先L2紫线，周线/无L2切K线红线 · 图层面板可开主图底图</div>`) : '');
       }).join('');
       renderedTpl = idx;
-      pop.innerHTML = `<div class="klv2-pop-hd"><span>K线指标</span>${tplSeg}</div><div class="klv2-pop-sec">主图指标（拖拽排序）</div>${mainRows}<div class="klv2-pop-sec">副图指标（拖拽排序）</div>${subRows}${ciHtml()}`;
-      if (!ciStore.getState().loaded && !ciStore.getState().loading) ciStore.load().catch(() => {});
+      lastCiHtml = ciHtml();
+      pop.innerHTML = `<div class="klv2-pop-hd"><span>K线指标</span>${tplSeg}</div><div class="klv2-pop-sec">主图指标（拖拽排序）</div>${mainRows}<div class="klv2-pop-sec">副图指标（拖拽排序）</div>${subRows}<div data-ci-box="1">${lastCiHtml}</div>`;
       bindDragGroups(pop);
     },
     intraday(pop) {
@@ -159,16 +168,18 @@ export function createIndPanel(store) {
     else if (act === 'volbase') store?.setVolDiff?.(undefined, v);
     else if (act === 'vb') store?.setVisibleBars?.(Number(v));
     else if (TOOL_BTNS[act]) store?.applySettings?.({ tools: TOOL_BTNS[act](v) });
-    else if (act === 'ci_refresh') { ciStore.load().catch(() => {}); return; }
-    else if (act === 'ci_new') { ciEditorOpen = !ciEditorOpen; ciErr = ''; }
-    else if (act === 'ci_cancel') { ciEditorOpen = false; ciErr = ''; }
-    else if (act === 'ci_fill') { const ex = ciStore.getState().config?.example; ciDraft = ex ? JSON.stringify(ex, null, 2) : '{"id":"bias_ma20","name":"BIAS20","schema_version":1,"pane":"sub","params":{"n":20},"outputs":[{"key":"bias","label":"乖离%","expr":"(C-MA(C,n))/MA(C,n)*100","type":"hist","colorToken":"accent"}]}'; ciErr = ''; }
+    else if (act === 'ci_refresh') { ciStore.load({ force: true }).catch(() => {}); return; }
+    else if (act === 'ci_new') { ciEditorOpen = !ciEditorOpen; ciErr = ''; updateCiBox(); return; }
+    else if (act === 'ci_cancel') { ciEditorOpen = false; ciErr = ''; updateCiBox(); return; }
+    else if (act === 'ci_fill') { const ex = ciStore.getState().config?.example; ciDraft = ex ? JSON.stringify(ex, null, 2) : '{"id":"bias_ma20","name":"BIAS20","schema_version":1,"pane":"sub","params":{"n":20},"outputs":[{"key":"bias","label":"乖离%","expr":"(C-MA(C,n))/MA(C,n)*100","type":"hist","colorToken":"accent"}]}'; ciErr = ''; updateCiBox(); return; }
     else if (act === 'ci_save') {
       const ta = pop.querySelector('textarea[data-ci-json]'); ciDraft = ta ? ta.value : ciDraft;
-      try { const obj = JSON.parse(ciDraft); ciErr = ''; ciStore.save(obj).then(() => { ciEditorOpen = false; ciDraft = ''; render(); }).catch((err) => { ciErr = err?.detail || err?.message || '保存失败'; render(); }); } catch { ciErr = 'JSON 格式错误'; }
+      try { const obj = JSON.parse(ciDraft); ciErr = ''; ciStore.save(obj).then(() => { ciEditorOpen = false; ciDraft = ''; updateCiBox(); }).catch((err) => { ciErr = err?.detail || err?.message || '保存失败'; updateCiBox(); }); } catch { ciErr = 'JSON 格式错误'; updateCiBox(); }
+      return;
     } else if (act === 'ci_del') {
       const id = btn.dataset.id; if (!id || (typeof confirm === 'function' && !confirm(`确认删除自定义指标「${id}」？`))) return;
-      ciStore.remove(id).catch((err) => { ciErr = err?.detail || err?.message || '删除失败'; render(); });
+      ciStore.remove(id).catch((err) => { ciErr = err?.detail || err?.message || '删除失败'; updateCiBox(); });
+      return;
     } else return;
     render();
   }
@@ -202,12 +213,17 @@ export function createIndPanel(store) {
   function openKind(nextKind, anchor) {
     if (isOpen() && kind === nextKind) { close(); return false; }
     if (!docBound && typeof document !== 'undefined') { docBound = true; document.addEventListener('pointerdown', onDocDown, true); document.addEventListener('keydown', onDocKey, true); }
-    kind = nextKind; anchorEl = anchor || null; render(); return true;
+    kind = nextKind; anchorEl = anchor || null; render();
+    if (nextKind === 'indicators') {
+      const cs = ciStore.getState();
+      if (!cs.loaded && !cs.loading && !cs.loadError) ciStore.load().catch(() => {});
+    }
+    return true;
   }
-  function close() { kind = null; anchorEl = null; openParamKey = null; renderedTpl = -1; const pop = getPop(); if (pop?.dataset.owner === 'ind_panel') { pop.hidden = true; pop.innerHTML = ''; pop.dataset.owner = ''; pop.onclick = null; pop.onchange = null; pop.oncontextmenu = null; } }
+  function close() { kind = null; anchorEl = null; openParamKey = null; renderedTpl = -1; lastCiHtml = ''; const pop = getPop(); if (pop?.dataset.owner === 'ind_panel') { pop.hidden = true; pop.innerHTML = ''; pop.dataset.owner = ''; pop.onclick = null; pop.onchange = null; pop.oncontextmenu = null; } }
   const isOpen = () => !!(kind && getPop() && !getPop().hidden && getPop().dataset.owner === 'ind_panel');
   const unsubTpl = store?.on?.('activeTpl', () => { if (isOpen() && kind === 'indicators' && renderedTpl !== curTplIdx()) render(); }) || (() => {});
-  const unsubCi = ciStore.subscribe(() => { if (isOpen() && kind === 'indicators' && !ciEditorOpen) render(); });
+  const unsubCi = ciStore.subscribe(() => { if (isOpen() && kind === 'indicators' && !ciEditorOpen) updateCiBox(); });
   const hasActiveLayers = () => { const t = stNow().settings?.tools || {}; return !!(t.intradayChips || t.cost || t.tpsl || t.dn || t.dna || t.tianyanFloor); };
   function destroy() { unsubTpl(); unsubCi(); close(); if (docBound && typeof document !== 'undefined') { document.removeEventListener('pointerdown', onDocDown, true); document.removeEventListener('keydown', onDocKey, true); docBound = false; } }
   return { openIndicators: (el) => openKind('indicators', el), openIntradayIndicators: (el) => openKind('intraday', el), openLayers: (el) => openKind('layers', el), close, isOpen, activeKind: () => (isOpen() ? kind : null), hasActiveLayers, destroy };

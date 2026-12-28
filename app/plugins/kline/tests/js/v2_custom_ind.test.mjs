@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { evalFormula, evalIndicatorSpec, EVAL_LIMITS } from '../../frontend/v2/custom_ind_eval.js';
+import { createCustomIndStore } from '../../frontend/v2/custom_ind_store.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const V2_DIR = path.resolve(HERE, '../../frontend/v2');
@@ -94,4 +95,40 @@ test('evalIndicatorSpec evaluates multi-output spec with params', () => {
   assert.equal(res.series.length, 2);
   assert.deepEqual(res.series[0].values, [null, 11, 13, 12.5, 13]);
   assert.deepEqual(res.series[1].values, [null, 1, 1, -1.5, 2]);
+});
+
+test('regression: failed custom indicator load does not loop on subscriber re-entry', async () => {
+  let calls = 0;
+  let notified = 0;
+  const store = createCustomIndStore({
+    fetchJson: async () => {
+      calls += 1;
+      throw { detail: 'Not Found' };
+    },
+  });
+  store.subscribe(() => {
+    notified += 1;
+    // Simulate a panel subscriber trying to trigger load() again on notify
+    if (!store.getState().loaded && !store.getState().loading) {
+      store.load().catch(() => {});
+    }
+  });
+  await store.load();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(calls, 1, 'auto-load must respect error TTL and never spin');
+  assert.equal(notified, 1);
+  assert.equal(store.getState().loaded, false);
+  assert.ok(store.getState().loadError);
+
+  // Explicit force refresh must bypass TTL
+  await store.load({ force: true });
+  assert.equal(calls, 2);
+
+  // Static check: ind_panel never calls ciStore.load() inside RENDERERS.indicators
+  const panelSrc = fs.readFileSync(path.join(V2_DIR, 'ind_panel.js'), 'utf8');
+  const indStart = panelSrc.indexOf('indicators(pop)');
+  const intraStart = panelSrc.indexOf('intraday(pop)', indStart);
+  assert.ok(indStart > 0 && intraStart > indStart);
+  assert.equal(panelSrc.slice(indStart, intraStart).includes('ciStore.load'), false, 'RENDERERS.indicators must not trigger ciStore.load()');
+  assert.ok(panelSrc.includes('data-ci-box'), 'ind_panel must isolate custom indicator DOM updates');
 });

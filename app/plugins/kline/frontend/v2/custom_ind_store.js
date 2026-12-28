@@ -3,6 +3,7 @@ import { fetchJson, lsGet, lsSet } from './theme.js?v=0.9.80';
 
 const LS_ENABLED_KEY = 'v2.kline.customIndEnabled';
 const API_BASE = '/api/p/kline/custom_indicators';
+const RELOAD_ERROR_TTL_MS = 30_000;
 
 function readEnabledMap() {
   try {
@@ -27,6 +28,7 @@ export function createCustomIndStore(opts) {
   let loaded = false;
   let loading = false;
   let loadError = '';
+  let lastAttemptAt = 0;
   const enabledMap = readEnabledMap();
   const runtimeErrors = Object.create(null);
   const listeners = new Set();
@@ -71,9 +73,14 @@ export function createCustomIndStore(opts) {
 
   const getRuntimeError = (id) => runtimeErrors[String(id || '').trim().toLowerCase()] || '';
 
-  async function load() {
+  async function load(loadOpts) {
+    const force = !!loadOpts?.force;
     if (loading) return getState();
+    if (!force && (loaded || (loadError && Date.now() - lastAttemptAt < RELOAD_ERROR_TTL_MS))) {
+      return getState();
+    }
     loading = true;
+    lastAttemptAt = Date.now();
     loadError = '';
     try {
       const res = await fetchFn(API_BASE);
