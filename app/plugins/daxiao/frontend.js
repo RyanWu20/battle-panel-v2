@@ -25,7 +25,12 @@ export default {
         _macro: { span: '5y', cat: 'all', q: '' },
         _macroSeriesDoc: null, _activeMacroChart: null, _macroStudioPref: null,
       });
-      this._onKeyDown = (ev) => { if (this._host && !this._host.hidden && ev.key === 'Escape') this._hideScoreModal(); };
+      this._onKeyDown = (ev) => {
+        if (this._host && !this._host.hidden && ev.key === 'Escape') {
+          if (this._closeMacroMenu?.()) return;
+          this._hideScoreModal();
+        }
+      };
       this._onThemeChange = () => { if (this._root && this._data && this._tab === '1') drawMainTempChart(this._root.querySelector('[data-chart="1"]'), this._data.branch1, this._spanYears); };
       document.addEventListener('keydown', this._onKeyDown);
       document.addEventListener('panel:theme-change', this._onThemeChange);
@@ -91,6 +96,7 @@ export default {
     },
     _syncFavBadges() { this._root?.querySelectorAll('[data-fav-cnt]').forEach((el) => { el.textContent = String(this._favs.size); }); },
     _hideScoreModal() {
+      this._closeMacroMenu = null;
       this._destroyMacroChart();
       const s = this._root?.querySelector('[data-modal="score"]');
       if (s) { s.classList.remove('is-macro-studio'); if (!s.hidden) s.hidden = true; }

@@ -281,9 +281,17 @@ if (jsdomPkg) {
     const studioScrim = host.querySelector('[data-modal="score"]');
     ok('点击宏观微舱弹出位于 .dx-pane 之外的宽屏图谱舱', !studioScrim.hidden && studioScrim.classList.contains('is-macro-studio') && !!studioScrim.querySelector('.dx-mstudio-card canvas'));
     const mainCtl = studioScrim.querySelector('[data-msctl="mainOp"]');
-    eq('主图默认 BOLL云带', mainCtl.textContent.includes('BOLL云带'), true);
+    const mainMenu = studioScrim.querySelector('[data-msmenu="mainOp"]');
+    eq('主图默认 BOLL云带且下拉菜单初始收起', mainCtl.textContent.includes('BOLL云带') && mainMenu.hidden, true);
+    mainCtl.click();
+    eq('左键点击带 ▾ 胶囊展开下拉选项菜单', !mainMenu.hidden && mainCtl.getAttribute('aria-expanded') === 'true' && mainMenu.querySelectorAll('[data-msopt="mainOp"]').length === 3, true);
+    mainMenu.querySelector('[data-msval="PCT10Y"]').click();
+    eq('点击下拉菜单项直接切换至 10Y分位带并自动收起菜单', mainCtl.textContent.includes('10Y分位带') && mainMenu.hidden, true);
+    mainCtl.click();
+    document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    eq('下拉展开时按 Esc 优先收起菜单而不误关图谱弹窗', mainMenu.hidden && !studioScrim.hidden, true);
     mainCtl.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
-    eq('右键反向循环主图胶囊至纯净折线', mainCtl.textContent.includes('纯净折线'), true);
+    eq('右键仍支持快捷反向循环主图胶囊至 BOLL云带', mainCtl.textContent.includes('BOLL云带'), true);
     studioScrim.querySelector('[data-modal-close="1"]').click();
     ok('关闭宏观图谱舱并复位 is-macro-studio 类', studioScrim.hidden && !studioScrim.classList.contains('is-macro-studio'));
 

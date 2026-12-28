@@ -121,6 +121,8 @@ export function createMacroSeriesChart(stageEl, opts = {}) {
       boll: model.boll ? [model.boll.mid[i], model.boll.upper[i], model.boll.lower[i]] : null,
       macd: model.macd ? [model.macd.dif[i], model.macd.dea[i], model.macd.hist[i], model.macd.params] : null,
       rsi: model.rsi ? model.rsi[i] : null,
+      roc: model.roc ? model.roc[i] : null,
+      cci: model.cci ? model.cci[i] : null,
       benchName: model.benchObj?.name || '', benchClose: bObs?.close ?? null,
     });
   };
@@ -132,7 +134,7 @@ export function createMacroSeriesChart(stageEl, opts = {}) {
     const rect = stageEl.getBoundingClientRect();
     const W = Math.max(360, Math.floor(rect.width || stageEl.clientWidth || 860));
     const hasSub = state.subOp !== 'NONE' && !(model?.isMonotonicRaw && (state.subOp === 'RSI' || state.subOp === 'CCI'));
-    const H = hasSub ? 426 : 316;
+    const H = 426;
     const dpr = Math.min(3, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);
     if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
       canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);

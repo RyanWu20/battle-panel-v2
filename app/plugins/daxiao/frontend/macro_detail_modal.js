@@ -81,6 +81,12 @@ export async function showMacroDetailModal(self, indKey) {
 
   const freqMap = { DAILY: '日频', WEEKLY: '周频', MONTHLY: '月频', QUARTERLY: '季频' };
   const freqTxt = freqMap[ind.freq] || '月频';
+  const dropWrap = (key) => `<div class="dx-mctl-wrap" data-mswrap="${key}">`
+    + `<button type="button" class="dx-mctl-pill" data-msctl="${key}" aria-haspopup="listbox" aria-expanded="false">`
+      + `<span data-mslbl="${key}"></span><i class="dx-mctl-caret" aria-hidden="true">▾</i>`
+    + `</button>`
+    + `<div class="dx-mctl-menu" role="listbox" data-msmenu="${key}" hidden></div>`
+  + `</div>`;
 
   scrim.hidden = false;
   scrim.classList.add('is-macro-studio');
@@ -99,11 +105,11 @@ export async function showMacroDetailModal(self, indKey) {
     + `</div>`
     + `<div class="dx-mstudio-bar">`
       + `<div class="dx-mstudio-readout dx-mono" data-mstudio-readout="1">正在对齐时间轴…</div>`
-      + `<div class="dx-mstudio-ctls" title="左键正向切换 · 右键反向切换">`
-        + `<button type="button" class="dx-mctl-pill" data-msctl="mode"></button>`
-        + `<button type="button" class="dx-mctl-pill" data-msctl="mainOp"></button>`
-        + `<button type="button" class="dx-mctl-pill" data-msctl="benchCode"></button>`
-        + `<button type="button" class="dx-mctl-pill" data-msctl="subOp"></button>`
+      + `<div class="dx-mstudio-ctls" title="左键展开选项菜单 · 右键快捷轮换">`
+        + dropWrap('mode')
+        + dropWrap('mainOp')
+        + dropWrap('benchCode')
+        + dropWrap('subOp')
         + `<button type="button" class="dx-mctl-pill is-inflect${pref.showInflect ? ' on' : ''}" data-msctl="inflect" title="投射低位MACD金叉/破BOLL下轨收回时的无前视可用日追光束">✦ 拐点映射</button>`
       + `</div>`
     + `</div>`
@@ -120,40 +126,81 @@ export async function showMacroDetailModal(self, indKey) {
   + `</div>`;
 
   scrim.querySelector('[data-modal-close="1"]').onclick = () => self._hideScoreModal();
+  const cardEl = scrim.querySelector('.dx-mstudio-card');
   const readoutEl = scrim.querySelector('[data-mstudio-readout="1"]');
   const stageEl = scrim.querySelector('[data-mchart-stage="1"]');
 
-  const syncPillLabels = () => {
-    const findLbl = (arr, k) => (arr.find((x) => x[0] === k) || arr[0])[1];
-    scrim.querySelector('[data-msctl="mode"]').textContent = `${findLbl(modeOpts, curMode)} ▾`;
-    scrim.querySelector('[data-msctl="mainOp"]').textContent = `${findLbl(MAIN_OPS, pref.mainOp)} ▾`;
-    const bBtn = scrim.querySelector('[data-msctl="benchCode"]');
-    bBtn.textContent = `${findLbl(BENCH_OPS, pref.benchCode)} ▾`;
-    bBtn.classList.toggle('on', pref.benchCode !== 'NONE');
-    const sBtn = scrim.querySelector('[data-msctl="subOp"]');
-    sBtn.textContent = `${findLbl(subOpts, pref.subOp)} ▾`;
-    sBtn.classList.toggle('on', pref.subOp !== 'NONE');
-    scrim.querySelector('[data-msctl="inflect"]').classList.toggle('on', pref.showInflect);
+  const getCtlMeta = (ctl) => {
+    if (ctl === 'mode') return { opts: modeOpts, cur: curMode, set: (v) => { curMode = v; } };
+    if (ctl === 'mainOp') return { opts: MAIN_OPS, cur: pref.mainOp, set: (v) => { pref.mainOp = v; } };
+    if (ctl === 'benchCode') return { opts: BENCH_OPS, cur: pref.benchCode, set: (v) => { pref.benchCode = v; } };
+    if (ctl === 'subOp') return { opts: subOpts, cur: pref.subOp, set: (v) => { pref.subOp = v; } };
+    return null;
   };
 
+  let openMenuKey = null;
+  const closeMenus = () => {
+    openMenuKey = null;
+    scrim.querySelectorAll('[data-mswrap]').forEach((w) => {
+      w.classList.remove('open');
+      w.querySelector('[data-msctl]')?.setAttribute('aria-expanded', 'false');
+      const m = w.querySelector('[data-msmenu]');
+      if (m) m.hidden = true;
+    });
+  };
+  self._closeMacroMenu = () => {
+    if (!openMenuKey) return false;
+    closeMenus();
+    return true;
+  };
+
+  const syncPillLabels = () => {
+    for (const ctl of ['mode', 'mainOp', 'benchCode', 'subOp']) {
+      const meta = getCtlMeta(ctl);
+      const curPair = meta.opts.find((x) => x[0] === meta.cur) || meta.opts[0];
+      const lblEl = scrim.querySelector(`[data-mslbl="${ctl}"]`);
+      if (lblEl) lblEl.textContent = curPair[1];
+      const btn = scrim.querySelector(`[data-msctl="${ctl}"]`);
+      if (ctl === 'benchCode') btn?.classList.toggle('on', pref.benchCode !== 'NONE');
+      if (ctl === 'subOp') btn?.classList.toggle('on', pref.subOp !== 'NONE');
+      const menuEl = scrim.querySelector(`[data-msmenu="${ctl}"]`);
+      if (menuEl) {
+        menuEl.innerHTML = meta.opts.map(([k, lbl]) => {
+          const active = k === meta.cur;
+          return `<button type="button" role="option" aria-selected="${active}" class="dx-mctl-opt${active ? ' on' : ''}" data-msopt="${escAttr(ctl)}" data-msval="${escAttr(k)}"><span>${esc(lbl)}</span><i class="dx-mctl-chk" aria-hidden="true">${active ? '✓' : ''}</i></button>`;
+        }).join('');
+      }
+    }
+    scrim.querySelector('[data-msctl="inflect"]')?.classList.toggle('on', pref.showInflect);
+  };
+
+  const fmtCompact = (v) => (v == null ? '—' : num(v, Math.abs(v) >= 100 ? 1 : 2));
   const chart = createMacroSeriesChart(stageEl, {
     onReadout(r) {
       if (!readoutEl) return;
       const u = esc(r.unit || '');
       const diffCls = r.diff == null ? 'dx-flat' : (ind.invert_mom ? (r.diff < 0 ? 'dx-down' : r.diff > 0 ? 'dx-up' : 'dx-flat') : clsNum(r.diff));
-      const avShort = r.availDate && r.reportDate && r.availDate.slice(0, 4) === r.reportDate.slice(0, 4) ? r.availDate.slice(5) : (r.availDate || '—');
+      const avMmDd = r.availDate && r.availDate.length >= 10 ? r.availDate.slice(5, 10) : (r.availDate || '—');
       const parts = [
-        `<span class="dx-muted">${esc(r.reportDate || '—')} (可用 ${esc(avShort)})</span>`,
+        `<span class="dx-muted">${esc(r.reportDate || '—')} (${esc(avMmDd)})</span>`,
         `<b>${num(r.value, Math.abs(r.value || 0) >= 1000 ? 1 : 2)}${u}</b>`,
-        r.diff != null ? `<span class="${diffCls}">${sgn(r.diff, 2)}${u}</span>` : '',
+        `<span class="${diffCls}">${r.diff != null ? `${sgn(r.diff, Math.abs(r.diff) >= 100 ? 1 : 2)}${u}` : '—'}</span>`,
       ];
-      if (pref.mainOp === 'BOLL' && r.boll && r.boll[0] != null) {
-        parts.push(`<span class="dx-muted">BOLL ${num(r.boll[0], 2)}/${num(r.boll[1], 2)}/${num(r.boll[2], 2)}</span>`);
+      if (pref.mainOp === 'BOLL') {
+        const bTxt = r.boll && r.boll[0] != null ? `${fmtCompact(r.boll[0])}/${fmtCompact(r.boll[1])}/${fmtCompact(r.boll[2])}` : '—';
+        parts.push(`<span class="dx-muted">BOLL ${bTxt}</span>`);
       }
-      if (pref.subOp.startsWith('MACD') && r.macd && r.macd[0] != null) {
-        parts.push(`<span class="dx-muted">DIF ${num(r.macd[0], 2)} DEA ${num(r.macd[1], 2)} 柱 ${sgn(r.macd[2], 2)}</span>`);
-      } else if (pref.subOp === 'RSI' && r.rsi != null) {
-        parts.push(`<span class="dx-muted">RSI ${num(r.rsi, 1)}</span>`);
+      if (pref.subOp.startsWith('MACD')) {
+        const mTxt = r.macd && r.macd[0] != null
+          ? `DIF ${fmtCompact(r.macd[0])} DEA ${fmtCompact(r.macd[1])} 柱 ${sgn(r.macd[2], Math.abs(r.macd[2] || 0) >= 100 ? 1 : 2)}`
+          : 'MACD —';
+        parts.push(`<span class="dx-muted">${mTxt}</span>`);
+      } else if (pref.subOp === 'RSI') {
+        parts.push(`<span class="dx-muted">RSI ${r.rsi != null ? num(r.rsi, 1) : '—'}</span>`);
+      } else if (pref.subOp === 'ROC') {
+        parts.push(`<span class="dx-muted">ROC ${r.roc != null ? sgn(r.roc, 2) : '—'}</span>`);
+      } else if (pref.subOp === 'CCI') {
+        parts.push(`<span class="dx-muted">CCI ${r.cci != null ? num(r.cci, 1) : '—'}</span>`);
       }
       if (pref.benchCode !== 'NONE' && r.benchClose != null) {
         parts.push(`<span class="dx-mread-bench">${esc(r.benchName)} <b>${num(r.benchClose, 0)}</b></span>`);
@@ -174,28 +221,59 @@ export async function showMacroDetailModal(self, indKey) {
   };
 
   const handleCycle = (ctl, step) => {
-    if (ctl === 'mode') curMode = cycleItem(modeOpts, curMode, step);
-    else if (ctl === 'mainOp') pref.mainOp = cycleItem(MAIN_OPS, pref.mainOp, step);
-    else if (ctl === 'benchCode') pref.benchCode = cycleItem(BENCH_OPS, pref.benchCode, step);
-    else if (ctl === 'subOp') pref.subOp = cycleItem(subOpts, pref.subOp, step);
+    const meta = getCtlMeta(ctl);
+    if (meta) meta.set(cycleItem(meta.opts, meta.cur, step));
     else if (ctl === 'inflect') pref.showInflect = !pref.showInflect;
     pushUpdate();
   };
 
   const ctlBox = scrim.querySelector('.dx-mstudio-ctls');
   ctlBox.onclick = (ev) => {
+    const optBtn = ev.target.closest('[data-msopt]');
+    if (optBtn) {
+      ev.stopPropagation();
+      const ctl = optBtn.getAttribute('data-msopt'), val = optBtn.getAttribute('data-msval');
+      const meta = getCtlMeta(ctl);
+      if (meta && meta.opts.some(([k]) => k === val)) meta.set(val);
+      closeMenus();
+      pushUpdate();
+      return;
+    }
     const b = ev.target.closest('[data-msctl]');
-    if (b) handleCycle(b.getAttribute('data-msctl'), 1);
+    if (!b) return;
+    ev.stopPropagation();
+    const ctl = b.getAttribute('data-msctl');
+    if (ctl === 'inflect') {
+      closeMenus();
+      pref.showInflect = !pref.showInflect;
+      pushUpdate();
+      return;
+    }
+    const willOpen = openMenuKey !== ctl;
+    closeMenus();
+    if (willOpen) {
+      openMenuKey = ctl;
+      const wrap = scrim.querySelector(`[data-mswrap="${ctl}"]`);
+      wrap?.classList.add('open');
+      b.setAttribute('aria-expanded', 'true');
+      const menu = wrap?.querySelector('[data-msmenu]');
+      if (menu) menu.hidden = false;
+    }
   };
   ctlBox.oncontextmenu = (ev) => {
     const b = ev.target.closest('[data-msctl]');
     if (!b) return;
     ev.preventDefault();
+    closeMenus();
     handleCycle(b.getAttribute('data-msctl'), -1);
   };
+  cardEl.addEventListener('click', (ev) => {
+    if (openMenuKey && !ev.target.closest('[data-mswrap]')) closeMenus();
+  });
   scrim.querySelector('[data-mstudio-spans="1"]').onclick = (ev) => {
     const b = ev.target.closest('[data-msspan]');
     if (!b) return;
+    closeMenus();
     pref.span = b.getAttribute('data-msspan');
     scrim.querySelectorAll('[data-msspan]').forEach((x) => x.classList.toggle('on', x === b));
     pushUpdate();
