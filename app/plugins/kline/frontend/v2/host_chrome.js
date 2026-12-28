@@ -42,10 +42,10 @@ export function createHostChrome(store, dataCache, handlers) {
   const h = handlers || {}, doc = h.doc || (typeof document !== 'undefined' ? document : null);
   if (!doc) {
     const noop = () => {}, rFalse = () => false;
-    return { root: null, els: {}, syncAll: noop, updateQuote: noop, setWatchActive: noop, setDrawState: noop, setBusy: noop, pulsePane: noop, renderCandleHud: noop, renderIntradayHud: noop, setFootNote: noop, setNotice: noop, renderList: noop, syncListActive: noop, openSearch: noop, closeSearch: noop, isSearchOpen: rFalse, openMinutePopover: noop, openIntradayPopover: noop, closePopovers: noop, isMinutePopOpen: rFalse, setHeaderMeta: noop, setBlindMask: noop, getChromePolicy: () => ({}), getHeaderName: () => '', showToast: noop, destroy: noop };
+    return { root: null, els: {}, syncAll: noop, updateQuote: noop, setWatchActive: noop, setDrawState: noop, setBusy: noop, pulsePane: noop, renderCandleHud: noop, renderIntradayHud: noop, setFootNote: noop, setNotice: noop, renderList: noop, syncListActive: noop, openSearch: noop, closeSearch: noop, isSearchOpen: rFalse, openMinutePopover: noop, openIntradayPopover: noop, closePopovers: noop, isMinutePopOpen: rFalse, setHeaderMeta: noop, setSpatialBadge: noop, setBlindMask: noop, getChromePolicy: () => ({}), getHeaderName: () => '', showToast: noop, destroy: noop };
   }
   const win = doc.defaultView || (typeof window !== 'undefined' ? window : null), embedded = !!h.embedded, customD = h.customDrawer || null;
-  let policy = { hideWatch: false, hideCompare: false, hideSplit: false, hideBack: embedded, hideSearch: false, blindMask: false, ...(h.chromePolicy || {}) }, headerMeta = null;
+  let policy = { hideWatch: false, hideCompare: false, hideSplit: false, hideBack: embedded, hideSearch: false, blindMask: false, ...(h.chromePolicy || {}) }, headerMeta = null, spatialBadge = null;
   const cleanups = [], on = (el, ev, fn, opt) => { if (!el) return; el.addEventListener(ev, fn, opt); cleanups.push(() => el.removeEventListener(ev, fn, opt)); };
 
   const root = doc.createElement('div'); if (!embedded) root.id = 'klineModal';
@@ -135,7 +135,11 @@ export function createHostChrome(store, dataCache, handlers) {
     if (els.rightBtn && customD && customD.lockOpen !== false) els.rightBtn.hidden = true;
     els.nameEl.textContent = masked ? (headerMeta?.name || '盲测标的') : (headerMeta?.name || st.name || st.code || '—');
     els.codeEl.textContent = masked ? (headerMeta?.code || '') : (headerMeta?.code ?? st.code ?? '');
-    if (els.metaBadge) { const b = headerMeta?.badge ? String(headerMeta.badge) : ''; els.metaBadge.textContent = b; els.metaBadge.hidden = !b; }
+    if (els.metaBadge) {
+      const hb = headerMeta?.badge ? String(headerMeta.badge) : '', sb = (!hb && !masked && spatialBadge?.active && spatialBadge.label) ? spatialBadge : null, b = hb || sb?.label || '', tip = sb?.tip ? String(sb.tip) : '', tone = sb?.tone ? String(sb.tone) : '';
+      els.metaBadge.textContent = b; els.metaBadge.hidden = !b; els.metaBadge.title = tip;
+      if (tone) { els.metaBadge.dataset.tone = tone; els.metaBadge.setAttribute?.('data-tone', tone); } else { delete els.metaBadge.dataset.tone; els.metaBadge.removeAttribute?.('data-tone'); delete els.metaBadge.attributes?.['data-tone']; }
+    }
     const hasHist = !!st.intradayDate && (isIntra || st.viewMode === 'split'); els.histPill.hidden = !hasHist; if (hasHist) els.histTxt.textContent = `历史分时 ${fmtDate8(st.intradayDate)} · `;
     els.intraBtn.textContent = '分时'; els.intraBtn.title = h.isSpaceDelegated?.() ? '分时 (T / Shift+Space · 滚轮切1-10日/放大详情 · ←→切日期)' : '分时 (Space · 滚轮切1-10日/放大详情 · ←→切日期)';
     els.intraBtn.disabled = els.minBtn.disabled = !!st.isTi; els.minLbl.textContent = MIN_LABELS[isMin ? st.period : (st.minutePick || 'm15')] || '15分';
@@ -290,6 +294,7 @@ export function createHostChrome(store, dataCache, handlers) {
   const pickSearch = (item) => { if (!item?.code) return; pushRecent(item); closeSearch(); h.onPickSearch?.(item); };
   function openSearch(initialText) { if (policy.hideSearch || policy.blindMask) return; const el = ensureSearchEl(); closePopovers(); el.hidden = false; searchIn.value = initialText ? String(initialText) : ''; searchIn.focus(); if (initialText) runSearch(searchIn.value.trim()); else { searchItems = readRecent(); searchIdx = 0; paintSearchRows(); } }
   const setHeaderMeta = (meta) => { headerMeta = meta && typeof meta === 'object' ? { ...meta } : null; if (headerMeta && (headerMeta.price != null || headerMeta.pct != null)) updateQuote(headerMeta.price, headerMeta.pct); syncAll(); };
+  const setSpatialBadge = (info) => { spatialBadge = (info && info.active && info.label) ? { ...info } : null; syncAll(); };
   const setBlindMask = (onFlag, meta) => { policy.blindMask = !!onFlag; if (meta !== undefined) headerMeta = meta && typeof meta === 'object' ? { ...meta } : null; if (policy.blindMask) closeSearch(); syncAll(); };
   const closeSearch = () => { if (searchTimer) { clearTimeout(searchTimer); searchTimer = 0; } if (searchEl) searchEl.hidden = true; };
   const isSearchOpen = () => !!(searchEl && !searchEl.hidden);
@@ -332,7 +337,7 @@ export function createHostChrome(store, dataCache, handlers) {
 
   return {
     root, els, syncAll, updateQuote, setWatchActive, setDrawState, setBusy, pulsePane, renderCandleHud, renderIntradayHud, setFootNote, setNotice, renderList, syncListActive,
-    openSearch, closeSearch, isSearchOpen, openMinutePopover, openIntradayPopover: () => {}, closePopovers, isMinutePopOpen, setHeaderMeta, setBlindMask,
+    openSearch, closeSearch, isSearchOpen, openMinutePopover, openIntradayPopover: () => {}, closePopovers, isMinutePopOpen, setHeaderMeta, setSpatialBadge, setBlindMask,
     getChromePolicy: () => ({ ...policy }), getHeaderName: () => els.nameEl?.textContent || '', showToast,
     destroy() { if (busyTimer) { clearTimeout(busyTimer); busyTimer = 0; } if (toastTimer) { clearTimeout(toastTimer); toastTimer = 0; } closePopovers(); closeSearch(); cleanups.splice(0).forEach((fn) => { try { fn(); } catch {} }); [root, searchEl, toastEl].forEach((n) => n?.parentNode?.removeChild(n)); searchEl = toastEl = null; },
   };

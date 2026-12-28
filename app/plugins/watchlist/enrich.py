@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from app.core.contract import get_hook
 from app.shared.plugin_kit import load_sibling_module
 
 _store = load_sibling_module(__file__, __package__ or "", "watchlist", "store")
@@ -145,6 +146,28 @@ def _stock_badges(ctx: Any, ts_code: str, code6: str, owner: Any = None) -> List
         return []
     return _db_cached(ctx, owner, "badges:" + ts_code, build)
 
+_BLBL_TO_STRAT = {"B1": "B1", "B2": "B2", "砖": "砖形图"}
+
+def _spatial_hook(ctx: Any) -> Optional[Callable[..., Any]]:
+    if callable(gh := getattr(ctx, "get_hook", None)):
+        with contextlib.suppress(Exception):
+            if callable(fn := gh("kline.spatial_badges")):
+                return fn
+    fn = get_hook("kline.spatial_badges")
+    return fn if callable(fn) else None
+
+def _stock_spatial_badge(ctx: Any, ts_code: str, code6: str, owner: Any = None) -> Optional[Dict[str, Any]]:
+    if not callable(hook := _spatial_hook(ctx)):
+        return None
+    def build() -> Optional[Dict[str, Any]]:
+        hints = list(dict.fromkeys(_BLBL_TO_STRAT[b["label"]] for b in (_stock_badges(ctx, ts_code, code6, owner=owner) or ()) if isinstance(b, dict) and b.get("label") in _BLBL_TO_STRAT))
+        with contextlib.suppress(Exception):
+            res = hook([ts_code], signal_map={ts_code: hints} if hints else None)
+            if isinstance(res, dict) and isinstance(bd := res.get(ts_code), dict) and bd.get("active"):
+                return bd
+        return None
+    return _store._cached("sp_bd:" + ts_code, build, _store.CACHE_TTL_S, persist=False, ctx=ctx)
+
 def _warm_ths_and_signals(ctx: Any, stock_pairs: List[Tuple[str, str]], stock_c6: List[str], ttl: float) -> None:
     if need_sec := [c6 for c6 in stock_c6 if not _store._is_cached("sec_of:" + c6, ttl=ttl, ctx=ctx)]:
         with _store._db(ctx, "ths_board.db") as conn, contextlib.suppress(Exception):
@@ -167,6 +190,19 @@ def _warm_ths_and_signals(ctx: Any, stock_pairs: List[Tuple[str, str]], stock_c6
                             etf.setdefault(str(k), (ds, None))
                 for ts, c6 in need_b:
                     _store._store_cached("badges:" + ts, _parse_badges(stk.get(ts) or stk.get(c6) or etf.get(ts) or etf.get(c6)), persist=True, ctx=ctx)
+    if (need_sp := [ts for ts, _ in dict(stock_pairs).items() if not _store._is_cached("sp_bd:" + ts, ttl=_store.CACHE_TTL_S, ctx=ctx)]) and callable(hook := _spatial_hook(ctx)):
+        sig_hints: Dict[str, List[str]] = {}
+        for ts in need_sp:
+            ok_b, b_list = _store._cache_get("badges:" + ts, ttl, ctx=ctx)
+            if ok_b and b_list:
+                if hs := list(dict.fromkeys(_BLBL_TO_STRAT[b["label"]] for b in b_list if isinstance(b, dict) and b.get("label") in _BLBL_TO_STRAT)):
+                    sig_hints[ts] = hs
+        with contextlib.suppress(Exception):
+            sp_map = hook(need_sp, signal_map=sig_hints or None) or {}
+            if isinstance(sp_map, dict):
+                for ts in need_sp:
+                    bd = sp_map.get(ts)
+                    _store._store_cached("sp_bd:" + ts, bd if (isinstance(bd, dict) and bd.get("active")) else None, persist=False, ctx=ctx)
 
 def _warm_amv_batch(conn: Any, lib: Any, need_meta: List[str], need_sq: List[str], need_sreg: List[Tuple[str, str]], need_reg: List[str], need_flow: List[str], need_div: List[str], c30: Optional[str], c60: Optional[str], c500: Optional[str], ctx: Any) -> None:
     put = lambda k, v: _store._store_cached(k, v, persist=True, ctx=ctx)  # noqa: E731

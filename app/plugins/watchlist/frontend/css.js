@@ -227,6 +227,10 @@ export const CSS = `
 .wl-card-sc b{font-weight:700}
 .wl-bd{font-size:0.6875rem;padding:0 6px;border-radius:var(--radius-sm);background:var(--accent-solid);color:var(--accent-on);font-weight:700;line-height:1.45;flex:0 0 auto}
 .wl-bd.is-muted{background:var(--card2);color:var(--dim);border:1px dashed var(--line);font-weight:500;text-decoration:line-through}
+.wl-bd.is-sp{background:var(--accent-bg);color:var(--accent-ink);border:1px solid color-mix(in srgb,var(--accent) 38%,transparent);font-weight:600}
+.wl-bd.is-sp-up{background:var(--up-bg);color:var(--up-ink);border-color:color-mix(in srgb,var(--up) 40%,transparent)}
+.wl-bd.is-sp-veto{background:var(--warn-bg);color:var(--warn-ink);border-color:color-mix(in srgb,var(--warn) 44%,transparent)}
+.wl-bd.is-sp.is-muted{background:var(--card2);color:var(--dim);border:1px dashed var(--line);font-weight:500;text-decoration:line-through}
 .wl-wc .wl-htag,.wl-wc .wl-hint-calm,.wl-wc .wl-chip,.wl-wc .wl-kv2,.wl-wc .wl-gtag,.wl-card-lv{font-size:var(--wl-fs-chip)}
 .wl-x{border:0;background:transparent;color:var(--dim);cursor:pointer;font-size:0.74rem;padding:0 3px;font-family:inherit;flex:0 0 auto;border-radius:var(--radius-sm)}
 .wl-x:hover,.wl-x.is-armed{color:var(--danger-ink);background:var(--danger-bg)}

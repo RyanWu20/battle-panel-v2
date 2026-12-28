@@ -1,7 +1,7 @@
 // 选股卡 · 玻璃 Bento 卡片网格渲染、窗口化分页与 K 线多股并列池透传
 import {
   esc, isNum, num, numCell, dsTip, scoreInfo, scoreBarScale, priceOf, turnoverOf, valuationOf, code6Of, liveMetaOf,
-  hitBadges, roleBadge, zgTags, gapWarnBadge, sectorCell, hintCell, hintTip, stratKeyOfGroup, normalizeStockCode,
+  hitBadges, roleBadge, zgTags, gapWarnBadge, sectorCell, hintCell, hintTip, stratKeyOfGroup, normalizeStockCode, cleanSpatialText,
 } from './cells.js';
 import { pcStampHtml, isPcTrap } from './perfect_chart.js';
 import { cardTrackBarHtml } from './history.js';
@@ -30,7 +30,7 @@ export function syncKlinePools(S) {
   box.querySelectorAll('[data-open-kline]').forEach((n) => { n._klineList = passList; });
   return list;
 }
-const cleanBuyHint = (raw) => { const s = String(raw || '').trim(); return (!s || /不开源|仅供参考/.test(s)) ? '' : s; };
+const cleanBuyHint = (raw) => { const s = cleanSpatialText(raw); return (!s || /不开源|仅供参考/.test(s)) ? '' : s; };
 const kv = (lbl, valHtml, attrs = '') => `<div class="sel-bc-kv"><span>${lbl}</span><b${attrs}>${valHtml}</b></div>`;
 const p5Html = (p5Val, liveAt) => `<span class="sel-bc-p5wrap"${p5Val != null ? ` title="近5分钟涨速${liveAt ? ` · ${esc(liveAt)}` : ''}"` : ''}>5m <span data-k="pct_5m">${numCell(p5Val, 2, true)}</span></span>`;
 const pctBox = (pctVal, pctTip) => `<span class="sel-bc-pctbox"${pctTip ? ` title="${esc(pctTip)}"` : ''}><span class="sel-bc-pct" data-k="pct">${numCell(pctVal, 2, true)}</span><span class="sel-bc-unit">%</span></span>`;
@@ -38,7 +38,7 @@ const pctBox = (pctVal, pctTip) => `<span class="sel-bc-pctbox"${pctTip ? ` titl
 export function stockCardHtml(r, S, isTradingNow) {
   const inPool = S.poolSet.has(r.code), code6 = code6Of(r), fullCode = normalizeStockCode(r.code || code6);
   const vetoList = ((r.score || {}).veto_reason || []).filter((x) => /^(V1|V2)/.test(String(x)));
-  const spVeto = (r.spatial_resonance && r.spatial_resonance.vetoed) ? String(r.spatial_resonance.veto_reason || '') : '';
+  const spVeto = (r.spatial_resonance && r.spatial_resonance.vetoed) ? cleanSpatialText(r.spatial_resonance.veto_reason || '') : '';
   const trap = isPcTrap(r, S);
   const vetoTip = (vetoList.length || spVeto) ? `一票否决：${[...vetoList, ...(spVeto ? [spVeto] : [])].join('；')}` : '', { pctVal, p5Val, pctTip, vrVal, vrTip } = liveMetaOf(r, S, isTradingNow, r.vol_ratio);
   const sc = scoreInfo(r, S), barW = sc.score != null ? Math.max(4, Math.min(100, Math.round(sc.score))) : 0, barScale = scoreBarScale(sc.score);

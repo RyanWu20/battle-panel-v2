@@ -179,6 +179,16 @@ const buyBadgesHtml = (it, muteBuy, limit) => (it.badges || []).slice(0, limit).
   return '<span class="wl-bd' + (muteBuy ? ' is-muted' : '') + '" title="' + esc(tip) + '">' + esc(b && b.label) + '</span>';
 }).join('');
 
+const spatialBadgeHtml = (it, muteBuy) => {
+  const sb = it && it.spatial_badge;
+  if (!sb || !sb.active || !sb.label) return '';
+  const isVeto = sb.kind === 'veto' || sb.tone === 'warn', muted = !isVeto && !!muteBuy;
+  const toneCls = isVeto ? ' is-sp-veto' : (sb.tone === 'up' ? ' is-sp-up' : '');
+  const rawTip = String(sb.tip || sb.label);
+  const tip = muted ? ('存在红灯或破防线风险，空间共振信号已降权｜' + rawTip) : rawTip;
+  return '<span class="wl-bd is-sp' + toneCls + (muted ? ' is-muted' : '') + '" title="' + esc(tip) + '">' + esc(sb.label) + '</span>';
+};
+
 export function stockCardHtml(S, it) {
   const m = stockRowMeta(S, it, 3), isCore = !m.rowHasBad && !m.lvBroken && isCoreHit(m.hit), fullTip = m.tipStr || '暂无 v6 体检数据';
   const scBadge = m.scVal ? '<span class="wl-card-sc" title="v6 通用打分"><b>' + esc(m.scVal) + '</b>' + (m.scGrade ? '<i class="wl-dsg g-' + esc(m.scGrade) + '">' + esc(m.scGrade) + '</i>' : '') + '</span>' : '';
@@ -189,7 +199,7 @@ export function stockCardHtml(S, it) {
   const hintsInner = m.allChips.map((c) => '<span class="wl-htag ' + c.cls + '">' + esc(c.txt) + '</span>').join('') + moreTag;
   const rmTip = S.group === ALL_STOCK_GID ? '从全部自选分组移出' : '从当前分组移出';
   return '<div class="wl-wc' + (m.lvBroken ? ' is-broken' : (m.rowHasBad ? ' is-risk' : (isCore ? ' is-core' : ''))) + '" draggable="true" data-ctx="stock" data-code="' + esc(it.code) + '" data-name="' + esc(m.dispName) + '" data-kind="stock" data-group="' + esc(S.group || it.group || '') + '">'
-    + '<div class="wl-wc-top"><div class="wl-wc-id"><div class="wl-wc-id-row"><span class="wl-nm is-link" ' + m.ka + ' title="点名称看 K 线（' + esc(m.c6) + '）">' + esc(m.dispName) + '</span>' + buyBadgesHtml(it, m.muteBuy, 1) + '</div>'
+    + '<div class="wl-wc-top"><div class="wl-wc-id"><div class="wl-wc-id-row"><span class="wl-nm is-link" ' + m.ka + ' title="点名称看 K 线（' + esc(m.c6) + '）">' + esc(m.dispName) + '</span>' + buyBadgesHtml(it, m.muteBuy, 1) + spatialBadgeHtml(it, m.muteBuy) + '</div>'
     + (subParts ? '<div class="wl-wc-sub">' + subParts + '</div>' : '') + '</div>'
     + '<div class="wl-wc-px" title="' + esc(m.qsrc) + '"><div class="wl-wc-px-row"><span class="wl-price">' + m.pxTxt + '</span><span class="wl-chg ' + m.chgCls + '">' + m.chgTxt + '</span>'
     + '<span class="wl-wc-ops"><span class="wl-grip" aria-hidden="true" title="拖拽可改顺序 / 拖到分组标签换组">⋮⋮</span><button type="button" class="wl-x" data-role="remove" data-code="' + esc(it.code) + '" title="' + rmTip + '">✕</button></span></div></div></div>'
@@ -224,7 +234,7 @@ function listStockRowHtml(S, it, idx) {
   const crossHtml = crossPoolTagsHtml(S, it), subRow = (m.showSubCode ? '<span class="wl-cd is-link" ' + m.ka + '>' + esc(m.c6) + '</span>' : '') + crossHtml;
   const rmTip = S.group === ALL_STOCK_GID ? '点击两次从全部自选分组移出' : '点击两次从当前分组移出';
   return '<tr class="wl-tr' + (m.lvBroken ? ' is-broken' : '') + (m.rowHasBad ? ' is-risk' : '') + '" draggable="true" data-ctx="stock" data-code="' + esc(it.code) + '" data-name="' + esc(m.dispName) + '" data-kind="stock" data-group="' + esc(S.group || it.group || '') + '">'
-    + '<td><div class="wl-stk-cell"><div class="wl-stk-top"><span class="wl-nm is-link" ' + m.ka + '>' + esc(m.dispName) + '</span>' + buyBadgesHtml(it, m.muteBuy, 2) + '</div>'
+    + '<td><div class="wl-stk-cell"><div class="wl-stk-top"><span class="wl-nm is-link" ' + m.ka + '>' + esc(m.dispName) + '</span>' + buyBadgesHtml(it, m.muteBuy, 2) + spatialBadgeHtml(it, m.muteBuy) + '</div>'
     + (subRow ? '<div class="wl-stk-sub">' + subRow + '</div>' : '') + '</div></td>'
     + '<td class="n"><div class="wl-px-cell" title="' + esc(m.qsrc) + '"><span class="wl-px-main">' + m.pxTxt + '</span><span class="wl-px-chg ' + m.chgCls + '">' + m.chgTxt + '</span></div></td>'
     + '<td class="n"><div class="wl-amt-cell"><span class="wl-amt-main">' + esc(m.amtMain) + '</span>' + (m.amtSub ? '<span class="wl-amt-sub ' + m.amtSubCls + '">' + esc(m.amtSub) + '</span>' : '') + '</div></td>'

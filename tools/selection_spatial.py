@@ -2,18 +2,19 @@
 """tools/selection_spatial.py · PIT Fail-Closed V1.7 4-Style Pool & Candidate Spatial Resonance Bridge."""
 from __future__ import annotations
 
-import bisect
 import contextlib
-import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-import numpy as np
-
-from app.plugins.factor import style_pools as _SP
 from app.shared.arena_qfq import norm_d8
-from app.shared.spatial_resonance_pit import classify_spatial_resonance, evaluate_top30_spatial_decision
-from tools._common import ro_connect
+from app.shared.spatial_resonance_pit import (
+    classify_spatial_resonance,
+    clean_spatial_tip,
+    evaluate_top30_spatial_decision,
+    summarize_spatial_micro_badge,
+)
+from app.shared.spatial_style_pit import compute_pit_style_pool_map_from_conn
+from tools._common import read_json, ro_connect
 
 
 def load_pit_style_pool_map(
@@ -25,162 +26,15 @@ def load_pit_style_pool_map(
     *,
     style_norm: str = "size_neutral",
 ) -> Tuple[Dict[str, str], bool]:
-    """Compute strictly causal `asof <= signal_date` (`ann_date + 1d`, Fail-Closed) V1.7 4-pool map.
-
-    Returns `(code_to_pool_id, style_ready)`. Any disclosure with `stock_ann_date >= sig_d8` or
-    `eff_ann_date >= sig_d8` is strictly invisible on `sig_d8` (`trade_date > ann_date`).
-    """
+    """Compute strictly causal `asof <= signal_date` (`ann_date + 1d`, Fail-Closed) V1.7 4-pool map."""
     sig_d8 = norm_d8(signal_date)
     track_db = Path(data_dir) / "track_pool.db"
     if not sig_d8 or not track_db.is_file() or not raw_bars_by_ts:
         return {}, False
-
-    codes: List[str] = []
-    raw_close_1d: List[float] = []
-    log_mc_1d: List[float] = []
-    lowvol_1d: List[float] = []
-    turn_1d: List[float] = []
-
     with contextlib.closing(ro_connect(track_db)) as con:
-        tbls = {str(r[0]) for r in con.execute("SELECT name FROM sqlite_master WHERE type='table' OR type='view'")}
-        if "inst_holding_pit" not in tbls:
-            return {}, False
-
-        tot_sh_evs: Dict[str, List[Tuple[str, float, float]]] = {}
-        if "float_shares_events" in tbls:
-            for r in con.execute(
-                "SELECT ts_code, eff_date, float_shares, total_shares FROM float_shares_events WHERE eff_date <= ? AND total_shares > 0 ORDER BY ts_code, eff_date ASC",
-                (sig_d8,),
-            ):
-                ts_c = str(r[0] or "").strip().upper()
-                if ts_c in raw_bars_by_ts:
-                    ts_v = float(r[3] or 0.0)
-                    fs_v = float(r[2] or ts_v)
-                    tot_sh_evs.setdefault(ts_c, []).append((norm_d8(r[1]), fs_v if fs_v > 0 else ts_v, ts_v))
-
-        for ts_c, seq in sorted(raw_bars_by_ts.items()):
-            if ts_c.endswith(".BJ") or len(seq) < 20:
-                continue
-            # Strictly truncate bars to `trade_date <= sig_d8`
-            cut_idx = -1
-            for k in range(len(seq) - 1, -1, -1):
-                if str(seq[k]["trade_date"]) <= sig_d8:
-                    cut_idx = k
-                    break
-            if cut_idx < 19:
-                continue
-            c6 = ts_c.split(".")[0].zfill(6)
-            nm = str(names_map.get(c6) or "")
-            if "ST" in nm.upper() or "退" in nm:
-                continue
-
-            sub = seq[max(0, cut_idx - 25) : cut_idx + 1]
-            rc = float(sub[-1]["raw_close"])
-            if rc <= 1.0 or not math.isfinite(rc):
-                continue
-
-            if ts_c in tot_sh_evs:
-                evs = tot_sh_evs[ts_c]
-                ed = [e[0] for e in evs]
-                fsh, tsh = evs[max(0, bisect.bisect_right(ed, sig_d8) - 1)][1:]
-            else:
-                fsh = float(float_map.get(c6) or 0.0)
-                tsh = fsh
-            if tsh <= 0.0:
-                continue
-            pit_mc = rc * tsh
-            if pit_mc < 40e8 and len(raw_bars_by_ts) >= 80:
-                continue
-
-            # Causal 14-day normalized ATR (lowvol = -ATR14/close) and 20-day mean turnover
-            trs: List[float] = []
-            turns: List[float] = []
-            for idx_b, b in enumerate(sub):
-                c_b = float(b["raw_close"])
-                h_b = float(b["raw_high"])
-                l_b = float(b["raw_low"])
-                v_b = float(b["vol"])
-                if idx_b > 0:
-                    pc_b = float(sub[idx_b - 1]["raw_close"])
-                    tr_v = max(h_b - l_b, abs(h_b - pc_b), abs(l_b - pc_b))
-                    if c_b > 0:
-                        trs.append(tr_v / c_b)
-                if fsh > 0 and v_b > 0:
-                    turns.append(v_b / fsh)
-            lv_val = -(sum(trs[-14:]) / len(trs[-14:])) if trs else -0.025
-            tr_val = (sum(turns[-20:]) / len(turns[-20:])) if turns else 0.020
-
-            codes.append(ts_c)
-            raw_close_1d.append(rc)
-            log_mc_1d.append(math.log(max(pit_mc, 1.0)))
-            lowvol_1d.append(lv_val)
-            turn_1d.append(tr_val)
-
-        n_len = len(codes)
-        if n_len < 4:
-            return {}, False
-
-        rc_mat = np.asarray(raw_close_1d, dtype=np.float64)[None, :]
-        lm_mat = np.asarray(log_mc_1d, dtype=np.float64)[None, :]
-        ready, mats = _SP._align_dual_track_pit(con, codes, [sig_d8], sig_d8, rc_mat, lm_mat)
-        if not ready:
-            return {}, False
-
-    lv_arr = np.asarray(lowvol_1d, dtype=np.float64)
-    tr_arr = np.asarray(turn_1d, dtype=np.float64)
-    lm_arr = lm_mat[0]
-    inst_score = np.where(
-        np.isfinite(mats["inst_q_rank"][0]),
-        mats["inst_q_rank"][0] + 0.15 * np.minimum(np.nan_to_num(mats["long_ff_pct"][0], nan=0.0), 30.0),
-        np.nan,
-    )
-    vi = np.isfinite(inst_score)
-    if int(np.sum(vi)) < min(4, n_len):
-        return {}, False
-
-    lv_pct = _SP._pct_rank_1d(lv_arr)
-    tr_pct = _SP._pct_rank_1d(tr_arr)
-    dy = mats["div_yield_ttm"][0]
-    dv_pct = np.zeros(n_len, dtype=np.float64)
-    if np.any(vd := np.isfinite(dy)):
-        dv_pct[vd] = _SP._pct_rank_1d(dy[vd])
-
-    ipct = np.full(n_len, np.nan, dtype=np.float64)
-    if style_norm == "raw_share":
-        ipct[vi] = _SP._pct_rank_1d(inst_score[vi])
-    else:
-        ipct[vi] = _SP._size_bucket_pct_1d(inst_score[vi], lm_arr[vi])
-
-    roe, rev, net = mats["roe_ttm"][0], mats["rev_yoy"][0], mats["net_yoy"][0]
-    ocf, npt = mats["ocf_ttm"][0], mats["np_ttm"][0]
-    lgf = np.nan_to_num(mats["long_ff_pct"][0], nan=0.0)
-    has_fin = np.isfinite(roe) & np.isfinite(rev) & np.isfinite(net)
-    hi_ok = np.isfinite(ipct)
-
-    div_cand = (
-        has_fin & ((dy >= 3.0) | ((dy >= 2.2) & (dv_pct >= 82.0)))
-        & (roe >= 6.0) & ((ocf > 0.0) | (lgf >= 15.0)) & (lv_pct >= 45.0) & (rev < 25.0) & (net < 30.0)
-    )
-    m_gro = hi_ok & (ipct >= 52.0) & (((rev >= 20.0) & (net >= 0.0)) | ((net >= 25.0) & (rev >= 8.0))) & (roe >= 5.0)
-    rem1 = ~m_gro
-    wh_core = rem1 & hi_ok & (ipct >= 52.0) & (roe >= 15.5) & ((ocf > 0.0) | (npt >= 5e8)) & (net > -20.0) & (dy < 5.2) & (lgf < 25.0)
-    m_div = rem1 & (~wh_core) & div_cand
-    rem2 = rem1 & (~m_div)
-    m_wh = wh_core | (rem2 & hi_ok & (ipct >= 50.0) & (roe >= 10.5) & ((ocf > 0.0) | (npt >= 5e8)) & (net > -25.0))
-    rem3 = rem2 & (~m_wh)
-    m_hot = rem3 & hi_ok & (ipct < 50.0) & ((tr_pct >= 42.0) | (tr_arr >= 0.022))
-
-    out_map: Dict[str, str] = {}
-    for j, c in enumerate(codes):
-        if m_div[j]:
-            out_map[c] = "dividend"
-        elif m_wh[j]:
-            out_map[c] = "whitehorse"
-        elif m_gro[j]:
-            out_map[c] = "growth"
-        elif m_hot[j]:
-            out_map[c] = "hotmoney"
-    return out_map, True
+        return compute_pit_style_pool_map_from_conn(
+            con, sig_d8, raw_bars_by_ts, float_map, names_map, style_norm=style_norm,
+        )
 
 
 def evaluate_candidate_spatial_for_top30(
@@ -232,3 +86,229 @@ def evaluate_candidate_spatial_for_top30(
         "hit_chip": sp["hit_chip"],
         "hit_chip_pure": sp["hit_chip_pure"],
     }
+
+
+_BADGE_TO_STRAT: Dict[str, str] = {"B1": "B1", "B2": "B2", "B3": "B3", "砖": "砖形图", "针": "单针"}
+_STRAT_GROUPS = frozenset(("B1", "B2", "B3", "单针", "砖形图"))
+
+
+def _merge_badges(orig: Any, extra: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    seen: set[str] = set()
+    for b in [*(orig if isinstance(orig, list) else ()), *(extra or ())]:
+        if isinstance(b, dict) and (lbl := str(b.get("label") or "").strip()) and lbl not in seen:
+            seen.add(lbl)
+            out.append(dict(b))
+    return out
+
+
+def enrich_selection_snapshot_doc(
+    doc: Dict[str, Any],
+    *,
+    data_dir: Path,
+    panel_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Strictly causal (`asof <= signal_date`, QFQ) post-enrichment for `selection_latest.json`."""
+    _ = panel_dir
+    if not isinstance(doc, dict) or not isinstance(doc.get("groups"), list):
+        return doc
+    signal_date = str((doc.get("asof") or {}).get("signal_date") or doc.get("date") or "").strip()
+    sig_d8 = norm_d8(signal_date)
+    ddir = Path(data_dir).expanduser().resolve()
+    track_db = ddir / "track_pool.db"
+    if not sig_d8 or not track_db.is_file():
+        return doc
+
+    from tools import selection_top30 as _t30  # noqa: PLC0415
+
+    names_raw = read_json(ddir / "stock_names.json")
+    src_names = names_raw.get("names") if isinstance(names_raw, dict) and isinstance(names_raw.get("names"), dict) else names_raw
+    names_map = {str(k).split(".")[0].zfill(6): str(v) for k, v in (src_names.items() if isinstance(src_names, dict) else ())}
+
+    strats_by_ts: Dict[str, List[str]] = {}
+    name_by_ts: Dict[str, str] = {}
+    for g in doc["groups"]:
+        if not isinstance(g, dict):
+            continue
+        gk = str(g.get("key") or "")
+        for r in (g.get("rows") or ()):
+            if not isinstance(r, dict) or not (ts := str(r.get("code") or "").strip().upper()):
+                continue
+            if r.get("name"):
+                name_by_ts.setdefault(ts, str(r["name"]).strip())
+            acc = strats_by_ts.setdefault(ts, [])
+            if gk in _STRAT_GROUPS and gk not in acc:
+                acc.append(gk)
+            for zs in (*(r.get("zg_strats") or ()), *((r.get("zg") or {}).get("t1") or ())):
+                if (z_s := str(zs or "").strip()) in _STRAT_GROUPS and z_s not in acc:
+                    acc.append(z_s)
+            for bd in (r.get("badges") or ()):
+                if isinstance(bd, dict) and (mapped := _BADGE_TO_STRAT.get(str(bd.get("label") or "").strip())) and mapped not in acc:
+                    acc.append(mapped)
+
+    if not strats_by_ts:
+        return doc
+
+    with contextlib.closing(ro_connect(track_db)) as con:
+        tbls = {str(r[0]) for r in con.execute("SELECT name FROM sqlite_master WHERE type='table' OR type='view'")}
+        if "kline" not in tbls:
+            return doc
+        has_factor = "factor" in tbls
+        float_map: Dict[str, float] = {}
+        if "float_anchor" in tbls:
+            fa_cols = {str(r[1]) for r in con.execute("PRAGMA table_info(float_anchor)")}
+            if (fa_key := ("ts_code" if "ts_code" in fa_cols else ("code" if "code" in fa_cols else None))) and "float_shares" in fa_cols:
+                float_map = {str(c).split(".")[0].zfill(6): float(sh) for c, sh in con.execute(f"SELECT {fa_key}, float_shares FROM float_anchor") if sh is not None and float(sh) > 0}
+        d_rows = [str(r[0]) for r in con.execute("SELECT DISTINCT trade_date FROM kline WHERE trade_date<=? ORDER BY trade_date DESC LIMIT 265", (sig_d8,))]
+        if not d_rows:
+            return doc
+        d30, d265 = d_rows[min(29, len(d_rows) - 1)], d_rows[-1]
+        uni_bars: Dict[str, List[Dict[str, Any]]] = {}
+        for ts, td, o, h, l, c, v in con.execute(
+            "SELECT ts_code, trade_date, open, high, low, close, vol FROM kline WHERE trade_date>=? AND trade_date<=? ORDER BY ts_code, trade_date",
+            (d30, sig_d8),
+        ):
+            if c is not None and v is not None:
+                cr = float(c)
+                uni_bars.setdefault(str(ts).upper(), []).append({
+                    "trade_date": str(td), "raw_open": float(o if o is not None else cr),
+                    "raw_high": float(h if h is not None else cr), "raw_low": float(l if l is not None else cr),
+                    "raw_close": cr, "vol": float(v),
+                })
+
+        k_cols = {str(r[1]) for r in con.execute("PRAGMA table_info(kline)")}
+        amt_expr = "k.amount" if ("amount" in k_cols and has_factor) else ("amount" if "amount" in k_cols else "0.0")
+        hit_codes = sorted(strats_by_ts)
+        hit_bars: Dict[str, List[Dict[str, Any]]] = {}
+        for i0 in range(0, len(hit_codes), 400):
+            sub_c = hit_codes[i0 : i0 + 400]
+            ph = ",".join("?" for _ in sub_c)
+            sql = (
+                f"SELECT k.ts_code, k.trade_date, k.open, k.high, k.low, k.close, k.vol, {amt_expr}, f.qfq_scale, f.qfq_offset "
+                f"FROM kline k LEFT JOIN factor f ON f.ts_code=k.ts_code AND f.trade_date=k.trade_date "
+                f"WHERE k.ts_code IN ({ph}) AND k.trade_date>=? AND k.trade_date<=? ORDER BY k.ts_code, k.trade_date"
+                if has_factor else
+                f"SELECT ts_code, trade_date, open, high, low, close, vol, {amt_expr}, 1.0, 0.0 "
+                f"FROM kline WHERE ts_code IN ({ph}) AND trade_date>=? AND trade_date<=? ORDER BY ts_code, trade_date"
+            )
+            for ts, td, o, h, l, c, v, amt, sc, off in con.execute(sql, (*sub_c, d265, sig_d8)):
+                if c is not None and v is not None:
+                    ts_u, cr = str(ts).upper(), float(c)
+                    hit_bars.setdefault(ts_u, []).append({
+                        "trade_date": str(td), "raw_open": float(o if o is not None else cr),
+                        "raw_high": float(h if h is not None else cr), "raw_low": float(l if l is not None else cr),
+                        "raw_close": cr, "vol": float(v), "amount": float(amt or 0.0),
+                        "qfq_scale": 1.0 if sc is None else float(sc), "qfq_offset": 0.0 if off is None else float(off),
+                        "float_shares": float_map.get(ts_u.split(".")[0].zfill(6), 0.0),
+                    })
+
+    style_pool_map, style_ready = load_pit_style_pool_map(ddir, signal_date, uni_bars, float_map, names_map)
+    amv_state = str((doc.get("amv_regime") or {}).get("state") or "")
+    if not amv_state:
+        for g0 in doc["groups"]:
+            if isinstance(g0, dict) and g0.get("key") == "精选Top30" and isinstance(tm0 := g0.get("top30_meta"), dict):
+                amv_state = str(tm0.get("amv_state3") or tm0.get("state") or "")
+                break
+    if not amv_state and panel_dir is not None:
+        if isinstance(rdoc := read_json(Path(panel_dir) / "amv_regime_latest.json"), dict):
+            rd8 = norm_d8(rdoc.get("date") or rdoc.get("asof"))
+            if not rd8 or rd8 <= sig_d8:
+                amv_state = str(rdoc.get("state") or "")
+    state3 = _t30.normalize_amv_state3(amv_state)
+    breadth_l2 = _t30.compute_l2_breadth_pit(ddir, signal_date)
+
+    sp_by_ts: Dict[str, Dict[str, Any]] = {}
+    for ts, strats in strats_by_ts.items():
+        if not strats or ts.endswith(".BJ") or ts not in hit_bars:
+            continue
+        c6 = ts.split(".")[0].zfill(6)
+        nm = name_by_ts.get(ts) or names_map.get(c6) or c6
+        if "ST" in nm.replace(" ", "").upper() or "退" in nm:
+            continue
+        sp_by_ts[ts] = evaluate_candidate_spatial_for_top30(
+            hit_bars[ts], signal_date=signal_date, code=ts, eligible_strats=strats,
+            style_pool=style_pool_map.get(ts, ""), state3=state3, breadth_l2=breadth_l2,
+        )
+
+    vetoed_top30_map: Dict[str, Dict[str, Any]] = {}
+    spatial_vetoed_watch: List[Dict[str, Any]] = []
+    for g in doc["groups"]:
+        if not isinstance(g, dict) or g.get("key") != "精选Top30":
+            continue
+        kept_t30: List[Dict[str, Any]] = []
+        for r in (g.get("rows") or ()):
+            if not isinstance(r, dict):
+                continue
+            ts = str(r.get("code") or "").strip().upper()
+            c6 = ts.split(".")[0].zfill(6)
+            nm = str(r.get("name") or name_by_ts.get(ts) or names_map.get(c6) or c6).strip()
+            t30_strats = [str(s) for s in (r.get("zg_strats") or r.get("top30_strats") or strats_by_ts.get(ts) or ()) if s]
+            sp_t30 = (
+                evaluate_candidate_spatial_for_top30(
+                    hit_bars[ts], signal_date=signal_date, code=ts, eligible_strats=t30_strats,
+                    style_pool=style_pool_map.get(ts, ""), state3=state3, breadth_l2=breadth_l2,
+                )
+                if (t30_strats and ts in hit_bars and not ts.endswith(".BJ"))
+                else sp_by_ts.get(ts)
+            )
+            if sp_t30 and sp_t30.get("vetoed"):
+                vetoed_top30_map[ts] = sp_t30
+                spatial_vetoed_watch.append({
+                    "code": ts, "name": nm, "capsule": f"{nm} {ts}",
+                    "veto_code": sp_t30["veto_code"], "veto_badge": sp_t30["veto_badge"],
+                    "reason": sp_t30["veto_reason"], "strats": t30_strats, "style_pool": sp_t30["style_pool"],
+                })
+                continue
+            if sp_t30 is not None:
+                r["spatial_resonance"] = sp_t30
+                if sp_t30.get("badges"):
+                    r["badges"] = _merge_badges(r.get("badges"), sp_t30["badges"])
+            kept_t30.append(r)
+        for idx, r in enumerate(kept_t30, 1):
+            r["zg_rank"] = idx
+        g["rows"] = kept_t30
+        g["count"] = len(kept_t30)
+        meta0 = dict(g.get("top30_meta") or {})
+        t1_cnt = sum(1 for r in kept_t30 if int(r.get("zg_tier") or 1) == 1)
+        t2_cnt = sum(1 for r in kept_t30 if int(r.get("zg_tier") or 1) == 2)
+        meta0.update({
+            "tier1": t1_cnt, "tier2": t2_cnt, "cap": int(meta0.get("cap") or 30), "mcap_min": int(meta0.get("mcap_min") or 40),
+            "weights": "4d_continuous_v2_spatial", "amv_state3": state3, "breadth_l2": breadth_l2,
+            "style_pit_ready": bool(style_ready),
+            "spatial_boosted_count": sum(1 for r in kept_t30 if float(((r.get("spatial_resonance") or {}).get("bonus")) or 0.0) > 0.0),
+            "spatial_vetoed_count": len(spatial_vetoed_watch),
+            "spatial_vetoed_watch": spatial_vetoed_watch[:12],
+        })
+        g["top30_meta"] = meta0
+
+    for g in doc["groups"]:
+        if not isinstance(g, dict) or g.get("key") == "精选Top30":
+            continue
+        for r in (g.get("rows") or ()):
+            if not isinstance(r, dict):
+                continue
+            ts = str(r.get("code") or "").strip().upper()
+            sp_dec = vetoed_top30_map.get(ts) or sp_by_ts.get(ts)
+            if sp_dec is None:
+                continue
+            r["spatial_resonance"] = sp_dec
+            if sp_dec.get("vetoed"):
+                r["zg_tier"] = 2
+                clean_rsn = clean_spatial_tip(sp_dec["veto_reason"])
+                r["badges"] = _merge_badges(r.get("badges"), [{"label": sp_dec["veto_badge"], "cls": "w", "desc": clean_rsn}])
+                if r.get("zg_buy_hint") and "【降级观察】" not in str(r["zg_buy_hint"]):
+                    r["zg_buy_hint"] = f"【降级观察】{clean_rsn} ｜ {r['zg_buy_hint']}"
+            elif sp_dec.get("badges"):
+                r["badges"] = _merge_badges(r.get("badges"), sp_dec["badges"])
+
+    if isinstance(doc.get("stats"), dict) and doc["groups"] and isinstance(doc["groups"][0], dict):
+        doc["stats"]["scored"] = sum(1 for r in (doc["groups"][0].get("rows") or ()) if isinstance(r, dict) and r.get("score"))
+    return doc
+
+
+__all__ = [
+    "load_pit_style_pool_map",
+    "evaluate_candidate_spatial_for_top30",
+    "enrich_selection_snapshot_doc",
+    "summarize_spatial_micro_badge",
+]

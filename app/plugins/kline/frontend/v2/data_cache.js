@@ -74,7 +74,7 @@ export function computeVolDiff(todaySeries, baseInput) {
 }
 
 const TTL_STATIC = { vol_baseline: [43200000, 86400000], f10: [3600000, 7200000], f10_ov: [3600000, 7200000], val_cross: [600000, 1800000], xdxr: [3600000, 7200000], score: [300000, 900000], batch_scores: [300000, 900000], dna: [600000, 1800000] };
-const TTL_DYN = { tianyan: [[30000, 120000], [1800000, 3600000]], quote5: [[2000, 8000], [300000, 900000]], intraday: [[3000, 15000], [600000, 1800000]], batch_quotes: [[5000, 20000], [120000, 600000]], vp: [[10000, 30000], [600000, 1800000]], ticks: [[10000, 30000], [600000, 1800000]], trades: [[30000, 120000], [300000, 900000]], intraday_multi: [[60000, 300000], [1800000, 3600000]] };
+const TTL_DYN = { tianyan: [[30000, 120000], [1800000, 3600000]], spatial: [[15000, 60000], [300000, 900000]], quote5: [[2000, 8000], [300000, 900000]], intraday: [[3000, 15000], [600000, 1800000]], batch_quotes: [[5000, 20000], [120000, 600000]], vp: [[10000, 30000], [600000, 1800000]], ticks: [[10000, 30000], [600000, 1800000]], trades: [[30000, 120000], [300000, 900000]], intraday_multi: [[60000, 300000], [1800000, 3600000]] };
 const ttlSpec = (kind, trading, immutable) => { const p = immutable ? [3600000, 7200000] : (TTL_STATIC[kind] || (TTL_DYN[kind] ? TTL_DYN[kind][trading ? 0 : 1] : (trading ? [15000, 120000] : [300000, 1800000]))); return { ttl: p[0], stale: p[1] }; };
 const abortErr = () => Object.assign(new Error('Aborted'), { name: 'AbortError' });
 const LIVE_PREFIXES = ['intraday|', 'quote5|', 'batch_quotes|', 'vp|', 'ticks|', 'trades|', 'tianyan|'];
@@ -187,7 +187,7 @@ export function createDataCache(fetchFn, cfg) {
       getCandle(c, p, co)?.catch(() => {});
     });
   }
-  const isLiveKey = (k) => LIVE_PREFIXES.some((p) => k.startsWith(p)) || (k.startsWith('candle|') && !k.split('|')[4]);
+  const isLiveKey = (k) => LIVE_PREFIXES.some((p) => k.startsWith(p)) || (k.startsWith('candle|') && !k.split('|')[4]) || (k.startsWith('spatial|') && !k.split('|')[2]);
   const matchesCode = (k, e, tag, tag6) => (e && (e.code === tag || e.code === tag6)) || k.includes(`|${tag}`);
   const invalidate = (code) => { if (!code) { lru.clear(); return; } const tag = normCodeKey(code), tag6 = tag.slice(0, 6); for (const k of [...lru.keys()]) if (matchesCode(k, lru.get(k), tag, tag6)) lru.delete(k); };
   const invalidateLive = (code) => { const tag = code ? normCodeKey(code) : '', tag6 = tag.slice(0, 6); for (const k of [...lru.keys()]) if (isLiveKey(k) && (!tag || k.startsWith('batch_quotes|') || matchesCode(k, lru.get(k), tag, tag6))) lru.delete(k); };
@@ -203,6 +203,7 @@ export function createDataCache(fetchFn, cfg) {
     getXdxr: simpleGet('xdxr', (c) => `/api/kline/${enc(c)}/xdxr`),
     getDna: (code, o) => { const c = normCodeKey(code), inc5m = (o?.include5m || o?.include_5m) ? 1 : 0; return isStockCode(c) ? runCached(`dna|${c}|${inc5m}`, c, 'dna', (sig) => fetchJson(`/api/p/kline/dna/${enc(c)}?include_5m=${inc5m}`, sig), o) : Promise.resolve(null); },
     getTianyan: (code, o) => { const c = normCodeKey(code), rec = Math.max(700, Math.min(1400, Number(o?.records) || 700)); return runCached(`tianyan|${c}|${rec}`, c, 'tianyan', (sig) => fetchJson(`/api/p/kline/tianyan/${enc(c)}?records=${rec}${(o?.force && !o?.softLive) ? '&refresh=1' : ''}`, sig), o); },
+    getSpatial: (code, o) => { const c = normCodeKey(code), d8 = d8Of(o?.asof); return isStockCode(c) ? runCached(`spatial|${c}|${d8}`, c, 'spatial', (sig) => fetchJson(`/api/p/kline/spatial/${enc(c)}${d8 ? `?asof=${enc(d8)}` : ''}`, sig), { ...o, immutable: !!d8 }) : Promise.resolve(null); },
     getPerfectChart: (code, o) => { const c = normCodeKey(code); return isStockCode(c) ? runCached(`pc|${c.slice(0, 6)}`, c, 'score', (sig) => fetchJson(`/api/p/perfect_chart/detail?code=${enc(c.slice(0, 6))}`, sig), o) : Promise.resolve(null); },
     getTrades: (code, o) => { const c = normCodeKey(code); if (!c || isTiIndex(c)) return Promise.resolve({ points: [], cost: { paper: null, live: null } }); const days = Math.max(1, Number(o?.days || 60)); return runCached(`trades|${c}|${days}`, c, 'trades', (sig) => fetchJson(`/api/trades/${enc(c)}?days=${days}`, sig), o); },
     getScore, getBatchScores, getBatchQuotes, prefetchNeighbors, prefetchAround: prefetchNeighbors, invalidate, invalidateLive, clearCode: invalidate, abortScope,

@@ -213,7 +213,8 @@ def _build_watchlist(ctx: Any, mode: str = "", owner: Any = None) -> Dict[str, A
             sector["true_cluster"] = st_ml["true_cluster"]
         bull_n += int(regime in ("多", "偏多"))
         st_rb = rb_map.get(code6) if isinstance(rb_map, dict) else None
-        out.append({**base_row, "quote": quote, "quote_source": qsrc, "regime": regime, "sector": sector, "div": _enrich._stock_div(ctx, code6, owner=owner), "flow": _enrich._stock_flow(ctx, code6, owner=owner), "badges": _enrich._stock_badges(ctx, ts, code6, owner=owner), **({"risk_badge": st_rb} if isinstance(st_rb, dict) else {})})
+        st_sp = _enrich._stock_spatial_badge(ctx, ts, code6, owner=owner)
+        out.append({**base_row, "quote": quote, "quote_source": qsrc, "regime": regime, "sector": sector, "div": _enrich._stock_div(ctx, code6, owner=owner), "flow": _enrich._stock_flow(ctx, code6, owner=owner), "badges": _enrich._stock_badges(ctx, ts, code6, owner=owner), **({"risk_badge": st_rb} if isinstance(st_rb, dict) else {}), **({"spatial_badge": st_sp} if isinstance(st_sp, dict) and st_sp.get("active") else {})})
     sec_quotes, sec_live_pct, sec_live_date = {it["code"]: _enrich._sector_quote(ctx, it["code"], owner=owner) for it in sectors}, {}, ""
     if sectors and (has_live_hub or callable(getattr(facade, "live_snapshot", None))) and (ov := [it["code"] for it in sectors if should_overlay(ctx, (sec_quotes.get(it["code"]) or {}).get("date"), now=cur_now)[0]]):
         sec_live_pct, sec_live_date = _live_sector_pct_for(ctx, ov, owner=owner)

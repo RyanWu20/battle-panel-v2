@@ -11,6 +11,7 @@ Shared read-only math kernel for `tools/selection_top30.py` and `app/plugins/fac
 from __future__ import annotations
 
 import math
+import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -517,27 +518,27 @@ def evaluate_top30_spatial_decision(
         # GO-1: B2 static channel lower rail OR pure single-dim chip peak (outside growth pool where GO-3 governs)
         if "B2" in sset and pool != "growth":
             if sp.get("hit_chan_lower"):
-                candidates.append((5.0, "GO-1", {"label": "★通道底起爆", "cls": "r", "desc": "GO-1：B2 紧贴平行/上升通道下轨静态缓冲带起跳（+5分）"}))
+                candidates.append((5.0, "GO-1", {"label": "★通道底起爆", "cls": "r", "desc": "B2 紧贴平行/上升通道下轨静态缓冲带起跳"}))
             elif sp.get("hit_chip_pure"):
-                candidates.append((5.0, "GO-1", {"label": "★筹码峰起爆", "cls": "r", "desc": "GO-1：B2 纯单维120日筹码主峰静态托底起跳（+5分）"}))
+                candidates.append((5.0, "GO-1", {"label": "★筹码峰起爆", "cls": "r", "desc": "B2 纯单维120日筹码主峰静态托底起跳"}))
 
         # GO-2: Whitehorse resonance home (incl. dividend x chip_peak) on B1 / B2 / 砖形图
         has_core3 = bool(sset & {"B1", "B2", "砖形图"})
         if has_core3 and (pool == "whitehorse" or (pool == "dividend" and sp.get("hit_chip"))):
             if grp == "G3":
                 lbl = "★白马双共振" if pool == "whitehorse" else "★红利双共振"
-                candidates.append((6.0, "GO-2", {"label": lbl, "cls": "r", "desc": f"GO-2：{lbl[1:]}（骨架下沿×120日筹码主峰同踩，+6分）"}))
+                candidates.append((6.0, "GO-2", {"label": lbl, "cls": "r", "desc": f"{lbl[1:]}（骨架下沿×120日筹码主峰同踩）"}))
             elif grp == "G1_SINGLE":
                 lbl = "★白马共振" if pool == "whitehorse" else "★红利筹码峰"
-                candidates.append((3.0, "GO-2", {"label": lbl, "cls": "q", "desc": f"GO-2：{lbl[1:]}单维静态空间支撑共振（+3分）"}))
+                candidates.append((3.0, "GO-2", {"label": lbl, "cls": "q", "desc": f"{lbl[1:]}单维静态空间支撑共振"}))
 
         # GO-3: Institutional Growth ONLY for B2 x chip_peak (CUT-3: fast/slow MA get 0!)
         if pool == "growth" and "B2" in sset and sp.get("hit_chip") and grp in ("G3", "G1_SINGLE"):
-            candidates.append((3.0, "GO-3", {"label": "★成长筹码峰", "cls": "q", "desc": "GO-3：机构成长池 B2 命中120日筹码主峰静态托底（+3分）"}))
+            candidates.append((3.0, "GO-3", {"label": "★成长筹码峰", "cls": "q", "desc": "机构成长池 B2 命中120日筹码主峰静态托底"}))
 
         # GO-4: Full-pool Brick x G3 dual resonance low-DD stabilizer
         if "砖形图" in sset and grp == "G3":
-            candidates.append((3.0, "GO-4", {"label": "★双轨筹码托底", "cls": "p", "desc": "GO-4：砖形图命中 G3 骨架×筹码双重强共振稳回撤底仓（+3分）"}))
+            candidates.append((3.0, "GO-4", {"label": "★双轨筹码托底", "cls": "p", "desc": "砖形图命中骨架×筹码双重强共振稳回撤底仓"}))
 
     bonus = min(6.0, max((c[0] for c in candidates), default=0.0))
     seen_lbl: set[str] = set()
@@ -552,3 +553,36 @@ def evaluate_top30_spatial_decision(
         "bonus": round(bonus, 2), "go_rules": go_rules, "badges": badges,
         "group": grp, "style_pool": pool,
     }
+
+
+def clean_spatial_tip(raw: Any) -> str:
+    """Strip internal rule codes (`GO-x`/`VETO-x`/`G2`/`G3`/`G4`/`+x分`) into zero-chatter trader language."""
+    tip = re.sub(r"(?:VETO|GO)-\d+[：:]\s*", "", str(raw or ""))
+    tip = tip.replace("处于 G2 ", "处于").replace("（命中 G4 负共振陷阱）", "").replace("命中 G3 ", "命中").replace("精选Top30", "精选池")
+    tip = re.sub(r"\bG[1-4](?:_SINGLE)?\s*", "", tip)
+    return re.sub(r"[，,]\s*\+\d+(?:\.\d+)?分", "", re.sub(r"（\+\d+(?:\.\d+)?分）", "", tip)).strip()
+
+
+def summarize_spatial_micro_badge(sp_dec: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Format SSOT spatial resonance decision into a single zero-chatter UI micro-badge (or None when neutral)."""
+    if not isinstance(sp_dec, dict):
+        return None
+    if sp_dec.get("vetoed") and (v_lbl := str(sp_dec.get("veto_badge") or "").strip()):
+        tip = clean_spatial_tip(sp_dec.get("veto_reason") or v_lbl)
+        return {"active": True, "kind": "veto", "tone": "warn", "cls": "w", "label": v_lbl, "tip": tip, "bonus": 0.0}
+    badges = sp_dec.get("badges")
+    if isinstance(badges, list) and badges and isinstance(b0 := badges[0], dict):
+        if lbl := str(b0.get("label") or "").strip():
+            tip = clean_spatial_tip(b0.get("desc") or lbl)
+            anchors = [
+                *( [f"下沿 {float(sp_dec['lower_rail']):.2f}"] if _is_fin_pos(sp_dec.get("lower_rail")) else [] ),
+                *( [f"筹码峰 {float(sp_dec['chip_peak']):.2f}"] if _is_fin_pos(sp_dec.get("chip_peak")) else [] ),
+            ]
+            if anchors:
+                tip = f"{tip} · {' / '.join(anchors)}"
+            bonus = float(sp_dec.get("bonus") or 0.0)
+            return {
+                "active": True, "kind": "boost", "tone": "up" if bonus >= 5.0 else "accent",
+                "cls": str(b0.get("cls") or "q"), "label": lbl, "tip": tip, "bonus": round(bonus, 2),
+            }
+    return None

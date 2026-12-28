@@ -444,13 +444,15 @@ def build_skeleton(
     mode: str = "auto",
     lookback: int = 60,
     include_series: bool = False,
+    asof: Optional[str] = None,
 ) -> Dict[str, Any]:
     p = str(period or "d").strip().lower()
     p = p if p in _C.KLINE_PERIODS else "d"
     lim, lb = max(120, min(500, int(limit or 320))), max(30, min(120, int(lookback or 60)))
     norm_mode = mode if mode in ("auto", "ma_only", "box_channel") else "auto"
+    req_d8 = _C._d8(asof)
     sim_replay, sim_scope, q = _C._is_sim_replay(ctx), _C._sim_scope(ctx, "stream"), getattr(ctx, "quotes", None)
-    cache_key = (id(ctx), id(q), str(ts_code).strip().upper(), p, lim, norm_mode, lb, bool(include_series), sim_scope)
+    cache_key = (id(ctx), id(q), str(ts_code).strip().upper(), p, lim, norm_mode, lb, bool(include_series), req_d8, sim_scope)
     if (hit := _C._ttl_get(_SKEL_CACHE, _SKEL_CACHE_LOCK, cache_key, ctx, q)) is not None:
         return hit
 
@@ -463,9 +465,13 @@ def build_skeleton(
             bdoc = _D.build_bars(ctx, ts_code, lim, "qfq")
             raw_bars, canon_code, source = list(bdoc.get("bars") or []), str(bdoc.get("code") or canon_code), str(bdoc.get("source") or "bars")
 
-    if sim_replay and raw_bars:
-        sim_c = _C._sim_context(ctx)
-        cut_d8 = _C._d8(getattr(sim_c, "as_of_date", "")) or _C._d8(getattr(sim_c, "daily_watermark", ""))
+    if (sim_replay or len(req_d8) == 8) and raw_bars:
+        if sim_replay:
+            sim_c = _C._sim_context(ctx)
+            sim_d8 = _C._d8(getattr(sim_c, "as_of_date", "")) or _C._d8(getattr(sim_c, "daily_watermark", ""))
+            cut_d8 = (min(req_d8, sim_d8) if len(req_d8) == 8 else sim_d8) if len(sim_d8) == 8 else ""
+        else:
+            cut_d8 = req_d8
         raw_bars = [
             b for b in raw_bars
             if isinstance(b, dict)

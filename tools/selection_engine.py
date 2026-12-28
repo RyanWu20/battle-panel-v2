@@ -12,6 +12,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.lib.indicators import yellow_white_lines  # noqa: E402
+from app.shared.spatial_resonance_pit import clean_spatial_tip  # noqa: E402
 from tools import selection_hygiene as hyg_mod  # noqa: E402
 from tools import selection_public_core as pub  # noqa: E402
 from tools import selection_top30 as t30_mod  # noqa: E402
@@ -464,7 +465,7 @@ def build_selection_snapshot(
                 row_base["spatial_resonance"] = sp_dec
                 if sp_dec.get("vetoed"):
                     row_base["zg_tier"] = 2
-                    row_base["badges"] = list(badges) + [{"label": sp_dec["veto_badge"], "cls": "w", "desc": sp_dec["veto_reason"]}]
+                    row_base["badges"] = list(badges) + [{"label": sp_dec["veto_badge"], "cls": "w", "desc": clean_spatial_tip(sp_dec["veto_reason"])}]
                     row_base["zg_buy_hint"] = f"【降级观察】{sp_dec['veto_reason']} ｜ {row_base['zg_buy_hint']}"
                     spatial_vetoed_watch.append({"code": ts_code, "name": nm, "capsule": f"{nm} {ts_code}", "veto_code": sp_dec["veto_code"], "veto_badge": sp_dec["veto_badge"], "reason": sp_dec["veto_reason"], "strats": elig_strats, "style_pool": sp_dec["style_pool"]})
                 else:
@@ -488,6 +489,21 @@ def build_selection_snapshot(
                             **({"pc_match": {"score": pc_val, "grade": pc_grade, "strat": pc_strat}} if pc_val is not None else {}),
                         },
                     ))
+            elif not ts_code.endswith(".BJ") and not is_st and (bg_strats := [g for g in (ev.get("groups_hit") or ()) if g in ("B1", "B2", "砖形图")]):
+                raw_seq = raw_bars_by_ts[ts_code]
+                if lb is not None and raw_seq:
+                    lb_amt = float(lb[7]) if (len(lb) > 7 and lb[7] is not None) else (float(raw_seq[-1].get("amount") or 0.0) if raw_seq[-1]["trade_date"] == lb[0] else 0.0)
+                    lb_raw = {"trade_date": lb[0], "raw_open": lb[1], "raw_high": lb[2], "raw_low": lb[3], "raw_close": lb[6], "vol": lb[5], "amount": lb_amt, "qfq_scale": 1.0, "qfq_offset": 0.0, "float_shares": sh}
+                    raw_seq = (list(raw_seq[:-1]) + [lb_raw]) if raw_seq[-1]["trade_date"] == lb[0] else (list(raw_seq) + [lb_raw])
+                sp_bg = t30_mod.evaluate_candidate_spatial_for_top30(
+                    raw_seq, signal_date=signal_date, code=ts_code, eligible_strats=bg_strats,
+                    style_pool=style_pool_map.get(ts_code, ""), state3=state3, breadth_l2=breadth_l2,
+                )
+                row_base["spatial_resonance"] = sp_bg
+                if sp_bg.get("vetoed"):
+                    row_base["badges"] = list(badges) + [{"label": sp_bg["veto_badge"], "cls": "w", "desc": clean_spatial_tip(sp_bg["veto_reason"])}]
+                elif sp_bg.get("badges"):
+                    row_base["badges"] = list(badges) + list(sp_bg["badges"])
         all_hits.append(row_base)
         hit_groups_seen: List[str] = []
         for s in ev["sigs"]:

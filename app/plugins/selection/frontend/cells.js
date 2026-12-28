@@ -179,10 +179,19 @@ export function attachScoreRows(d, sc) {
   for (const g of ((d && d.groups) || [])) fill(g.rows);
   fill(((d && d.leader_pullback_watch) || {}).rows);
 }
+export const cleanSpatialText = (raw) => String(raw || '')
+  .replace(/(?:VETO|GO)-\d+[：:]\s*/g, '')
+  .replace(/处于\s*G2\s*/g, '处于')
+  .replace(/（命中\s*G4\s*负共振陷阱）/g, '')
+  .replace(/命中\s*G3\s*/g, '命中')
+  .replace(/\bG[1-4](?:_SINGLE)?\s*/g, '')
+  .replace(/（\+\d+(?:\.\d+)?分）|[，,]\s*\+\d+(?:\.\d+)?分/g, '')
+  .replace(/精选Top30/g, '精选池')
+  .trim();
 export function hitBadges(r) {
   const seen = new Set(), list = [], push = (b) => { if (b && b.label && !seen.has(b.label)) { seen.add(b.label); list.push(b); } };
   push(r.badge); (r.badges || []).forEach(push);
-  return list.length ? list.map((b) => `<span class="sel-sg ${esc(b.cls)}" title="${esc(b.desc || '')}">${esc(b.label)}</span>`).join('') : '<span class="mut">—</span>';
+  return list.length ? list.map((b) => `<span class="sel-sg ${esc(b.cls)}" title="${esc(cleanSpatialText(b.desc || ''))}">${esc(b.label)}</span>`).join('') : '<span class="mut">—</span>';
 }
 export function roleBadge(r) {
   const role = r && r.role, k = role && (role.k || role.key);
@@ -194,7 +203,7 @@ export function zgTags(r) {
   if (!r) return '';
   const sp = r.spatial_resonance;
   const tierTag = (sp && sp.vetoed)
-    ? `<span class="sel-zg gap" title="${esc(sp.veto_reason || '空间负共振否决，移出精选Top30降为观察')}">降观察</span>`
+    ? `<span class="sel-zg gap" title="${esc(cleanSpatialText(sp.veto_reason || '空间负共振否决，移出精选池降为观察'))}">降观察</span>`
     : (r.zg_tier === 1 ? '<span class="sel-zg t1" title="第一档精纯池：通过统一排雷(反向重炮/派发冷却/惯犯蜈蚣/高位天量/重套牢) + 真N型结构与干净度校验">精纯</span>'
       : (r.zg_tier === 2 ? '<span class="sel-zg t2" title="第二档防空池补位：已剔除死鱼/大银行/高位蜈蚣出货/蜈蚣做T/反向重炮/60日翻倍/下跌废砖（含未达精纯或跑输U40均值降级）">补位</span>' : ''));
   return tierTag + (r.zg && r.zg.wb ? '<span class="sel-zg wb" title="周线多头参考标签（仅展示，不作硬门槛）">周多</span>' : '');
@@ -255,8 +264,8 @@ export function hintTip(r, S) {
   if (trap) parts.push(`⚠ 好看的陷阱：纯量价形态匹配度 ${trap.score.toFixed(1)}%，但触发 v6 硬排雷红灯（${trap.reasons.join('、')}），严防高位出货/恶庄陷阱`);
   if (r && r.spatial_resonance) {
     const sp = r.spatial_resonance;
-    if (sp.vetoed && sp.veto_reason) parts.push(sp.veto_reason);
-    else if (Number(sp.bonus) > 0) parts.push(`空间共振加分 +${Number(sp.bonus).toFixed(0)}分（${(sp.badges || []).map((b) => b.label).join(' / ') || sp.group}）`);
+    if (sp.vetoed && sp.veto_reason) parts.push(cleanSpatialText(sp.veto_reason));
+    else if (Number(sp.bonus) > 0) parts.push(`空间共振（${(sp.badges || []).map((b) => b.label).join(' / ') || '骨架筹码共振'}）`);
   }
   if (h) { if (h[4]) parts.push(h[4]); if (h[7] != null) parts.push(`板块核心分 ${Number(h[7]).toFixed(1)}${h[8] ? `（板块第${h[8]}名）` : ''}`); }
   if (r && r.structure_type) {

@@ -177,6 +177,7 @@ def test_no_new_backend_routes():
         "/tianyan/{ts_code}",
         "/overview/{ts_code}",
         "/skeleton/{ts_code}",
+        "/spatial/{ts_code}",
         "/custom_indicators",
         "/custom_indicators/delete",
     }, paths

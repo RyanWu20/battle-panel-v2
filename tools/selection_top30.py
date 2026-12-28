@@ -18,6 +18,7 @@ import datetime as dt
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from app.shared.spatial_style_pit import compute_l2_breadth_from_conn
 from tools._common import read_json, ro_connect
 from tools.selection_hygiene import is_20cm_code
 from tools.selection_spatial import evaluate_candidate_spatial_for_top30, load_pit_style_pool_map
@@ -63,46 +64,10 @@ def compute_l2_breadth_pit(data_dir: Path, signal_date: str) -> Optional[float]:
     amv_db = Path(data_dir) / "amv_board.db"
     if not d8 or not amv_db.is_file():
         return None
-    d_end = dt.date(int(d8[:4]), int(d8[4:6]), int(d8[6:8]))
-    d_start_s = (d_end - dt.timedelta(days=65)).strftime("%Y-%m-%d")
-    d_end_s = d_end.strftime("%Y-%m-%d")
-    try:
+    with contextlib.suppress(Exception):
         with contextlib.closing(ro_connect(amv_db)) as con:
-            tbls = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            if "sector_daily" not in tbls:
-                return None
-            excl = (
-                {str(r[0]) for r in con.execute("SELECT code FROM sector_meta WHERE COALESCE(exclude, 0)=1")}
-                if "sector_meta" in tbls else set()
-            )
-            # 严格先筛 date 范围以命中 PRIMARY KEY(date, level, code)
-            rows = con.execute(
-                "SELECT code, date, amv FROM sector_daily WHERE date>=? AND date<=? AND level='L2' AND amv IS NOT NULL ORDER BY code, date",
-                (d_start_s, d_end_s),
-            ).fetchall()
-    except Exception:  # noqa: BLE001
-        return None
-    if not rows:
-        return None
-    by_code: Dict[str, List[Tuple[str, float]]] = defaultdict(list)
-    last_d = ""
-    for code, ds, amv_v in rows:
-        cs = str(code)
-        if cs not in excl:
-            ds_s = str(ds)[:10]
-            by_code[cs].append((ds_s, float(amv_v)))
-            if ds_s > last_d:
-                last_d = ds_s
-    if not last_d:
-        return None
-    bull = tot = 0
-    for seq in by_code.values():
-        if len(seq) >= 10 and seq[-1][0] == last_d:
-            tot += 1
-            ma10 = sum(x[1] for x in seq[-10:]) / 10.0
-            if seq[-1][1] >= ma10:
-                bull += 1
-    return round(bull / float(tot), 4) if tot >= 10 else None
+            return compute_l2_breadth_from_conn(con, d8)
+    return None
 
 
 def load_pit_perfect_chart_map(out_dir: Path, signal_date: str) -> Tuple[Dict[str, Dict[str, Any]], str, bool]:

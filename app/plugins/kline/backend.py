@@ -7,14 +7,14 @@ from typing import Any, Dict, Optional, Sequence, Tuple
 from fastapi import APIRouter, Body, Query
 from app.shared.plugin_kit import load_sibling_module
 
-_C, _D, _SP, _I, _Q, _f10, _OV, _DNA, _TY, _SK, _OD, _CI, _root_routes = (load_sibling_module(__file__, __package__ or "", "kline", n) for n in ("common", "daily", "sparks", "intraday", "quote5", "f10", "overview", "dna", "tianyan", "skeleton", "oracle_deck", "custom_indicators", "root_routes"))
+_C, _D, _SP, _I, _Q, _f10, _OV, _DNA, _TY, _SK, _SB, _OD, _CI, _root_routes = (load_sibling_module(__file__, __package__ or "", "kline", n) for n in ("common", "daily", "sparks", "intraday", "quote5", "f10", "overview", "dna", "tianyan", "skeleton", "spatial_badge", "oracle_deck", "custom_indicators", "root_routes"))
 _sparks_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 AMV_DB, MAX_LIMIT, REGIME_LIB, NOTICE = _C.AMV_DB, _D.MAX_PLUGIN_LIMIT, _C.REGIME_LIB, _D.PLUGIN_NOTICE
 _yellow_white, _avg_price, _intraday_slots = _C._yellow_white, _I._avg_price, _C._slots
 _recent_ticks, _fmt_hhmmss, _elapsed_minutes = _Q._recent_ticks, _Q._fmt_hhmmss, _Q._elapsed_minutes
 _INTRADAY_CACHE_VER = 2
 build_bars, build_bg, build_intraday_multi = _D.build_bars, _D.build_bg, _I.build_intraday_multi_plugin
-build_dna, build_tianyan, build_overview, build_skeleton, register_root = _DNA.build_dna, _TY.build_tianyan, _OV.build_overview, _SK.build_skeleton, _root_routes.register_root
+build_dna, build_tianyan, build_overview, build_skeleton, build_spatial_badge, register_root = _DNA.build_dna, _TY.build_tianyan, _OV.build_overview, _SK.build_skeleton, _SB.build_spatial_badge, _root_routes.register_root
 
 build_intraday = lambda ctx, ts_code: _I.build_intraday_plugin(ctx, ts_code, cache_ver=_INTRADAY_CACHE_VER)
 build_quote5 = lambda ctx, ts_code: _Q.build_quote5(ctx, ts_code, include_ok=True)
@@ -28,6 +28,8 @@ def register(ctx: Any) -> APIRouter:
         reg("kline.f10_valuation_only", _f10.f10_valuation_only)
         reg("kline.overview", _OV.build_overview)
         reg("kline.skeleton", _SK.build_skeleton)
+        reg("kline.spatial_badge", lambda ts_code, asof="": _SB.build_spatial_badge(ctx, ts_code, asof=asof))
+        reg("kline.spatial_badges", lambda codes, asof="", signal_map=None: _SB.build_spatial_badges_batch(ctx, codes, asof=asof, signal_map=signal_map))
         reg("kline.oracle_deck", lambda ts_code: _OD.build_oracle_deck(ctx, ts_code))
         def _ai_snapshot(ts_code: str) -> Dict[str, Any]:
             bars_doc = build_bars(ctx, ts_code, 25, "qfq")
@@ -81,8 +83,15 @@ def register(ctx: Any) -> APIRouter:
     def overview(ts_code: str, force: int = Query(default=0)) -> Dict[str, Any]:
         return build_overview(ctx, ts_code, force=bool(force))
     @router.get("/skeleton/{ts_code}")
-    def skeleton(ts_code: str, period: str = Query(default="d"), limit: int = Query(default=320), mode: str = Query(default="auto"), lookback: int = Query(default=60), include_series: int = Query(default=0)) -> Dict[str, Any]:
-        return build_skeleton(ctx, ts_code, period=period, limit=limit, mode=mode, lookback=lookback, include_series=bool(include_series))
+    def skeleton(ts_code: str, period: str = Query(default="d"), limit: int = Query(default=320), mode: str = Query(default="auto"), lookback: int = Query(default=60), include_series: int = Query(default=0), asof: Optional[str] = Query(default=None)) -> Dict[str, Any]:
+        doc = build_skeleton(ctx, ts_code, period=period, limit=limit, mode=mode, lookback=lookback, include_series=bool(include_series), asof=asof)
+        if str(period or "d").strip().lower() == "d" and isinstance(doc, dict):
+            sp_doc = _SB.build_spatial_badge(ctx, ts_code, asof=asof or doc.get("asof"))
+            doc = {**doc, "spatial_resonance": sp_doc.get("spatial_resonance"), "spatial_badge": sp_doc.get("spatial_badge")}
+        return doc
+    @router.get("/spatial/{ts_code}")
+    def spatial(ts_code: str, asof: Optional[str] = Query(default=None)) -> Dict[str, Any]:
+        return _SB.build_spatial_badge(ctx, ts_code, asof=asof)
     @router.get("/custom_indicators")
     def custom_indicators_list() -> Dict[str, Any]:
         return _CI.list_custom_indicators(ctx)

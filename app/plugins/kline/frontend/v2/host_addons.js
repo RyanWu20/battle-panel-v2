@@ -10,7 +10,7 @@ import { mountF10Drawer } from './drawer_f10.js?v=0.9.80';
 import { mountOrderDrawer } from './drawer_order.js?v=0.9.80';
 import { mountOverviewPanel } from './split_info.js?v=0.9.80';
 import { canDragHelperLine, isHelperLineLocked } from './helper_line_drag.js?v=0.9.80';
-import { isCandlePeriod } from './store.js?v=0.9.80';
+import { isCandlePeriod, isStockCode } from './store.js?v=0.9.80';
 import { canFetchTianyanL2, normalizeTianyanMode } from './tianyan_calc.js?v=0.9.80';
 import { lsGet, lsSet, num } from './theme.js?v=0.9.80';
 
@@ -138,15 +138,31 @@ export function fetchCandleProgressive(dataCache, code, period, opts, handlers) 
 }
 export function createHostAddons(deps) {
   const { store, chrome, candleChart, intradayChart, overlays, dataCache, onSyncExtraLines, initialBlindMask, skipRemoteAddons } = deps || {};
-  let blindMask = !!initialBlindMask, tySeq = 0, tyLoadedKey = '', tyLoadedData = null;
+  let blindMask = !!initialBlindMask, tySeq = 0, tyLoadedKey = '', tyLoadedData = null, spSeq = 0, spLoadedKey = '';
   const tempOv = createTempOverride(store), cleanups = [];
   const alertsBar = createAlertsBar(store, chrome, candleChart, { onVisibilityChange: () => onSyncExtraLines?.(), onDeleteAlert: (dpId) => overlays?.delAlert?.(dpId) });
   const newsBulb = createNewsBulb(store, chrome, candleChart), dnaOverlay = createDnaOverlay(store, chrome, candleChart, dataCache), arenaMarks = createArenaMarksAddon(store, chrome, candleChart, { intradayChart }), mods = [alertsBar, newsBulb, dnaOverlay, arenaMarks];
   const resetTy = () => { tySeq += 1; tyLoadedKey = ''; tyLoadedData = null; dataCache?.abortScope?.('tianyan'); };
+  const resetSp = (clearUi = true) => { spSeq += 1; spLoadedKey = ''; dataCache?.abortScope?.('spatial'); if (clearUi) chrome?.setSpatialBadge?.(null); };
   if (blindMask || skipRemoteAddons) { newsBulb.setMarkersEnabled?.(false); alertsBar.setMasterVisible?.(false); arenaMarks.setBlindMuted?.(true); }
+  function syncSpatial(force) {
+    if (typeof chrome?.setSpatialBadge !== 'function' || !dataCache?.getSpatial) return;
+    const st = store?.get?.();
+    if (!st?.open || !st.code || blindMask || skipRemoteAddons || !isStockCode(st.code)) { resetSp(true); return; }
+    const asof = String(st.intradayDate || '').replace(/\D/g, '').slice(0, 8), key = `${st.code}|${asof}`;
+    if (!force && spLoadedKey === key) return;
+    const seq = ++spSeq, codeAt = st.code;
+    if (spLoadedKey && !spLoadedKey.startsWith(`${codeAt}|`)) chrome.setSpatialBadge(null);
+    dataCache.getSpatial(codeAt, { asof, scope: 'spatial', force: !!force }).then((res) => {
+      if (seq === spSeq && !blindMask && store?.get?.()?.code === codeAt && String(store?.get?.()?.intradayDate || '').replace(/\D/g, '').slice(0, 8) === asof) {
+        spLoadedKey = key;
+        chrome.setSpatialBadge(res?.spatial_badge?.active ? res.spatial_badge : null);
+      }
+    }).catch((err) => { if (err?.name !== 'AbortError' && seq === spSeq && store?.get?.()?.code === codeAt) chrome.setSpatialBadge(null); });
+  }
   function syncTianyan(force) {
     const st = store?.get?.(); if (!st?.open || !st.code) return;
-    if (force && !blindMask && !skipRemoteAddons) arenaMarks.onStockChange(st.code);
+    if (force) { syncSpatial(true); if (!blindMask && !skipRemoteAddons) arenaMarks.onStockChange(st.code); }
     if (blindMask) { candleChart?.setTianyanData?.(st.code, null, false); return; }
     const sub = st.settings?.sub || {}, wantTy = Boolean(sub.tianyan || st.settings?.tools?.tianyanFloor), mode = normalizeTianyanMode(sub.tianyanP?.mode);
     const cPeriod = isCandlePeriod(st.period) ? st.period : (st.lastCandlePeriod || 'd'), loadedRecs = tyLoadedKey.startsWith(`${st.code}|`) ? (Number(tyLoadedKey.split('|')[1]) || 0) : 0;
@@ -156,22 +172,29 @@ export function createHostAddons(deps) {
     const seq = ++tySeq, codeAt = st.code; candleChart?.setTianyanData?.(codeAt, loadedRecs > 0 ? tyLoadedData : null, true);
     dataCache.getTianyan(codeAt, { records: wantRecs, scope: 'tianyan', force: !!force }).then((res) => { if (seq === tySeq && store?.get?.()?.code === codeAt) { tyLoadedKey = key; tyLoadedData = res || null; candleChart?.setTianyanData?.(codeAt, tyLoadedData, false); } }).catch((err) => { if (err?.name !== 'AbortError' && seq === tySeq && store?.get?.()?.code === codeAt) candleChart?.setTianyanData?.(codeAt, null, false); });
   }
-  if (store?.on) cleanups.push(store.on('stock:change', (info) => { resetTy(); if (info?.code && !blindMask && !skipRemoteAddons) { newsBulb.onStockChange(info.code); dnaOverlay.onStockChange(info.code); arenaMarks.onStockChange(info.code); } }), store.on(['settings', 'period:change'], () => syncTianyan(false)));
+  if (store?.on) cleanups.push(
+    store.on('stock:change', (info) => { resetTy(); resetSp(true); if (info?.code && !blindMask && !skipRemoteAddons) { newsBulb.onStockChange(info.code); dnaOverlay.onStockChange(info.code); arenaMarks.onStockChange(info.code); syncSpatial(false); } }),
+    store.on(['intradayDate', 'modal:open'], () => syncSpatial(false)),
+    store.on(['settings', 'period:change'], () => syncTianyan(false)),
+  );
+  const hostWin = chrome?.root?.ownerDocument?.defaultView;
+  if (hostWin?.addEventListener && !skipRemoteAddons) { const onSimSp = () => { spLoadedKey = ''; syncSpatial(true); }; hostWin.addEventListener('panel:sim-clock-change', onSimSp); cleanups.push(() => hostWin.removeEventListener('panel:sim-clock-change', onSimSp)); }
+  if (store?.get?.()?.open && store?.get?.()?.code) syncSpatial(false);
   try { const chart = candleChart?.getLcHandle?.()?.chart; if (chart?.subscribeClick) { const onClick = (p) => { if (p?.point && !blindMask) { newsBulb.onChartClick(p.point.x, p.point.y); dnaOverlay.onChartClick(p.point.x, p.point.y); } }; chart.subscribeClick(onClick); cleanups.push(() => { try { chart.unsubscribeClick(onClick); } catch {} }); } } catch {}
   return {
     resolveOpen: (opt) => tempOv.resolveOpen(opt), isAlertVisible: (dpId) => alertsBar.isPriceLineVisible(dpId),
-    hitTestMaTag: (x, y) => (blindMask ? null : alertsBar.hitTestMaTag(x, y)), setAlerts: (list) => alertsBar.setAlerts(list), syncTianyan,
+    hitTestMaTag: (x, y) => (blindMask ? null : alertsBar.hitTestMaTag(x, y)), setAlerts: (list) => alertsBar.setAlerts(list), syncTianyan, syncSpatial,
     setBlindMask(on) {
       blindMask = !!on;
-      if (blindMask) { resetTy(); candleChart?.setTianyanData?.(store?.get?.()?.code || '', null, false); mods.forEach((m) => m.close()); newsBulb.setMarkersEnabled?.(false); alertsBar.setMasterVisible?.(false); arenaMarks.setBlindMuted?.(true); }
-      else { arenaMarks.setBlindMuted?.(!!skipRemoteAddons); if (!skipRemoteAddons) { newsBulb.setMarkersEnabled?.(true); alertsBar.setMasterVisible?.(true); const c = store?.get?.()?.code; if (c) { newsBulb.onStockChange(c); dnaOverlay.onStockChange(c); arenaMarks.onStockChange(c); } } syncTianyan(false); }
+      if (blindMask) { resetTy(); resetSp(true); candleChart?.setTianyanData?.(store?.get?.()?.code || '', null, false); mods.forEach((m) => m.close()); newsBulb.setMarkersEnabled?.(false); alertsBar.setMasterVisible?.(false); arenaMarks.setBlindMuted?.(true); }
+      else { arenaMarks.setBlindMuted?.(!!skipRemoteAddons); if (!skipRemoteAddons) { newsBulb.setMarkersEnabled?.(true); alertsBar.setMasterVisible?.(true); const c = store?.get?.()?.code; if (c) { newsBulb.onStockChange(c); dnaOverlay.onStockChange(c); arenaMarks.onStockChange(c); } } syncTianyan(false); syncSpatial(false); }
     },
-    onCandleData(bars, ind) { alertsBar.setCandleContext(bars, ind); newsBulb.onCandleData(blindMask ? [] : bars); dnaOverlay.onCandleData(blindMask ? [] : bars); arenaMarks.onCandleData(blindMask ? [] : bars); syncTianyan(false); },
+    onCandleData(bars, ind) { alertsBar.setCandleContext(bars, ind); newsBulb.onCandleData(blindMask ? [] : bars); dnaOverlay.onCandleData(blindMask ? [] : bars); arenaMarks.onCandleData(blindMask ? [] : bars); syncTianyan(false); syncSpatial(false); },
     onCrosshair(info) { const x = (!info || blindMask) ? null : info.x, y = (!info || blindMask) ? null : info.y; newsBulb.onCrosshairMove(x, y); dnaOverlay.onCrosshairMove(x, y); arenaMarks.onCrosshairMove(x, y); },
     onIntraCrosshair(info) { const x = (!info || blindMask) ? null : info.x, y = (!info || blindMask) ? null : info.y; arenaMarks.onIntraCrosshairMove?.(x, y); },
     isPopoverOpen: () => mods.some((m) => m.isOpen()), closePopovers: () => { const was = mods.some((m) => m.isOpen()); mods.forEach((m) => m.close()); return was; },
     applyTheme: () => mods.forEach((m) => m.applyTheme()),
-    onClose: () => { tySeq += 1; dataCache?.abortScope?.('tianyan'); mods.forEach((m) => m.close()); tempOv.onClose(); },
-    destroy: () => { tySeq += 1; dataCache?.abortScope?.('tianyan'); cleanups.splice(0).forEach((fn) => { try { fn(); } catch {} }); mods.forEach((m) => m.destroy()); },
+    onClose: () => { tySeq += 1; dataCache?.abortScope?.('tianyan'); resetSp(true); mods.forEach((m) => m.close()); tempOv.onClose(); },
+    destroy: () => { tySeq += 1; dataCache?.abortScope?.('tianyan'); resetSp(true); cleanups.splice(0).forEach((fn) => { try { fn(); } catch {} }); mods.forEach((m) => m.destroy()); },
   };
 }
