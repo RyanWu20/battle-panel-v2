@@ -175,7 +175,8 @@ def normalize_wake_contract(
     sid = validate_wake_session_id(raw.get("session_id"), allow_empty=(raw_mode in ("inbox", "poll", "http")))
     host = str(raw.get("host") or raw_mode).strip().lower()[:32]
     host_label = str(raw.get("host_label") or host or "本机助手").strip()[:48]
-    bind_src = str(raw.get("binding_source") or "bind_tag").strip().lower()
+    # 外部显式契约绝不继承客户端自报/默认的 bind_tag 信任，统一标记未核验来源。
+    bind_src = str(raw.get("binding_source") or "bind_tag").strip().lower() if trusted_internal else "external_explicit"
 
     if raw_mode in ("inbox", "poll"):
         return {
@@ -190,13 +191,16 @@ def normalize_wake_contract(
         if did not in drivers:
             raise ArenaValidationError(f"未知的预置 CLI 驱动: {did!r}", error_code="invalid_cli_driver")
         sid, drv = validate_wake_session_id(raw.get("session_id"), allow_empty=False), drivers[did]
+        cli_ok = bool(trusted_internal)
         return {
-            "version": 1, "mode": "cli", "effective_mode": "cli", "driver_id": did,
+            "version": 1, "mode": "cli", "effective_mode": "cli" if cli_ok else "inbox", "driver_id": did,
             "host": str(raw.get("host") or drv["host"]), "host_label": str(raw.get("host_label") or drv["host_label"]),
             "agent_id": str(raw.get("agent_id") or drv["host"]), "agent_name": str(raw.get("agent_name") or drv["host_label"]),
             "session_id": sid, "session_path": str(raw.get("session_path") or "").strip(), "cwd": str(raw.get("cwd") or "").strip(),
-            "approval_state": "APPROVED", "state": str(raw.get("state") or "BOUND").upper(), "binding_source": bind_src,
-            "auto_wake_enabled": bool(raw.get("auto_wake_enabled", True)), "epoch": eff_ep, "bound_at": str(raw.get("bound_at") or ts), "updated_at": ts,
+            "approval_state": "APPROVED" if cli_ok else "PENDING_APPROVAL", "state": "BOUND" if cli_ok else "PENDING_APPROVAL",
+            "pending_origin": "", "binding_source": "bind_tag" if cli_ok else bind_src,
+            "auto_wake_enabled": bool(raw.get("auto_wake_enabled", True)) and cli_ok,
+            "epoch": eff_ep, "bound_at": str(raw.get("bound_at") or ts), "updated_at": ts,
         }
     if str(raw.get("protocol") or "http_json").strip().lower() == "hana_ws" and trusted_internal:
         sid = validate_wake_session_id(raw.get("session_id"), allow_empty=False)
@@ -211,9 +215,12 @@ def normalize_wake_contract(
 
     raw_url = str(raw.get("url_template") or raw.get("url") or raw.get("wake_url") or "").strip()
     _, origin, port = validate_wake_http_url(raw_url.replace("{session_id}", sid or "s").replace("{{session_id}}", sid or "s"), extra_blocked_ports=extra_blocked_ports)
-    known = set(get_known_probe_ports(probes_dir)) | set(trusted_ports or ())
+    # 外部显式 HTTP 契约不再因端口属于常见探针白名单(如 23001)而自动批准，须人工批准或内部显式可信端口。
+    allow_ports = set(trusted_ports or ()) if not trusted_internal else (set(get_known_probe_ports(probes_dir)) | set(trusted_ports or ()))
     exp_fp = compute_wake_approval_fingerprint(str(seat_d.get("agent_id") or ""), str(seat_d.get("token_hash") or ""), origin)
-    approved = trusted_internal or (port in known) or bool(seat_d.get("approved_wake_fingerprint") and seat_d.get("approved_wake_fingerprint") == exp_fp)
+    approved = bool(trusted_internal or (port in allow_ports) or (seat_d.get("approved_wake_fingerprint") and seat_d.get("approved_wake_fingerprint") == exp_fp))
+    if not trusted_internal and approved:
+        bind_src = "manual"
     probe_cfg = raw.get("probe") if isinstance(raw.get("probe"), dict) else None
     if isinstance(probe_cfg, dict) and probe_cfg.get("url_template"):
         validate_wake_http_url(str(probe_cfg["url_template"]).replace("{session_id}", sid or "s").replace("{base_url}", origin), extra_blocked_ports=extra_blocked_ports)
@@ -258,7 +265,7 @@ def contract_to_bound_session(contract: dict[str, Any] | None, *, epoch: int = 0
         "agent_id": str(contract.get("agent_id") or ""), "agent_name": str(contract.get("agent_name") or ""),
         "session_id": sid, "session_path": str(contract.get("session_path") or ""),
         "session_title": str(contract.get("session_title") or ""), "cwd": str(contract.get("cwd") or ""),
-        "state": "LOST" if st_up == "LOST" else "BOUND", "binding_source": str(contract.get("binding_source") or "bind_tag"),
+        "state": "LOST" if st_up == "LOST" else "BOUND", "binding_source": str(contract.get("binding_source") or "legacy_unverified"),
         "auto_wake_enabled": bool(contract.get("auto_wake_enabled", True)), "epoch": int(contract.get("epoch") or epoch),
         "mode": eff_mode, "bound_at": str(contract.get("bound_at") or contract.get("updated_at") or now_str()),
     }

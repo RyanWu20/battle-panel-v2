@@ -91,7 +91,7 @@ def scrub_seat_artifacts_on_token_change(store: Any, agent_id: str, new_epoch: i
             rows = store.read_jsonl_fn(q_path) if hasattr(store, "read_jsonl_fn") else []
             changed = False
             for r in rows:
-                if str(r.get("agent_id") or "").lower() == aid and str(r.get("status") or "").upper() in ("QUEUED", "BUSY_RETRY"):
+                if str(r.get("agent_id") or "").lower() == aid and str(r.get("status") or "").upper() in ("QUEUED", "BUSY_RETRY", "LEASED"):
                     r["status"] = "CANCELLED"
                     r["reason"] = "token_rotated"
                     r["cancelled_epoch"] = new_epoch
@@ -106,7 +106,7 @@ def scrub_seat_artifacts_on_token_change(store: Any, agent_id: str, new_epoch: i
     if st_path.is_file():
         with store._tlock, exclusive_lock(st_path):
             st_doc = store.read_json_fn(st_path, None)
-            if isinstance(st_doc, dict) and str(st_doc.get("status") or "").upper() in ("QUEUED", "BUSY_RETRY", "DELIVERED"):
+            if isinstance(st_doc, dict) and str(st_doc.get("status") or "").upper() in ("QUEUED", "BUSY_RETRY", "LEASED", "DELIVERED"):
                 st_doc["status"] = "CANCELLED"
                 st_doc["reason"] = "token_rotated"
                 st_doc["updated_at"] = ts_now
@@ -183,27 +183,29 @@ def approve_seat_wake_target(store: Any, agent_id: str) -> dict[str, Any]:
         if not isinstance(seat, dict):
             raise KeyError(f"席位不存在: {aid}")
         wc = seat.get("wake_contract") if isinstance(seat.get("wake_contract"), dict) else None
-        if not isinstance(wc, dict) or str(wc.get("mode") or "").lower() != "http":
+        if not isinstance(wc, dict) or str(wc.get("mode") or "").lower() not in ("http", "cli"):
             raise ValueError("当前席位没有待批准的本地唤醒通道")
-        origin = str(wc.get("pending_origin") or wc.get("url_origin") or wc.get("base_url") or "").strip()
-        parsed = urlparse(origin)
-        port = parsed.port
-        if parsed.scheme != "http" or parsed.hostname != "127.0.0.1" or port is None or not (1024 <= int(port) <= 65535) or int(port) in BLOCKED_WAKE_PORTS:
-            raise ValueError("该唤醒通道不符合本机安全规范，无法批准")
-        clean_origin = f"http://127.0.0.1:{int(port)}"
-        fp = compute_approval_fingerprint(aid, str(seat.get("token_hash") or ""), clean_origin)
-        ep = int(seat.get("session_epoch") or 1)
-        sid = str(wc.get("session_id") or f"http_{int(port)}").strip()
-        wc.update({"approval_state": "APPROVED", "pending_origin": "", "effective_mode": "http", "state": "BOUND", "url_origin": clean_origin, "base_url": clean_origin, "updated_at": ts})
-        seat["approved_wake_fingerprint"] = fp
-        seat["approved_wake_origin"] = clean_origin
+        mode = str(wc.get("mode") or "").lower()
+        ep, sid = int(seat.get("session_epoch") or 1), str(wc.get("session_id") or "").strip()
+        wc.update({"approval_state": "APPROVED", "pending_origin": "", "effective_mode": mode, "state": "BOUND", "binding_source": "manual", "auto_wake_enabled": True, "updated_at": ts})
+        if mode == "http":
+            origin = str(wc.get("pending_origin") or wc.get("url_origin") or wc.get("base_url") or "").strip()
+            parsed = urlparse(origin)
+            port = parsed.port
+            if parsed.scheme != "http" or parsed.hostname != "127.0.0.1" or port is None or not (1024 <= int(port) <= 65535) or int(port) in BLOCKED_WAKE_PORTS:
+                raise ValueError("该唤醒通道不符合本机安全规范，无法批准")
+            clean_origin = f"http://127.0.0.1:{int(port)}"
+            wc["url_origin"], wc["base_url"] = clean_origin, clean_origin
+            sid = sid or f"http_{int(port)}"
+            seat["approved_wake_fingerprint"] = compute_approval_fingerprint(aid, str(seat.get("token_hash") or ""), clean_origin)
+            seat["approved_wake_origin"] = clean_origin
         seat["wake_contract"] = wc
         seat["bound_session"] = {
-            "host": str(wc.get("host") or "http"), "host_label": str(wc.get("host_label") or "本机助手"),
+            "host": str(wc.get("host") or mode), "host_label": str(wc.get("host_label") or "本机助手"),
             "agent_id": str(wc.get("agent_id") or aid), "agent_name": str(wc.get("agent_name") or seat.get("name") or aid),
             "session_id": sid, "session_path": str(wc.get("session_path") or ""), "session_title": str(wc.get("session_title") or ""),
-            "cwd": "", "state": "BOUND", "binding_source": str(wc.get("binding_source") or "bind_tag"),
-            "auto_wake_enabled": True, "epoch": ep, "mode": "http", "bound_at": ts,
+            "cwd": str(wc.get("cwd") or ""), "state": "BOUND", "binding_source": "manual",
+            "auto_wake_enabled": True, "epoch": ep, "mode": mode, "bound_at": ts,
         }
         seat["wake_transport"] = "bound_session"
         reg["updated_at"] = ts

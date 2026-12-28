@@ -128,13 +128,24 @@ export function detectCrossDayXdxr(opt = {}) {
     if (hit) return true;
   }
   if (!entryD8 || !tradeD8 || tradeD8 <= entryD8) return false;
-  const prevD8 = normDate8(opt.prevTradeDate8);
-  const ep = finite(opt.entryPrice), pre = finite(opt.preClose);
-  if (prevD8 && entryD8 === prevD8 && ep != null && ep > 0 && pre != null && pre > 0) {
-    const tol = Math.max(0.015, ep * 0.0015);
-    if (Math.abs(pre - ep) > tol) return true;
+  // 除权判断只能比对昨日未复权收盘基准与今日除权后 preClose，严禁拿用户买入成交价作基准。
+  const base = finite(opt.prevRawClose ?? opt.baselineClose), pre = finite(opt.preClose);
+  if (base != null && base > 0 && pre != null && pre > 0) {
+    const tol = Math.max(0.015, base * 0.0015);
+    if (Math.abs(pre - base) > tol) return true;
   }
   return false;
+}
+
+export function isEtfOrIndexCode(code) {
+  const m = /^(\d{6})(?:\.(SH|SZ|BJ))?$/.exec(String(code || '').trim().toUpperCase());
+  if (!m) return false;
+  const c6 = m[1], mkt = m[2] || '';
+  if (c6.startsWith('880')) return mkt === '' || mkt === 'SH';
+  if ((mkt === 'SH' || mkt === '') && /^(?:51|52|56|58)/.test(c6)) return true;
+  if (mkt === 'SH' && c6.startsWith('000')) return true;
+  if ((mkt === 'SZ' || mkt === '') && c6.startsWith('15')) return true;
+  return mkt === 'SZ' && c6.startsWith('399');
 }
 
 function resolveLevelMeta(code, price, levelsMap, holdingsMap, rowDefense) {
@@ -302,9 +313,10 @@ export function normalizeSelectionRows(doc, quotesDoc, opt = {}) {
     const fallbackPx = (isCrossDay && hasLiveData)
       ? (lqPx ?? ((tk.suspended || missingFromLiveBatch) ? null : finite(r.curr_price ?? tk.curr_price)))
       : (lqPx ?? finite(r.curr_price ?? tk.curr_price ?? r.price ?? r.close));
+    const prevRawClose = finite(opt.prevCloseMap?.[code] ?? opt.prevCloseMap?.[c6] ?? r.prev_raw_close ?? r.raw_close ?? r.prev_close_raw ?? (entryD8 && entryD8 === prevTradeD8 ? r.close : null));
     const hasXdxr = detectCrossDayXdxr({
-      entryDate8: entryD8, tradeDate8, prevTradeDate8: prevTradeD8,
-      entryPrice: entryPx, preClose: lqPre,
+      entryDate8: entryD8, tradeDate8, prevTradeDate8: prevTradeD8, prevRawClose,
+      preClose: lqPre,
       explicitXdxr: Boolean(r.xdxr || r.has_xdxr || lq?.xdxr),
       xdxrDates: r.xdxr_dates || opt.xdxrMap?.[code],
     });
@@ -430,7 +442,7 @@ export function buildStockIntradayModel(payload, snapshotQuote, w = WATCH_VIEW_W
   });
 
   const codeStr = String(p.code || snapshotQuote?.code || '');
-  const minHalf = /^(51|52|56|58|159|000|399|880)/.test(codeStr) ? MIN_ETF_HALF_PCT : MIN_STOCK_HALF_PCT;
+  const minHalf = isEtfOrIndexCode(codeStr) ? MIN_ETF_HALF_PCT : MIN_STOCK_HALF_PCT;
   const halfPct = Math.max(minHalf, Math.ceil(Math.max(minHalf, maxDevPct * 1.1) * 100) / 100);
   const lo = preClose * (1 - halfPct / 100);
   const hi = preClose * (1 + halfPct / 100);

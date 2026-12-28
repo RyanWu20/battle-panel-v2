@@ -295,7 +295,7 @@ def _build_single_companion(
         if ask_terminal:
             ask_done_dt = _parse_dt(last_ask.get("answered_at") or last_ask.get("updated_at"))
         else:
-            ask_waiting = (ask_st in ("QUEUED", "BUSY_RETRY") and ask_age <= 75.0) or (ask_st == "DELIVERED" and (is_streaming or ask_age <= 25.0) and ask_age <= 95.0)
+            ask_waiting = (ask_st in ("QUEUED", "BUSY_RETRY", "LEASED") and ask_age <= 75.0) or (ask_st == "DELIVERED" and (is_streaming or ask_age <= 25.0) and ask_age <= 95.0)
 
     latest_bubble, recent_scan, recent_alert = None, False, False
     for seq, ev in reversed(live_events[-16:]):

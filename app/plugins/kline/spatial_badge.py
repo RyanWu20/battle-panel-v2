@@ -207,6 +207,7 @@ def _resolve_pit_date_context(ctx: Any, track_conn: Any, eff_d8: str) -> Tuple[D
 
 def _eval_causal_from_db(
     ctx: Any, canon_code: str, cut_d8: str, strats_hint: Optional[Sequence[str]] = None,
+    hint_date: Optional[str] = None,
 ) -> Tuple[str, Optional[Dict[str, Any]]]:
     if not callable(dbr := getattr(ctx, "db_read", None)) or _is_st_stock(ctx, canon_code):
         return cut_d8, None
@@ -256,7 +257,9 @@ def _eval_causal_from_db(
 
             eff_d8 = raw_bars[-1]["trade_date"]
             t_idx = len(raw_bars) - 1
-            if strats_hint is not None:
+            # SimReplay 回放态或 hint 日期与截断评估日不一致时，一律忽略外部 hints 重算当日信号。
+            use_hint = strats_hint is not None and not _C._is_sim_replay(ctx) and (not hint_date or norm_d8(hint_date) == eff_d8)
+            if use_hint:
                 elig = list(dict.fromkeys(_SIG_TO_STRAT[s] for s in strats_hint if s in _SIG_TO_STRAT))
             else:
                 win_bars, _, _, _ = build_pit_causal_window(raw_bars, t_idx, code=canon_code, max_lookback=250)
@@ -288,6 +291,7 @@ def _eval_causal_from_db(
 
 def build_spatial_badge(
     ctx: Any, ts_code: str, *, asof: Optional[str] = None, strats_hint: Optional[Sequence[str]] = None,
+    hint_date: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Return SSOT spatial resonance decision & single UI micro-badge for `(ts_code, asof <= cut_d8)`."""
     canon = _canon_ts(ctx, ts_code)
@@ -306,7 +310,9 @@ def build_spatial_badge(
     else:
         cut_d8 = req_d8
 
-    hint_key = tuple(strats_hint) if strats_hint is not None else None
+    if sim_replay:
+        strats_hint, hint_date = None, None
+    hint_key = (tuple(strats_hint), norm_d8(hint_date)) if strats_hint is not None else None
     ck = (id(ctx), canon, cut_d8, hint_key, sim_scope)
     if (cached := _C._ttl_get(_SP_CACHE, _SP_LOCK, ck, ctx, q)) is not None:
         return cached
@@ -323,7 +329,7 @@ def build_spatial_badge(
             _C._ttl_put(_SP_CACHE, _SP_LOCK, _SP_CACHE_MAX, ck, ctx, q, out, _SP_TTL_POST_S if _C._is_postclose(ctx) else _SP_TTL_LIVE_S)
             return out
 
-    eff_d8, sp_db = _eval_causal_from_db(ctx, canon, cut_d8, strats_hint=strats_hint)
+    eff_d8, sp_db = _eval_causal_from_db(ctx, canon, cut_d8, strats_hint=strats_hint, hint_date=hint_date)
     out = {
         "ok": True, "code": canon, "asof": _fmt_d10(eff_d8 or latest_snap_d8),
         "source": "track_pool_pit" if sp_db is not None else ("selection_snapshot" if latest_snap_d8 else "none"),
@@ -359,10 +365,14 @@ def build_spatial_badges_batch(
                 if (bd := summarize_spatial_micro_badge(sp_dec)) is not None:
                     out[canon] = bd
                 continue
-        hints = (signal_map or {}).get(canon)
-        if hints and fallback_budget > 0 and (sim_replay or req_d8 or not latest_snap_d8):
+        raw_hint = (signal_map or {}).get(canon)
+        hints = raw_hint.get("strats") if isinstance(raw_hint, dict) else raw_hint
+        h_date = str(raw_hint.get("date") or "") if isinstance(raw_hint, dict) else ""
+        if sim_replay:
+            hints, h_date = None, ""
+        if fallback_budget > 0 and (sim_replay or req_d8 or not latest_snap_d8) and (hints or sim_replay or req_d8):
             fallback_budget -= 1
-            res = build_spatial_badge(ctx, canon, asof=asof, strats_hint=hints)
+            res = build_spatial_badge(ctx, canon, asof=asof, strats_hint=hints, hint_date=h_date)
             if isinstance(bd := res.get("spatial_badge"), dict) and bd.get("active"):
                 out[canon] = bd
     return out

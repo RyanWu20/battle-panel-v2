@@ -111,7 +111,7 @@ def enqueue_companion_ask(
         return {"ok": True, "agent_id": aid, "mode": "inbox", "request": st_doc}
 
     prev_st = _STORE.read_json_safe(st_path, None)
-    if isinstance(prev_st, dict) and str(prev_st.get("status") or "").upper() in ("QUEUED", "BUSY_RETRY"):
+    if isinstance(prev_st, dict) and str(prev_st.get("status") or "").upper() in ("QUEUED", "BUSY_RETRY", "LEASED"):
         prev_dt = _parse_dt(prev_st.get("queued_at") or prev_st.get("updated_at"))
         same_req = (
             str(prev_st.get("ts_code") or "") == norm_code

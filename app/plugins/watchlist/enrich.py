@@ -6,6 +6,7 @@ import contextlib
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from app.core.contract import get_hook
+from app.shared.arena_qfq import norm_d8
 from app.shared.plugin_kit import load_sibling_module
 
 _store = load_sibling_module(__file__, __package__ or "", "watchlist", "store")
@@ -146,7 +147,34 @@ def _stock_badges(ctx: Any, ts_code: str, code6: str, owner: Any = None) -> List
         return []
     return _db_cached(ctx, owner, "badges:" + ts_code, build)
 
-_BLBL_TO_STRAT = {"B1": "B1", "B2": "B2", "砖": "砖形图"}
+_DAILY_SIG_TO_STRAT = {"B1_W": "B1", "B1_Y": "B1", "TOP_RES": "B1", "B2": "B2", "ZHU_P": "砖形图"}
+
+
+def _stock_daily_hint_entry(ctx: Any, ts_code: str, code6: str, owner: Any = None) -> Dict[str, Any]:
+    """仅取同股纯日线 daily_sigs 与 daily_date（绝不混 weekly_sigs/周线标签）。"""
+    def build() -> Dict[str, Any]:
+        with _store._db(ctx, "buy_signal.db") as conn:
+            keys = [ts_code] + ([code6] if code6 != ts_code else [])
+            for sql in ("SELECT daily_date,daily_sigs FROM stock_signal WHERE stock=?", "SELECT daily_date,daily_sigs FROM etf_signal WHERE etf=?") if conn is not None else ():
+                with contextlib.suppress(Exception):
+                    for k in keys:
+                        for r in _store._rows(conn, sql, (k,)) or []:
+                            if r and (d8 := norm_d8(r[0])) and (r[1] or "") and d8 != "":
+                                strats = list(dict.fromkeys(_DAILY_SIG_TO_STRAT[s] for s in str(r[1]).split(",") if s in _DAILY_SIG_TO_STRAT))
+                                if strats:
+                                    return {"date": d8, "strats": strats}
+        return {}
+    return _db_cached(ctx, owner, "daily_hint:" + ts_code, build)
+
+
+def _sp_cache_key(ctx: Any, ts_code: str) -> str:
+    scope = "live"
+    with contextlib.suppress(Exception):
+        sim = getattr(ctx, "sim", None)
+        if sim is not None and callable(getattr(sim, "is_replay", None)) and sim.is_replay():
+            cur = sim.current() if callable(getattr(sim, "current", None)) else None
+            scope = f"sim:{getattr(cur, 'session_id', '')}:{getattr(cur, 'as_of_date', '')}:{getattr(cur, 'daily_watermark', '')}"
+    return f"sp_bd:{scope}:{ts_code}"
 
 def _spatial_hook(ctx: Any) -> Optional[Callable[..., Any]]:
     if callable(gh := getattr(ctx, "get_hook", None)):
@@ -160,13 +188,13 @@ def _stock_spatial_badge(ctx: Any, ts_code: str, code6: str, owner: Any = None) 
     if not callable(hook := _spatial_hook(ctx)):
         return None
     def build() -> Optional[Dict[str, Any]]:
-        hints = list(dict.fromkeys(_BLBL_TO_STRAT[b["label"]] for b in (_stock_badges(ctx, ts_code, code6, owner=owner) or ()) if isinstance(b, dict) and b.get("label") in _BLBL_TO_STRAT))
+        entry = _stock_daily_hint_entry(ctx, ts_code, code6, owner=owner)
         with contextlib.suppress(Exception):
-            res = hook([ts_code], signal_map={ts_code: hints} if hints else None)
+            res = hook([ts_code], signal_map={ts_code: entry} if entry.get("strats") else None)
             if isinstance(res, dict) and isinstance(bd := res.get(ts_code), dict) and bd.get("active"):
                 return bd
         return None
-    return _store._cached("sp_bd:" + ts_code, build, _store.CACHE_TTL_S, persist=False, ctx=ctx)
+    return _store._cached(_sp_cache_key(ctx, ts_code), build, _store.CACHE_TTL_S, persist=False, ctx=ctx)
 
 def _warm_ths_and_signals(ctx: Any, stock_pairs: List[Tuple[str, str]], stock_c6: List[str], ttl: float) -> None:
     if need_sec := [c6 for c6 in stock_c6 if not _store._is_cached("sec_of:" + c6, ttl=ttl, ctx=ctx)]:
@@ -190,19 +218,19 @@ def _warm_ths_and_signals(ctx: Any, stock_pairs: List[Tuple[str, str]], stock_c6
                             etf.setdefault(str(k), (ds, None))
                 for ts, c6 in need_b:
                     _store._store_cached("badges:" + ts, _parse_badges(stk.get(ts) or stk.get(c6) or etf.get(ts) or etf.get(c6)), persist=True, ctx=ctx)
-    if (need_sp := [ts for ts, _ in dict(stock_pairs).items() if not _store._is_cached("sp_bd:" + ts, ttl=_store.CACHE_TTL_S, ctx=ctx)]) and callable(hook := _spatial_hook(ctx)):
-        sig_hints: Dict[str, List[str]] = {}
+    if (need_sp := [ts for ts, c6 in dict(stock_pairs).items() if not _store._is_cached(_sp_cache_key(ctx, ts), ttl=_store.CACHE_TTL_S, ctx=ctx)]) and callable(hook := _spatial_hook(ctx)):
+        c6_map = dict(stock_pairs)
+        sig_hints: Dict[str, Dict[str, Any]] = {}
         for ts in need_sp:
-            ok_b, b_list = _store._cache_get("badges:" + ts, ttl, ctx=ctx)
-            if ok_b and b_list:
-                if hs := list(dict.fromkeys(_BLBL_TO_STRAT[b["label"]] for b in b_list if isinstance(b, dict) and b.get("label") in _BLBL_TO_STRAT)):
-                    sig_hints[ts] = hs
+            entry = _stock_daily_hint_entry(ctx, ts, c6_map.get(ts, ts.split(".")[0]), owner=None)
+            if entry.get("strats"):
+                sig_hints[ts] = entry
         with contextlib.suppress(Exception):
             sp_map = hook(need_sp, signal_map=sig_hints or None) or {}
             if isinstance(sp_map, dict):
                 for ts in need_sp:
                     bd = sp_map.get(ts)
-                    _store._store_cached("sp_bd:" + ts, bd if (isinstance(bd, dict) and bd.get("active")) else None, persist=False, ctx=ctx)
+                    _store._store_cached(_sp_cache_key(ctx, ts), bd if (isinstance(bd, dict) and bd.get("active")) else None, persist=False, ctx=ctx)
 
 def _warm_amv_batch(conn: Any, lib: Any, need_meta: List[str], need_sq: List[str], need_sreg: List[Tuple[str, str]], need_reg: List[str], need_flow: List[str], need_div: List[str], c30: Optional[str], c60: Optional[str], c500: Optional[str], ctx: Any) -> None:
     put = lambda k, v: _store._store_cached(k, v, persist=True, ctx=ctx)  # noqa: E731

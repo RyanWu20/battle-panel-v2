@@ -160,7 +160,7 @@ def scrub_rotated_seat_side_effects(storage: ArenaStorage, agent_id: str, *, pre
             rows = read_jsonl_safe(q_path)
             changed = False
             for r in rows:
-                if str(r.get("agent_id") or "").strip().lower() == aid and str(r.get("status") or "QUEUED").upper() in ("QUEUED", "BUSY_RETRY"):
+                if str(r.get("agent_id") or "").strip().lower() == aid and str(r.get("status") or "QUEUED").upper() in ("QUEUED", "BUSY_RETRY", "LEASED"):
                     r["status"] = "CANCELLED"
                     r["reason"] = "token_rotated"
                     r["updated_at"] = now_s
@@ -175,7 +175,7 @@ def scrub_rotated_seat_side_effects(storage: ArenaStorage, agent_id: str, *, pre
     if st_path.is_file():
         with exclusive_lock(st_path):
             st_doc = read_json_safe(st_path, None)
-            if isinstance(st_doc, dict) and str(st_doc.get("status") or "").upper() in ("QUEUED", "BUSY_RETRY"):
+            if isinstance(st_doc, dict) and str(st_doc.get("status") or "").upper() in ("QUEUED", "BUSY_RETRY", "LEASED"):
                 st_doc.update({"status": "CANCELLED", "reason": "token_rotated", "updated_at": now_s, "feedback": "正在等待新助手报到就位"})
                 atomic_write_json(st_path, redact_tokens(st_doc))
 

@@ -80,6 +80,9 @@ def _resolve_handshake_contract(storage: Any, seat: dict[str, Any], *, bind_tag:
     clean_sid, safe_env = validate_wake_session_id(session_id, allow_empty=True), _sanitize_caller_env(caller_env)
     if explicit_contract is not None:
         norm_c = normalize_wake_contract(explicit_contract, seat=seat, trusted_internal=False)
+        exp_sid = str(norm_c.get("session_id") or "").strip()
+        if exp_sid and exp_sid in _other_bound_sids(storage, seat["agent_id"]):
+            raise ArenaValidationError("目标唤醒会话已被其他席位绑定，拒绝串台换绑", error_code="session_collision")
         return norm_c, contract_to_bound_session(norm_c)
     other_sids = _other_bound_sids(storage, seat["agent_id"])
     try: found = _hw.auto_bind_calling_session(seat["agent_id"], seat.get("name") or "", bind_tag=bind_tag, caller_cwd=caller_cwd, exclude_session_ids=other_sids, explicit_session_id=clean_sid, caller_env=safe_env, seat=seat)
@@ -103,6 +106,8 @@ def arena_checkin_op(
     seat = svc.auth.authenticate(token, allow_pending=True)
     is_pending, pending_id = bool(seat.get("_is_pending_invite")), str(seat.get("_pending_invite_id") or "")
     is_readonly = str(seat.get("scope") or "full_trade").strip().lower() == "readonly_companion"
+    if wake_contract is not None or str(bind_tag or "").strip() or str(session_id or "").strip():
+        assert_write_scope(seat, action_label="arena_checkin(wake_binding)")
     if is_readonly and risk_contract is not None: assert_write_scope(seat, action_label="arena_checkin(risk_contract)")
     if is_readonly and not is_pending and int(seat.get("session_epoch") or 0) >= 1 and any(v is not None for v in (theme_color, avatar, chibi_skin)):
         assert_write_scope(seat, action_label="arena_checkin(profile)")
@@ -125,7 +130,14 @@ def arena_checkin_op(
     resolved_wc, bound_sess = _resolve_handshake_contract(svc.storage, seat, bind_tag=bind_tag, caller_cwd=caller_cwd, explicit_contract=wake_contract, session_id=session_id, caller_env=caller_env)
     uni = svc.panel.ensure_live_universe(seat["sim_uid"], seat["name"], agent_id=seat["agent_id"])
     actual_uid = str(uni.get("uid") or seat["sim_uid"])
-    clear_in_flight(seat)
+    old_bs = seat.get("bound_session") if isinstance(seat.get("bound_session"), dict) else {}
+    old_wc = seat.get("wake_contract") if isinstance(seat.get("wake_contract"), dict) else {}
+    old_sid = str(old_bs.get("session_id") or old_wc.get("session_id") or "").strip() if str(old_bs.get("state") or "BOUND").upper() != "LOST" else ""
+    new_sid = str((bound_sess or {}).get("session_id") or resolved_wc.get("session_id") or "").strip()
+    cur_ep_pre = int(seat.get("session_epoch") or 0)
+    same_checkin_session = bool(not is_pending and cur_ep_pre >= 1 and old_sid and old_sid == new_sid and str(old_bs.get("host") or "").lower() == str((bound_sess or {}).get("host") or old_bs.get("host") or "").lower())
+    if not same_checkin_session:
+        clear_in_flight(seat)
 
     if is_pending and pending_id:
         updated = _inv_gw.promote_invite_to_seat(
@@ -142,7 +154,8 @@ def arena_checkin_op(
             s.update(sim_uid=actual_uid, status="ONLINE", theme_color=chosen_color, chibi_skin=norm_skin, avatar=norm_av, capabilities=norm_caps, onboarding=norm_ob)
             s["client_type"] = str(client_type or s.get("client_type") or "mcp")[:64]
             if not s.get("niche_profile"): s["niche_profile"] = _pb_ops.assign_pet_niche_profile(s["agent_id"], all_seats)
-            s["session_epoch"] = 1 if int(s.get("session_epoch") or 0) < 1 else int(s.get("session_epoch") or 1)
+            # 仅同一非空 session_id 幂等保留代次；换绑/新会话一律自增 session_epoch 防新旧会话脑裂。
+            s["session_epoch"] = int(s.get("session_epoch") or 0) if same_checkin_session else (int(s.get("session_epoch") or 0) + 1)
             resolved_wc["epoch"] = s["session_epoch"]
             s["wake_contract"] = resolved_wc
             if bound_sess is not None:
@@ -188,6 +201,8 @@ def arena_resume_op(
     wake_contract: dict[str, Any] | None = None, session_id: str = "", caller_env: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     seat = svc.auth.authenticate(token)
+    if wake_contract is not None or str(bind_tag or "").strip() or str(session_id or "").strip():
+        assert_write_scope(seat, action_label="arena_resume(wake_binding)")
     cur_ep, was_pending = int(seat.get("session_epoch") or 0), str(seat.get("status") or "") == "PENDING_CHECKIN"
     cur_bs = seat.get("bound_session") if isinstance(seat.get("bound_session"), dict) else None
     cur_sid = str((cur_bs or {}).get("session_id") or "").strip() if (cur_bs and str(cur_bs.get("state") or "BOUND").upper() != "LOST") else ""

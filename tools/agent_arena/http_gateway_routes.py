@@ -20,7 +20,7 @@ from tools.agent_arena.skill_sync import get_token_skill_hash, validate_skill_di
 from tools.agent_arena.storage import now_str, redact_tokens
 from tools.agent_arena.wake_context_pack import clear_in_flight
 from tools.agent_arena.wake_contract import normalize_wake_contract, validate_wake_session_id
-from tools.agent_arena.wake_dispatcher import release_poll_lease, try_claim_poll_wake
+from tools.agent_arena.wake_dispatcher import ack_poll_lease, try_claim_poll_wake
 
 MAX_POLL_WAIT_SEC = 25.0
 
@@ -182,13 +182,14 @@ def make_http_handlers(
         try:
             seat = service.auth.authenticate(tok)
             aid = seat["agent_id"]
-            release_poll_lease(aid)
             clear_in_flight(seat)
             req_id = str(body.get("req_id") or "").strip()
+            wake_id = str(body.get("wake_id") or "").strip()
             reply_text = str(body.get("reply_text") or "").strip()
             status = str(body.get("status") or "ANSWERED").strip().upper()
             ack_res: dict[str, Any] = {"ok": True, "acked": True, "agent_id": aid}
-            if reply_text or req_id:
+            ack_res["delivery"] = ack_poll_lease(service.storage, aid, req_id=req_id, wake_id=wake_id)
+            if reply_text:
                 ack_res["companion"] = submit_companion_reply_ack(service.storage, aid, req_id=req_id, reply_text=reply_text, status=status)
             return JSONResponse(ack_res, status_code=200)
         except ArenaError as exc:

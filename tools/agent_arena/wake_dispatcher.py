@@ -23,7 +23,7 @@ _SEAT_LAST_EPOCH: dict[str, int] = {}
 _COMPACT_WORKERS: dict[str, threading.Thread] = {}
 _COMPACT_BYPASS_ONCE: set[str] = set()
 _POLL_COND = threading.Condition()
-_POLL_LEASES: dict[str, tuple[str, float]] = {}
+_POLL_LEASES: dict[str, dict[str, Any]] = {}
 
 
 def reset_dispatcher_state() -> None:
@@ -116,6 +116,8 @@ def deliver_universal_wake(
 
     aid, sid = str(seat.get("agent_id") or "").strip().lower(), str(contract.get("session_id") or "").strip()
     host, spath = str(contract.get("host") or "").strip().lower(), str(contract.get("session_path") or (bound or {}).get("session_path") or "").strip()
+    if storage is not None and sid and eff_mode in ("http", "cli") and (col_other := check_session_collision(storage, aid, sid, host=host)):
+        return {"transport": "bound_session", "host": host, "delivered": False, "reason": f"session_collision:{col_other}"}
     fkey, slock = flight_key_for_seat(seat), _seat_lock(aid or sid)
     if not slock.acquire(blocking=False): return {"transport": "bound_session", "host": host, "delivered": False, "busy": True, "reason": "single_flight_locked"}
     try:
@@ -265,16 +267,73 @@ def _save_queue_rows(q_path: Path, updates_by_req: dict[str, dict[str, Any]], up
             rid = str(r.get("req_id") or "")
             if rid and rid in updates_by_req: fresh[i] = updates_by_req[rid]
             elif not rid and i in updates_by_idx: fresh[i] = updates_by_idx[i]
-        act = [r for r in fresh if str(r.get("status") or "").upper() in ("QUEUED", "BUSY_RETRY")]
-        done = [{k: v for k, v in r.items() if k != "exam_prompt"} for r in fresh if str(r.get("status") or "").upper() not in ("QUEUED", "BUSY_RETRY")][-40:]
+        act = [r for r in fresh if str(r.get("status") or "").upper() in ("QUEUED", "BUSY_RETRY", "LEASED")]
+        done = [{k: v for k, v in r.items() if k != "exam_prompt"} for r in fresh if str(r.get("status") or "").upper() not in ("QUEUED", "BUSY_RETRY", "LEASED")][-40:]
         tmp = q_path.parent / f"{q_path.name}.{os.getpid()}.tmp"
         tmp.write_text("".join(json.dumps(redact_tokens(r), ensure_ascii=False) + "\n" for r in (done + act)), encoding="utf-8"); os.replace(tmp, q_path)
+
+
+def _recover_expired_poll_lease(storage: ArenaStorage, aid: str, expired: dict[str, Any] | None = None) -> None:
+    q_path = storage.base_dir / "companion_queue.jsonl"
+    if not q_path.is_file(): return
+    wall, now_s = time.time(), now_str()
+    e_kind, e_id = str((expired or {}).get("kind") or ""), str((expired or {}).get("id") or "")
+    with exclusive_lock(q_path): rows = read_jsonl_safe(q_path)
+    upd_req, upd_idx = {}, {}
+    for i, r in enumerate(rows):
+        if str(r.get("agent_id") or "").lower() != aid or str(r.get("status") or "").upper() != "LEASED": continue
+        rid = str(r.get("req_id") or "")
+        hit_mem = bool(expired and e_kind == "companion" and (rid == e_id or (not rid and str(e_id).startswith("idx_") and i == int(e_id[4:]))))
+        if hit_mem or float(r.get("lease_expires_ts") or 0) <= wall:
+            r.update({"status": "QUEUED", "updated_at": now_s, "feedback": "接收确认超时，已退回队列等待重投"})
+            r.pop("lease_expires_ts", None)
+            if rid: upd_req[rid] = r
+            else: upd_idx[i] = r
+    if upd_req or upd_idx: _save_queue_rows(q_path, upd_req, upd_idx)
+
+
+def ack_poll_lease(storage: ArenaStorage, agent_id: str, *, req_id: str = "", wake_id: str = "") -> dict[str, Any]:
+    """收到客户端 ack 后才落盘 DELIVERED / 已读并释放长轮询租约。"""
+    aid, now_s = str(agent_id or "").strip().lower(), now_str()
+    with _POLL_COND:
+        cur = _POLL_LEASES.get(aid)
+        ck, cid = str((cur or {}).get("kind") or ""), str((cur or {}).get("id") or "")
+        lease = _POLL_LEASES.pop(aid, None) if (not cur or (not req_id and not wake_id) or (ck == "companion" and req_id == cid) or (ck == "pulse" and wake_id == cid)) else None
+        if lease is not None: _POLL_COND.notify_all()
+    lkind, lid = str((lease or {}).get("kind") or ""), str((lease or {}).get("id") or "")
+    comp_req = req_id or (lid if lkind == "companion" else "")
+    pulse_id = wake_id or (lid if lkind == "pulse" else "")
+    out: dict[str, Any] = {"lease_released": lease is not None, "delivered": False}
+    q_path = storage.base_dir / "companion_queue.jsonl"
+    if comp_req and q_path.is_file():
+        with exclusive_lock(q_path): rows = read_jsonl_safe(q_path)
+        for i, r in enumerate(rows):
+            if str(r.get("agent_id") or "").lower() == aid and str(r.get("status") or "").upper() == "LEASED" and (str(r.get("req_id") or "") == comp_req or (not req_id and lkind == "companion")):
+                r.update({"status": "DELIVERED", "delivered_at": now_s, "updated_at": now_s, "feedback": "伙伴已确认接收，正在思考盘面…"})
+                r.pop("lease_expires_ts", None)
+                _save_queue_rows(q_path, {comp_req: r} if r.get("req_id") else {}, {} if r.get("req_id") else {i: r})
+                _write_companion_status(storage, aid, r)
+                out.update({"delivered": True, "kind": "companion", "req_id": comp_req}); break
+    ib_path = storage.wake_inbox_path(aid)
+    if pulse_id and ib_path.is_file():
+        with storage._tlock, exclusive_lock(ib_path):
+            rows, changed = read_jsonl_safe(ib_path), False
+            for r in rows:
+                if str(r.get("id") or "") == pulse_id and not r.get("read"): r.update({"read": True, "read_at": now_s}); changed = True
+            if changed:
+                tmp = ib_path.parent / f"{ib_path.name}.{os.getpid()}.tmp"
+                tmp.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in rows), encoding="utf-8"); os.replace(tmp, ib_path)
+                out.update({"delivered": True, "kind": "pulse", "wake_id": pulse_id})
+    return out
 
 
 def try_claim_poll_wake(storage: ArenaStorage, panel: Any, seat: dict[str, Any]) -> dict[str, Any] | None:
     aid, cur_ep, now_s = str(seat.get("agent_id") or "").strip().lower(), int(seat.get("session_epoch") or 0), now_str()
     with _POLL_COND:
-        if (lease := _POLL_LEASES.get(aid)) is not None and lease[1] > time.monotonic(): return None
+        lease = _POLL_LEASES.get(aid)
+        if lease is not None and float(lease.get("deadline") or 0) > time.monotonic(): return None
+        expired = _POLL_LEASES.pop(aid, None)
+    _recover_expired_poll_lease(storage, aid, expired)
     q_path = storage.base_dir / "companion_queue.jsonl"
     if q_path.is_file():
         with exclusive_lock(q_path): rows = read_jsonl_safe(q_path)
@@ -287,15 +346,15 @@ def try_claim_poll_wake(storage: ArenaStorage, panel: Any, seat: dict[str, Any])
                 with contextlib.suppress(Exception): q_line = format_companion_stock_snapshot(panel.get_stock_brief(item_code, daily_limit=5, include_news=False), holdings_line=h_line)
             item["prompt_route"] = resolve_companion_route(str(item.get("prompt_kind") or ""), has_exam_prompt=bool(item.get("exam_prompt")))
             prompt = build_companion_wake_prompt(seat, item, quote_line=q_line, holdings_line=h_line, now_dt=now_sh())
-            item.update({"status": "DELIVERED", "delivered_at": now_s, "updated_at": now_s, "feedback": "伙伴已通过巡检接单，正在思考盘面…"})
+            item.update({"status": "LEASED", "leased_at": now_s, "lease_expires_ts": time.time() + 95.0, "updated_at": now_s, "feedback": "已认领唤醒租约，等待伙伴确认接收…"})
             _write_companion_status(storage, aid, item); _save_queue_rows(q_path, {req_id: item} if req_id else {}, {} if req_id else {idx: item})
-            with _POLL_COND: _POLL_LEASES[aid] = (req_id or f"idx_{idx}", time.monotonic() + 95.0)
+            with _POLL_COND: _POLL_LEASES[aid] = {"kind": "companion", "id": req_id or f"idx_{idx}", "deadline": time.monotonic() + 95.0}
             return {"ok": True, "has_wake": True, "kind": "companion", "req_id": req_id, "ts_code": item_code, "prompt": prompt, "session_epoch": cur_ep}
-    items, rem = storage.read_wake_inbox(aid, unread_only=True, mark_read=True, limit=1)
+    items, rem = storage.read_wake_inbox(aid, unread_only=True, mark_read=False, limit=1)
     if items:
         pkt = items[0]
-        with _POLL_COND: _POLL_LEASES[aid] = (str(pkt.get("id") or "pulse"), time.monotonic() + 60.0)
-        return {"ok": True, "has_wake": True, "kind": "pulse", "wake_id": pkt.get("id"), "rule_id": pkt.get("rule_id"), "prompt": pkt.get("wake_prompt") or pkt.get("summary"), "packet": pkt, "unread_remaining": rem, "session_epoch": cur_ep}
+        with _POLL_COND: _POLL_LEASES[aid] = {"kind": "pulse", "id": str(pkt.get("id") or "pulse"), "deadline": time.monotonic() + 60.0}
+        return {"ok": True, "has_wake": True, "kind": "pulse", "wake_id": pkt.get("id"), "rule_id": pkt.get("rule_id"), "prompt": pkt.get("wake_prompt") or pkt.get("summary"), "packet": pkt, "unread_remaining": max(0, rem - 1), "session_epoch": cur_ep}
     return None
 
 
