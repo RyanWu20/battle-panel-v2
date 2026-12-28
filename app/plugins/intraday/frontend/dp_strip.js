@@ -2,7 +2,7 @@
 import { esc, num, pct, errText } from './format.js';
 import { injectDpStripCss } from './dp_strip.css.js';
 import {
-  CORE_STRIP_ORDER, PEN_RANK_ORDER, TOTAL_SLOTS,
+  CORE_STRIP_ORDER, PEN_RANK_ORDER, STAGE_GEO, TOTAL_SLOTS,
   buildFocusStageSvg, buildPulseRailSvg, buildStripSvg, fmtBpSigned, fmtRatioX, fmtShortMd, fmtYiOrWan,
   pickDefaultSelection, resolveFocusTarget, stableIndexEtfs, toneCls,
 } from './dp_strip_calc.js';
@@ -12,7 +12,7 @@ export function createState(host, opts = {}) {
     host: host || null, api: opts.api || null, onOpenDrill: opts.onOpenDrill || null,
     onData: opts.onData || null, alive: true, loading: false, loadSeq: 0,
     reqDate: '', data: null, error: '', sel: null, userPicked: false,
-    hoverSlot: null, stageCtx: null, target: null, ac: null,
+    hoverSlot: null, stageCtx: null, stageH: STAGE_GEO.H, ro: null, target: null, ac: null,
   };
 }
 
@@ -130,7 +130,7 @@ export function paint(st) {
     + '<div class="dps-axis-row"><span class="dps-row-lbl">指数</span><div class="dps-axis-ticks"><span>09:30</span><span>10:30</span><span>午休</span><span>14:00</span><span>15:00</span></div></div>'
     + `<div class="dps-matrix">${groupsHtml}</div></div>`;
 
-  const built = buildFocusStageSvg(target, times);
+  const built = buildFocusStageSvg(target, times, st.stageH ? { H: st.stageH } : null);
   st.stageCtx = built.geo;
   const footScope = meta.is_live ? `截至 ${meta.asof || '—'}` : (meta.sim_replay ? `回放 ${meta.asof || '—'}` : '全天');
   const segCnt = target?.segs?.length || 0;
@@ -144,7 +144,38 @@ export function paint(st) {
     + `<span>放量时段 <b>${segCnt} 段</b></span></div></div>`;
 
   st.host.innerHTML = `<div class="dps-grid" data-dps-root="1">${leftCol}${centerCol}${renderRightColumn(st)}</div>`;
+  observeStageHeight(st);
   if (st.hoverSlot !== null) applyHoverSlot(st, st.hoverSlot);
+}
+
+function observeStageHeight(st) {
+  if (!st?.alive || !st.host) return;
+  if (st.ro) { try { st.ro.disconnect(); } catch (_) {} st.ro = null; }
+  const stageEl = st.host.querySelector('[data-dps-stage]');
+  if (!stageEl) return;
+  const win = st.host.ownerDocument?.defaultView;
+  const RO = win?.ResizeObserver || (typeof ResizeObserver === 'function' ? ResizeObserver : null);
+  const syncH = () => {
+    if (!st.alive || !st.target || !stageEl.isConnected) return;
+    const r = stageEl.getBoundingClientRect?.();
+    if (!r || r.width < 120 || r.height < 120) return;
+    const wantH = Math.max(184, Math.min(340, Math.round((r.height / r.width) * STAGE_GEO.W)));
+    if (Math.abs(wantH - (st.stageCtx?.H || STAGE_GEO.H)) < 8) return;
+    st.stageH = wantH;
+    const times = Array.isArray(st.data?.times) ? st.data.times : [];
+    const built = buildFocusStageSvg(st.target, times, { H: wantH });
+    st.stageCtx = built.geo;
+    const oldSvg = stageEl.querySelector('.dps-stage-svg');
+    if (oldSvg) {
+      oldSvg.outerHTML = built.svg;
+      if (st.hoverSlot !== null) applyHoverSlot(st, st.hoverSlot);
+    }
+  };
+  if (RO) {
+    st.ro = new RO(syncH);
+    st.ro.observe(stageEl);
+  }
+  syncH();
 }
 
 function applyHoverSlot(st, slot) {
@@ -267,6 +298,7 @@ export function bind(st) {
 export function unbind(st) {
   if (!st) return;
   st.alive = false;
+  if (st.ro) { try { st.ro.disconnect(); } catch (_) {} st.ro = null; }
   abortAc(st);
 }
 

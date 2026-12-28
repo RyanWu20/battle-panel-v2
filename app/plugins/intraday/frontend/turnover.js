@@ -77,7 +77,7 @@ function pickTurnoverSeries(arr) {
 export function turnoverChart(to) {
   const t = to || {}, st = pickTurnoverSeries(t.series_today), sp = pickTurnoverSeries(t.series_prev);
   if (!st.length && !sp.length) return '<div class="to-mini-empty">分时量能累积后显示</div>';
-  const W = 210, H = 48, padX = 4, padY = 4, X = (m) => padX + (intraSlot(m) / 240) * (W - 2 * padX);
+  const W = 210, H = 68, padX = 4, padY = 5, X = (m) => padX + (intraSlot(m) / 240) * (W - 2 * padX);
   const maxY = Math.max(1, ...st.map((p) => p.a), ...sp.map((p) => p.a));
   const baseY = H - padY, Y = (a) => baseY - (a / maxY) * (H - 2 * padY);
   const path = (arr) => arr.map((p, i) => `${i ? 'L' : 'M'}${num(X(p.m), 1)},${num(Y(p.a), 1)}`).join(' ');
@@ -208,15 +208,17 @@ export function turnoverBreadthVisualHtml(breadth, dist) {
 
 function turnoverVolTileHtml(to, breadth, chartHtml) {
   const t = to || {}, closed = isClosed(t), d = calcTurnoverDiff(t, breadth);
-  let verdictHtml = `<div class="to-tile-v">${br880AmountTxt(breadth)}</div>`;
+  let pillHtml = '';
   if (d) {
     const verb = d.diffAmt > 0 ? '放量' : (d.diffAmt < 0 ? '缩量' : '持平');
     const tone = d.diffPct > 0 ? 'is-up' : (d.diffPct < 0 ? 'is-dn' : '');
-    verdictHtml = `<div class="to-tile-v ${tone}" title="较昨日${closed ? '全天' : '同时刻'}成交额增减">${verb}${fmtAmount(Math.abs(d.diffAmt))} <small>${pct(d.diffPct, 1)}</small></div>`;
+    pillHtml = `<span class="to-delta-pill ${tone}" title="较昨日${closed ? '全天' : '同时刻'}成交额增减">${verb}${fmtAmount(Math.abs(d.diffAmt))} ${pct(d.diffPct, 1)}</span>`;
+  } else {
+    pillHtml = `<span class="to-hd-sub">${closed ? '收盘定格' : '待昨对比'}</span>`;
   }
-  const sub = closed ? '收盘定格' : '较昨同刻';
-  return `<div class="it-to-card to-c-vol"><div class="to-tile-top"><div class="it-to-h"><span>成交对比</span><span class="to-hd-sub">${sub}</span></div>${verdictHtml}</div>`
-    + (chartHtml != null ? chartHtml : turnoverChart(t))
+  const innerChart = chartHtml != null ? chartHtml : turnoverChart(t);
+  return `<div class="it-to-card to-c-vol"><div class="it-to-h"><span>成交对比</span>${pillHtml}</div>`
+    + `<div class="to-vol-viz">${innerChart}</div>`
     + `<div class="to-kv-list">${turnoverKvHtml(t, breadth)}</div></div>`;
 }
 
@@ -230,28 +232,39 @@ export function turnoverStyleTileHtml(quotes) {
   const ready = pL != null && pM != null && pS != null;
   const vd = ready ? classifySizeStyle(pL, pM, pS) : { text: '指数待就绪', tone: '' };
 
-  let bodyHtml = '<div class="to-mini-empty">等待宽基指数截面</div>';
+  let vizHtml = '<div class="to-mini-empty">等待宽基指数截面</div>';
+  let footHtml = '<div class="to-mini-rows"><div class="to-mini-r"><span>大小差</span><b>—</b></div><div class="to-mini-r"><span>强弱</span><b>—</b></div></div>';
   if (ready) {
     const items = [
       { k: '大', name: qL.name || '沪深300', v: pL },
       { k: '中', name: qM.name || '中证500', v: pM },
       { k: '小', name: qS.name || '中证1000', v: pS },
     ];
-    const maxAbs = Math.max(0.6, ...items.map((x) => Math.abs(x.v)));
-    const midY = 21, maxH = 17, xs = [30, 84, 138];
+    const maxAbs = Math.max(0.5, ...items.map((x) => Math.abs(x.v)));
+    const midY = 40, maxH = 22, xs = [32, 90, 148];
     const bars = items.map((it, i) => {
-      const h = Math.max(2.2, Math.min(maxH, (Math.abs(it.v) / maxAbs) * maxH));
+      const h = Math.max(3, Math.min(maxH, (Math.abs(it.v) / maxAbs) * maxH));
       const up = it.v >= 0, y = up ? (midY - h) : midY;
-      return `<rect class="${up ? 'to-sb-up' : 'to-sb-dn'}" x="${xs[i] - 13}" y="${num(y, 1)}" width="26" height="${num(h, 1)}" rx="2"/>`
-        + `<text class="to-sb-lbl" x="${xs[i]}" y="51" text-anchor="middle">${it.k}</text>`;
+      const pctY = up ? (y - 4.5) : (y + h + 10.5);
+      const lblY = up ? (midY + 12) : (midY - 5);
+      const toneCls = it.v > 0 ? 'is-up' : (it.v < 0 ? 'is-dn' : '');
+      return `<rect class="${up ? 'to-sb-up' : 'to-sb-dn'}" x="${xs[i] - 14}" y="${num(y, 1)}" width="28" height="${num(h, 1)}" rx="2.5"/>`
+        + `<text class="to-sb-val ${toneCls}" x="${xs[i]}" y="${num(pctY, 1)}" text-anchor="middle">${esc(pct(it.v, 2))}</text>`
+        + `<text class="to-sb-lbl" x="${xs[i]}" y="${num(lblY, 1)}" text-anchor="middle">${it.k}</text>`;
     }).join('');
     const tip = items.map((it) => `${it.k}(${it.name}) ${pct(it.v, 2)}`).join(' ｜ ');
-    bodyHtml = `<svg class="to-style-svg" viewBox="0 0 168 55" role="img" aria-label="${esc(tip)}"><title>${esc(tip)}</title>`
-      + `<line class="to-sb-zero" x1="8" y1="${midY}" x2="160" y2="${midY}"/>${bars}</svg>`
-      + `<div class="to-style-pcts">${items.map((it) => `<span class="${cls(it.v)}">${pct(it.v, 2)}</span>`).join('')}</div>`;
+    vizHtml = `<div class="to-style-viz"><svg class="to-style-svg" viewBox="0 0 180 80" role="img" aria-label="${esc(tip)}"><title>${esc(tip)}</title>`
+      + `<line class="to-sb-zero" x1="10" y1="${midY}" x2="170" y2="${midY}"/>${bars}</svg></div>`;
+    const spread = pL - pS;
+    const sorted = items.slice().sort((a, b) => b.v - a.v);
+    footHtml = `<div class="to-mini-rows">`
+      + `<div class="to-mini-r"><span>大−小差</span><b><em class="${cls(spread)}">${esc(pct(spread, 2))}</em></b></div>`
+      + `<div class="to-mini-r"><span>领涨</span><b>${esc(sorted[0].k)}盘 <em class="${cls(sorted[0].v)}">${esc(pct(sorted[0].v, 2))}</em></b></div>`
+      + `<div class="to-mini-r"><span>领跌</span><b>${esc(sorted[2].k)}盘 <em class="${cls(sorted[2].v)}">${esc(pct(sorted[2].v, 2))}</em></b></div>`
+      + `</div>`;
   }
-  return `<div class="it-to-card to-c-style"><div class="to-tile-top"><div class="it-to-h"><span>盘面表现</span><span class="to-hd-sub">大·中·小</span></div>`
-    + `<div class="to-tile-v ${vd.tone}">${esc(vd.text)}</div></div>${bodyHtml}</div>`;
+  const pillCls = vd.tone ? ` ${vd.tone}` : '';
+  return `<div class="it-to-card to-c-style"><div class="it-to-h"><span>盘面表现</span><span class="to-delta-pill${pillCls}">${esc(vd.text)}</span></div>${vizHtml}${footHtml}</div>`;
 }
 
 function pickPanicMedian(panic) {
@@ -267,29 +280,32 @@ export function turnoverSealTileHtml(breadth, dist, panic) {
   const ztVal = (dOk && dist.limit_up != null) ? finOrNull(dist.limit_up) : finOrNull(bt.limit_up);
   const dtVal = (dOk && dist.limit_down != null) ? finOrNull(dist.limit_down) : finOrNull(bt.limit_down);
 
-  const sub = dOk ? `触板 ${fmtRawInt(dist.zt_ever)}` : (dist?.sim_replay ? '1m回放' : '880006');
-  let verdict = '<div class="to-tile-v">待快照就绪</div>';
-  if (dOk) {
-    const brkTxt = dist.broken_rate != null ? ` <small>炸${num(dist.broken_rate, 0)}%</small>` : '';
-    verdict = `<div class="to-tile-v">中位 <em class="${medOk ? cls(med) : ''}">${medOk ? pct(med, 2) : '—'}</em>${brkTxt}</div>`;
-  } else if (medOk) {
-    verdict = `<div class="to-tile-v">中位 <em class="${cls(med)}">${pct(med, 2)}</em></div>`;
+  let pillHtml = '<span class="to-hd-sub">待快照</span>';
+  if (medOk) {
+    const tone = med > 0 ? 'is-up' : (med < 0 ? 'is-dn' : '');
+    pillHtml = `<span class="to-delta-pill ${tone}">中位 ${pct(med, 2)}</span>`;
   } else if (ztVal != null) {
-    verdict = `<div class="to-tile-v is-up">涨停 ${fmtRawInt(ztVal)}家</div>`;
+    pillHtml = `<span class="to-delta-pill is-up">涨停 ${fmtRawInt(ztVal)}家</span>`;
   }
 
   let bodyHtml = '';
   if (dOk) {
-    const sealed = Number(dist.limit_up) || 0, broken = Number(dist.broken) || 0, ever = sealed + broken;
+    const sealed = Number(dist.limit_up) || 0, broken = Number(dist.broken) || 0;
     const segs = [];
     if (sealed > 0) segs.push(`<span class="to-sl-seg is-up" style="flex:${sealed} 1 0%"></span>`);
     if (broken > 0) segs.push(`<span class="to-sl-seg is-dn" style="flex:${broken} 1 0%"></span>`);
     const barInner = segs.length ? segs.join('') : `<span class="to-sl-seg is-flat" style="flex:1 1 0%"></span>`;
     const ztDelta = (ztVal != null && bp.limit_up != null) ? fmtSignedDelta('较昨', ztVal - Number(bp.limit_up)) : '';
-    bodyHtml = `<div class="to-seal-viz" title="自适应 5%/10%/20%/30% 涨跌停（剔除无限制新股）"><div class="to-seal-bar">${barInner}</div></div>`
+    const brkTxt = dist.broken_rate != null ? `炸${num(dist.broken_rate, 0)}%` : '—';
+    const sealTxt = dist.seal_rate != null ? `封${num(dist.seal_rate, 0)}%` : '—';
+    bodyHtml = `<div class="to-seal-viz" title="自适应 5%/10%/20%/30% 涨跌停（剔除无限制新股）">`
+      + `<div class="to-seal-meta"><span class="up">封 <b>${fmtRawInt(sealed)}</b> <small>${esc(sealTxt)}</small></span><span class="down">炸 <b>${fmtRawInt(broken)}</b> <small>${esc(brkTxt)}</small></span></div>`
+      + `<div class="to-seal-bar">${barInner}</div>`
+      + `</div>`
       + `<div class="to-mini-rows">`
       + `<div class="to-mini-r"><span>封板 / 炸板</span><b><em class="up">${fmtRawInt(sealed)}</em> / <em class="down">${fmtRawInt(broken)}</em></b></div>`
       + `<div class="to-mini-r"><span>封板率</span><b>${dist.seal_rate != null ? num(dist.seal_rate, 0) + '%' : '—'}${ztDelta ? ' <i class="src">' + esc(ztDelta) + '</i>' : ''}</b></div>`
+      + `<div class="to-mini-r"><span>触板</span><b>${fmtRawInt(dist.zt_ever)} 家</b></div>`
       + `</div>`;
   } else {
     const isReplay = Boolean(dist?.sim_replay);
@@ -299,7 +315,7 @@ export function turnoverSealTileHtml(breadth, dist, panic) {
       + `<div class="to-mini-rows"><div class="to-mini-r"><span>880006 涨停</span><b>${ztVal != null ? fmtRawInt(ztVal) + '家' : '—'}</b></div>`
       + `<div class="to-mini-r"><span>跌停 / 炸板</span>${dtFallback}</div></div>`;
   }
-  return `<div class="it-to-card to-c-seal"><div class="to-tile-top"><div class="it-to-h"><span>封板 · 中位数</span><span class="to-hd-sub">${esc(sub)}</span></div>${verdict}</div>${bodyHtml}</div>`;
+  return `<div class="it-to-card to-c-seal"><div class="it-to-h"><span>封板 · 中位数</span>${pillHtml}</div>${bodyHtml}</div>`;
 }
 
 export function turnoverHtml(to, breadth, opts) {
