@@ -62,7 +62,8 @@ export function renderDimBentoCard(dim, opts) {
   const m = buildDimRulerModel(dim, opts), card = el('div', 'thm-dim-card card pv-card');
   card.setAttribute('data-dim-key', m.key);
   const top = el('div', 'thm-dim-top'), titleBox = el('div', 'thm-dim-title'), scoreBox = el('div', 'thm-dim-score-box');
-  titleBox.append(el('b', null, m.label), el('span', 'thm-dim-cnt', `${m.nUsed}/${m.nTotal} 项`), el('span', 'thm-dim-legend', '实条=今日 · 淡条=前日'));
+  const hasT1 = m.items.some((x) => x.isTMinus1);
+  titleBox.append(el('b', null, m.label), el('span', 'thm-dim-cnt', `${m.nUsed}/${m.nTotal} 项`), el('span', 'thm-dim-legend', hasT1 ? '实条=最新 · 淡条=前一期' : '实条=今日 · 淡条=前日'));
   scoreBox.append(el('span', 'thm-dim-score', m.score === null ? '缺' : m.score.toFixed(1)), el('span', 'thm-dim-band ' + (m.score === null ? 'miss' : m.toneCls), m.score === null ? '无读数' : m.band));
   top.append(titleBox, scoreBox);
 
@@ -99,7 +100,7 @@ export function renderDimBentoCard(dim, opts) {
     row.title = [
       it.fullLabel, '原始读数 ' + it.rawText,
       it.pct01 !== null ? `分位 ${(it.pct01 * 100).toFixed(1)}%${it.baseText ? `（${it.baseText}）` : ''}` : '',
-      it.prevRawText ? `前日 ${it.prevRawText}${it.prevPctText ? `（分位 ${it.prevPctText}）` : ''}` : '',
+      it.prevRawText ? `${it.isTMinus1 ? '前一期' : '前日'} ${it.prevRawText}${it.prevPctText ? `（分位 ${it.prevPctText}）` : ''}` : '',
       it.directDisplay ? (it.key === 'burst' ? '按实际炸板率分位展示（炸板率越低对接力得分越正向）' : '按实际家数分位展示（跌停越少对广度得分越正向）') : (it.isLowHot ? '方向：低值偏热（标尺已反向为热度）' : ''),
       it.mainNetYi != null ? `净额 ${fmt(it.mainNetYi, 2)} 亿` : '', it.rzNetPctAmt != null ? `占成交 ${fmtSignedPct(it.rzNetPctAmt, 2)}` : '',
       it.rzBalYi != null ? `融资余额 ${fmt(it.rzBalYi, 1)} 亿` : '', it.asof ? '数据日 ' + it.asof : '', it.why || '',
@@ -157,7 +158,7 @@ function buildHeroStage({ today, prev, hist, fullHist, histN, emotion, panic, re
   }
   const doWhy = el('div', 'thm-do-why');
   doWhy.append(el('b', null, '依据：'), document.createTextNode(dec.why + '。' + (panicErr ? '（恐慌广度接口失败，仅用情绪指数）' : '')));
-  posture.title = '六态体制耦合矩阵：① 早盘初期情绪<25→早盘观察；② 极冰未放量或双<25无右拐→等放量出清/等止跌信号；③ 极冰放量(≥1.0)或右拐脱离(Δ≥12)→试错修复；④ AMV=空且广度≥70或冰点→控仓防守；⑤ 广度≥90→锁盈防剧震；⑥ AMV=多且广度70–90→顺风持股；⑦ 常规结构轮动。';
+  posture.title = '六态体制耦合矩阵：① 早盘初期情绪<25→早盘观察；② 极冰未放量或双<25无右拐→等放量出清/等止跌信号；③ 极冰放量(≥1.0)、右拐脱冰(Δ≥12)或位置极低(<15)脱离极冰→试错修复；④ AMV=空且广度≥70或冰点→控仓防守；⑤ 广度≥90→锁盈防剧震；⑥ AMV=多且广度70–90→顺风持股；⑦ 常规结构轮动。';
   posture.append(pHead, doTop, doWhy);
 
   const kpDelta = el('div', 'thm-k-d');
@@ -198,7 +199,7 @@ function buildHeroStage({ today, prev, hist, fullHist, histN, emotion, panic, re
 
   const kpiStrip = el('div', 'thm-kpi-strip'); kpiStrip.append(kPanic, kBreadth, kAmt);
   overview.append(posture, kpiStrip);
-  side.append(overview, renderSignalActionCard({ histN, fullHist: fullHist || hist, pdates, live: lv, score, panicVal, prevPanic, amtRatio, amvState, dtv, ztv, burst, panicItems }));
+  side.append(overview, renderSignalActionCard({ histN, fullHist: fullHist || hist, pdates, live: lv, score, panicVal, prevPanic, amtRatio, amvState, posScore, dtv, ztv, burst, panicItems }));
   stage.append(hero, side); return stage;
 }
 
@@ -231,8 +232,8 @@ export function renderThermometer({ root, bar, stamp, hint, d, calm }) {
     empty.append(el('b', null, '四维拆解暂未就绪'), el('div', 'thm-dim-note', dimsErr ? String(dimsErr.message || dimsErr).slice(0, 120) : ((dims && dims.reason) || '四维分位数据暂未就绪')));
     dimsBento.append(empty);
   } else {
-    const flowSeries = (dims && dims.flow_series) || [];
-    for (const dim of dims.dims) dimsBento.append(renderDimBentoCard(dim, { today, prev, hist, pdates, flowSeries }));
+    const flowSeries = (dims && dims.flow_series) || [], dimsAsof = dims && (dims.trade_date || dims.asof);
+    for (const dim of dims.dims) dimsBento.append(renderDimBentoCard(dim, { today, prev, hist: fullHist || hist, pdates, flowSeries, dimsAsof }));
   }
   dimsWrap.append(dimsHead, dimsBento);
 

@@ -46,6 +46,7 @@ export function buildPrevRulerTrack(it) {
   const pct = it && (it.prevBarPct ?? it.prevHeatPct);
   if (!it || pct == null) return null;
   const showInv = it.invertBar !== undefined ? Boolean(it.invertBar) : Boolean(it.isLowHot);
-  const tip = `前日 ${it.prevRawText || '缺'}${it.prevPctText ? ' · 分位 ' + it.prevPctText : ''}${showInv && it.prevHeatPct != null ? `（反向热度 ${it.prevHeatPct.toFixed(1)}%）` : ''}`;
+  const prevLbl = it.isTMinus1 ? '前一期' : '前日';
+  const tip = `${prevLbl} ${it.prevRawText || '缺'}${it.prevPctText ? ' · 分位 ' + it.prevPctText : ''}${showInv && it.prevHeatPct != null ? `（反向热度 ${it.prevHeatPct.toFixed(1)}%）` : ''}`;
   return makeBar('thm-ruler-prev-track', 'thm-ruler-prev-fill', pct, prevToneMix(it.prevBarColorVar || it.prevColorVar || it.colorVar), tip);
 }

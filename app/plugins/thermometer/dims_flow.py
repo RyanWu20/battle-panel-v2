@@ -129,10 +129,13 @@ def position_block(index: dict[str, Any] | None) -> tuple[dict, list[dict], dict
         return _dim("position", "位置", items, note=f"缺：位置序列仅 {len(rows)} 根"), items, probe, probe["last"]
     closes, highs = [float(r["close"]) for r in rows], [None if r.get("high") is None else float(r["high"]) for r in rows]
     hist, today = position_series(closes, highs), rows[-1]["date"]
-    items = [
-        {**_item(k, lbl, None if hist[k][-1] is None else hist[k][-1] * 100, direction="high_hot", pct=pct_rank(hist[k], hist[k][-1], POSITION_WINDOW), base=_sample_n(hist[k], POSITION_WINDOW), source=source, unit="%"), "asof": today}
-        for k, lbl in _POS_METRICS
-    ]
+    items = []
+    for k, lbl in _POS_METRICS:
+        vals = hist[k]
+        it = {**_item(k, lbl, None if vals[-1] is None else vals[-1] * 100, direction="high_hot", pct=pct_rank(vals, vals[-1], POSITION_WINDOW), base=_sample_n(vals, POSITION_WINDOW), source=source, unit="%"), "asof": today}
+        if len(vals) >= 2 and vals[-2] is not None and (pp := pct_rank(vals[:-1], vals[-2], POSITION_WINDOW)) is not None:
+            it["prev_raw"], it["prev_percentile"] = round(float(vals[-2]) * 100.0, 2), round(float(pp), 4)
+        items.append(it)
     return _dim("position", "位置", items, note=f"{POSITION_CODE} · {min(POSITION_WINDOW, len(closes))} 日分位"), items, probe, today
 
 def parse_panic_series(doc, *, max_date8: str | None = None) -> dict[str, Any]:

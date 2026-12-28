@@ -76,8 +76,8 @@ eq('右拐识别：涨幅不足 Δ<12 → false', isPanicRightTurn(19.0, 8.5), f
 eq('右拐识别：昨>=10 → false', isPanicRightTurn(25.0, 10.5), false);
 eq('动作：极冰未放量 → 等放量出清 (0%)', [decide(18, 7.5, { amtRatio: 0.85 }).key, decide(18, 7.5, { amtRatio: 0.85 }).label, decide(18, 7.5, { amtRatio: 0.85 }).refCap], ['wait', '等放量出清', '0%']);
 eq('动作：双<25无右拐 → 等止跌信号', [decide(8.26, 23.1).key, decide(8.26, 23.1).label], ['wait', '等止跌信号']);
-eq('动作：极冰放量出清 → 试错修复 (40%–50%)', [decide_v2(16, 8.0, { amtRatio: 1.15 }).key, decide_v2(16, 8.0, { amtRatio: 1.15 }).label, decide_v2(16, 8.0, { amtRatio: 1.15 }).refCap], ['probe', '试错修复', '40%–50%']);
-eq('动作：极冰右拐脱离 → 试错修复', decide_v2(32, 22.0, { prevPanic: 7.5 }).key, 'probe');
+eq('动作：极冰放量出清 → 试错修复 (40%–50%)', [decide_v2(16, 8.0, { amtRatio: 1.15 }).key, decide_v2(16, 8.0, { amtRatio: 1.15 }).label, decide_v2(16, 8.0, { amtRatio: 1.15 }).refCap, decide_v2(16, 8.0, { amtRatio: 1.15 }).why.includes('极冰放量出清') && !decide_v2(16, 8.0, { amtRatio: 1.15 }).why.includes('右拐')], ['probe', '试错修复', '40%–50%', true]);
+eq('动作：极冰右拐脱离（缩量日不误报放量出清）→ 试错修复', [decide_v2(50.02, 28.1, { prevPanic: 4.4, amtRatio: 0.94 }).key, decide_v2(50.02, 28.1, { prevPanic: 4.4, amtRatio: 0.94 }).why.includes('恐慌广度右拐脱冰') && !decide_v2(50.02, 28.1, { prevPanic: 4.4, amtRatio: 0.94 }).why.includes('放量出清')], ['probe', true]);
 eq('动作：位置极低(<15)且情绪<25广度>=10 → 试错修复', [decide_v2(22, 18.0, { posScore: 12.0 }).key, decide_v2(22, 30.0, { posScore: 12.0 }).key, decide_v2(22, 30.0, { posScore: 12.0 }).why.includes('指数位置极低')], ['probe', 'probe', true]);
 eq('动作：位置极低但广度>=70空头脉冲/亢奋 → 严禁误出probe', [decide_v2(20, 92, { posScore: 10.0, amvState: '空' }).key, decide_v2(20, 92, { posScore: 10.0, amvState: '多' }).key], ['hold', 'lock']);
 eq('动作：空头体制广度脉冲>=70 → 控仓防守 (0%–20%)', [decide_v2(60, 75, { amvState: '空' }).key, decide_v2(60, 75, { amvState: '空' }).label], ['hold', '控仓防守']);

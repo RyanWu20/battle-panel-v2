@@ -18,7 +18,7 @@ import {
   HERO_ZONES, buildGaugeGeometry, buildDimRulerModel, buildPrevComparisonModel, heroZoneOf, bandOf, decide,
 } from '../../frontend/helpers.js';
 import {
-  extractZtLiveProgress, renderPremiumStrip, renderZtProgressBanner,
+  extractZtLiveProgress, renderPremiumStrip, renderZtProgressBanner, renderSignalActionCard,
 } from '../../frontend/live_panels.js';
 import { prevToneMix, buildHeroCompareBar, buildPrevRulerTrack } from '../../frontend/prev_bars.js';
 import { buildChartModel, drawChart } from '../../frontend/charts.js';
@@ -508,6 +508,7 @@ test('JSDOM：v2.0 盘中实时态（早盘初期护栏 / 进度徽标 / 因子1
     assert.equal(kpiVals[0], '19.5');
     assert.ok(dimsUrl.includes('panic_median='), '同日对齐时应透传 panic_median 给 /dims');
     assert.ok(dimsUrl.includes('promo_label='), '应透传主口径名称 promo_label');
+    assert.ok(dimsUrl.includes('live_date=20261214') && dimsUrl.includes('live_up=3361') && dimsUrl.includes('live_zt=18'), '盘中实时态应透传今日实时情绪明细给 /dims: ' + dimsUrl);
 
     // 因子 1 实时进度透明展示
     const ztProg = host.querySelector('.thm-zt-progress[data-factor-key="zt_total"]');
@@ -765,19 +766,18 @@ test('静态源码红线：零裸 hex / rgb / rgba，前端文件均 <= 600 行'
     assert.deepEqual(src.match(/#[0-9a-fA-F]{3,8}\b/g) || [], [], `${fp} 存在裸 hex`);
     assert.deepEqual(src.match(/rgba?\([^)]*\)/gi) || [], [], `${fp} 存在裸 rgb/rgba`);
   }
-  // 校验前日对比条虚化与悬停显现口径
+  // 校验前日对比条常亮（保持原悬停点亮亮度）与悬停微增强口径
   assert.equal(prevToneMix('--temp-warm'), 'color-mix(in srgb, var(--temp-warm) 26%, var(--dim))');
   const cssText = CSS.join('\n');
-  assert.ok(cssText.includes('.thm-ruler-prev-track{') && cssText.includes('height:2px') && cssText.includes('opacity:0.30'));
-  assert.ok(cssText.includes('.thm-ruler-row:hover .thm-ruler-prev-track{opacity:0.78}'));
-  assert.ok(cssText.includes('.thm-mini-track.is-prev{') && cssText.includes('height:2.5px') && cssText.includes('opacity:0.28'));
-  assert.ok(cssText.includes('.thm-k:hover .thm-mini-track.is-prev{opacity:0.76}'));
-  assert.ok(cssText.includes('.thm-breadth-split.is-prev{') && cssText.includes('opacity:0.26'));
-  assert.ok(cssText.includes('.thm-k:hover .thm-breadth-split.is-prev{opacity:0.72}'));
-  assert.ok(cssText.includes('.thm-cmp-track.is-prev{') && cssText.includes('height:3px') && cssText.includes('opacity:0.30'));
-  assert.ok(cssText.includes('.thm-hero-cmp:hover .thm-cmp-track.is-prev{opacity:0.78}'));
-  assert.ok(cssText.includes('.thm-cmp-leg.is-prev{color:var(--dim);opacity:0.54}'));
-  assert.ok(cssText.includes('.thm-dim-legend{font-size:0.62rem;color:var(--dim);opacity:0.58;white-space:nowrap}'));
+  assert.ok(cssText.includes('.thm-ruler-prev-track{') && cssText.includes('height:2.5px') && cssText.includes('opacity:0.78'));
+  assert.ok(cssText.includes('.thm-hero-cmp:hover .thm-cmp-track.is-prev,.thm-ruler-row:hover .thm-ruler-prev-track{opacity:0.92}'));
+  assert.ok(cssText.includes('.thm-mini-track.is-prev{') && cssText.includes('height:2.5px') && cssText.includes('opacity:0.78'));
+  assert.ok(cssText.includes('.thm-k:hover .thm-mini-track.is-prev{opacity:0.92}'));
+  assert.ok(cssText.includes('.thm-breadth-split.is-prev{') && cssText.includes('opacity:0.76'));
+  assert.ok(cssText.includes('.thm-k:hover .thm-breadth-split.is-prev{opacity:0.90}'));
+  assert.ok(cssText.includes('.thm-cmp-track.is-prev{') && cssText.includes('height:3px') && cssText.includes('opacity:0.78'));
+  assert.ok(cssText.includes('.thm-cmp-leg.is-prev{color:var(--dim);opacity:0.86}'));
+  assert.ok(cssText.includes('.thm-dim-legend{font-size:0.62rem;color:var(--dim);opacity:0.82;white-space:nowrap}'));
 
   // 校验 injectStyle 函数在 JSDOM 下可正常执行且幂等
   withDom((doc) => {
@@ -831,7 +831,15 @@ test('JSDOM：两融净买 T-1 徽标/前日对比条渲染 + 上涨日两市成
     assert.equal(mgRow.querySelector('.thm-ruler-tag.is-t1').textContent, 'T-1');
     assert.ok(mgRow.title.includes('占成交 -0.53%'), 'tooltip 应含占成交: ' + mgRow.title);
     assert.ok(mgRow.title.includes('融资余额 21969.8 亿'), 'tooltip 应含融资余额: ' + mgRow.title);
+    assert.ok(mgRow.title.includes('前一期 87.25亿'), 'T-1 项 tooltip 应标注前一期: ' + mgRow.title);
     assert.ok(mgRow.querySelector('.thm-ruler-prev-track .thm-ruler-prev-fill'), '带 prev_raw/prev_percentile 时应渲染前日对比条');
+    assert.ok(mgRow.querySelector('.thm-ruler-prev-track').title.includes('前一期 87.25亿'), 'T-1 前日条 tooltip 应标注前一期');
+    const capCard = host.querySelector('.thm-dim-card[data-dim-key="capital"]');
+    assert.equal(capCard.querySelector('.thm-dim-legend').textContent, '实条=最新 · 淡条=前一期');
+    const lowSig = renderSignalActionCard({ histN: 60, fullHist: payload.emotion.history, pdates: {}, live: { isLive: false, liveEarly: false }, score: 20, panicVal: 18, prevPanic: 25, amtRatio: 0.9, amvState: '震荡', posScore: 12, dtv: 5, ztv: 20, burst: { participated: true, rate: 0.2 } });
+    const sigTds = Array.from(lowSig.querySelectorAll('tbody tr')).map((tr) => tr.children[1].textContent);
+    assert.equal(sigTds[0], '未触发', '低位试错触发时首行等止跌信号不应冲突触发');
+    assert.equal(sigTds[1], '触发·低位', '低位试错应点亮第 2 行并标触发·低位');
     const amtKpiText = host.querySelectorAll('.thm-k .thm-k-d')[2].textContent;
     assert.ok(amtKpiText.includes('250日分位 9.8%'), '上涨日 panic.volume.percentile=null 应回退 dims.amount 分位: ' + amtKpiText);
     await thmMod.cards[0].unmount();

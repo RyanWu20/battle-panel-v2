@@ -732,3 +732,48 @@ def test_meta_exposes_refresh_script_and_snapshots(client):
     snaps = body["snapshots"]
     assert set(snaps["files"]) == {"index_880008", "margin_market", "dragon_market"}
     assert isinstance(snaps["missing_count"], int)
+
+
+def test_dims_live_overlay_aligns_today_and_tags_t1():
+    """盘中/盘后实时叠加今日读数：广度/接力用今日值且前日锚定 T-1，未收盘 880008 与主力资金诚实标 T-1。"""
+    mod = _dims()
+    hist_rows = [
+        {"trade_date": f"202612{d:02d}", "up_cnt": 1000 + i * 100, "down_cnt": 4000 - i * 100,
+         "zt_total": 30 + i * 2, "dt_total": 40 - i, "zt_ever": 50 + i * 2, "height": 4,
+         "lb2plus": 8, "promotion_2b": 15.0 + i, "promotion_base": 40}
+        for i, d in enumerate((16, 17, 18, 21, 22, 23, 24, 25))
+    ]
+    live_row = {
+        "trade_date": "20261228", "up_cnt": 1809, "down_cnt": 3057, "zt_total": 45, "dt_total": 46,
+        "zt_ever": 61, "height": 3, "lb2plus": 6, "promotion_2b": 25.0, "promotion_base": 24,
+    }
+    idx_rows = _synthetic_rows(310)
+    idx_rows[-1]["date"] = "20261225"
+    flow_rows = [{"date": r["trade_date"], "zc_pct": -1.5 + k * 0.2, "main_net_yi": -100.0 + k * 15} for k, r in enumerate(hist_rows)]
+    out = mod.build_dims(
+        [*hist_rows, live_row], {"rows": idx_rows, "meta": {"merged_last": "20261225"}},
+        promo_rate=0.25, promo_base=24, panic_median=-0.50, panic_median_q=40.8,
+        panic_amount=0.93, panic_amount_q=21.4, row_source="emotion_v2",
+        flow_series={"rows": flow_rows, "meta": {}, "latest": {}, "reason": ""},
+        live_overlay=True, live_phase="INTRADAY",
+    )
+    assert out["asof"] == "20261228" and out["baseline_asof"] == "20261225" and out["is_live_overlay"] is True
+    by_dim = {d["key"]: {it["key"]: it for it in d["items"]} for d in out["dims"]}
+    assert by_dim["breadth"]["zt_total"]["raw"] == pytest.approx(45.0)
+    assert by_dim["breadth"]["zt_total"]["prev_raw"] == pytest.approx(float(hist_rows[-1]["zt_total"]))
+    assert by_dim["breadth"]["zt_total"]["prev_percentile"] is not None
+    assert by_dim["breadth"]["up_ratio"]["raw"] == pytest.approx(1809 / (1809 + 3057) * 100.0)
+    assert by_dim["breadth"]["up_ratio"]["prev_percentile"] is not None
+    assert by_dim["relay"]["height"]["raw"] == pytest.approx(3.0)
+    assert by_dim["relay"]["burst"]["prev_percentile"] is not None
+    assert by_dim["relay"]["promotion"]["raw"] == pytest.approx(25.0)
+    assert by_dim["relay"]["promotion"]["prev_raw"] == pytest.approx(hist_rows[-1]["promotion_2b"])
+    assert by_dim["capital"]["main_ratio"]["t_minus_1"] is True and by_dim["capital"]["main_ratio"]["stale"] is True
+    assert all(it["used"] is True and it["t_minus_1"] is True for it in by_dim["position"].values())
+    # 漏传 live_phase 时默认按盘中小样本保护（zt_ever < 10 不计分）
+    out_early = mod.build_dims(
+        [*hist_rows, {**live_row, "zt_total": 3, "zt_ever": 5}], {"rows": idx_rows, "meta": {}},
+        row_source="emotion_v2", live_overlay=True, live_phase=None,
+    )
+    burst_early = next(it for d in out_early["dims"] if d["key"] == "relay" for it in d["items"] if it["key"] == "burst")
+    assert burst_early["used"] is False and "样本不足" in burst_early["why"]

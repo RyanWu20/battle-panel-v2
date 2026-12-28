@@ -129,8 +129,14 @@ export default {
             const params = new URLSearchParams(), set = (k, v) => { const n = num(v); if (n !== null) params.set(k, String(n)); };
             const todayDate = emotion && emotion.today ? normDate8(emotion.today.date || emotion.asof) : '';
             if (emotion && emotion.today) {
-              set('promo_rate', emotion.today.promotion_2b); set('promo_base', emotion.today.promotion_base);
-              if (emotion.today.promotion_label) params.set('promo_label', String(emotion.today.promotion_label));
+              const t = emotion.today, lv = resolveLiveState(emotion, t);
+              set('promo_rate', t.promotion_2b); set('promo_base', t.promotion_base);
+              if (t.promotion_label) params.set('promo_label', String(t.promotion_label));
+              if (todayDate && (lv.isLive || t.is_live)) {
+                params.set('live_date', todayDate);
+                if (lv.livePhase) params.set('live_phase', String(lv.livePhase));
+                [['live_up', t.up_cnt], ['live_down', t.down_cnt], ['live_zt', t.zt_total], ['live_dt', t.dt_total], ['live_zt_ever', t.zt_ever], ['live_height', t.height], ['live_lb2plus', t.lb2plus]].forEach(([k, v]) => set(k, v));
+              }
             }
             if (panic && todayDate && normDate8(panic.trade_date) === todayDate) {
               const items = Object.fromEntries((panic.items || []).map((it) => [it.key, it]));
