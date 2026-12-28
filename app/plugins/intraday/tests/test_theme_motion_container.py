@@ -76,10 +76,10 @@ globalThis.window = dom.window;
 globalThis.document = dom.window.document;
 
 const imp = (rel) => import(pathToFileURL(path.join(ROOT, 'app/plugins/intraday/frontend', rel)).href);
-const [cssMod, cardMod, wbMod, heroMod, dpsMod, evoMod, iamvMod, igMod, toMod, rsMod, secMod] = await Promise.all([
+const [cssMod, cardMod, wbMod, heroMod, dpsMod, evoMod, iamvMod, igMod, toMod, rsMod, wtMod, secMod] = await Promise.all([
   imp('css.js'), imp('card.css.js'), imp('workbench.css.js'), imp('hero.css.js'), imp('dp_strip.css.js'),
   imp('evo.css.js'), imp('index_amv.css.js'), imp('indexgrid.css.js'), imp('turnover.css.js'),
-  imp('research.css.js'), imp('sector.js'),
+  imp('research.css.js'), imp('watch.css.js'), imp('sector.js'),
 ]);
 
 cssMod.injectMainCss(document);
@@ -95,6 +95,7 @@ const sheets = {
   'indexgrid.css.js': igMod.INDEXGRID_CSS,
   'turnover.css.js': toMod.TURNOVER_CSS,
   'research.css.js': rsMod.RESEARCH_CSS,
+  'watch.css.js': wtMod.WATCH_CSS,
 };
 
 for (const [name, raw] of Object.entries(sheets)) {
@@ -114,7 +115,7 @@ assert.match(wbMod.WORKBENCH_CSS, /\.it-card\s+\.it-wb-stage\s*\{[^}]*container-
 assert.match(wbMod.WORKBENCH_CSS, /\.it-card\s+\.it-wb-stage:has\(\.dp-modal-backdrop\)\s*\{[^}]*container-type\s*:\s*normal/);
 assert.match(mainCss, /\.it-card:not\(:has\(\.it-wb-stage,\.dp-modal-backdrop\)\)\s*\{[^}]*container-type\s*:\s*inline-size/);
 
-for (const splitSel of ['.it-hero', '.dps-grid', '.it-macro-top', '.it-sector-top-split', '.iamv-split', '.evo-split', '.it-sector-split']) {
+for (const splitSel of ['.it-hero', '.dps-grid', '.it-macro-top', '.it-sector-top-split', '.iamv-split', '.evo-split', '.it-sector-split', '.itw-stage']) {
   const esc = splitSel.replace('.', '\\.');
   const re = new RegExp(`@container\\s*\\(max-width:\\s*(?:1040|920)px\\)\\s*\\{[^@]*\\.it-card\\s+${esc}\\b`);
   assert.match(allCss, re, `missing @container (max-width: 1040px/920px) rule for ${splitSel}`);

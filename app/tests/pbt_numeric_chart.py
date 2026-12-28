@@ -146,6 +146,31 @@ def prop_kline_intraday_avg_price_axis_clamp() -> None:
 
     check_property("kline_intraday_avg_clamp", gen, _inv, trials=100)
 
+    # xdxr day snapshot pre_close_price priority over unadjusted daily_bars + adj="raw" contract
+    from datetime import datetime as _dt
+    from types import SimpleNamespace
+    from app.plugins.kline import intraday as kline_intra
+
+    class _FakeQ:
+        def normalize(self, ts: str) -> str:
+            return "sh600519"
+
+        def live_quotes_map(self, codes, **kw):
+            return {"600519.SH": {"price": 10.25, "pre_close": 10.00, "trade_date": "20261228"}}
+
+        def daily_bars(self, glb: str, n: int):
+            return [
+                SimpleNamespace(time=_dt(2026, 12, 25, 15, 0), open=19.8, high=20.2, low=19.6, close=20.0, volume=1000, amount=20000),
+                SimpleNamespace(time=_dt(2026, 12, 28, 15, 0), open=10.1, high=10.3, low=10.0, close=10.25, volume=1200, amount=12300),
+            ]
+
+        def minute_bars(self, glb: str, n: int):
+            return [SimpleNamespace(time=_dt(2026, 12, 28, 9, 30), open=10.1, high=10.25, low=10.05, close=10.25, volume=100, amount=102500)]
+
+    fake_ctx = SimpleNamespace(quotes=_FakeQ(), sim_clock=None, data_dir=None)
+    pl = kline_intra.build_intraday_plugin(fake_ctx, "600519.SH")
+    assert pl["adj"] == "raw" and math.isclose(float(pl["pre_close"]), 10.00, abs_tol=1e-6)
+
 
 def prop_panic_calc_volume_dim_and_intraday_contracts() -> None:
     """9f0a13e, ad2096f, 112b08b, 3dc5cc4, 39c335d, 113387c, 6e3f519:

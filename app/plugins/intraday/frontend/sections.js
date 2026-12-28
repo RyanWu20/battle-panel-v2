@@ -52,8 +52,9 @@ export function buildShell(refreshMs, onReload) {
   const secHero = div('it-sec it-sec-hero'), heroHost = div('it-hero-host'); secHero.appendChild(heroHost);
   const secDpStrip = div('it-sec it-sec-dps'), dpStripHost = div('it-dps-host'); secDpStrip.appendChild(dpStripHost);
   const secPenetration = div('it-sec it-sec-pen'), penetrationHost = div('it-pen-host'); secPenetration.appendChild(penetrationHost);
+  const secWatch = div('it-sec it-sec-watch'), watchHost = div('it-watch-host'); secWatch.appendChild(watchHost);
   return {
-    div, wrap, top, badgePanic, badgeAmv, sub, status, secHero, heroHost, secDpStrip, dpStripHost, secPenetration, penetrationHost,
+    div, wrap, top, badgePanic, badgeAmv, sub, status, secHero, heroHost, secDpStrip, dpStripHost, secPenetration, penetrationHost, secWatch, watchHost,
     secPanic: div('it-sec'), secSector: div('it-sec'), secResearch: div('it-sec'),
     secQuotes: div('it-sec it-sec-matrix'), quotesBody: div('it-quotes-host'),
     secTurnover: div('it-sec'), turnoverBody: div('it-turnover-host'),

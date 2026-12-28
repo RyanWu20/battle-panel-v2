@@ -27,11 +27,47 @@ def _avg_price(cum_amt: float, cum_vol: float, cum_pv: float, close: Any) -> Opt
     ratio = cum_amt / cum_vol
     return ratio if (c is None or c <= 0 or c * 0.5 <= ratio <= c * 2.0) else ((cum_pv / cum_vol) if cum_pv > 0 else c)
 
-def _intraday_prev_close(ctx: Any, glb: str) -> Optional[float]:
+def _snapshot_prev_close(ctx: Any, ts_code: str, glb: str, bar_day8: str = "") -> Optional[float]:
+    q = getattr(ctx, "quotes", None)
+    if q is None or _C._is_sim_replay(ctx):
+        return None
+    try:
+        canon = _C._to_ts(ctx, ts_code) or str(ts_code or "").strip().upper()
+    except Exception:
+        canon = str(ts_code or "").strip().upper()
+    if callable(getattr(q, "live_quotes_map", None)) and canon:
+        kws = [{"include_etf": True, "allow_fetch": False}]
+        if len(bar_day8) == 8:
+            kws.append({"include_etf": True, "allow_fetch": False, "for_date": bar_day8})
+        for kw in kws:
+            raw = _C._safe_call(q, "live_quotes_map", [canon], **kw)
+            if isinstance(raw, dict) and raw:
+                rec = raw.get(canon) or raw.get(glb) or next(iter(raw.values()), None)
+                if isinstance(rec, dict):
+                    rec_d8 = _C._d8(rec.get("trade_date") or rec.get("asof"))
+                    pre = _C._f(rec.get("pre_close") if rec.get("pre_close") is not None else rec.get("pre_close_price"))
+                    if pre is not None and pre > 0 and (not bar_day8 or not rec_d8 or rec_d8 == bar_day8):
+                        return round(pre, 3)
+    if callable(getattr(q, "depth", None)):
+        if bar_day8 and (d_rows := _C._safe_call(q, "daily_bars", glb, 2)):
+            if (latest_d8 := _bar_t(d_rows[-1], "%Y%m%d")) and latest_d8 > bar_day8:
+                return None
+        if (rec := _C._safe_call(q, "depth", glb)) is not None:
+            rec_d8 = _C._d8(getattr(rec, "trade_date", None) or getattr(rec, "date", None))
+            pre = _C._f(getattr(rec, "pre_close_price", None))
+            if pre is None:
+                pre = _C._f(getattr(rec, "last_close_price", None))
+            if pre is not None and pre > 0 and (not bar_day8 or not rec_d8 or rec_d8 == bar_day8):
+                return round(pre, 3)
+    return None
+
+def _intraday_prev_close(ctx: Any, glb: str, bar_day8: str = "", ts_code: str = "") -> Optional[float]:
+    if (snap_pc := _snapshot_prev_close(ctx, ts_code or _C._glb_to_ts(glb), glb, bar_day8)) is not None:
+        return snap_pc
     if not (rows := _C._safe_call(getattr(ctx, "quotes", None), "daily_bars", glb, 8)):
         return None
-    last_day = _bar_t(rows[-1], "%Y%m%d")
-    prior = next((b for b in reversed(rows) if last_day and (d := _bar_t(b, "%Y%m%d")) and d < last_day), rows[-1])
+    anchor_day = bar_day8 if len(bar_day8) == 8 else _bar_t(rows[-1], "%Y%m%d")
+    prior = next((b for b in reversed(rows) if anchor_day and (d := _bar_t(b, "%Y%m%d")) and d < anchor_day), rows[-1])
     return _C._r(getattr(prior, "close", None), 3)
 
 def _daily_closes(ctx: Any, glb: str, count: int = 30) -> List[Tuple[str, float]]:
@@ -177,8 +213,9 @@ def build_intraday_plugin(ctx: Any, ts_code: str, cache_ver: int = 2) -> Dict[st
     if not (bars := q.minute_bars(glb, 241)):
         return {"code": ts_code, "ok": False, "reason": "eltdx 分钟线不可用", "session": session, "points": [], "count": 0, "source": "eltdx:1m"}
     points = _raw_bars_to_points(bars, slots)
-    pre_close, last = _intraday_prev_close(ctx, glb), (points[-1]["close"] if points else None)
-    payload = {"code": ts_code, "ok": True, "date": _bar_t(bars[-1], "%Y%m%d") or None, "adj": "raw", "vol_unit": "股", "session": session, "points": points, "count": len(points), "pre_close": pre_close, "last": last, "pct": round((last / pre_close - 1) * 100, 4) if (last is not None and pre_close) else None, "source": "eltdx:1m", "notice": _PLUGIN_NOTICE}
+    bar_day8 = _bar_t(bars[-1], "%Y%m%d") or ""
+    pre_close, last = _intraday_prev_close(ctx, glb, bar_day8=bar_day8, ts_code=ts_code), (points[-1]["close"] if points else None)
+    payload = {"code": ts_code, "ok": True, "date": bar_day8 or None, "adj": "raw", "vol_unit": "股", "session": session, "points": points, "count": len(points), "pre_close": pre_close, "last": last, "pct": round((last / pre_close - 1) * 100, 4) if (last is not None and pre_close) else None, "source": "eltdx:1m", "notice": _PLUGIN_NOTICE}
     if postclose and points and payload.get("date") == cache_d8:
         _disk_write(ctx, cache_name, cache_ver, cache_d8, payload)
     return payload
@@ -191,7 +228,7 @@ def build_intraday_root_core(ctx: Any, ts_code: str, date: Optional[str], today8
     glb, session, want = _C._glb(ctx, code), _session(slots), (_C._opt_d8(date, "date") or "")
 
     def _pack(resolved: str, source: str, pc: Optional[float], auc: List[Dict[str, Any]], pts: List[Dict[str, Any]], stale: bool, fb: bool, **extra: Any) -> Dict[str, Any]:
-        return {"version": "intraday-" + _C.INTRADAY_VERSION, "code": code, "date": resolved, "adj": "front", "stale": stale, "vol_unit": "股", "source": source, "prev_close": _C._r(pc, 3), "session": session, "auction": auc, "points": pts, "count": len(pts), "date_fallback": fb, **extra}
+        return {"version": "intraday-" + _C.INTRADAY_VERSION, "code": code, "date": resolved, "adj": "raw", "stale": stale, "vol_unit": "股", "source": source, "prev_close": _C._r(pc, 3), "session": session, "auction": auc, "points": pts, "count": len(pts), "date_fallback": fb, **extra}
 
     if _C._is_sim_replay(ctx):
         if want and want > today8:
@@ -230,7 +267,8 @@ def build_intraday_root_core(ctx: Any, ts_code: str, date: Optional[str], today8
         bars = list(_C._safe_call(_C._qs(ctx), "minute_bars_history", glb, resolved) or [])
 
     bar_pc = next((pc for b in bars if (pc := _C._f(b.get("pc"))) is not None and pc > 0), None)
-    prev_close = round(bar_pc, 3) if bar_pc is not None else _prev_close_before(ctx, glb, resolved)
+    snap_pc = None if (want and resolved < today8) else _snapshot_prev_close(ctx, code, glb, resolved)
+    prev_close = round(bar_pc, 3) if bar_pc is not None else (snap_pc if snap_pc is not None else _prev_close_before(ctx, glb, resolved))
     _, points = _intraday_points(bars, slots, prev_close)
     auction = [] if (want and resolved < today8 and not bars) else _auction(ctx, glb, resolved, refresh=refresh)
     extra = {} if (points or auction) else {"reason": f"{_C._d8_dash(resolved)} 暂无历史分时数据（eltdx 服务器未收录该日分钟数据，或当日停牌/非交易日）" if (want and resolved < today8) else "行情源暂无分时数据（可能休市、停牌或连接超时）"}
@@ -248,7 +286,7 @@ def build_intraday_multi_plugin(ctx: Any, ts_code: str, days: int = 5) -> Dict[s
         return cached
     slots, session = _C._slots(), _session(_C._slots())
     if not (grouped := q.minute_bars_days(glb, days)):
-        return {"code": ts_code, "ok": False, "reason": "eltdx 分钟线不可用", "session": session, "days": [], "count": 0, "vol_unit": "股", "adj": "front", "source": "eltdx:1m"}
+        return {"code": ts_code, "ok": False, "reason": "eltdx 分钟线不可用", "session": session, "days": [], "count": 0, "vol_unit": "股", "adj": "raw", "source": "eltdx:1m"}
     closes = {t.strftime("%Y%m%d"): c for b in q.daily_bars(glb, days + 12) if hasattr(t := getattr(b, "time", None), "strftime") and (c := _C._f(getattr(b, "close", None))) is not None}
     ordered_days, out_days = sorted(closes), []
     for day in sorted(grouped):
@@ -258,7 +296,7 @@ def build_intraday_multi_plugin(ctx: Any, ts_code: str, days: int = 5) -> Dict[s
         if pc is None and (prev := [d for d in ordered_days if d < day]):
             pc = closes[prev[-1]]
         out_days.append({"date": day, "prev_close": round(pc, 3) if pc else None, "points": pts, "count": len(pts)})
-    payload = {"code": ts_code, "ok": True, "start": out_days[0]["date"] if out_days else None, "end": out_days[-1]["date"] if out_days else None, "days": out_days, "count": sum(d["count"] for d in out_days), "session": session, "vol_unit": "股", "adj": "front", "source": "eltdx:1m", "notice": "多日分时统一用不复权原始价；每日时间轴固定 241 位"}
+    payload = {"code": ts_code, "ok": True, "start": out_days[0]["date"] if out_days else None, "end": out_days[-1]["date"] if out_days else None, "days": out_days, "count": sum(d["count"] for d in out_days), "session": session, "vol_unit": "股", "adj": "raw", "source": "eltdx:1m", "notice": "多日分时统一用不复权原始价；每日时间轴固定 241 位"}
     if postclose and out_days and payload.get("end") == cache_d8:
         _disk_write(ctx, cache_name, 1, cache_d8, payload)
     return payload
@@ -285,7 +323,7 @@ def build_intraday_multi_root(ctx: Any, ts_code: str, days: Any = None, end: Opt
         if cal_map := {d: c for d, c in _daily_closes(ctx, glb, 260) if not is_replay or d <= today8}:
             window = _C._date_window(sorted(set(avail_days) | set(cal_map)), n, end8, before8, after8)
     if not grouped and not window:
-        return {"version": "intraday-multi-" + _C.INTRADAY_VERSION, "code": code, "end": end8 or ref_d8, "start": end8 or ref_d8, "before": before8, "after": after8, "adj": "front", "stale": True, "vol_unit": "股", "date_fallback": False, "source": "none", "more": False, "session": session, "days": [], "count": 0}
+        return {"version": "intraday-multi-" + _C.INTRADAY_VERSION, "code": code, "end": end8 or ref_d8, "start": end8 or ref_d8, "before": before8, "after": after8, "adj": "raw", "stale": True, "vol_unit": "股", "date_fallback": False, "source": "none", "more": False, "session": session, "days": [], "count": 0}
 
     blocks, prev_close = [], None
     if window:
@@ -311,7 +349,7 @@ def build_intraday_multi_root(ctx: Any, ts_code: str, days: Any = None, end: Opt
         blocks.append({"date": d8, "source": None, "prev_close": _C._r(pc, 3), "points": points, "count": len(points)})
         prev_close = points[-1]["close"]
 
-    payload = {"version": "intraday-multi-" + _C.INTRADAY_VERSION, "code": code, "end": blocks[-1]["date"] if blocks else (end8 or ref_d8), "start": blocks[0]["date"] if blocks else (end8 or ref_d8), "before": before8, "after": after8, "adj": "front", "stale": not blocks, "vol_unit": "股", "date_fallback": bool(not end8 and blocks and blocks[-1]["date"] != ref_d8), "source": "eltdx" if blocks else "none", "more": len(window) >= n, "session": session, "days": blocks, "count": sum(b["count"] for b in blocks)}
+    payload = {"version": "intraday-multi-" + _C.INTRADAY_VERSION, "code": code, "end": blocks[-1]["date"] if blocks else (end8 or ref_d8), "start": blocks[0]["date"] if blocks else (end8 or ref_d8), "before": before8, "after": after8, "adj": "raw", "stale": not blocks, "vol_unit": "股", "date_fallback": bool(not end8 and blocks and blocks[-1]["date"] != ref_d8), "source": "eltdx" if blocks else "none", "more": len(window) >= n, "session": session, "days": blocks, "count": sum(b["count"] for b in blocks)}
     if postclose and not is_replay and cache_name and blocks and not payload["stale"] and not payload["date_fallback"] and payload["end"] == cache_d8:
         _disk_write(ctx, cache_name, 1, cache_d8, payload)
     return payload

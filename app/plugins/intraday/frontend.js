@@ -21,6 +21,7 @@ import * as amvrefresh from './frontend/amvrefresh.js';
 import { PANIC_CLS, panicHtml, bindPanicCursor } from './frontend/panic.js';
 import { holdHtml, breadthHtml, buildShell, paintHeadState } from './frontend/sections.js';
 import { registerIntradayReplayTween } from './frontend/replay_tween.js';
+import * as watch from './frontend/watch.js?v=0.2.0';
 
 export { holdHtml };
 injectMainCss();
@@ -53,7 +54,7 @@ export default {
       const api = ctx.api;
       const S = {
         ctx, root, api, alive: true, loading: false, amv: null, panic: null, breadth: null, breadthDist: null, track: null, trackRaw: null,
-        intraday: null, allA: null, spark: null, sparkAt: 0, trackAt: 0, hero: null, dpStrip: null, grid: null, wb: null, penetration: null,
+        intraday: null, allA: null, spark: null, sparkAt: 0, trackAt: 0, hero: null, dpStrip: null, grid: null, wb: null, penetration: null, watch: null,
         offTheme: null, simBusy: false, simPending: null, penDirty: false, penDirtyDate: false, penDirtyReveal: false,
         lastSimKey: '', lastSimDate: '', lastSimReveal: false, html: Object.create(null), el: {},
       };
@@ -64,10 +65,11 @@ export default {
         load(true);
         if (S.dpStrip && (!S.wb || tabOn('index'))) dpStrip.load(S.dpStrip, true);
         if (S.penetration && tabOn('penetration')) S.penetration.refresh();
+        if (S.watch && S.wb && workbench.isTabActive(S.wb, 'watch')) watch.loadPool(S.watch, { livePatch: false });
       });
       const { div, wrap, top, status, workbenchHost, src, secHero, heroHost, secDpStrip, dpStripHost, secPanic, secSector,
         secResearch, secQuotes, quotesBody, secTurnover, turnoverBody, secHold, holdBody,
-        secEvo, evoBody, sectorBody, secPenetration, penetrationHost } = sh;
+        secEvo, evoBody, sectorBody, secPenetration, penetrationHost, secWatch, watchHost } = sh;
       wrap.append(top, status, workbenchHost, src);
       root.append(wrap);
       S.el = sh;
@@ -133,6 +135,11 @@ export default {
         onOpenDrill: (idxId, doc) => S.penetration?.openChipDrill?.(idxId, doc),
       });
       dpStrip.bind(S.dpStrip); dpStrip.paint(S.dpStrip);
+      S.watch = watch.createState(watchHost, {
+        api, isReplay: isReplayNow,
+        getShared: () => ({ intraday: S.intraday, breadth: S.breadth, amv: S.amv, allA: S.allA, spark: S.spark, gridToday: S.grid?.today, heroSeries: S.hero?.aSeries }),
+      });
+      watch.bind(S.watch);
 
       const renderHead = () => paintHeadState(S, PANIC_CLS, isCloseFrozen, setText);
       const renderSummary = () => S.wb && workbench.renderSummary(S.wb, { intraday: S.intraday, panic: S.panic, amv: S.amv, breadth: S.breadth }, PANIC_CLS);
@@ -159,16 +166,19 @@ export default {
         renderSummary();
         if (tabOn('index')) renderIndexPanel();
         if (tabOn('sector')) renderSectorPanel();
+        if (S.watch && workbench.isTabActive(S.wb, 'watch')) watch.paintTopStrip(S.watch);
       };
 
       const args = ctx?.card?.args || ctx?.args || {};
       const penJump = (args.tab === 'penetration') ? args : null;
+      const watchJump = (args.tab === 'watch') ? args : null;
       S.wb = workbench.createState(workbenchHost, {
-        defaultTab: penJump ? 'penetration' : 'index',
-        panels: { index: [macroTop, secHero, secDpStrip, secQuotes, secHold], sector: [sectorTopSplit, secResearch], penetration: [secPenetration] },
+        defaultTab: penJump ? 'penetration' : (watchJump ? 'watch' : 'index'),
+        panels: { index: [macroTop, secHero, secDpStrip, secQuotes, secHold], sector: [sectorTopSplit, secResearch], penetration: [secPenetration], watch: [secWatch] },
         onActivate: (tabId, info) => {
           if (!S.alive) return;
           S.penetration?.closeDrill?.();
+          if (tabId !== 'watch' && S.watch?.active) watch.deactivate(S.watch);
           if (tabId === 'index') {
             renderIndexPanel();
             if (S.grid?.mode === 'amv') indexgrid.syncMode(S.grid);
@@ -189,14 +199,17 @@ export default {
               const ev = { dateChanged: !!S.penDirtyDate, revealChanged: !!S.penDirtyReveal };
               S.penDirty = S.penDirtyDate = S.penDirtyReveal = false; S.penetration.syncSimClock(ev);
             } else S.penetration.load(false);
+          } else if (tabId === 'watch' && S.watch) {
+            watch.activate(S.watch, { force: !!info.force });
           }
         },
       });
       S.wb.stageEl?.appendChild(dpModalHost);
       workbench.bind(S.wb);
-      // 深链 defaultTab=penetration：createState 已把该 tab 记入 activated，首次切换不会触发 onActivate；
-      // mount 后强制激活一次，保证 penJump 的 focusIntraday 一定执行（S.penJumpDone 防重复）。
+      // 深链 defaultTab=penetration/watch：createState 已把该 tab 记入 activated，首次切换不会触发 onActivate；
+      // mount 后强制激活一次，保证深链回调一定执行。
       if (penJump) workbench.activateTab(S.wb, 'penetration', { force: true });
+      else if (watchJump) workbench.activateTab(S.wb, 'watch', { force: true });
       S.onDpFocus = (ev) => {
         if (!S.alive || !S.wb) return;
         const d = ev?.detail || {};
@@ -329,7 +342,8 @@ export default {
             } else if (S.penetration && tabOn('penetration')) {
               S.penDirty = true; if (cur.dateChanged) S.penDirtyDate = true; if (cur.revealChanged) S.penDirtyReveal = true;
             }
-            await Promise.all([S.load(false, { simTick: true, ...cur }), pPen]);
+            const pWatch = S.watch ? Promise.resolve(watch.syncSimClock(S.watch, cur)).catch(() => {}) : Promise.resolve();
+            await Promise.all([S.load(false, { simTick: true, ...cur }), pPen, pWatch]);
             if (cur.dateChanged && S.research && tabOn('sector')) S.research.load(false);
             cur = S.simPending; S.simPending = null;
           }
@@ -344,6 +358,7 @@ export default {
           if (!S.alive) return;
           S.amv = doc; S.html = Object.create(null); renderHead(); renderSummary();
           if (tabOn('index')) { renderHold(); if (S.grid) indexgrid.paint(S.grid); } paintEvo();
+          if (S.watch && S.wb && workbench.isTabActive(S.wb, 'watch')) watch.paintTopStrip(S.watch);
         },
         onNote: (text) => setNotice(amvNote, text),
       });
@@ -374,6 +389,7 @@ export default {
       if (S.sector) { sector.unbind(S.sector); S.sector = null; } if (S.evo) { evo.unbind(S.evo); S.evo = null; }
       if (S.research) { research.unbind(S.research); S.research = null; } if (S.grid) { indexgrid.unbind(S.grid); S.grid = null; }
       if (S.penetration) { S.penetration.destroy(); S.penetration = null; }
+      if (S.watch) { watch.unbind(S.watch); S.watch = null; }
       S.html = Object.create(null); this._it = null;
     },
 

@@ -12,7 +12,7 @@ _sparks_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 AMV_DB, MAX_LIMIT, REGIME_LIB, NOTICE = _C.AMV_DB, _D.MAX_PLUGIN_LIMIT, _C.REGIME_LIB, _D.PLUGIN_NOTICE
 _yellow_white, _avg_price, _intraday_slots = _C._yellow_white, _I._avg_price, _C._slots
 _recent_ticks, _fmt_hhmmss, _elapsed_minutes = _Q._recent_ticks, _Q._fmt_hhmmss, _Q._elapsed_minutes
-_INTRADAY_CACHE_VER = 2
+_INTRADAY_CACHE_VER = 3
 build_bars, build_bg, build_intraday_multi = _D.build_bars, _D.build_bg, _I.build_intraday_multi_plugin
 build_dna, build_tianyan, build_overview, build_skeleton, build_spatial_badge, register_root = _DNA.build_dna, _TY.build_tianyan, _OV.build_overview, _SK.build_skeleton, _SB.build_spatial_badge, _root_routes.register_root
 

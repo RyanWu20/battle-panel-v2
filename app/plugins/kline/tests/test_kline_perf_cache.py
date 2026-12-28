@@ -413,7 +413,7 @@ def test_build_intraday_refresh_bypasses_disk_cache() -> None:
             "date8": today8,
             "payload": {
                 "version": "intraday-" + rr.INTRADAY_VERSION,
-                "code": "600519.SH", "date": today8, "adj": "front",
+                "code": "600519.SH", "date": today8, "adj": "raw",
                 "stale": False, "vol_unit": "股", "source": "disk-cached",
                 "prev_close": 10.0, "session": {}, "auction": [],
                 "points": [{"t": "09:30", "close": 10.0}], "count": 1,

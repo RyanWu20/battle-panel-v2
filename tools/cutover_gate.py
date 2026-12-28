@@ -185,6 +185,9 @@ def _check_no_write_code(rows: list[dict]) -> None:
             ".unlink(",
             "shutil.rmtree(",
         }),
+        # agent_arena/{pending_note,random_dungeon}.py：严格限定在 store.base_dir（data/panel_v2/agent_arena）内的单槽便签撤回与抽签锁目录创建。
+        "agent_arena/pending_note.py": frozenset({".unlink("}),
+        "agent_arena/random_dungeon.py": frozenset({".mkdir("}),
         # factor/*：仅写入 factor 自身 ctx.data_dir 下的缓存/fpack/试验计数/账本（回放态跳过写入）。
         "factor/backend.py": frozenset({".mkdir(", ".write_text("}),
         "factor/fpack_io.py": frozenset({".mkdir(", ".write_text("}),

@@ -210,6 +210,7 @@ export async function run() {
   const { dom, doc, calls, api, card, root, wrap } = await boot(null, 'intraday.main');
   const researchCallsBeforeOpen = calls.filter((x) => x === '/api/p/amv/research' || x.indexOf('/api/p/amv/research?') === 0).length;
   const penetrationCallsBeforeOpen = calls.filter((x) => x === '/api/p/intraday/penetration' || x.indexOf('/api/p/intraday/penetration?') === 0).length;
+  const watchCallsBeforeOpen = calls.filter((x) => x.indexOf('/api/p/watchlist/') === 0 || x.indexOf('/api/selection') === 0).length;
   const trackCallsBeforeSector = calls.filter((x) => x.indexOf('/api/p/sector/track') === 0).length;
   const turnoverOnIndex = wrap.querySelector('.it-turnover-host');
   const turnoverKVOnIndex = turnoverOnIndex ? turnoverOnIndex.querySelectorAll('.to-kv').length : 0;
@@ -260,6 +261,7 @@ export async function run() {
       evoSvgCount,
       penetrationCallsBeforeOpen,
       penetrationCallsAfterOpen,
+      watchCallsBeforeOpen,
       penetrationIdxPills,
       penetrationStyleInjected: !!doc.getElementById('shared-dragon-penetration-css'),
       sparkCalls: sparkCalls.length,

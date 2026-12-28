@@ -403,7 +403,25 @@ def test_intraday_multi_shape():
     assert d["days"][0]["points"][0]["t"] == "09:30"
     assert d["days"][0]["points"][0]["volume"] == 0.0
     assert d["count"] == d["days"][0]["count"] + d["days"][1]["count"]
-    assert d["adj"] == "front" and d["vol_unit"] == "股"
+    assert d["adj"] == "raw" and d["vol_unit"] == "股"
+
+
+def test_intraday_prefers_snapshot_pre_close_on_xdxr_day():
+    """除权除息日：未复权 daily_bars 昨收为 20.00，快照 pre_close_price 为 18.00，分时昨收基准须优先取 18.00。"""
+    class _ExRec:
+        pre_close_price = 18.0
+        last_close_price = 20.0
+        last_price = 18.36
+
+    fake = _FakeQuotes(
+        bars=[_T("09:31", close=18.36, lots=100.0, amount=183600.0)],
+        daily=[_D("20261022", 20.0)],
+        rec=_ExRec(),
+    )
+    d = _client(fake).get("/intraday/600519.SH").json()
+    assert d["ok"] is True and d["adj"] == "raw"
+    assert d["pre_close"] == 18.0
+    assert d["pct"] == 2.0
 
 
 def test_intraday_multi_degrades():

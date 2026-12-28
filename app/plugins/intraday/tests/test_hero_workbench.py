@@ -94,7 +94,7 @@ def test_indexgrid_3x3_matrix_and_kline(pure: dict) -> None:
 
 def test_workbench_summary_strip_and_turnover(pure: dict) -> None:
     wb = pure["workbench"]
-    assert wb["tabs"] == ["index", "sector", "penetration"]
+    assert wb["tabs"] == ["index", "sector", "penetration", "watch"]
     assert wb["stripHasPanic"] is True
     assert wb["stripHasBreadth"] is True
     assert wb["stripHasTurnoverDiff"] is True
@@ -234,7 +234,8 @@ def test_workbench_dom_lazy_tabs(dom_out: dict) -> None:
 def test_full_card_mount_and_no_audit(mount_out: dict) -> None:
     m = mount_out["mount"]
     assert m["hasAuditDom"] is False
-    assert m["tabs"] == ["index", "sector", "penetration"]
+    assert m["tabs"] == ["index", "sector", "penetration", "watch"]
+    assert m["watchCallsBeforeOpen"] == 0
     assert m["researchCallsBeforeOpen"] == 0
     assert m["researchCallsAfterSector"] >= 1
     assert m["trackCallsBeforeSector"] == 0
@@ -294,6 +295,11 @@ def test_file_line_counts_and_zero_bak() -> None:
         fe_dir / "turnover.css.js",
         fe_dir / "sections.js",
         fe_dir / "css.js",
+        fe_dir / "watch.css.js",
+        fe_dir / "watch_calc.js",
+        fe_dir / "watch_list.js",
+        fe_dir / "watch_preview.js",
+        fe_dir / "watch.js",
     ]
     for p in js_css_targets:
         lines = len(p.read_text(encoding="utf-8").splitlines())
