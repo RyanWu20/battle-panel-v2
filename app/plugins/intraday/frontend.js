@@ -142,7 +142,10 @@ export default {
         const dist = (isReplayNow() && (!S.breadthDist || !S.breadthDist.sim_replay))
           ? { ok: true, available: false, sim_replay: true }
           : S.breadthDist;
-        setHtml(turnoverBody, turnoverHtml(to, S.breadth, { chart: turnoverChart(to), breadth: breadthHtml(S.breadth), dist }), 'turnover');
+        setHtml(turnoverBody, turnoverHtml(to, S.breadth, {
+          chart: turnoverChart(to), breadth: breadthHtml(S.breadth), dist,
+          quotes: S.intraday && S.intraday.market_quotes, panic: S.panic,
+        }), 'turnover');
       };
       const renderIndexPanel = () => {
         setHtml(secPanic, panicHtml(S.panic, S.allA), 'panic');

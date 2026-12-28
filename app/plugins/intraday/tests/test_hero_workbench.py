@@ -101,12 +101,15 @@ def test_workbench_summary_strip_and_turnover(pure: dict) -> None:
     assert wb["stripHasAmv"] is True
     assert wb["stripNoHex"] is True
     assert wb["turnoverClosed"] is True
-    assert wb["turnoverHas3Cards"] is True
-    assert wb["schemeA3Cards"] is True
-    assert wb["schemeAButterflyRows"] is True
-    assert wb["schemeAScaleX"] is True
-    assert wb["schemeAGatePass"] is True
-    assert wb["schemeABrokenPill"] is True
+    assert wb["turnoverClosedTwoKvNoEst"] is True
+    assert wb["turnoverHas4Cards"] is True
+    assert wb["mountain11Cols"] is True
+    assert wb["tugSlashSvg"] is True
+    assert wb["noDisciplineNudge"] is True
+    assert wb["volVerdictAndCurve"] is True
+    assert wb["styleVerdictMatrix"] is True
+    assert wb["sealMedianOption1"] is True
+    assert wb["nullSafeAndZeroEdge"] is True
     assert wb["schemeANoHex"] is True
     assert wb["schemeAReplaySafe"] is True
 
@@ -242,9 +245,9 @@ def test_full_card_mount_and_no_audit(mount_out: dict) -> None:
     assert m["penetrationIdxPills"] == 7
     assert m["penetrationStyleInjected"] is True
     assert m["turnoverKV"] >= 2
-    assert m["turnoverButterflyRows"] == 4
-    assert m["turnoverPills"] == 3
-    assert m["turnoverGateTick"] is True
+    assert m["turnoverMountainCols"] == 11
+    assert m["turnoverBentoTiles"] == 3
+    assert m["turnoverNoDisciplineGate"] is True
     assert "intraday-turnover-css" in m["styles"]
     assert "intraday-evo-css" in m["styles"]
     assert m["heroCssInjected"] is True

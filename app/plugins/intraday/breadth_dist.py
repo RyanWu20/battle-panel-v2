@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""intraday 插件 · 全市场涨跌分布（4档蝴蝶条）、中位数与自适应涨跌停/炸板率现算（只读）。"""
+"""intraday 插件 · 全市场涨跌分布（11柱山峰图）、中位数与自适应涨跌停/炸板率现算（只读）。"""
 from __future__ import annotations
 
 import statistics
@@ -235,7 +235,7 @@ def build_breadth_dist_response(ctx: Any, *, sim_replay: bool = False) -> Dict[s
             "ok": True,
             "available": False,
             "sim_replay": True,
-            "reason": "回放防未来态：1m 历史仅含指数级涨跌与涨停（880005/880006），个股 4 档分布与炸板率留空",
+            "reason": "回放防未来态：1m 历史仅含指数级涨跌与涨停（880005/880006），个股分档与炸板率留空",
         }
     snap_fn = getattr(getattr(ctx, "quotes", None), "live_snapshot", None)
     if not callable(snap_fn):
