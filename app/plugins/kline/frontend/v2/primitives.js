@@ -199,3 +199,4 @@ export { createBrickCraftPrimitive, createKdjCraftPrimitive, createSmoothLinesPr
 export { createBollCraftPrimitive };
 export { createStructPrimitive } from './struct_render.js?v=0.9.80';
 export { createSkeletonPrimitive } from './skeleton_render.js?v=0.9.80';
+export { createBuyReplayPrimitive, createBuyReplayTooltip } from './buy_replay_render.js?v=0.9.80';

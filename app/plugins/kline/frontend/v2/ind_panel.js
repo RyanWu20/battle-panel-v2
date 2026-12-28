@@ -2,10 +2,11 @@
 import { clampPop, esc, lsGet, lsSet, readCssToken, readPalette } from './theme.js?v=0.9.80';
 import { enabledTplIndices, INTRA_SUB_KEYS, isTplEnabled, MAIN_KEYS, SUB_KEYS, TPL_COUNT, TPL_GLYPHS } from './store.js?v=0.9.80';
 import { getSharedCustomIndStore } from './custom_ind_store.js?v=0.9.80';
+import { formatBuyReplaySummary } from './buy_replay_calc.js?v=0.9.80';
 
 const POP_ID = 'klv2-popover', KBD_LS_KEY = 'v2.kline.kbdWizard';
 const MA_TOKENS = ['var(--accent)', 'var(--signal-main)', 'var(--mf-orange)', 'var(--purple-300)', 'var(--down)', 'var(--cyan-300)'];
-const MAIN_META = { defaultTrend: '黄白线', skeleton: '自适应骨架（均线/箱体/结构）', ma: 'MA 均线组 A', ma2: 'MA 均线组 B', boll: 'BOLL 布林带', supertrend: '超级趋势', chanlun: '缠论全层', struct: '结构划线（撑压/缺口）' };
+const MAIN_META = { defaultTrend: '黄白线', skeleton: '自适应骨架（均线/箱体/结构）', ma: 'MA 均线组 A', ma2: 'MA 均线组 B', boll: 'BOLL 布林带', supertrend: '超级趋势', chanlun: '缠论全层', struct: '结构划线（撑压/缺口）', buyReplay: '历史买点（B1/B2）' };
 const SUB_META = { amount: '成交额（五色）', amv: 'AMV 活跃市值', kdj: 'KDJ 指标', brick: '砖形图', macd: 'MACD 指标', rsi: 'RSI 指标', tianyan: '天眼（主力/量价）' };
 const INTRA_SUB_META = { vol: '成交量', macd: 'MACD 指标', kdj: 'KDJ 指标' }, TY_MODES = [['auto', '自动'], ['l2', 'L2紫线'], ['kline', 'K线红线']];
 const CHAN_FLAGS = [['showPens', '笔', true], ['showSegs', '线段', true], ['showMerge', '合并K', false], ['showFractal', '分型', false], ['boxPen', '笔中枢', true], ['boxSeg', '线段中枢', true], ['showSegBSP', '线段买卖', false], ['showPenBSP', '笔买卖', false], ['showTrend', '趋势读数', false], ['penValue', '笔价值区', false]];
@@ -41,6 +42,7 @@ const PARAM_SETTERS = {
   skck: (c, t, _i, f) => { if (f) { c[f] = t.checked; if (f === 'showStruct') c.showLines = c.showLevels = t.checked; } },
   sksel: (c, t) => { c.mode = (t.value === 'ma_only' || t.value === 'box_channel') ? t.value : 'auto'; },
   sknum: (c, t) => { c.lookback = clampInt(t.value, 30, 120, 60); },
+  brck: (c, t, _i, f) => { if (f) c[f] = t.checked; },
 };
 
 export function createIndPanel(store) {
@@ -93,6 +95,12 @@ export function createIndPanel(store) {
       return `<div class="klv2-pop-grid">${STRUCT_FLAGS.map(([f, lb]) => `<label class="klv2-pop-row" style="padding:2px 4px"><span>${lb}</span><input type="checkbox" data-p="srck" data-k="struct" data-f="${f}"${cfg[f] !== false ? ' checked' : ''}></label>`).join('')}</div>`
         + popRow('最少触点 / 分形确认', `${nIn('data-p="srnum" data-k="struct" data-f="minTouches"', cfg.minTouches || 3, 2, 5)}${nIn('data-p="srnum" data-k="struct" data-f="pivotSpan"', cfg.pivotSpan || 3, 2, 6)}`)
         + popRow('前高跨度门槛（日）', nIn('data-p="srnum" data-k="struct" data-f="minBreak"', cfg.minBreak || 20, 8, 250));
+    }
+    if (k === 'buyReplay') {
+      const sum = stNow().buyReplaySummary, sumTxt = (cfg.enabled && sum) ? formatBuyReplaySummary(sum, cfg.horizon) : '开启后在日/周线归并历史 B1/B2 机会与胜率（分时/分钟/指数静默）';
+      return `<div data-br-sum="1" style="font-size:11px;color:var(--dim);padding:2px 4px 4px;line-height:1.45">${sumTxt.split(' · ').map((p) => `<span style="white-space:nowrap">${esc(p)}</span>`).join(' · ')}</div>`
+        + popRow('前瞻窗口', seg('br_h', [[5, 'T+5'], [10, 'T+10'], [20, 'T+20']], [5, 10, 20].includes(Number(cfg.horizon)) ? Number(cfg.horizon) : 10))
+        + `<label class="klv2-pop-row"><span>显示失败留痕（B1✗）</span><input type="checkbox" data-p="brck" data-k="buyReplay" data-f="showFailed"${cfg.showFailed !== false ? ' checked' : ''}></label>`;
     }
     return '';
   }
@@ -163,6 +171,7 @@ export function createIndPanel(store) {
       store?.switchTpl?.(ti);
     } else if (act === 'param') openParamKey = openParamKey === btn.dataset.k ? null : btn.dataset.k;
     else if (act === 'ty_mode') commitTpl((_m, su) => { su.tianyanP = Object.assign({ window: 60, period: 26 }, su.tianyanP || {}, { mode: (v === 'l2' || v === 'kline') ? v : 'auto' }); });
+    else if (act === 'br_h') commitTpl((m) => { if (m.buyReplay) m.buyReplay.horizon = [5, 10, 20].includes(Number(v)) ? Number(v) : 10; });
     else if (act === 'delma') commitTpl((m) => { m[btn.dataset.k]?.lines?.splice(Number(btn.dataset.i), 1); });
     else if (act === 'addma') { const k = btn.dataset.k, inp = pop.querySelector(`input[data-addma-in="${k}"]`), p = Math.round(Number(inp?.value)); if (!(p >= 1 && p <= 250)) { inp?.focus(); return; } commitTpl((m) => { const ls = m[k]?.lines; if (ls && !ls.some((l) => Number(l.period) === p)) ls.push({ label: 'MA' + p, period: p, color: MA_TOKENS[ls.length % MA_TOKENS.length], width: 1, visible: true }); }); }
     else if (act === 'volbase') store?.setVolDiff?.(undefined, v);
@@ -224,7 +233,8 @@ export function createIndPanel(store) {
   const isOpen = () => !!(kind && getPop() && !getPop().hidden && getPop().dataset.owner === 'ind_panel');
   const unsubTpl = store?.on?.('activeTpl', () => { if (isOpen() && kind === 'indicators' && renderedTpl !== curTplIdx()) render(); }) || (() => {});
   const unsubCi = ciStore.subscribe(() => { if (isOpen() && kind === 'indicators' && !ciEditorOpen) updateCiBox(); });
+  const unsubBr = store?.on?.('buyReplaySummary', (sum) => { const el = (isOpen() && kind === 'indicators') ? getPop()?.querySelector?.('[data-br-sum]') : null; if (el) { const cfg = stNow().settings?.main?.buyReplay || {}, txt = (cfg.enabled && sum) ? formatBuyReplaySummary(sum, cfg.horizon) : '开启后在日/周线归并历史 B1/B2 机会与胜率（分时/分钟/指数静默）'; el.innerHTML = txt.split(' · ').map((p) => `<span style="white-space:nowrap">${esc(p)}</span>`).join(' · '); } }) || (() => {});
   const hasActiveLayers = () => { const t = stNow().settings?.tools || {}; return !!(t.intradayChips || t.cost || t.tpsl || t.dn || t.dna || t.tianyanFloor); };
-  function destroy() { unsubTpl(); unsubCi(); close(); if (docBound && typeof document !== 'undefined') { document.removeEventListener('pointerdown', onDocDown, true); document.removeEventListener('keydown', onDocKey, true); docBound = false; } }
+  function destroy() { unsubTpl(); unsubCi(); unsubBr(); close(); if (docBound && typeof document !== 'undefined') { document.removeEventListener('pointerdown', onDocDown, true); document.removeEventListener('keydown', onDocKey, true); docBound = false; } }
   return { openIndicators: (el) => openKind('indicators', el), openIntradayIndicators: (el) => openKind('intraday', el), openLayers: (el) => openKind('layers', el), close, isOpen, activeKind: () => (isOpen() ? kind : null), hasActiveLayers, destroy };
 }

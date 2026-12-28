@@ -30,6 +30,8 @@ SHELL_CSS = ROOT / "app" / "web" / "shell.css"
 
 EXPECTED_V2_FILES = {
     "anchor_math.js",
+    "buy_replay_calc.js",
+    "buy_replay_render.js",
     "chanlun_calc.js",
     "chart_candle.js",
     "chart_intraday.js",

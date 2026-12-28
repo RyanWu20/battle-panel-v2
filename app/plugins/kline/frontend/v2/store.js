@@ -10,7 +10,7 @@ export const CANDLE_PERIODS = Object.freeze(['d', 'w', 'm60', 'm30', 'm15', 'm5'
 export const DRAWER_TABS = Object.freeze(['overview', 'f10', 'quote', 'score', 'order']);
 export const DEFAULT_RIGHT_TAB = 'score';
 export const VIEW_MODES = Object.freeze(['single', 'split', 'compare']);
-export const MAIN_KEYS = Object.freeze(['defaultTrend', 'skeleton', 'ma', 'ma2', 'boll', 'supertrend', 'chanlun', 'struct']);
+export const MAIN_KEYS = Object.freeze(['defaultTrend', 'skeleton', 'ma', 'ma2', 'boll', 'supertrend', 'chanlun', 'struct', 'buyReplay']);
 export const SUB_KEYS = Object.freeze(['amount', 'amv', 'kdj', 'brick', 'macd', 'rsi', 'tianyan']);
 export const INTRA_SUB_KEYS = Object.freeze(['vol', 'macd', 'kdj']);
 export const TPL_COUNT = 3, TPL_GLYPHS = Object.freeze(['①', '②', '③']);
@@ -65,8 +65,7 @@ export const createDefaultMain = () => ({
   boll: { enabled: false, period: 20, multiplier: 2, colors: { upper: 'var(--cyan-300)', middle: 'var(--dim)', lower: 'var(--cyan-300)' }, widths: { upper: 1, middle: 1, lower: 1 } },
   supertrend: { enabled: false, period: 10, mult: 3, src: 0, atrAlgo: 1, alpha: 1 },
   chanlun: { enabled: false, boxPen: true, boxSeg: true, showPens: true, showSegs: true, penValue: false, penValueN: 3, showMerge: false, mergeWidth: 14, showFractal: false, showSegBSP: false, showPenBSP: false, bspRange: 'last', bspAnchor: 'extreme', showTrend: false, penAlgo: 0, segAlgo: 2, boxAlgo: 0 },
-  struct: { enabled: false, showLines: true, showGaps: true, showLevels: true, minTouches: 3, minBreak: 20, pivotSpan: 3 },
-  mainOrder: MAIN_KEYS.slice(),
+  struct: { enabled: false, showLines: true, showGaps: true, showLevels: true, minTouches: 3, minBreak: 20, pivotSpan: 3 }, buyReplay: { enabled: false, showFailed: true, horizon: 10 }, mainOrder: MAIN_KEYS.slice(),
 });
 export const createDefaultSub = () => ({
   amount: true, amv: false, kdj: true, brick: false, macd: true, tianyan: false, mf: false, mfLookback: 20,
@@ -132,6 +131,7 @@ export function mergeSettingsInto(target, raw) {
       if (!slot.main[k] || typeof slot.main[k] !== 'object') slot.main[k] = clone(tplDef[k]);
       else Object.keys(tplDef[k]).forEach((f) => { if (slot.main[k][f] === undefined) slot.main[k][f] = clone(tplDef[k][f]); });
     });
+    if (slot.main.buyReplay) { const br = slot.main.buyReplay; br.enabled = !!br.enabled; br.showFailed = br.showFailed !== false; br.horizon = [5, 10, 20].includes(Number(br.horizon)) ? Number(br.horizon) : 10; }
     if (slot.main.struct?.enabled) {
       const sr = slot.main.struct, sk = slot.main.skeleton;
       sk.enabled = true; if (sr.showGaps === false) sk.showGaps = false;
@@ -173,7 +173,7 @@ export function createKlineStore(opts) {
     volDiffBase: lsGet(storage, LS_KEYS.volDiffBase) === 'ma5' ? 'ma5' : 'prev',
     visibleBars: (Number.isFinite(rawVb) && rawVb >= 5 && rawVb <= 2000) ? rawVb : 60,
     marks: { bs: sm && 'bs' in sm ? !!sm.bs : true, cost: sm && 'cost' in sm ? !!sm.cost : true, order: sm && 'order' in sm ? !!sm.order : true, cond: sm && 'cond' in sm ? !!sm.cond : true },
-    activeTpl: settings.tpl.active, settings, crosshair: null, status: '',
+    activeTpl: settings.tpl.active, settings, buyReplaySummary: null, crosshair: null, status: '',
   };
   const listeners = new Map(); let saveTimer = null, pendingAnn = null;
   const emit = (ev, payload) => { const s = listeners.get(ev); if (s?.size) [...s].forEach((fn) => fn(payload, state)); };
