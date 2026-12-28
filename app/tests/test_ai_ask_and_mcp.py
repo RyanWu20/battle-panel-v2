@@ -155,6 +155,35 @@ def test_ask_prompts_and_zero_key_prompt_render(tmp_path: Path, monkeypatch, _em
         assert "hit_holdings" in j_news["prompt_text"]
 
 
+def test_ask_prompts_and_prompt_do_not_create_hana_session(tmp_path: Path, monkeypatch, _empty_app) -> None:
+    from tools.agent_bridge import fast_ask
+
+    _seed_workspace(tmp_path, monkeypatch)
+    created: list[str] = []
+
+    def _no_create(*_a, **_k):
+        created.append("new-detached")
+        return {"sid": "should-not-create", "spath": "/tmp/should-not-create"}
+
+    monkeypatch.setattr(fast_ask, "_create_hana_detached_session", _no_create)
+    monkeypatch.setattr(
+        fast_ask,
+        "resolve_fast_host",
+        lambda *_a, **_k: {
+            "ok": True,
+            "host": {"id": "hana::jinze-4", "call_mode": "hana", "hana_agent_id": "jinze-4", "label": "HANA · jinze-4"},
+            "hana_info": {"base_url": "http://127.0.0.1:9", "token": "t", "port": 9, "pid": 1},
+        },
+    )
+
+    with TestClient(_empty_app) as client:
+        r = client.get("/api/ai/ask/prompts")
+        assert r.status_code == 200 and r.json()["ok"] is True
+        rp = client.post("/api/ai/ask/prompt", json={"scope": "stock", "code": "603175.SH", "prompt_id": "stock_quick"})
+        assert rp.status_code == 200 and rp.json()["ok"] is True
+    assert created == []
+
+
 def test_ask_stream_retired_returns_404(tmp_path: Path, monkeypatch, _empty_app) -> None:
     _seed_workspace(tmp_path, monkeypatch)
     with TestClient(_empty_app) as client:
@@ -226,6 +255,7 @@ def test_non_blind_replay_pit_seals_live_json_and_ws_eof_aborts_hana(tmp_path: P
 
     # 故障注入：HANA WS 吐 1 个 text_delta 后中途 EOF 断流，必须报 error 且触发 /abort（绝不可误报 done）
     aborted_sids: list[str] = []
+    created_sessions: list[str] = []
 
     class FakeResp:
         def __init__(self, code: int, body: dict):
@@ -235,6 +265,7 @@ def test_non_blind_replay_pit_seals_live_json_and_ws_eof_aborts_hana(tmp_path: P
 
     def _fake_http(method: str, url: str, **_kw):
         if url.endswith("/api/sessions/new-detached"):
+            created_sessions.append(url)
             return FakeResp(200, {"sessionId": "sid_eof_1", "path": "/tmp/s1"})
         if url.endswith("/api/ws-ticket"):
             return FakeResp(200, {"ticket": "tk1"})
@@ -271,6 +302,7 @@ def test_non_blind_replay_pit_seals_live_json_and_ws_eof_aborts_hana(tmp_path: P
     assert any(e.get("type") == "error" for e in evs)
     assert not any(e.get("type") == "done" for e in evs)
     assert len(aborted_sids) == 1 and "sid_eof_1" in aborted_sids[0]
+    assert len(created_sessions) == 1
 
 
 def test_blind_replay_blocks_ask_and_mcp(tmp_path: Path, monkeypatch, _empty_app) -> None:

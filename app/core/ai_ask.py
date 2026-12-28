@@ -385,7 +385,6 @@ def ai_ask_prompts() -> dict[str, Any]:
     from app.core import ai_mcp, ai_review  # noqa: PLC0415
     try:
         h = ai_review.get_hosts_snapshot()
-        ai_review.prewarm_bridge_fast_ask()
     except Exception:  # noqa: BLE001
         h = {"active_host": None, "active_host_id": "web_ai", "preferred_host": "", "recommended_host": "web_ai", "hosts": []}
     return {
@@ -402,8 +401,6 @@ async def ai_ask_render_prompt(request: Request) -> JSONResponse:
     if err is not None: return err
     try: _, meta = await asyncio.to_thread(build_ask_bundle, body)
     except ValueError as exc: return JSONResponse({"ok": False, "detail": str(exc)}, status_code=400)
-    from app.core import ai_review  # noqa: PLC0415
-    ai_review.prewarm_bridge_fast_ask()
     return JSONResponse({"ok": True, "prompt_text": meta["copy_prompt"], "meta": {k: v for k, v in meta.items() if k != "copy_prompt"}})
 
 

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""tools/agent_bridge/fast_ask.py · 零工单沙箱、零工具绕圈、热会话预热的单轮 SSE 闪电直答流式引擎。"""
+"""tools/agent_bridge/fast_ask.py · 零工单沙箱、零工具绕圈的单轮 SSE 闪电直答流式引擎。"""
 from __future__ import annotations
 
 import asyncio, contextlib, json, os, socket, subprocess, threading, time
@@ -21,17 +21,11 @@ from tools.agent_bridge.runner import _encode_ws_client_frame, _kill_proc_tree, 
 _HOST_CACHE_LOCK = threading.Lock()
 _HOST_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _HOST_CACHE_TTL_S = 15.0
-_WARM_LOCK = threading.Lock()
-_WARM_SESSIONS: dict[tuple[str, str], tuple[float, dict[str, str]]] = {}
-_WARM_INFLIGHT: set[tuple[str, str]] = set()
-_WARM_TTL_S = 240.0
 
 
 def clear_fast_host_cache() -> None:
     with _HOST_CACHE_LOCK:
         _HOST_CACHE.clear()
-    with _WARM_LOCK:
-        _WARM_SESSIONS.clear()
 
 
 def _default_req(method: str, url: str, **kw: Any) -> Any:
@@ -77,35 +71,6 @@ def _create_hana_detached_session(info: Mapping[str, Any], aid: str, req_fn: Cal
     return {"sid": sid, "spath": str(sdoc.get("path") or sdoc.get("sessionPath") or "").strip()} if sid else None
 
 
-def _replenish_warm_hana_async(info: Mapping[str, Any], aid: str) -> None:
-    wkey = (str(info["base_url"]), aid)
-    with _WARM_LOCK:
-        existing = _WARM_SESSIONS.get(wkey)
-        if (existing and (time.monotonic() - existing[0]) < _WARM_TTL_S) or wkey in _WARM_INFLIGHT:
-            return
-        _WARM_INFLIGHT.add(wkey)
-
-    def _bg() -> None:
-        try:
-            if sess := _create_hana_detached_session(info, aid, _default_req):
-                with _WARM_LOCK:
-                    _WARM_SESSIONS.setdefault(wkey, (time.monotonic(), sess))
-        except Exception:  # noqa: BLE001
-            pass
-        finally:
-            with _WARM_LOCK:
-                _WARM_INFLIGHT.discard(wkey)
-
-    threading.Thread(target=_bg, name="bp-hana-prewarm", daemon=True).start()
-
-
-def prewarm_fast_host_async(*, config_path: Path | str | None = None, registry_path: Path | str | None = None, hana_home: Path | str | None = None) -> None:
-    with contextlib.suppress(Exception):
-        h_res = resolve_fast_host("", config_path=config_path, registry_path=registry_path, hana_home=hana_home)
-        if h_res.get("ok") and str((h_res.get("host") or {}).get("call_mode") or "") == "hana" and (info := h_res.get("hana_info")):
-            _replenish_warm_hana_async(info, str(h_res["host"].get("hana_agent_id") or ""))
-
-
 def _stream_hana_fast(
     prompt_text: str, host: Mapping[str, Any], info: Mapping[str, Any], *,
     timeout_s: float = 45.0, http_request: Callable[..., Any] | None = None,
@@ -117,18 +82,7 @@ def _stream_hana_fast(
     headers = {"Authorization": f"Bearer {info['token']}", "Content-Type": "application/json"}
     aid = str(host.get("hana_agent_id") or "").strip()
 
-    sess: dict[str, str] | None = None
-    if http_request is None:
-        wkey = (str(info["base_url"]), aid)
-        with _WARM_LOCK:
-            popped = _WARM_SESSIONS.pop(wkey, None)
-        if popped and (time.monotonic() - popped[0]) < _WARM_TTL_S:
-            sess = popped[1]
-        _replenish_warm_hana_async(info, aid)
-    if sess is None:
-        sess = _create_hana_detached_session(info, aid, req_fn)
-        if http_request is None and sess is not None:
-            _replenish_warm_hana_async(info, aid)
+    sess = _create_hana_detached_session(info, aid, req_fn)
     if not sess:
         yield {"type": "error", "detail": "HANA 创建轻量会话失败"}
         return

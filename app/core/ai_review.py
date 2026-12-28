@@ -540,10 +540,6 @@ def cancel_bridge_run(run_id: str) -> dict[str, Any]:
     from tools.agent_bridge import cancel_run  # noqa: PLC0415
     _, dd, runs_dir, _, _ = _bridge_paths()
     return cancel_run(run_id, runs_dir=runs_dir, data_dir=dd, abort_live=True)
-def prewarm_bridge_fast_ask() -> None:
-    from tools.agent_bridge.fast_ask import prewarm_fast_host_async  # noqa: PLC0415
-    _, _, _, cfg_path, reg_path = _bridge_paths()
-    prewarm_fast_host_async(config_path=cfg_path, registry_path=reg_path)
 def stream_bridge_fast_ask(messages: list[dict[str, str]], meta: dict[str, Any], requested_host: str = "", panel_port: int = 8810) -> Any:
     from tools.agent_bridge.fast_ask import iter_fast_sse_lines  # noqa: PLC0415
     _, _, _, cfg_path, reg_path = _bridge_paths()
