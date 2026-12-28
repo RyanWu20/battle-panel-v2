@@ -1,6 +1,6 @@
 // 选股卡顶栏、多期快照切换、策略分组标签、单层摊平筛选抽屉、大盘防御横幅与活跃条件统计条
 import { POOLS, COLS, COLS_ETF } from './css.js';
-import { esc } from './cells.js';
+import { esc, normalizeStockCode } from './cells.js';
 import { ZG_CLEAN_GROUPS, mcapLabel } from './prefs.js';
 import { gradeBtnSummary } from './grade_slider.js';
 import { buildPeriodTopControl, activePeriodDateOf, isHistoricalPeriod } from './history.js';
@@ -266,8 +266,11 @@ export function createToolbarRenderer({ S, P, maOf, gfOf, groupOf, top30DefaultS
       const recShort = reg.rec_strats ? ` · 主战:${esc(reg.rec_strats)}` : '';
       const pillTxt = st3 ? `AMV${st3}${brPct}${recShort} ⓘ` : '纪律 ⓘ';
       const recLine = reg.rec_desc ? ` · <b>${esc(reg.rec_desc)}</b>` : '';
+      const spBoostTxt = tm.spatialBoosted > 0 ? ` · 空间共振加分 <b>${tm.spatialBoosted}</b> 只` : '';
+      const spVetoSample = (tm.spatialVetoed || []).slice(0, 4).map((v) => `${esc(v.name || '')} ${esc(normalizeStockCode(v.code || ''))} [${esc(v.veto_badge || v.veto_code || '空间否决')}]`).join('、');
+      const spVetoTxt = tm.spatialVetoedCnt > 0 ? `<br>空间骨架一票否决降观察 <b>${tm.spatialVetoedCnt}</b> 只：${spVetoSample}${tm.spatialVetoedCnt > 4 ? ' 等' : ''}（可在对应战法分组查看降观察明细）。` : '';
       cfg = [bear ? 'warn' : 'watch', pillTxt, `当前气象门控与每日精选观察池（精纯 ${n1}${n2 > 0 ? ` + 补位 ${n2}` : ''}）· 点击展开纪律`,
-        `<span><b>每日精选观察池（≤${tm.cap || 30}只 · 四维连续加权：0.35净分 + 0.25完美图 + 0.25主线 + 0.15RS20）</b>${stratNote} · 精纯 <b>${n1}</b> 只${n2 > 0 ? ` + 防空池补位 <b>${n2}</b> 只` : ''}${recLine}<br>三维气象与开盘纪律：顺风(AMV多/广度≥50%)放行 B2(S/A主线)/单针/砖形图/提纯B1；震荡暂停单针主做砖形图；AMV空头硬拦高位 S/A 强主线补跌飞刀与 B2 追高；右侧开盘涨跌超 ±4% 一律放弃。</span>`];
+        `<span><b>每日精选观察池（≤${tm.cap || 30}只 · 四维连续加权 + 空间骨架×筹码共振控权≤6分）</b>${stratNote} · 精纯 <b>${n1}</b> 只${n2 > 0 ? ` + 防空池补位 <b>${n2}</b> 只` : ''}${spBoostTxt}${recLine}<br>三维气象与空间纪律：顺风(AMV多/广度≥50%)放行 B2(S/A主线)/单针/砖形图/提纯B1；白马G3双共振+6、B2通道底/纯筹码峰+5、成长B2筹码峰+3、砖形图G3+3；游资B2半空追高(VETO-1)与B1/游资砖破轨压制(VETO-2)一票否决移出Top30降观察。${spVetoTxt}</span>`];
     } else if (S.group === '龙头回调' && bear) {
       cfg = [S.showLpWatch ? 'watch' : 'bear', S.showLpWatch ? `观察池 ${wCnt} ⓘ` : '空头防御 ⓘ', `全A 活跃市值空头防御中 · 观察池命中 ${wCnt} 只 · 点击展开切换`,
         (S.showLpWatch ? `<span><b>盘后复盘观察池已展开</b> · 以下 ${wCnt} 只仅作技术形态复盘（跳过全A多头门控），非实盘信号（基准日 ${asof}）</span>`
@@ -307,7 +310,16 @@ export function createToolbarRenderer({ S, P, maOf, gfOf, groupOf, top30DefaultS
     const raw = S.mode === 'pc' ? (S.pcMappedRows || []).length : (watchOn ? (((S.data || {}).leader_pullback_watch || {}).rows || []).length : (S.group === '精选Top30' ? resolveTop30Meta().rows.length : (g.rows || []).length)), shown = S.view.length, items = activeFilterItems(), sc = S.score || {}, lb = liveBadgeHtml(S);
     const statTip = `分组 ${g.name || g.key || '—'}${watchOn ? '（观察池）' : ''} · 原始 ${raw} → 显示 ${shown}${shown !== raw ? `（滤除 ${raw - shown}）` : ''}${sc.state === 'ok' ? ` · 打分 ${sc.asof || '—'} 收盘口径${sc.stale ? '（偏旧）' : ''}` : ''}`;
     const tags = (!S.fbarOpen && items.length) ? `<span class="sel-atags">${items.map((it) => `<span class="sel-atag">${esc(it.label)}<button type="button" class="sel-atag-x" data-clear-filter="${esc(it.key)}" title="清除此筛选条件" aria-label="清除 ${esc(it.label)}">×</button></span>`).join('')}</span>` : '';
-    const meta = [...(sc.state === 'none' ? [`<b class="sel-off" title="${esc(sc.reason || '')}">无打分</b>`] : []), ...(lb ? [lb] : [])];
+    const spMeta = [];
+    if (S.mode === 'stock' && S.group === '精选Top30') {
+      const tm = resolveTop30Meta();
+      if (tm.spatialBoosted > 0) spMeta.push(`<span class="sel-htag good" title="命中 Step1 已验真空间骨架×120日筹码共振加分（+3~+6分控权）">★共振加分 ${tm.spatialBoosted}</span>`);
+      if (tm.spatialVetoedCnt > 0) {
+        const vTip = (tm.spatialVetoed || []).map((v) => `${v.name || ''} ${normalizeStockCode(v.code || '')}：${v.reason || v.veto_badge || ''}`).join(' ｜ ');
+        spMeta.push(`<span class="sel-htag warn" title="${esc(vTip || '触发 VETO-1/VETO-2 空间陷阱，已踢出精选Top30降为观察')}">否决降观察 ${tm.spatialVetoedCnt}</span>`);
+      }
+    }
+    const meta = [...spMeta, ...(sc.state === 'none' ? [`<b class="sel-off" title="${esc(sc.reason || '')}">无打分</b>`] : []), ...(lb ? [lb] : [])];
     const html = `<span class="sel-stat-cnt" title="${esc(statTip)}"><b>${shown}</b>/${raw}</span>${tags}${meta.length ? `<span class="sel-stat-meta">${meta.join(' · ')}</span>` : ''}`;
     if (S.html.stat !== html) { S.html.stat = html; S.el.stat.innerHTML = html; }
   };

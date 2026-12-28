@@ -1,7 +1,7 @@
 // factor 工作台 V1.6 · 左栏 58%（🚦大盘总闸门第5栏 + 32项选股条件全展示解锁抽屉 + 环境擂台 + 配方架 + 宠物台 · <= 600 行）
 import {
   CHEF_PRESETS, DEFAULT_GATE_STALL, DEFAULT_MARKET_GATES, DEFAULT_STALLS,
-  DEFAULT_STYLE_NORMS, DEFAULT_STYLE_POOLS, nextFactorRole, resolveIngredient, resolveStylePools,
+  DEFAULT_STYLE_NORMS, DEFAULT_STYLE_POOLS, defaultFactorRole, nextFactorRole, resolveIngredient, resolveStylePools,
 } from './market_meta.js';
 import { renderArenaMaster } from './arena_view.js';
 
@@ -187,10 +187,12 @@ function renderFpacksMaster(st) {
       const confPct = Math.round(Number(p.dsr || 0) * 100);
       const passOk = p.status_gate === 'PASS' && Number(m.valid_days ?? 0) >= 60 && Number(p.dsr || 0) >= 0.90;
       const pStyle = p.style_slice && p.style_slice !== 'all' ? (DEFAULT_STYLE_POOLS.find((s) => s.pool_id === p.style_slice)?.label || p.style_slice) : '';
+      const pBase = p.base_strategy?.label || '';
       return `<article class="fw-pack-item${sel ? ' is-sel' : ''}" data-fw-pack="${esc(p.pack_id)}">
         <div class="fw-ctrl-row" style="justify-content:space-between">
           <b class="fw-num">${esc(p.pack_id)}</b>
           <div class="fw-ctrl-row">
+            ${pBase ? `<span class="fw-tag is-fresh">🎯 ${esc(pBase)}</span>` : ''}
             ${pStyle ? `<span class="fw-tag is-fresh">${esc(pStyle)}</span>` : ''}
             <span class="fw-tag ${passOk ? 'is-hot' : 'is-warn'}">${passOk ? '🏆 招牌过关' : '🙂 试验存档'}</span>
           </div>
@@ -278,10 +280,14 @@ export function bindWorkbenchEvents(card, toast, buildDefaultHypothesis) {
   card.host.addEventListener('input', (ev) => {
     if (ev.target?.matches?.('[data-fw-hypo]')) { card.hypothesis = ev.target.value; card.hypothesisDirty = true; }
     else if (ev.target?.matches?.('[data-fw-arena-txt]')) { card.arenaCustomText = ev.target.value; card._markArenaDirty?.(false); }
+    else if (ev.target?.matches?.('[data-fw-react-txt]')) { card.reactCustomText = ev.target.value; card.basketDirty = true; }
   });
 
   card.host.addEventListener('change', (ev) => {
-    if (ev.target?.matches?.('[data-fw-pet-sel]')) {
+    if (ev.target?.matches?.('[data-fw-base-sel]')) {
+      card.baseStrategyId = ev.target.value || 'universe_default';
+      card._markDirty();
+    } else if (ev.target?.matches?.('[data-fw-pet-sel]')) {
       card.ownerPet = ev.target.value;
       const p = (card.catalog?.pets || []).find((x) => x.pet_name === card.ownerPet);
       if (p?.preferred_slot) card.equipSlot = p.preferred_slot;
@@ -366,6 +372,20 @@ export function bindWorkbenchEvents(card, toast, buildDefaultHypothesis) {
     const arenaH = t?.closest?.('[data-fw-arena-h]');
     if (arenaH) { card.arenaHorizon = Number(arenaH.dataset.fwArenaH) || 5; card._markArenaDirty ? card._markArenaDirty() : card._paint(); return; }
 
+    const rscopeBtn = t?.closest?.('[data-fw-rscope]');
+    if (rscopeBtn) { card.reactScope = rscopeBtn.dataset.fwRscope || 'full'; card._paint(); return; }
+    const addPartnerBtn = t?.closest?.('[data-fw-add-partner]');
+    if (addPartnerBtn) {
+      const fid = addPartnerBtn.dataset.fwAddPartner, role = addPartnerBtn.dataset.fwAddRole || 'filter';
+      if (!(card.selectedFactors || []).includes(fid)) {
+        if ((card.selectedFactors || []).length >= 5) { toast('篮子最多放 5 项选股条件，请先移出一项'); return; }
+        card.selectedFactors = [...(card.selectedFactors || []), fid];
+      }
+      card.factorRoles = { ...(card.factorRoles || {}), [fid]: role };
+      toast('✓ 已加入合成篮（点「⚗️ 测试策略×因子反应」刷新三列账单）');
+      card._markDirty(); return;
+    }
+
     const ingEl = t?.closest?.('[data-fw-fid]');
     if (ingEl && card.catalog) {
       const fid = ingEl.dataset.fwFid;
@@ -374,9 +394,16 @@ export function bindWorkbenchEvents(card, toast, buildDefaultHypothesis) {
         card.unlockFid = card.unlockFid === fid ? '' : fid;
         card._paint(); return;
       }
-      if (card.selectedFactors.includes(fid)) card.selectedFactors = card.selectedFactors.filter((x) => x !== fid);
-      else if (card.selectedFactors.length >= 5) { toast('篮子最多放 5 项选股条件，凑太多容易过拟合'); return; }
-      else card.selectedFactors = [...card.selectedFactors, fid];
+      if (card.selectedFactors.includes(fid)) {
+        card.selectedFactors = card.selectedFactors.filter((x) => x !== fid);
+        if (card.factorRoles?.[fid]) { const nr = { ...card.factorRoles }; delete nr[fid]; card.factorRoles = nr; }
+      } else if (card.selectedFactors.length >= 5) {
+        toast('篮子最多放 5 项选股条件，凑太多容易过拟合'); return;
+      } else {
+        card.selectedFactors = [...card.selectedFactors, fid];
+        const defR = defaultFactorRole(fid, spec);
+        if (defR !== 'score' && !card.factorRoles?.[fid]) card.factorRoles = { ...(card.factorRoles || {}), [fid]: defR };
+      }
       card._markDirty(); return;
     }
 
@@ -428,8 +455,11 @@ export function bindWorkbenchEvents(card, toast, buildDefaultHypothesis) {
     if (act === 'toggle-mainline') { card.mainlineOnly = !card.mainlineOnly; if (card.arenaResult) card.arenaDirty = true; card._markDirty(); }
     else if (act === 'close-unlock') { card.unlockFid = ''; card._paint(); }
     else if (act === 'toggle-nutrition') { card.showNutrition = !card.showNutrition; card._paint(); }
+    else if (act === 'toggle-react-ortho') { card.showReactOrtho = !card.showReactOrtho; card._paint(); }
+    else if (act === 'reset-base-strat') { card.baseStrategyId = 'universe_default'; card._markDirty(); }
     else if (act === 'clear-basket') { card.selectedFactors = []; card.selectedGates = []; card.factorRoles = {}; card._markDirty(); }
     else if (act === 'cook-now') { await card._runEval(); }
+    else if (act === 'react-now') { await card._runReaction(); }
     else if (act === 'goto-arena') { const srcDiff = card.arenaSource !== 'basket'; card.mode = 'arena'; card.arenaSource = 'basket'; if (srcDiff && card._markArenaDirty) card._markArenaDirty(); else card._paint(); }
     else if (act === 'run-arena') { await card._runArena(); }
     else if (act === 'apply-arena-lock') { card._applyArenaLock(); }
@@ -448,8 +478,21 @@ export function bindWorkbenchEvents(card, toast, buildDefaultHypothesis) {
       await card._loadAll(true);
       toast('✓ 数据已同步');
     } else if (act === 'pack-fpack') {
+      const hasBase = Boolean(card.baseStrategyId && card.baseStrategyId !== 'universe_default');
+      if (card.basketDirty) { toast(hasBase ? '条件已修改，请先点击「测试策略×因子反应」再存档' : '篮子条件已修改，请先点击「重新合成 3 套方案」再存档'); return; }
+      if (hasBase) {
+        const pv = card.reactionResult?.pack_preview;
+        if (!pv || !pv.guard_passed) { toast('仅通过提纯正增益校验的策略×因子组合可封装保存'); return; }
+        card.savingPack = true; card._paint();
+        try {
+          const out = await card.ctx.api.post('/fpacks', card._buildReactionSavePayload());
+          toast(`✓ 已封装存入私房配方架 (${out.pack_id})`);
+          await card._loadAll(false);
+        } catch (err) { toast('存入配方失败：' + (err?.message || err)); }
+        finally { card.savingPack = false; card._paint(); }
+        return;
+      }
       const dish = card._getActiveDish?.();
-      if (card.basketDirty) { toast('篮子条件已修改，请先点击「重新合成 3 套方案」再存档'); return; }
       if (!dish || !dish.guard_passed || dish.grade !== 'SIGNATURE') { toast('仅通过样本数与防过拟合校验的招牌配方可收录'); return; }
       card.savingPack = true; card._paint();
       try {
@@ -459,8 +502,26 @@ export function bindWorkbenchEvents(card, toast, buildDefaultHypothesis) {
       } catch (err) { toast('存入配方失败：' + (err?.message || err)); }
       finally { card.savingPack = false; card._paint(); }
     } else if (act === 'send-dojo') {
+      const hasBase = Boolean(card.baseStrategyId && card.baseStrategyId !== 'universe_default');
+      if (card.basketDirty) { toast(hasBase ? '条件已修改，请先点击「测试策略×因子反应」再送试训' : '篮子条件已修改，请先点击「重新合成 3 套方案」再送试训'); return; }
+      if (hasBase) {
+        const pv = card.reactionResult?.pack_preview;
+        if (!pv || !pv.guard_passed) { toast('仅通过提纯正增益校验的策略×因子组合可送入道场盲测'); return; }
+        card.sendingDojo = true; card._paint();
+        try {
+          const out = await card.ctx.api.post('/pet_cards/propose', {
+            ...card._buildReactionSavePayload(), owner_pet: card.ownerPet,
+            hypothesis: (card.hypothesis || buildDefaultHypothesis(card)).trim(), trigger_source: 'post_dojo',
+          });
+          const stCard = out?.card?.status || '';
+          toast(stCard === 'AWAITING_HUMAN_APPROVAL' ? `✓ ${card.ownerPet} 3场盲测全部过关，等主人拍板挂载！` : `盲测结果：${stCard}（${out?.card?.reject_reason || '见试训台'}）`);
+          card.mode = 'pets';
+          await card._loadAll(false);
+        } catch (err) { toast('送去试训失败：' + (err?.message || err)); }
+        finally { card.sendingDojo = false; card._paint(); }
+        return;
+      }
       const dish = card._getActiveDish?.();
-      if (card.basketDirty) { toast('篮子条件已修改，请先点击「重新合成 3 套方案」再送试训'); return; }
       if (!dish || !dish.guard_passed || dish.grade !== 'SIGNATURE') { toast('仅招牌过关配方可送入宠物盲测考场'); return; }
       card.sendingDojo = true; card._paint();
       try {

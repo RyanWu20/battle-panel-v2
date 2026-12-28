@@ -1,6 +1,6 @@
 // 选股卡内联设置托盘（股票池 / 流通市值 / 主线等级滑块 / 个股等级滑块 / 形态 / KDJ / 均线 / 长短期 / 选股池）
 import { POOLS, LS_MCAP } from './css.js';
-import { esc } from './cells.js';
+import { esc, normalizeStockCode } from './cells.js';
 import { maDefaultJ, normMcap } from './prefs.js';
 import { stepByIdx, stepSliderIndex, renderDualGradePopoverHtml, syncDualGradePopoverDom } from './grade_slider.js';
 
@@ -84,7 +84,7 @@ export function createPanelRenderer({ S, P, maOf, gfOf, groupOf, countGradeSlide
       const pool = S.pool || {}, items = (pool.items || []).slice().sort((a, b) => (a.order || 0) - (b.order || 0)), slots = pool.slots || [];
       const cur = pool.is_current !== false;
       const bar = slots.length ? `<span class="sel-hint" style="margin:0">近 ${slots.length} 日：</span>${slots.map((s) => `<button type="button" class="sel-slot${s.date === pool.date ? ' on' : ''}" data-slot="${esc(s.date)}" title="${esc(s.date)} · ${s.count} 只">${esc(String(s.date || '').slice(5))}<i>${s.count}</i></button>`).join('')}` : '<span class="sel-hint" style="margin:0">暂无收盘快照。</span>';
-      const list = items.length ? items.map((x) => `<div class="sel-pitem"><span class="nm">${esc(x.name || x.code)}</span><span class="mut">${esc(String(x.code || '').split('.')[0])}</span><span class="mut">${esc(x.group || '—')}</span><span class="mut">${esc(String(x.added_at || '').slice(5, 16))}</span>` + (cur ? '<button type="button" class="sel-star on" data-pool="' + esc(x.code) + '" title="从选股池移出（需二次点击）">×</button>' : '<span class="mut">—</span>') + '</div>').join('') : '<span class="sel-hint">该收盘日没有名单。</span>';
+      const list = items.length ? items.map((x) => `<div class="sel-pitem"><span class="nm">${esc(x.name || x.code)}</span><span class="mut">${esc(normalizeStockCode(x.code || ''))}</span><span class="mut">${esc(x.group || '—')}</span><span class="mut">${esc(String(x.added_at || '').slice(5, 16))}</span>` + (cur ? '<button type="button" class="sel-star on" data-pool="' + esc(x.code) + '" title="从选股池移出（需二次点击）">×</button>' : '<span class="mut">—</span>') + '</div>').join('') : '<span class="sel-hint">该收盘日没有名单。</span>';
       return popWrap(`选股池 · ${pool.date || d.date || '—'}（${items.length}）`, `<div class="sel-slots">${bar}</div><div class="sel-hint">${esc(pool.is_current === false ? `历史名单（${pool.date || '—'}，只读）。` : '当日名单；行尾 ☆ 可加票。')}</div><div class="sel-plist">${list}</div>`, true);
     }
     return '';

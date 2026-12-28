@@ -298,7 +298,7 @@ def test_redundancy_detector_and_laptop_speed_budget():
 
 def test_end_to_end_registry_and_8_pet_family_wiring():
     fmap = get_factor_map()
-    assert len(FACTOR_ZOO_CATALOG) == 32 and len(fmap) == 32
+    assert len(FACTOR_ZOO_CATALOG) == 34 and len(fmap) == 34
     assert len(EMOTION_V2_REGIMES) == 6
     reg_families = {f.family for f in FACTOR_ZOO_CATALOG}
     for pet_name, spec in PET_PERSONA_REGISTRY.items():

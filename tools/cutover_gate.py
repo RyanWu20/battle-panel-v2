@@ -190,6 +190,7 @@ def _check_no_write_code(rows: list[dict]) -> None:
         "factor/fpack_io.py": frozenset({".mkdir(", ".write_text("}),
         "factor/pet_bridge.py": frozenset({".mkdir("}),
         "factor/strategy_arena.py": frozenset({".mkdir("}),
+        "factor/style_pools.py": frozenset({".mkdir("}),
         "factor/tensor_store.py": frozenset({".mkdir("}),
     }
     for path in files:

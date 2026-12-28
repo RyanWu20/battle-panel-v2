@@ -16,6 +16,45 @@ BARE_TICKER_RE = re.compile(r"(?<!\d)(?:00\d{4}|30\d{4}|60\d{4}|68\d{4})(?:\.(?:
 STYLE_POOL_PLAIN = {"all": "全池", "dividend": "红利低波", "whitehorse": "绩优白马", "growth": "机构成长", "hotmoney": "游资弹性"}
 
 
+_PINNED_PAIR_RE = re.compile(r"^\d{8}:(?:00|30|60|68)\d{4}\.(?:SZ|SH)$")
+
+
+def evaluate_reaction_status_gate(metrics: Dict[str, object]) -> str:
+    """Single source-of-truth status gate (`PASS` / `WARN_OVERFIT` / `FAIL`) for `reaction_v18` packs."""
+    try:
+        r_days = int(metrics.get("valid_days") or 0)
+        ex_v = float(metrics.get("ann_excess_return", 0.0) or 0.0)
+        d_ex20 = float(metrics.get("delta_ex20_pct", 0.0) or 0.0)
+        oos_d = float(metrics.get("oos_delta_ex20_pct", -1.0) if metrics.get("oos_delta_ex20_pct") is not None else -1.0)
+        corr_v = float(metrics.get("max_zoo_corr", 1.0) if metrics.get("max_zoo_corr") is not None else 1.0)
+        dsr_v = float(metrics.get("dsr", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        return "FAIL"
+    if not all(math.isfinite(x) for x in (ex_v, d_ex20, oos_d, corr_v, dsr_v)):
+        return "FAIL"
+    base_ok = (r_days >= 30) and (d_ex20 > 0.0) and (oos_d >= 0.0) and (ex_v > 0.0 or d_ex20 > 0.0)
+    if base_ok and (corr_v < 0.70) and (dsr_v >= 0.85):
+        return "PASS"
+    return "WARN_OVERFIT" if base_ok else "FAIL"
+
+
+def extract_pinned_signals(base_strategy: Optional[Dict[str, object]]) -> List[str]:
+    if not isinstance(base_strategy, dict) or not isinstance(raw := base_strategy.get("pinned_signals"), (list, tuple)):
+        return []
+    return [s for x in raw[:25000] if _PINNED_PAIR_RE.fullmatch(s := str(x or "").strip().upper())]
+
+
+def normalize_base_strategy(base_strategy: Optional[Dict[str, object]]) -> Optional[Dict[str, str]]:
+    if not isinstance(base_strategy, dict):
+        return None
+    sid = str(base_strategy.get("strategy_id") or "").strip()
+    if not sid or sid in ("universe_default", "all", "none"):
+        return None
+    lbl = BARE_TICKER_RE.sub("自定义票", str(base_strategy.get("label") or sid).strip())[:48]
+    sk = str(base_strategy.get("source_kind") or "panel_selection").strip()[:32]
+    return {"strategy_id": sid[:64], "label": lbl or sid[:48], "source_kind": sk}
+
+
 def compute_formula_hash(
     weights: Dict[str, float],
     neutralize_mode: str,
@@ -24,16 +63,22 @@ def compute_formula_hash(
     selected_gates: Optional[Sequence[str]] = None,
     style_slice: str = "all",
     style_norm: str = "size_neutral",
+    base_strategy: Optional[Dict[str, object]] = None,
 ) -> str:
     payload: Dict[str, object] = {"w": sorted(weights.items()), "neut": neutralize_mode, "h": horizon_days}
     clean_r = {k: v for k, v in (factor_roles or {}).items() if v in ("filter", "veto")}
     clean_g = sorted(dict.fromkeys(selected_gates or ()))
+    norm_bs = normalize_base_strategy(base_strategy)
     if clean_r:
         payload["roles"] = sorted(clean_r.items())
     if clean_g:
         payload["gates"] = clean_g
     if style_slice and style_slice != "all":
         payload["style"] = f"{style_slice}:{style_norm or 'size_neutral'}"
+    if norm_bs is not None:
+        pins = extract_pinned_signals(base_strategy)
+        pin_h = ("|" + hashlib.sha256(",".join(pins).encode("utf-8")).hexdigest()[:10]) if pins else ""
+        payload["base"] = norm_bs["strategy_id"] + pin_h
     canonical = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
@@ -55,13 +100,16 @@ def render_pet_card_md(
     selected_gates: Optional[Sequence[str]] = None,
     style_slice: str = "all",
     style_norm: str = "size_neutral",
+    base_strategy: Optional[Dict[str, object]] = None,
 ) -> str:
     """Render ultra-compact <= 1.5 KB Markdown tactical card with zero bare stock codes."""
     roles = factor_roles if factor_roles is not None else (metrics.get("factor_roles") if isinstance(metrics.get("factor_roles"), dict) else {})
     gates = list(selected_gates) if selected_gates is not None else (list(metrics.get("selected_gates") or []) if isinstance(metrics.get("selected_gates"), list) else [])
     s_slice = style_slice if style_slice != "all" else str(metrics.get("style_slice") or "all")
     s_norm = style_norm if style_slice != "all" else str(metrics.get("style_norm") or "size_neutral")
+    norm_bs = normalize_base_strategy(base_strategy or (metrics.get("base_strategy") if isinstance(metrics.get("base_strategy"), dict) else None))
     pool_tag = "PIT市值>=40亿前复权" if s_slice == "all" else f"PIT市值>=40亿·{STYLE_POOL_PLAIN.get(s_slice, s_slice)}({'同盘子比' if s_norm == 'size_neutral' else '原始重仓'})前复权"
+    base_tag = f" | 底盘策略: {norm_bs['label']}" if norm_bs is not None else ""
     terms: List[str] = []
     for name, w in weights.items():
         rk = (roles or {}).get(name, "score")
@@ -85,7 +133,7 @@ def render_pet_card_md(
 
     lines = [
         f"[战术因子包: {pack_id} | 引擎: {engine_tier} | 门禁: {status_gate}{owner_tag}]",
-        f"数据截止: {cutoff_date} | 股票池: {pool_tag} | 周期: T+1开盘持{horizon_days}日 | 摩擦: {cost_rt_bps:.1f}bps",
+        f"数据截止: {cutoff_date} | 股票池: {pool_tag}{base_tag} | 周期: T+1开盘持{horizon_days}日 | 摩擦: {cost_rt_bps:.1f}bps",
         f"合成公式: {formula_str}",
         (
             f"样本外表现: RankIC={float(metrics.get('ic_mean', 0.0)):+.4f} "
@@ -139,6 +187,7 @@ def write_fpack(
     style_slice: str = "all",
     style_norm: str = "size_neutral",
     mainline_only: bool = False,
+    base_strategy: Optional[Dict[str, object]] = None,
 ) -> Path:
     """Materialize a complete, PIT-fingerprinted `.fpack` folder (and optional `.fpack.zip`)."""
     pack_dir = Path(out_dir) / f"{pack_id}.fpack"
@@ -146,6 +195,7 @@ def write_fpack(
     s_slice = style_slice if style_slice != "all" else str(metrics.get("style_slice") or "all")
     s_norm = style_norm if style_slice != "all" else str(metrics.get("style_norm") or "size_neutral")
     ml_flag = bool(mainline_only or metrics.get("mainline_only", False))
+    norm_bs = normalize_base_strategy(base_strategy or (metrics.get("base_strategy") if isinstance(metrics.get("base_strategy"), dict) else None))
     eff_uses_fund = bool(uses_fundamentals or (s_slice != "all"))
     clean_roles = {
         str(k): str(v)
@@ -170,22 +220,24 @@ def write_fpack(
     corr_v = _fin("max_zoo_corr", 1.0)
     dsr_v = _fin("dsr", 0.0)
     all_fin = all(math.isfinite(x) for x in (ic_v, icir_v, ex_v, corr_v, dsr_v))
-    sample_ok = True if "valid_days" not in metrics else (metrics.get("valid_days") is not None and int(metrics["valid_days"]) >= 60)
-
-    ic_ok = all_fin and abs(ic_v) >= 0.03
-    icir_ok = all_fin and abs(icir_v) >= 0.50
-    ex_ok = all_fin and ex_v > 0.0
     corr_ok = all_fin and corr_v < 0.70
-    dsr_ok = all_fin and dsr_v >= 0.90
-
-    if sample_ok and ic_ok and icir_ok and ex_ok and corr_ok and dsr_ok:
-        status_gate = "PASS"
-    elif sample_ok and ic_ok and ex_ok and not dsr_ok:
-        status_gate = "WARN_OVERFIT"
+    is_reaction = (engine_tier == "reaction_v18") or (str(metrics.get("recipe_mode") or "") == "strategy_reaction")
+    if is_reaction:
+        status_gate = evaluate_reaction_status_gate(metrics)
     else:
-        status_gate = "FAIL"
+        sample_ok = True if "valid_days" not in metrics else (metrics.get("valid_days") is not None and int(metrics["valid_days"]) >= 60)
+        ic_ok = all_fin and abs(ic_v) >= 0.03
+        icir_ok = all_fin and abs(icir_v) >= 0.50
+        ex_ok = all_fin and ex_v > 0.0
+        dsr_ok = all_fin and dsr_v >= 0.90
+        if sample_ok and ic_ok and icir_ok and ex_ok and corr_ok and dsr_ok:
+            status_gate = "PASS"
+        elif sample_ok and ic_ok and ex_ok and not dsr_ok:
+            status_gate = "WARN_OVERFIT"
+        else:
+            status_gate = "FAIL"
 
-    f_hash = compute_formula_hash(weights, neutralize_mode, horizon_days, clean_roles, clean_gates, s_slice, s_norm)
+    f_hash = compute_formula_hash(weights, neutralize_mode, horizon_days, clean_roles, clean_gates, s_slice, s_norm, norm_bs)
     cost_rt = float(metrics.get("cost_round_trip_bps", 18.0))
     prev_ts = ""
     if (pack_dir / "manifest.json").is_file():
@@ -219,6 +271,7 @@ def write_fpack(
             "style_slice": s_slice,
             "style_norm": s_norm,
             "mainline_only": ml_flag,
+            **({"base_strategy": norm_bs} if norm_bs is not None else {}),
         },
         "target": {
             "horizon_days": int(horizon_days),
@@ -266,6 +319,7 @@ def write_fpack(
         selected_gates=clean_gates,
         style_slice=s_slice,
         style_norm=s_norm,
+        base_strategy=norm_bs,
     )
 
     (pack_dir / "manifest.json").write_text(
@@ -281,6 +335,9 @@ def write_fpack(
         rules_doc["style_norm"] = s_norm
     if ml_flag:
         rules_doc["mainline_only"] = True
+    if norm_bs is not None:
+        pins = extract_pinned_signals(base_strategy)
+        rules_doc["base_strategy"] = {**norm_bs, "pinned_signals": pins} if pins else norm_bs
     (pack_dir / "weights_or_rules.json").write_text(
         json.dumps(rules_doc, ensure_ascii=False, indent=2),
         encoding="utf-8",
@@ -339,6 +396,9 @@ def validate_fpack_pit(pack_dir: Path, require_pass_for_sim: bool = True) -> Dic
         raise ValueError(f"Universe violation: unsupported style_slice {univ_doc.get('style_slice')!r}.")
     if univ_doc.get("style_norm", "size_neutral") not in ("size_neutral", "raw_share"):
         raise ValueError(f"Universe violation: unsupported style_norm {univ_doc.get('style_norm')!r}.")
+    raw_bs = univ_doc.get("base_strategy")
+    if raw_bs is not None and (not isinstance(raw_bs, dict) or not str(raw_bs.get("strategy_id") or "").strip()):
+        raise ValueError("Universe violation: base_strategy must be null or an object with non-empty strategy_id.")
 
     card_bytes = pet_card_file.read_bytes()
     if len(card_bytes) > MAX_PET_CARD_BYTES:

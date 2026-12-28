@@ -25,6 +25,8 @@ _chef = _load_sibling(__file__, __package__ or "", "factor", "kitchen_chef")
 _gates = _load_sibling(__file__, __package__ or "", "factor", "market_gates")
 _arena = _load_sibling(__file__, __package__ or "", "factor", "strategy_arena")
 _styles = _load_sibling(__file__, __package__ or "", "factor", "style_pools")
+_usr = _load_sibling(__file__, __package__ or "", "factor", "user_strategies")
+_react = _load_sibling(__file__, __package__ or "", "factor", "reaction_lab")
 
 FACTOR_ZOO_CATALOG, EMOTION_V2_REGIMES = _reg.FACTOR_ZOO_CATALOG, _reg.EMOTION_V2_REGIMES
 EMOTION_REGIME_LABELS, PET_PERSONA_REGISTRY = _reg.EMOTION_REGIME_LABELS, _gate.PET_PERSONA_REGISTRY
@@ -45,7 +47,22 @@ class EvalFastReq(BaseModel):
     style_norm: Literal["size_neutral", "raw_share"] = "size_neutral"
     owner_pet: Optional[str] = None
     slot: Optional[Literal["pool_filter", "wake_trigger", "size_multiplier", "risk_veto"]] = None
-    recipe_mode: Literal["standard", "fast_stir", "slow_stew", "weather_special"] = "standard"
+    recipe_mode: Literal["standard", "fast_stir", "slow_stew", "weather_special", "strategy_reaction"] = "standard"
+    base_strategy_id: str = ""
+    custom_signals_text: str = Field(default="", max_length=40000)
+    asof: str = ""
+
+
+class ReactReq(BaseModel):
+    base_strategy_id: str = Field(..., min_length=1, max_length=96)
+    factors: List[str] = Field(default_factory=list, max_length=5)
+    factor_roles: Dict[str, Literal["score", "filter", "veto"]] = Field(default_factory=dict)
+    selected_gates: List[str] = Field(default_factory=list)
+    custom_signals_text: str = Field(default="", max_length=40000)
+    horizon_days: Literal[5, 10, 20] = 20
+    mainline_only: bool = False
+    style_slice: Literal["all", "dividend", "whitehorse", "growth", "hotmoney"] = "all"
+    style_norm: Literal["size_neutral", "raw_share"] = "size_neutral"
     asof: str = ""
 
 
@@ -112,38 +129,7 @@ def _bump_trials(ctx: Any, in_replay: bool, eff_d8: str = "", eff_ts14: str = ""
 
 
 def _list_visible_fpacks(ctx: Any, eff_d8: str, eff_ts14: str = "") -> List[Dict[str, Any]]:
-    fdir = Path(ctx.data_dir) / "fpacks"
-    if not fdir.is_dir():
-        return []
-    out: List[Dict[str, Any]] = []
-    for pdir in sorted(fdir.glob("*.fpack"), reverse=True):
-        if not (pdir / "manifest.json").is_file():
-            continue
-        with contextlib.suppress(Exception):
-            mf = json.loads((pdir / "manifest.json").read_text(encoding="utf-8"))
-            pit = mf.get("pit_fingerprint", {})
-            cut_iso = str(pit.get("data_cutoff_date") or "")
-            cut_d8 = norm_d8(cut_iso)
-            c_ts14 = _store.norm_ts14(pit.get("created_ts14") or cut_d8, "235959")
-            if (eff_d8 and (not cut_d8 or cut_d8 > eff_d8)) or (eff_ts14 and (not c_ts14 or c_ts14 > eff_ts14)):
-                continue
-            metrics = json.loads((pdir / "metrics.json").read_text(encoding="utf-8")) if (pdir / "metrics.json").is_file() else {}
-            rules = json.loads((pdir / "weights_or_rules.json").read_text(encoding="utf-8")) if (pdir / "weights_or_rules.json").is_file() else {}
-            pet_md = (pdir / "pet_card.md").read_text(encoding="utf-8") if (pdir / "pet_card.md").is_file() else ""
-            out.append({
-                "pack_id": mf.get("pack_id", pdir.stem), "engine_tier": mf.get("engine_tier", "local_fast"),
-                "cutoff_date": cut_iso, "horizon_days": mf.get("target", {}).get("horizon_days", 5),
-                "status_gate": mf.get("validation", {}).get("status_gate", "FAIL"),
-                "dsr": mf.get("validation", {}).get("dsr", 0.0), "n_trials": mf.get("validation", {}).get("n_trials", 1),
-                "enabled_regimes": mf.get("regime_gate", {}).get("enabled_states", []),
-                "selected_gates": rules.get("selected_gates") or mf.get("regime_gate", {}).get("market_gates") or metrics.get("selected_gates") or [],
-                "factor_roles": rules.get("factor_roles") or metrics.get("factor_roles") or {},
-                "style_slice": rules.get("style_slice") or mf.get("universe", {}).get("style_slice") or metrics.get("style_slice") or "all",
-                "style_norm": rules.get("style_norm") or mf.get("universe", {}).get("style_norm") or metrics.get("style_norm") or "size_neutral",
-                "weights": rules.get("weights", {}), "neutralize_mode": rules.get("neutralize_mode", "ind_and_size"),
-                "metrics": metrics, "pet_card_md": pet_md, "has_zip": (fdir / f"{pdir.stem}.fpack.zip").is_file(),
-            })
-    return out
+    return [{k: v for k, v in it.items() if k != "_dir"} for it in _usr.list_visible_fpacks(ctx, eff_d8, eff_ts14)]
 
 
 def _run_evaluation(ctx: Any, req: EvalFastReq, *, n_trials_override: Optional[int] = None) -> Dict[str, Any]:
@@ -328,6 +314,7 @@ def register(ctx: Any) -> APIRouter:
                 "style_pools_by_norm": {},
                 "style_norms": [{"id": a, "label": b, "desc": c} for a, b, c in _styles.STYLE_NORM_SPECS],
                 "style_unlock_guide": dict(_styles.STYLE_UNLOCK_GUIDE),
+                "user_strategies": _usr.list_user_strategies(ctx, asof=asof)["strategies"],
                 "factors": factors_empty, "pets": [], "counts": {"fpacks": 0, "pending_approval": 0},
             }
         t_len, in_rep, sl60 = len(cube["dates"]), bool(cube["is_replay"]), slice(max(0, len(cube["dates"]) - 66), len(cube["dates"]))
@@ -379,6 +366,7 @@ def register(ctx: Any) -> APIRouter:
             "style_pools_by_norm": s_data["summary_by_norm"],
             "style_norms": [{"id": a, "label": b, "desc": c} for a, b, c in _styles.STYLE_NORM_SPECS],
             "style_unlock_guide": s_data["unlock_guide"],
+            "user_strategies": _usr.list_user_strategies(ctx, asof=asof)["strategies"],
             "factors": factors_out, "pets": pets_out, "counts": {"fpacks": len(fpacks), "pending_approval": pending},
         }
 
@@ -395,6 +383,24 @@ def register(ctx: Any) -> APIRouter:
                 mainline_only=req.mainline_only, style_slice=req.style_slice, style_norm=req.style_norm,
                 owner_pet=req.owner_pet, slot=req.slot,
                 asof=req.asof, bump_trials_fn=_bump_trials, safe_pack_id_fn=_safe_pack_id,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @router.get("/user_strategies")
+    def get_user_strategies(asof: str = Query(default="")) -> Dict[str, Any]:
+        return _usr.list_user_strategies(ctx, asof=asof)
+
+    @router.post("/react")
+    def post_strategy_reaction(req: ReactReq) -> Dict[str, Any]:
+        try:
+            return _react.run_strategy_factor_reaction(
+                ctx, base_strategy_id=req.base_strategy_id, factors=req.factors,
+                factor_roles=req.factor_roles, selected_gates=req.selected_gates,
+                custom_signals_text=req.custom_signals_text, mainline_only=req.mainline_only,
+                style_slice=req.style_slice, style_norm=req.style_norm,
+                horizon_days=req.horizon_days, asof=req.asof,
+                bump_trials_fn=_bump_trials, safe_pack_id_fn=_safe_pack_id,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -423,6 +429,38 @@ def register(ctx: Any) -> APIRouter:
             raise HTTPException(status_code=403, detail="SimReadOnly: 回放态禁止签发持久化 .fpack 因子包")
         if req.asof and norm_d8(req.asof) != live_d8:
             raise HTTPException(status_code=400, detail="持久化 .fpack 因子包仅允许基于当前最新 PIT 截面签发，禁止回填历史截止日")
+        has_base_st = bool(req.base_strategy_id and req.base_strategy_id != "universe_default")
+        if has_base_st:
+            try:
+                rx = _react.run_strategy_factor_reaction(
+                    ctx, base_strategy_id=req.base_strategy_id, factors=req.factors, factor_roles=req.factor_roles,
+                    selected_gates=req.selected_gates, custom_signals_text=req.custom_signals_text,
+                    mainline_only=req.mainline_only, style_slice=req.style_slice, style_norm=req.style_norm,
+                    horizon_days=req.horizon_days, asof=req.asof, bump_trials_fn=_bump_trials, safe_pack_id_fn=_safe_pack_id,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            if rx.get("reaction_mode") != "HISTORICAL_REACTION" or not rx["pack_preview"]["guard_passed"]:
+                raise HTTPException(status_code=400, detail="该策略×因子提纯组合未达过关标准（需为 ≥5 日历史信号流且盲测/提纯正增益通过校验）")
+            pv, cv, out_dir = rx["pack_preview"], rx["curves"], Path(ctx.data_dir) / "fpacks"
+            has_pet = req.owner_pet in PET_PERSONA_REGISTRY
+            slot_v = req.slot or (PET_PERSONA_REGISTRY[req.owner_pet].preferred_slot if has_pet else "pool_filter")
+            b_nav = np.asarray(cv["baseline_nav"] or [1.0], dtype=np.float64)
+            k_nav = np.asarray(cv["kept_nav"] or [1.0], dtype=np.float64)
+            d_nav = np.asarray(cv["dropped_nav"] or [1.0], dtype=np.float64)
+            q_navs = np.vstack([d_nav, 0.5 * (d_nav + b_nav), b_nav, 0.5 * (b_nav + k_nav), k_nav])
+            ex_nav = k_nav / np.maximum(b_nav, 1e-8)
+            zpath = _io.write_fpack(
+                out_dir, pv["pack_id"], rx["asof"], pv["horizon_days"], "ind_and_size", True,
+                pv["weights"], pv["metrics"], list(EMOTION_V2_REGIMES), [], q_navs, b_nav, ex_nav,
+                dates=cv["dates"], engine_tier="reaction_v18", owner_pet=req.owner_pet if has_pet else None,
+                slot=slot_v if has_pet else None, make_zip=True, created_ts14=now_ts14,
+                factor_roles=rx["factor_roles"], selected_gates=rx["selected_gates"],
+                style_slice=rx["style_slice"], style_norm=rx["style_norm"],
+                mainline_only=req.mainline_only, base_strategy=rx.get("base_strategy_rules") or rx["base_strategy"],
+            )
+            _io.validate_fpack_pit(out_dir / f"{pv['pack_id']}.fpack", require_pass_for_sim=False)
+            return {"ok": True, "pack_id": pv["pack_id"], "zip_name": zpath.name, "evaluation": rx}
         ev = _run_evaluation(ctx, req)
         resp, cube, bt, out_dir, has_pet = ev["response"], ev["cube"], ev["bt_res"], Path(ctx.data_dir) / "fpacks", (req.owner_pet in PET_PERSONA_REGISTRY)
         if req.recipe_mode != "standard" and resp["status_gate"] != "PASS":
@@ -459,6 +497,51 @@ def register(ctx: Any) -> APIRouter:
         iso_wk = f"{now_dt.isocalendar()[0]}-W{now_dt.isocalendar()[1]:02d}"
         h8 = hashlib.sha256(f"{req.owner_pet}|{iso_wk}|{time.time_ns()}".encode("utf-8")).hexdigest()[:8]
         card_id = "gene_" + "".join(chr(ord("a") + (int(c, 16) % 26)) for c in h8)
+        has_base_st = bool(req.base_strategy_id and req.base_strategy_id != "universe_default")
+        if has_base_st:
+            try:
+                rx = _react.run_strategy_factor_reaction(
+                    ctx, base_strategy_id=req.base_strategy_id, factors=req.factors, factor_roles=req.factor_roles,
+                    selected_gates=req.selected_gates, custom_signals_text=req.custom_signals_text,
+                    mainline_only=req.mainline_only, style_slice=req.style_slice, style_norm=req.style_norm,
+                    horizon_days=req.horizon_days, asof=req.asof,
+                    bump_trials_fn=lambda *_a, **_k: ledger.cumulative_trials.get(req.owner_pet, 0) + 1,
+                    safe_pack_id_fn=_safe_pack_id,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            if rx.get("reaction_mode") != "HISTORICAL_REACTION":
+                raise HTTPException(status_code=400, detail="仅具备 ≥5 个历史信号日的策略×因子提纯组合可送入道场三战役盲测")
+            pv, cv = rx["pack_preview"], rx["curves"]
+            card_pack_id = f"{pv['pack_id']}_{card_id[-6:]}"
+            try:
+                card = ledger.submit_hypothesis(card_id, req.owner_pet, iso_wk, req.trigger_source, req.hypothesis, f_list, [fmap[f].family for f in f_list], list(EMOTION_V2_REGIMES), card_pack_id, slot=req.slot, now_dt=now_dt, is_trading_day=is_td)
+            except PermissionError as exc:
+                raise HTTPException(status_code=403, detail=str(exc)) from exc
+            except (KeyError, ValueError) as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            m = pv["metrics"]
+            card.trial_index = ledger.cumulative_trials.get(req.owner_pet, 1)
+            m_card = {**m, "dsr": round(float(m["dsr"]), 4), "n_trials": card.trial_index}
+            eff_gate = _io.evaluate_reaction_status_gate(m_card)
+            card.val_ic_mean, card.val_icir, card.val_ann_excess, card.val_dsr = float(m["ic_mean"]), float(m["icir_ann"]), float(m["ann_excess_return"]), float(m_card["dsr"])
+            if pv.get("dojo_ready") and eff_gate == "PASS":
+                card.status = "DOJO_CANDIDATE"
+            else:
+                corr_note = f", max_corr={float(m.get('max_zoo_corr', 0.0)):.2f}>=0.70" if float(m.get("max_zoo_corr", 0.0)) >= 0.70 else ""
+                card.status, card.reject_reason = "REJECTED_FAST", f"未过策略×因子提纯门禁(N={pv['sample_days']}天, DSR={m_card['dsr']:.2f}{corr_note}, 需N>=30、corr<0.70且DSR>=0.85)"
+            if card.status == "DOJO_CANDIDATE":
+                out_dir = Path(ctx.data_dir) / "fpacks"
+                b_nav, k_nav, d_nav = np.asarray(cv["baseline_nav"] or [1.0], dtype=np.float64), np.asarray(cv["kept_nav"] or [1.0], dtype=np.float64), np.asarray(cv["dropped_nav"] or [1.0], dtype=np.float64)
+                q_navs = np.vstack([d_nav, 0.5 * (d_nav + b_nav), b_nav, 0.5 * (b_nav + k_nav), k_nav])
+                _io.write_fpack(out_dir, card_pack_id, rx["asof"], pv["horizon_days"], "ind_and_size", True, pv["weights"], m_card, list(EMOTION_V2_REGIMES), [], q_navs, b_nav, k_nav / np.maximum(b_nav, 1e-8), dates=cv["dates"], engine_tier="reaction_v18", owner_pet=req.owner_pet, slot=card.slot, make_zip=True, created_ts14=now_ts14, factor_roles=rx["factor_roles"], selected_gates=rx["selected_gates"], style_slice=rx["style_slice"], style_norm=rx["style_norm"], mainline_only=req.mainline_only, base_strategy=rx.get("base_strategy_rules") or rx["base_strategy"])
+                try:
+                    _bridge.run_blind_dojo_graduation(ctx, ledger, card_id, out_dir / f"{card_pack_id}.fpack", effective_asof=live_d8)
+                except (PermissionError, ValueError) as exc:
+                    card.status, card.reject_reason = "REJECTED_FAST", str(exc)
+            _bridge.record_card_proposal_meta(card_meta, ledger.cards[card_id], cutoff_d8=live_d8, proposed_ts=now_ts14)
+            _bridge.save_pet_ledger(ctx, ledger, card_meta)
+            return {"ok": True, "card": {**asdict(ledger.cards[card_id]), **card_meta[card_id]}, "evaluation": rx}
         ev = _run_evaluation(ctx, req, n_trials_override=ledger.cumulative_trials.get(req.owner_pet, 0) + 1)
         resp, cube, bt = ev["response"], ev["cube"], ev["bt_res"]
         card_pack_id = f"{resp['pack_id']}_{card_id[-6:]}"

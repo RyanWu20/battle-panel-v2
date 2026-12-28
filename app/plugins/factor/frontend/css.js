@@ -71,6 +71,15 @@ export const FACTOR_CSS = `
 
 .fw-basket{display:flex;flex-direction:column;gap:0.4375rem;padding:0.625rem 0.75rem;border-radius:var(--radius-md);background:var(--card2);border:1px solid var(--line)}
 .fw-blayer{display:flex;flex-direction:column;gap:0.25rem;padding:0.375rem 0.5rem;border-radius:var(--radius-sm);background:var(--card);border:1px solid var(--line-soft)}
+.fw-base-bar.is-mounted{border-color:color-mix(in srgb,var(--accent) 52%,var(--line-soft));background:color-mix(in srgb,var(--accent-bg) 32%,var(--card))}
+.fw-base-lbl{font-size:0.75rem;font-weight:700;color:var(--fg-strong)}
+.fw-warn-box{border-color:color-mix(in srgb,var(--down-solid) 42%,var(--line))}
+.fw-cap-list{display:flex;flex-direction:column;gap:0.3125rem}
+.fw-cap-row{display:flex;align-items:center;gap:0.375rem;flex-wrap:wrap;padding:0.25rem 0.4375rem;border-radius:var(--radius-sm);background:var(--card);border:1px solid var(--line-soft)}
+.fw-cap-row.is-bad{background:color-mix(in srgb,var(--down-bg) 38%,var(--card));border-color:color-mix(in srgb,var(--down-solid) 36%,var(--line-soft))}
+.fw-cap-pill{display:inline-flex;align-items:center;padding:0.125rem 0.4375rem;border-radius:var(--radius-pill);background:var(--card2);border:1px solid var(--line);font-family:var(--font-mono);font-size:0.6875rem;font-weight:600;color:var(--fg-strong);font-variant-numeric:tabular-nums}
+.fw-cap-pill.is-ok{background:var(--up-bg);color:var(--up-ink);border-color:color-mix(in srgb,var(--up-solid) 42%,transparent)}
+.fw-cap-pill.is-bad{background:var(--down-bg);color:var(--down-ink);border-color:color-mix(in srgb,var(--down-solid) 42%,transparent)}
 .fw-bitem{display:inline-flex;align-items:center;border-radius:var(--radius-pill);background:var(--accent-bg);border:1px solid color-mix(in srgb,var(--accent) 45%,transparent);overflow:hidden}
 .fw-bitem.is-gate-pill{background:var(--warn-bg);border-color:color-mix(in srgb,var(--warn-solid) 48%,transparent)}
 .fw-role-btn{border:0;border-right:1px solid color-mix(in srgb,var(--accent) 30%,transparent);background:color-mix(in srgb,var(--accent) 16%,var(--card));color:var(--fg-strong);font-family:var(--font-ui);font-size:0.6875rem;font-weight:700;padding:0.1875rem 0.4375rem;cursor:pointer}

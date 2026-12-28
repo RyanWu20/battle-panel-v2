@@ -1,7 +1,7 @@
 // 选股卡 · 玻璃 Bento 卡片网格渲染、窗口化分页与 K 线多股并列池透传
 import {
   esc, isNum, num, numCell, dsTip, scoreInfo, scoreBarScale, priceOf, turnoverOf, valuationOf, code6Of, liveMetaOf,
-  hitBadges, roleBadge, zgTags, gapWarnBadge, sectorCell, hintCell, hintTip, stratKeyOfGroup,
+  hitBadges, roleBadge, zgTags, gapWarnBadge, sectorCell, hintCell, hintTip, stratKeyOfGroup, normalizeStockCode,
 } from './cells.js';
 import { pcStampHtml, isPcTrap } from './perfect_chart.js';
 import { cardTrackBarHtml } from './history.js';
@@ -36,13 +36,15 @@ const p5Html = (p5Val, liveAt) => `<span class="sel-bc-p5wrap"${p5Val != null ? 
 const pctBox = (pctVal, pctTip) => `<span class="sel-bc-pctbox"${pctTip ? ` title="${esc(pctTip)}"` : ''}><span class="sel-bc-pct" data-k="pct">${numCell(pctVal, 2, true)}</span><span class="sel-bc-unit">%</span></span>`;
 
 export function stockCardHtml(r, S, isTradingNow) {
-  const inPool = S.poolSet.has(r.code), code6 = code6Of(r), vetoList = ((r.score || {}).veto_reason || []).filter((x) => /^(V1|V2)/.test(String(x)));
+  const inPool = S.poolSet.has(r.code), code6 = code6Of(r), fullCode = normalizeStockCode(r.code || code6);
+  const vetoList = ((r.score || {}).veto_reason || []).filter((x) => /^(V1|V2)/.test(String(x)));
+  const spVeto = (r.spatial_resonance && r.spatial_resonance.vetoed) ? String(r.spatial_resonance.veto_reason || '') : '';
   const trap = isPcTrap(r, S);
-  const vetoTip = vetoList.length ? `一票否决：${vetoList.join('；')}` : '', { pctVal, p5Val, pctTip, vrVal, vrTip } = liveMetaOf(r, S, isTradingNow, r.vol_ratio);
+  const vetoTip = (vetoList.length || spVeto) ? `一票否决：${[...vetoList, ...(spVeto ? [spVeto] : [])].join('；')}` : '', { pctVal, p5Val, pctTip, vrVal, vrTip } = liveMetaOf(r, S, isTradingNow, r.vol_ratio);
   const sc = scoreInfo(r, S), barW = sc.score != null ? Math.max(4, Math.min(100, Math.round(sc.score))) : 0, barScale = scoreBarScale(sc.score);
   const sk = stratKeyOfGroup(S && S.group), scLabel = (S && S.zgClean !== false) ? '底座分' : (sk ? `${sk}分` : '评分');
   const px = priceOf(r, S), turn = turnoverOf(r), val = valuationOf(r), hintsHtml = hintCell(r, S);
-  const cardTip = [r.code, cleanBuyHint(r.zg_buy_hint), vetoTip].filter(Boolean).join(' · '), tipDs = esc(dsTip(S, code6));
+  const cardTip = [fullCode, cleanBuyHint(r.zg_buy_hint), vetoTip].filter(Boolean).join(' · '), tipDs = esc(dsTip(S, code6));
   const gradeHtml = sc.grade ? `<span class="sel-grade-pill g-${esc(sc.grade)}" title="${tipDs}">${esc(sc.grade)}${sc.score != null ? ` ${sc.score.toFixed(0)}` : ''}</span>`
     : (sc.score != null ? `<span class="sel-grade-pill" title="${tipDs}">${sc.score.toFixed(1)}</span>` : '');
   const vrAttr = ` data-k="vr"${vrTip ? ` title="${esc(vrTip)}"` : ''}`;
@@ -50,7 +52,7 @@ export function stockCardHtml(r, S, isTradingNow) {
   const m3 = val ? kv(esc(val.label), esc(val.text)) : kv('市值', '—');
   const m4 = turn != null ? kv('量比', numCell(vrVal, 2, false), vrAttr) : kv('净额(亿)', numCell(r.flow_yi, 2, true));
   return `<article class="sel-bcard pv-card${vetoList.length ? ' veto' : ''}${trap ? ' is-trap' : ''}${sc.grade ? ` is-g${esc(sc.grade)}` : ''}" data-ctx="stock" data-code="${esc(r.code)}" data-name="${esc(r.name || r.code)}" data-open-kline="${esc(r.code)}" data-open-name="${esc(r.name || r.code)}" data-no-hover-card="1"${cardTip ? ` title="${esc(cardTip)}"` : ''}>`
-    + `<div class="sel-bc-top"><div class="sel-bc-head"><div class="sel-bc-id"><span class="sel-bc-name">${esc(r.name || r.code)}</span><span class="sel-bc-code">${esc(code6)}</span>${roleBadge(r)}</div>`
+    + `<div class="sel-bc-top"><div class="sel-bc-head"><div class="sel-bc-id"><span class="sel-bc-name">${esc(r.name || r.code)}</span><span class="sel-bc-code">${esc(fullCode)}</span>${roleBadge(r)}</div>`
     + `<div class="sel-bc-right">${gradeHtml}${pctBox(pctVal, pctTip)}<button type="button" class="sel-star${inPool ? ' on' : ''}" data-pool="${esc(r.code)}" title="${inPool ? '移出选股池' : '加入选股池'}">${inPool ? '★' : '☆'}</button></div></div>`
     + `<div class="sel-bc-subrow"><div class="sel-bc-badges">${hitBadges(r)}${zgTags(r)}${pcStampHtml(r, S)}</div><div class="sel-bc-badges">${gapWarnBadge(r, pctVal)}${p5Html(p5Val, S.liveAt)}</div></div>`
     + `${cardTrackBarHtml(r, S)}</div>`
@@ -60,12 +62,12 @@ export function stockCardHtml(r, S, isTradingNow) {
     + `<div class="sel-bc-foot"><div class="sel-bc-metrics">${kv('现价', numCell(px, 2, false), ' data-k="price"')}${m2}${m3}${m4}</div><span class="sel-bc-kline">K线 ›</span></div></article>`;
 }
 export function etfCardHtml(r, S, isTradingNow) {
-  const code6 = code6Of(r), { pctVal, p5Val, pctTip, vrVal, vrTip } = liveMetaOf(r, S, isTradingNow, r.ratio), px = priceOf(r, S);
+  const code6 = code6Of(r), fullCode = normalizeStockCode(r.code || code6), { pctVal, p5Val, pctTip, vrVal, vrTip } = liveMetaOf(r, S, isTradingNow, r.ratio), px = priceOf(r, S);
   const split = r.split_suspect ? '<span class="sel-dk warn" title="疑是份额折算（窗口内单日跳空>50%），价格序列不可比">折算</span>' : '';
   const bd = (r.badges || []).map((b) => `<span class="sel-sg ${esc(b.cls || '')}" title="${esc(b.desc || '')}">${esc(b.label || '')}</span>`).join('');
   const t30 = r.tail30 == null ? '<span class="mut">—</span>' : `<span class="${Number(r.tail30) >= 25 ? 'up' : ''}">${Number(r.tail30).toFixed(1)}%</span>`;
-  return `<article class="sel-bcard pv-card is-etf" data-ctx="stock" data-code="${esc(r.code)}" data-name="${esc(r.name || r.code)}" data-open-kline="${esc(r.code)}" data-open-name="${esc(r.name || r.code)}" data-no-hover-card="1" title="${esc(r.code)}">`
-    + `<div class="sel-bc-top"><div class="sel-bc-head"><div class="sel-bc-id"><span class="sel-bc-name">${esc(r.name || r.code)}</span><span class="sel-bc-code">${esc(code6)}</span></div>`
+  return `<article class="sel-bcard pv-card is-etf" data-ctx="stock" data-code="${esc(r.code)}" data-name="${esc(r.name || r.code)}" data-open-kline="${esc(r.code)}" data-open-name="${esc(r.name || r.code)}" data-no-hover-card="1" title="${esc(fullCode)}">`
+    + `<div class="sel-bc-top"><div class="sel-bc-head"><div class="sel-bc-id"><span class="sel-bc-name">${esc(r.name || r.code)}</span><span class="sel-bc-code">${esc(fullCode)}</span></div>`
     + `<div class="sel-bc-right"><span class="sel-etf-cat" title="${esc(r.sub || '')}">${esc(r.cat || '—')}</span>${pctBox(pctVal, pctTip)}</div></div>`
     + `<div class="sel-bc-subrow"><div class="sel-bc-badges">${bd || '<span class="mut">平稳跟踪</span>'}${split}</div><div class="sel-bc-badges">${p5Html(p5Val, S.liveAt)}</div></div></div>`
     + `<div class="sel-bc-mid"><div class="sel-etf-moms">${[['5日涨幅', r.pct5], ['20日涨幅', r.pct20], ['距MA20', r.above_ma20]].map(([l, v]) => `<div class="sel-etf-mom"><span>${l}</span><b>${numCell(v, 2, true)}</b></div>`).join('')}</div></div>`

@@ -192,9 +192,12 @@ export function roleBadge(r) {
 }
 export function zgTags(r) {
   if (!r) return '';
-  return (r.zg_tier === 1 ? '<span class="sel-zg t1" title="第一档精纯池：通过统一排雷(反向重炮/派发冷却/惯犯蜈蚣/高位天量/重套牢) + 真N型结构与干净度校验">精纯</span>'
-    : (r.zg_tier === 2 ? '<span class="sel-zg t2" title="第二档防空池补位：已剔除死鱼/大银行/高位蜈蚣出货/蜈蚣做T/反向重炮/60日翻倍/下跌废砖（含未达精纯或跑输U40均值降级）">补位</span>' : ''))
-    + (r.zg && r.zg.wb ? '<span class="sel-zg wb" title="周线多头参考标签（仅展示，不作硬门槛）">周多</span>' : '');
+  const sp = r.spatial_resonance;
+  const tierTag = (sp && sp.vetoed)
+    ? `<span class="sel-zg gap" title="${esc(sp.veto_reason || '空间负共振否决，移出精选Top30降为观察')}">降观察</span>`
+    : (r.zg_tier === 1 ? '<span class="sel-zg t1" title="第一档精纯池：通过统一排雷(反向重炮/派发冷却/惯犯蜈蚣/高位天量/重套牢) + 真N型结构与干净度校验">精纯</span>'
+      : (r.zg_tier === 2 ? '<span class="sel-zg t2" title="第二档防空池补位：已剔除死鱼/大银行/高位蜈蚣出货/蜈蚣做T/反向重炮/60日翻倍/下跌废砖（含未达精纯或跑输U40均值降级）">补位</span>' : ''));
+  return tierTag + (r.zg && r.zg.wb ? '<span class="sel-zg wb" title="周线多头参考标签（仅展示，不作硬门槛）">周多</span>' : '');
 }
 export function gapWarnBadge(r, pctVal) {
   if (!r || pctVal == null || pctVal === '' || !isFinite(Number(pctVal))) return '';
@@ -232,6 +235,9 @@ export function hintCell(r, S) {
   const rsChip = hasRs ? { cls: rsWeak ? 'warn' : 'rs', txt: `${rsWeak ? '跑输 ' : '跑赢 '}${rsNum >= 0 ? '+' : ''}${rsNum.toFixed(1)}%` } : null;
   const chips = [];
   if (trap) chips.push({ cls: 'bad is-trap', txt: '⚠ 好看的陷阱' });
+  if (r && r.spatial_resonance && r.spatial_resonance.vetoed) {
+    chips.push({ cls: 'warn', txt: r.spatial_resonance.veto_badge || '空间否决降观察' });
+  }
   const render = (fb) => (chips.length ? `<div class="sel-hints">${chips.map((c) => `<span class="sel-htag ${c.cls}">${esc(c.txt)}</span>`).join('')}</div>` : `<span class="mut">${fb}</span>`);
   if (!h) { if (ntypeBroken) chips.push({ cls: 'warn', txt: '结构已破' }); if (rsChip) chips.push(rsChip); return render('—'); }
   const alerts = Array.isArray(h[2]) ? h[2] : [], wave = Number(h[1] || 0), highs = Array.isArray(h[3]) ? h[3] : [];
@@ -247,6 +253,11 @@ export function hintCell(r, S) {
 export function hintTip(r, S) {
   const h = (S && S.hints && S.hints.state === 'ok') ? S.hints.map[code6Of(r)] : null, parts = [], d = r.defense, trap = v6TrapInfo(r, S);
   if (trap) parts.push(`⚠ 好看的陷阱：纯量价形态匹配度 ${trap.score.toFixed(1)}%，但触发 v6 硬排雷红灯（${trap.reasons.join('、')}），严防高位出货/恶庄陷阱`);
+  if (r && r.spatial_resonance) {
+    const sp = r.spatial_resonance;
+    if (sp.vetoed && sp.veto_reason) parts.push(sp.veto_reason);
+    else if (Number(sp.bonus) > 0) parts.push(`空间共振加分 +${Number(sp.bonus).toFixed(0)}分（${(sp.badges || []).map((b) => b.label).join(' / ') || sp.group}）`);
+  }
   if (h) { if (h[4]) parts.push(h[4]); if (h[7] != null) parts.push(`板块核心分 ${Number(h[7]).toFixed(1)}${h[8] ? `（板块第${h[8]}名）` : ''}`); }
   if (r && r.structure_type) {
     const cleanTxt = isNum(r.candle_clean_score) ? `（净度 ${Number(r.candle_clean_score).toFixed(0)}）` : '';

@@ -180,6 +180,7 @@ export function createPrefsAndFilter(S) {
   const isTop30Custom = () => Array.isArray(P.top30Strats) && !sameSet(top30SelectedStrats(), top30DefaultStrats());
 
   const rankKeyOf = (r, stratCnt) => {
+    if (isNum(r && r.top30_rank_score)) return Number(r.top30_rank_score) + (stratCnt >= 2 ? 1 : 0);
     const si = scoreInfo(r, S);
     const sc = si.score != null ? si.score : (isNum(r.score && r.score.base) ? Number(r.score.base) : -1);
     const isSA = si.grade === 'S' || si.grade === 'A' || (r.score && ['S', 'A'].includes(r.score.grade));
@@ -194,12 +195,14 @@ export function createPrefsAndFilter(S) {
     const orig = ((S.data && S.data.groups) || []).find((x) => x.key === '精选Top30') || { rows: [] }, origRows = orig.rows || [], tm = orig.top30_meta || {};
     const cap = Number(tm.cap) || 30, mcapMin = tm.mcap_min != null ? Number(tm.mcap_min) : 40;
     const defaults = top30DefaultStrats(), selected = top30SelectedStrats();
+    const spatialBoosted = Number(tm.spatial_boosted_count) || 0, spatialVetoed = Array.isArray(tm.spatial_vetoed_watch) ? tm.spatial_vetoed_watch : [];
+    const spatialVetoedCnt = Number(tm.spatial_vetoed_count) || spatialVetoed.length;
     if (!isTop30Custom()) {
       const n1 = tm.tier1 != null ? tm.tier1 : origRows.length, n2 = tm.tier2 || 0;
-      return { rows: origRows, tier1: n1, tier2: n2, custom: false, selected, defaults, cap };
+      return { rows: origRows, tier1: n1, tier2: n2, custom: false, selected, defaults, cap, spatialBoosted, spatialVetoed, spatialVetoedCnt };
     }
     const selSet = new Set(selected);
-    if (!selSet.size) return { rows: [], tier1: 0, tier2: 0, custom: true, selected, defaults, cap };
+    if (!selSet.size) return { rows: [], tier1: 0, tier2: 0, custom: true, selected, defaults, cap, spatialBoosted: 0, spatialVetoed, spatialVetoedCnt };
     const gs = ((S.data && S.data.groups) || []).filter((g) => g && selSet.has(g.key) && !TOP30_META_GROUPS.has(g.key));
     const extraByCode = new Map();
     gs.forEach((g) => {
@@ -229,6 +232,7 @@ export function createPrefsAndFilter(S) {
       if (r.zg && typeof r.zg === 'object' && r.zg.ok === false) return false;
       if (r._dp === 'O' || r._dp === 'X') return false;
       if (((r.score || {}).veto_reason || []).some((x) => /^(V1|V2)/.test(String(x)))) return false;
+      if (r.spatial_resonance && r.spatial_resonance.vetoed) return false;
       if (r.mainline && (r.mainline.g || r.mainline.grade) === 'C') return false;
       return true;
     };
@@ -268,7 +272,8 @@ export function createPrefsAndFilter(S) {
       pickedT2 = [...takeStrong, ...rest.slice(0, needMore)].slice(0, Math.max(0, cap - pickedT1.length));
     }
     const rows = [...pickedT1, ...pickedT2].slice(0, cap).map((it, i) => ({ ...it.row, zg_rank: i + 1 }));
-    return { rows, tier1: pickedT1.length, tier2: pickedT2.length, custom: true, selected, defaults, cap };
+    const customBoosted = rows.filter((x) => Number((x.spatial_resonance || {}).bonus) > 0).length;
+    return { rows, tier1: pickedT1.length, tier2: pickedT2.length, custom: true, selected, defaults, cap, spatialBoosted: customBoosted, spatialVetoed, spatialVetoedCnt };
   };
 
   const mcapOk = (r) => {

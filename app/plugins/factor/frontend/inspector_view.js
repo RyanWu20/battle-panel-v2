@@ -4,6 +4,7 @@ import {
   analyzeBasketClient, resolveIngredient,
 } from './market_meta.js';
 import { renderArenaInspector, renderStyleContrastBox } from './arena_view.js';
+import { renderBaseStrategyBar, renderReactionResultPane } from './reaction_view.js';
 import { esc } from './workbench_view.js';
 
 const SLOT_LABELS = [
@@ -109,6 +110,14 @@ function normalizeDishes(st) {
 export function buildDefaultHypothesis(st) {
   const fmap = new Map(((st.catalog?.factors) || []).map((f) => { const it = resolveIngredient(f); return [it.factor_id, it]; }));
   const gmap = new Map(((st.catalog?.market_gates) || DEFAULT_MARKET_GATES).map((g) => [g.gate_id, g.name]));
+  const hasBase = Boolean(st.baseStrategyId && st.baseStrategyId !== 'universe_default');
+  if (hasBase) {
+    const stratList = st.userStrategies?.length ? st.userStrategies : (st.catalog?.user_strategies || []);
+    const bLbl = st.reactionResult?.base_strategy?.label || stratList.find((x) => x.strategy_id === st.baseStrategyId)?.label || st.baseStrategyId;
+    const names = (st.selectedFactors || []).slice(0, 3).map((id) => fmap.get(id)?.ingredient_name || fmap.get(id)?.cn_name || id);
+    if (!names.length) return `以【${bLbl}】为底盘策略，扫描并检验因子提纯边际增厚。`;
+    return `以【${bLbl}】为底盘策略，叠加【${names.join(' + ')}】做无前视提纯排雷，T+1开盘20日净超额增厚且压降回撤。`;
+  }
   const dishes = normalizeDishes(st);
   const dish = dishes.find((d) => d.dish_id === st.activeDishId) || dishes[0];
   const fIds = (!st.basketDirty && dish?.dish_factors?.length) ? dish.dish_factors : (st.selectedFactors || []);
@@ -149,9 +158,18 @@ export function renderInspectorPane(st) {
   const fmap = new Map((cat.factors || []).map((f) => { const it = resolveIngredient(f); return [it.factor_id, it]; }));
   const gmap = new Map(((cat.market_gates) || DEFAULT_MARKET_GATES).map((g) => [g.gate_id, g.name]));
   const selFactors = st.selectedFactors || [], selGates = st.selectedGates || [];
-  const basketNotes = (!st.basketDirty && st.cookResult?.basket_notes?.length && !st.evaluating)
+  const hasBase = Boolean(st.baseStrategyId && st.baseStrategyId !== 'universe_default');
+  const basketNotes = (!hasBase && !st.basketDirty && st.cookResult?.basket_notes?.length && !st.evaluating)
     ? st.cookResult.basket_notes
-    : analyzeBasketClient(selFactors, cat.factors, selGates, st.factorRoles);
+    : analyzeBasketClient(selFactors, cat.factors, selGates, st.factorRoles, st.baseStrategyId);
+
+  const ctaBtnHtml = hasBase
+    ? `<button type="button" class="fw-btn is-cta${st.basketDirty ? ' is-dirty' : ''}" data-fw-act="react-now" ${st.evaluating ? 'disabled' : ''}>
+        ${st.evaluating ? '⚗️ 正在推演策略×因子化学反应…' : (st.reactionResult && st.basketDirty ? '⚗️ 条件已改 · 重新测试策略×因子反应' : '⚗️ 测试策略×因子反应')}
+      </button>`
+    : `<button type="button" class="fw-btn is-cta${st.basketDirty ? ' is-dirty' : ''}" data-fw-act="cook-now" ${st.evaluating || !selFactors.length ? 'disabled' : ''}>
+        ${st.evaluating ? '⚗️ 正在开炉合成 3 套方案…' : (st.cookResult && st.basketDirty ? '🧪 篮子已改 · 点击重新合成 3 套方案' : '🧪 开始合成 3 套方案')}
+      </button>`;
 
   const basketHtml = `<div class="fw-basket">
     <div class="fw-ctrl-row" style="justify-content:space-between">
@@ -162,6 +180,7 @@ export function renderInspectorPane(st) {
         ${(selFactors.length || selGates.length) ? `<button type="button" class="fw-chip" data-fw-act="clear-basket">清空</button>` : ''}
       </div>
     </div>
+    ${renderBaseStrategyBar(st, esc)}
     <div class="fw-blayer">
       <span class="fw-dim" style="font-size:0.6875rem">🚦 第1层 · 开仓大盘总闸门（${selGates.length ? `已加 ${selGates.length}/3 道锁` : '未加锁 = 全天候每天测试'}）</span>
       ${selGates.length ? `<div class="fw-ctrl-row">${selGates.map((gid) => `<span class="fw-bitem is-gate-pill"><button type="button" class="fw-bchip" data-fw-rm-gate="${esc(gid)}" title="移除该大盘总闸门">🚦 ${esc(gmap.get(gid) || gid)} <span>×</span></button></span>`).join('')}</div>` : ''}
@@ -178,15 +197,16 @@ export function renderInspectorPane(st) {
     </div>
     ${basketNotes.map((n) => `<div class="fw-note ${n.level === 'warn' ? 'is-warn' : (n.level === 'ok' ? 'is-ok' : '')}">${n.level === 'warn' ? '⚠️ ' : (n.level === 'ok' ? '✓ ' : '💡 ')}${esc(n.text)}</div>`).join('')}
     <div class="fw-ctrl-row">
-      <button type="button" class="fw-btn is-cta${st.basketDirty ? ' is-dirty' : ''}" data-fw-act="cook-now" ${st.evaluating || !selFactors.length ? 'disabled' : ''}>
-        ${st.evaluating ? '⚗️ 正在开炉合成 3 套方案…' : (st.cookResult && st.basketDirty ? '🧪 篮子已改 · 点击重新合成 3 套方案' : '🧪 开始合成 3 套方案')}
-      </button>
+      ${ctaBtnHtml}
       <button type="button" class="fw-btn" data-fw-act="goto-arena" title="把这套策略拉去跟 B2/B1/砖形图做分环境比武">🧭 环境擂台比武</button>
     </div>
   </div>`;
 
   if (st.evaluating) {
     return `<aside class="fw-card fw-dock">${basketHtml}${renderSynthesisTheater(st, fmap, gmap)}</aside>`;
+  }
+  if (hasBase) {
+    return `<aside class="fw-card fw-dock">${basketHtml}${renderReactionResultPane(st, fmap, pets, inReplay, SLOT_LABELS, buildDefaultHypothesis, esc)}</aside>`;
   }
 
   const dishes = normalizeDishes(st);

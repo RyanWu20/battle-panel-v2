@@ -22,6 +22,8 @@ export default {
         mainlineOnly: false, styleSlice: 'all', styleNorm: 'size_neutral', enabledRegimes: [], collapsedTiers: new Set(),
         ownerPet: '鲸鱼娘', equipSlot: 'size_multiplier', hypothesis: '', hypothesisDirty: false,
         cookResult: null, evalResult: null, activeDishId: '', activePackId: '', showNutrition: false,
+        baseStrategyId: 'universe_default', userStrategies: [], reactCustomText: '',
+        reactionResult: null, reactScope: 'full', showReactOrtho: false,
         arenaSource: 'basket', arenaBuiltinId: 'peer_b2', arenaCustomText: '',
         arenaPeerId: 'peer_b2', arenaHorizon: 5, arenaLoading: false, arenaResult: null, arenaDirty: false,
         loadingCube: false, evaluating: false, savingPack: false, sendingDojo: false,
@@ -62,16 +64,18 @@ export default {
       this.destroyed = true; this._seq += 1; this._cancelEval();
       if (this._onThemeChange && typeof document !== 'undefined') { document.removeEventListener('panel:theme-change', this._onThemeChange); this._onThemeChange = null; }
       if (this.host) this.host.innerHTML = '';
-      this.host = this.ctx = this.catalog = this.cookResult = this.evalResult = this.arenaResult = null;
+      this.host = this.ctx = this.catalog = this.cookResult = this.evalResult = this.arenaResult = this.reactionResult = null;
     },
 
     async refresh() { if (!this.destroyed) await this._loadAll(false); },
 
     async onSimClockChange(ev) {
       const modeFlip = Boolean(ev?.session) !== Boolean(ev?.prev);
-      if (!this.destroyed && (!ev || ev.dateChanged || ev.timeChanged || ev.revealChanged || modeFlip)) {
+      if (
+        !this.destroyed && (!ev || ev.dateChanged || ev.timeChanged || ev.revealChanged || modeFlip)
+      ) {
         this._cancelEval();
-        this.cookResult = this.evalResult = this.arenaResult = null;
+        this.cookResult = this.evalResult = this.arenaResult = this.reactionResult = null;
         await this._loadAll(false);
       }
     },
@@ -79,17 +83,24 @@ export default {
     async _loadAll(forceRebuild) {
       const seq = ++this._seq;
       this._cancelEval();
-      this.cookResult = this.evalResult = this.arenaResult = null; this.arenaDirty = false;
+      this.cookResult = this.evalResult = this.arenaResult = this.reactionResult = null; this.arenaDirty = false;
       this.activePackId = ''; this.activeDishId = ''; this.justRevealed = false;
       this.loadingCube = true; this._paint();
       try {
-        const [cat, fpRes, pcRes] = await Promise.all([
+        const [cat, fpRes, pcRes, usRes] = await Promise.all([
           this.ctx.api.get(forceRebuild ? '/catalog?refresh=true' : '/catalog'),
           this.ctx.api.get('/fpacks').catch(() => ({ items: [] })),
           this.ctx.api.get('/pet_cards').catch(() => ({ cards: [] })),
+          this.ctx.api.get('/user_strategies').catch(() => ({ strategies: [] })),
         ]);
         if (this.destroyed || seq !== this._seq) return;
         this.catalog = cat; this.fpacks = fpRes?.items || []; this.petCards = pcRes?.cards || [];
+        this.userStrategies = Array.isArray(usRes?.strategies) && usRes.strategies.length
+          ? usRes.strategies
+          : (Array.isArray(cat?.user_strategies) ? cat.user_strategies : []);
+        if (this.baseStrategyId !== 'universe_default' && this.userStrategies.length && !this.userStrategies.some((s) => s.strategy_id === this.baseStrategyId)) {
+          this.baseStrategyId = 'universe_default';
+        }
         if (cat.style_ready === false && this.styleSlice !== 'all') this.styleSlice = 'all';
         const allRegs = (cat.regimes || []).map((r) => r.id);
         this.enabledRegimes = this.enabledRegimes.filter((r) => allRegs.includes(r));
@@ -153,6 +164,56 @@ export default {
         enabled_regimes: dish?.enabled_regimes?.length ? dish.enabled_regimes : this.enabledRegimes,
         recipe_mode: rMode,
       };
+    },
+
+    _buildReactionSavePayload() {
+      return {
+        ...this._buildReqPayload(),
+        factors: this.selectedFactors,
+        horizon_days: 20,
+        recipe_mode: 'strategy_reaction',
+        base_strategy_id: this.baseStrategyId,
+        custom_signals_text: this.reactCustomText || '',
+      };
+    },
+
+    async _runReaction() {
+      if (!this.baseStrategyId || this.baseStrategyId === 'universe_default') { await this._runEval(); return; }
+      const catSeq = this._seq, eseq = ++this._evalSeq, expAsof = this.catalog?.asof || '';
+      this._stopTheater();
+      this.evaluating = true; this.theaterStep = 0; this.justRevealed = false; this._paint();
+      const localTimer = setInterval(() => {
+        if (!this.destroyed && this.evaluating && catSeq === this._seq && eseq === this._evalSeq) {
+          this.theaterStep = Math.min(2, this.theaterStep + 1);
+          this._paint();
+        }
+      }, 170);
+      this._theaterTimer = localTimer;
+      try {
+        const res = await this.ctx.api.post('/react', {
+          base_strategy_id: this.baseStrategyId,
+          factors: this.selectedFactors || [],
+          factor_roles: this._cleanFactorRoles(this.selectedFactors),
+          selected_gates: this.selectedGates || [],
+          custom_signals_text: this.reactCustomText || '',
+          horizon_days: 20,
+          mainline_only: this.mainlineOnly,
+          style_slice: this.styleSlice || 'all',
+          style_norm: this.styleNorm || 'size_neutral',
+        });
+        if (!this.destroyed && catSeq === this._seq && eseq === this._evalSeq && (!expAsof || !res?.asof || res.asof === expAsof)) {
+          this.reactionResult = res;
+          this.basketDirty = false;
+          this.justRevealed = true;
+          if (!this.hypothesisDirty) this.hypothesis = buildDefaultHypothesis(this);
+        }
+      } catch (err) {
+        if (!this.destroyed && catSeq === this._seq && eseq === this._evalSeq) toast('策略×因子反应回测失败：' + (err?.message || err));
+      } finally {
+        clearInterval(localTimer);
+        if (this._theaterTimer === localTimer) this._theaterTimer = null;
+        if (!this.destroyed && catSeq === this._seq && eseq === this._evalSeq) { this.evaluating = false; this._paint(); }
+      }
     },
 
     async _runEval() {

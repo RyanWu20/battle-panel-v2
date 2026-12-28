@@ -82,6 +82,8 @@ export const UNLOCK_GUIDES = {
 };
 
 export const ROLE_ORDER = ['score', 'filter', 'veto'];
+export const DEFAULT_FACTOR_ROLE_MAP = { sp_anti_chase_brk: 'veto' };
+export const defaultFactorRole = (fid, spec = null) => spec?.default_role || DEFAULT_FACTOR_ROLE_MAP[fid] || 'score';
 export const ROLE_META = {
   score: { icon: '🎯', label: '打分', tip: '参与综合排名打分（点此切换为门槛/排雷）' },
   filter: { icon: '🚪', label: '门槛', tip: '硬卡前 35% 优等生才准入围（点此切换）' },
@@ -112,6 +114,7 @@ export const FALLBACK_ING = {
   dl_pullback_elasticity: ['main_meat', '回踩双线能弹', '以前回踩双线总能弹起来的股性记忆', 'pullback'],
   dl_dist_to_fast: ['main_meat', '贴着快线低吸', '多头趋势里贴近快线买，不追高更踏实', 'stabilizer'],
   b1_trigger_strength: ['main_meat', 'B1缩量回踩', '缩量回踩关键支撑位不破的低吸买点', 'pullback'],
+  sp_skel_chip_res: ['main_meat', '骨架筹码强共振', '双轨/通道下沿与120日筹码主峰同踩托底，买在踏实支撑位', 'pullback'],
   mom_ret_20_skip5: ['main_meat', '近一月稳步领跑', '过去一个月持续走强，剔除近5天追高虚火', 'trend'],
   mom_ret_60_skip5: ['main_meat', '近一季长跑领涨', '一个季度都在走强的耐力型选手', 'trend'],
   mom_slope_20d: ['main_meat', '上涨正在提速', '近20天上涨斜率加快的右侧拐点', 'aggressive'],
@@ -132,6 +135,7 @@ export const FALLBACK_ING = {
   pv_corr_10d: ['side_shield', '日线量价齐升', '涨时放量、跌时缩量的健康量价配合', 'pullback'],
   pv_amihud_20d: ['side_shield', '盘子轻容易拉升', '不用天量资金就能推着走的轻盈弹性', 'broth'],
   twin_mae_5d_guard: ['side_shield', '相似图形少挨跌', '参考历史相似图形的最大回撤做保护', 'stabilizer'],
+  sp_anti_chase_brk: ['side_shield', '防半空追高破轨', '拦截半空悬空追高与放量跌穿下沿外轨飞刀（默认作排雷）', 'stabilizer'],
   m5_excess_skew_10d: ['side_shield', '过滤盘中冲高诱多', '避开盘中突然拉尖又砸回来的钓鱼线', 'stabilizer'],
   fund_roe_ttm: ['tonic_herb', '高ROE真盈利', '财报公告次日才生效的持续赚钱能力', 'stabilizer'],
   fund_gm_yoy: ['tonic_herb', '毛利率同比提升', '产品涨价或成本下降带来的业绩改善', 'tonic'],
@@ -163,11 +167,13 @@ export function resolveIngredient(f) {
   return {
     ...f, stall_id: f.stall_id || fb[0], ingredient_name: f.ingredient_name || fb[1],
     flavor_note: f.flavor_note || fb[2], role_kind: f.role_kind || fb[3],
+    default_role: f.default_role || DEFAULT_FACTOR_ROLE_MAP[f.factor_id] || 'score',
     freshness_id: freshId, freshness_label: freshLbl, unlock_guide: guide,
   };
 }
 
-export function analyzeBasketClient(selectedIds, factorsCatalog, selectedGates = [], factorRoles = {}) {
+export function analyzeBasketClient(selectedIds, factorsCatalog, selectedGates = [], factorRoles = {}, baseStrategyId = '') {
+  const hasBase = Boolean(baseStrategyId && baseStrategyId !== 'universe_default');
   const fmap = new Map((factorsCatalog || []).map((raw) => { const it = resolveIngredient(raw); return [it.factor_id, it]; }));
   const picked = (selectedIds || []).map((id) => fmap.get(id)).filter(Boolean);
   const gSet = new Set(selectedGates || []);
@@ -182,12 +188,17 @@ export function analyzeBasketClient(selectedIds, factorsCatalog, selectedGates =
     notes.push({ level: 'tip', text: `已叠 ${gSet.size} 道大盘总闸门：开关叠太多容易让开仓天数跌破 60 天招牌门槛，注意看合成后的样本天数 N。` });
   }
   if (!picked.length) {
-    return [...notes, { level: 'tip', text: '选股条件篮还是空的，从左侧挑 1～3 项顺眼的条件放进来，再点「开始合成 3 套方案」即可回测。' }];
+    return [...notes, {
+      level: 'tip',
+      text: hasBase
+        ? '已挂载底盘选股策略：可直接点下方「⚗️ 测试策略×因子反应」扫描全货架最佳拍档，或先挑 1～3 项门槛/排雷因子一起提纯！'
+        : '选股条件篮还是空的，从左侧挑 1～3 项顺眼的条件放进来，再点「开始合成 3 套方案」即可回测。',
+    }];
   }
   if (picked.length > 3) {
     notes.push({ level: 'warn', text: `条件偏多：已放 ${picked.length} 项条件，凑太多容易变成凑巧过拟合；且宠物试训只收 ≤3 项的精简配方。` });
   }
-  if (picked.every((it) => ['filter', 'veto'].includes(factorRoles?.[it.factor_id] || 'score'))) {
+  if (!hasBase && picked.every((it) => ['filter', 'veto'].includes(factorRoles?.[it.factor_id] || 'score'))) {
     notes.push({ level: 'tip', text: '角色提示：当前条件全设为了【门槛/排雷】，建议点卡片角标留 1 项作为【打分】主轴。' });
   }
   const famSeen = new Map();
@@ -198,6 +209,12 @@ export function analyzeBasketClient(selectedIds, factorsCatalog, selectedGates =
   const roles = new Set(picked.map((x) => x.role_kind));
   if (roles.has('reversal') && (roles.has('aggressive') || roles.has('trend'))) {
     notes.push({ level: 'warn', text: '方向打架：一边追强势领跑、一边抄短线急跌，放在一起容易互相抵消变成白开水。' });
+  }
+  if (hasBase) {
+    if (notes.length === 0) {
+      notes.push({ level: 'ok', text: '底盘配伍就绪：增删因子与切换底盘 0ms 零自动跑算力，点下方「⚗️ 测试策略×因子反应」即可输出三列提纯对照账单！' });
+    }
+    return notes;
   }
   if (!roles.has('stabilizer')) {
     notes.push({ level: 'tip', text: '稳回撤建议：篮子里全是进攻条件，回撤容易颠簸；搭一项【走势平稳低波动】或【贴着快线低吸】会稳很多。' });

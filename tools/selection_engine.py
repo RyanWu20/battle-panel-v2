@@ -322,14 +322,18 @@ def build_selection_snapshot(
         d_rows = [r[0] for r in (con_k.execute("SELECT DISTINCT trade_date FROM kline WHERE trade_date<=? ORDER BY trade_date DESC LIMIT ?", (asof8, SQL_LOOKBACK_DAYS)) if asof8 else con_k.execute("SELECT DISTINCT trade_date FROM kline ORDER BY trade_date DESC LIMIT ?", (SQL_LOOKBACK_DAYS,)))]
         if not d_rows:
             raise RuntimeError("track_pool.db::kline 无可用交易日")
-        min_d8, max_d8, bars_by_ts = min(d_rows), max(d_rows), defaultdict(list)
+        min_d8, max_d8, bars_by_ts, raw_bars_by_ts = min(d_rows), max(d_rows), defaultdict(list), defaultdict(list)
         signal_date = fmt_d10(max_d8)
-        k_sql = ("SELECT k.ts_code, k.trade_date, k.open, k.high, k.low, k.close, k.vol, f.qfq_scale, f.qfq_offset FROM kline k LEFT JOIN factor f ON f.ts_code=k.ts_code AND f.trade_date=k.trade_date WHERE k.trade_date>=? AND k.trade_date<=? ORDER BY k.ts_code, k.trade_date"
-                 if has_factor else "SELECT ts_code, trade_date, open, high, low, close, vol, 1.0, 0.0 FROM kline WHERE trade_date>=? AND trade_date<=? ORDER BY ts_code, trade_date")
-        for ts, td, o, h, l, c, v, sc, off in con_k.execute(k_sql, (min_d8, max_d8)):
+        k_cols = {r[1] for r in con_k.execute("PRAGMA table_info(kline)")}
+        amt_expr = "k.amount" if ("amount" in k_cols and has_factor) else ("amount" if "amount" in k_cols else "0.0")
+        k_sql = (f"SELECT k.ts_code, k.trade_date, k.open, k.high, k.low, k.close, k.vol, {amt_expr}, f.qfq_scale, f.qfq_offset FROM kline k LEFT JOIN factor f ON f.ts_code=k.ts_code AND f.trade_date=k.trade_date WHERE k.trade_date>=? AND k.trade_date<=? ORDER BY k.ts_code, k.trade_date"
+                 if has_factor else f"SELECT ts_code, trade_date, open, high, low, close, vol, {amt_expr}, 1.0, 0.0 FROM kline WHERE trade_date>=? AND trade_date<=? ORDER BY ts_code, trade_date")
+        for ts, td, o, h, l, c, v, amt, sc, off in con_k.execute(k_sql, (min_d8, max_d8)):
             if A_SHARE_RE.match(ts_s := str(ts)) and c is not None and v is not None:
                 c_raw, s, b = float(c), (1.0 if sc is None else float(sc)), (0.0 if off is None else float(off))
-                bars_by_ts[ts_s].append((str(td), (float(o) if o is not None else c_raw) * s + b, (float(h) if h is not None else c_raw) * s + b, (float(l) if l is not None else c_raw) * s + b, c_raw * s + b, float(v), c_raw))
+                o_raw, h_raw, l_raw = (float(o) if o is not None else c_raw), (float(h) if h is not None else c_raw), (float(l) if l is not None else c_raw)
+                bars_by_ts[ts_s].append((str(td), o_raw * s + b, h_raw * s + b, l_raw * s + b, c_raw * s + b, float(v), c_raw))
+                raw_bars_by_ts[ts_s].append({"trade_date": str(td), "raw_open": o_raw, "raw_high": h_raw, "raw_low": l_raw, "raw_close": c_raw, "vol": float(v), "amount": float(amt or 0.0), "qfq_scale": s, "qfq_offset": b, "float_shares": float_map.get(ts_s.split(".")[0].zfill(6), 0.0)})
 
     live_bars = _fetch_live_bars_map(list(bars_by_ts), log=log) if live else {}
     if live:
@@ -337,6 +341,7 @@ def build_selection_snapshot(
     state3 = t30_mod.normalize_amv_state3(amv_state)
     breadth_l2 = t30_mod.compute_l2_breadth_pit(ddir, signal_date)
     pc_by_c6, pc_asof, has_pc_snap = t30_mod.load_pit_perfect_chart_map(odir, signal_date)
+    style_pool_map, has_style_pit = ({}, False) if is_custom_slot else t30_mod.load_pit_style_pool_map(ddir, signal_date, raw_bars_by_ts, float_map, names_map)
     rec_short, rec_desc = t30_mod.recommended_strats_summary(state3, breadth_l2)
     ret20_map, u40_rets, all_rets = {}, [], []
     for ts_code, bars in bars_by_ts.items():
@@ -359,7 +364,7 @@ def build_selection_snapshot(
     else:
         active_group_order, active_sel_groups, active_sig_to_grp, helpers = list(GROUP_ORDER), list(SELECTION_GROUPS), dict(_SIG_TO_GROUP), {}
 
-    grouped, all_hits, board_map, top30_cands, warnings = {g: [] for g in active_group_order}, [], {}, [], []
+    grouped, all_hits, board_map, top30_cands, warnings, spatial_vetoed_watch = {g: [] for g in active_group_order}, [], {}, [], [], []
     custom_errors = evaluated_cnt = live_skipped = 0
     if live and not live_bars:
         log("[selection][live] 实时快照缺失：全池 0 只拿到快照，本轮全部跳过（绝不回落昨收）")
@@ -425,19 +430,7 @@ def build_selection_snapshot(
         }
         sec_nm, sec_cd = sec.get("name") or "", sec.get("code") or ""
         board_map[c6] = {"industry": sec_nm, "concepts": [cn for _, cn in con_pairs], "ind": [sec_nm] if sec_nm else [], "ind_codes": [sec_cd] if sec_cd else [], "con": [cn for _, cn in con_pairs], "con_codes": [cc for cc, _ in con_pairs]}
-        all_hits.append(row_base)
-        hit_groups_seen: List[str] = []
-        for s in ev["sigs"]:
-            if (g_name := active_sig_to_grp.get(s)) and g_name in grouped:
-                grouped[g_name].append({**row_base, "group": g_name, "sig": s, "badge": _badge_of(s, custom_sig_meta)})
-                if g_name not in hit_groups_seen:
-                    hit_groups_seen.append(g_name)
         if not is_custom_slot:
-            core_groups = [g for g in hit_groups_seen if g in _CORE_RESONANCE_GROUPS]
-            if len(core_groups) >= 2:
-                grouped["共振"].append({**row_base, "group": "共振"})
-            if c6 in wl_codes:
-                grouped["池内买点"].append({**row_base, "group": "池内买点"})
             ml_g = str((sc_rec or {}).get("mainline_grade") or (sc_rec or {}).get("ml_grade") or ml_info.get("best_ml_grade") or "D").strip().upper()
             eff_top30_g = (_TOP30_BUY_GROUPS | {"B2"}) if ((state3 == "多" or (breadth_l2 is not None and breadth_l2 >= 0.50)) and ml_g in ("S", "A")) else _TOP30_BUY_GROUPS
             t1_buy = [g for g in (ev["zg"].get("t1") or []) if g in eff_top30_g]
@@ -456,23 +449,54 @@ def build_selection_snapshot(
                 and not ts_code.endswith(".BJ") and not is_st
                 and (mcap_yi is None or mcap_yi >= 40.0) and ml_g != "C"
             ):
-                rk_val = t30_mod.compute_top30_rank_score(
-                    sc_val=sc_val, pc_score=pc_val, has_pc_snap=has_pc_snap, ml_g=ml_g,
-                    state3=state3, rs_20d=rs_20d, structure_type=str(ev.get("structure_type") or ""),
-                    eligible_strats=elig_strats, rare_badges=rare_b,
+                raw_seq = raw_bars_by_ts[ts_code]
+                if lb is not None and raw_seq:
+                    lb_raw = {"trade_date": lb[0], "raw_open": lb[1], "raw_high": lb[2], "raw_low": lb[3], "raw_close": lb[6], "vol": lb[5], "amount": 0.0, "qfq_scale": 1.0, "qfq_offset": 0.0, "float_shares": sh}
+                    raw_seq = (list(raw_seq[:-1]) + [lb_raw]) if raw_seq[-1]["trade_date"] == lb[0] else (list(raw_seq) + [lb_raw])
+                sp_dec = t30_mod.evaluate_candidate_spatial_for_top30(
+                    raw_seq, signal_date=signal_date, code=ts_code, eligible_strats=elig_strats,
+                    style_pool=style_pool_map.get(ts_code, ""), state3=state3, breadth_l2=breadth_l2,
                 )
-                t30_badges = list(badges) + [
-                    {"label": "炮砖" if rb == "重炮紫砖" else "炮针", "cls": "r", "desc": f"D类稀缺高胜率结构共振：{rb}（+6分）"}
-                    for rb in rare_b
-                ]
-                top30_cands.append((
-                    rk_val, ts_code,
-                    {
-                        **row_base, "badges": t30_badges, "zg_strats": elig_strats, "zg_tier": 1, "zg_clean": True,
-                        "top30_rank_score": round(rk_val, 2), "rare_badges": rare_b,
-                        **({"pc_match": {"score": pc_val, "grade": pc_grade, "strat": pc_strat}} if pc_val is not None else {}),
-                    },
-                ))
+                row_base["spatial_resonance"] = sp_dec
+                if sp_dec.get("vetoed"):
+                    row_base["zg_tier"] = 2
+                    row_base["badges"] = list(badges) + [{"label": sp_dec["veto_badge"], "cls": "w", "desc": sp_dec["veto_reason"]}]
+                    row_base["zg_buy_hint"] = f"【降级观察】{sp_dec['veto_reason']} ｜ {row_base['zg_buy_hint']}"
+                    spatial_vetoed_watch.append({"code": ts_code, "name": nm, "capsule": f"{nm} {ts_code}", "veto_code": sp_dec["veto_code"], "veto_badge": sp_dec["veto_badge"], "reason": sp_dec["veto_reason"], "strats": elig_strats, "style_pool": sp_dec["style_pool"]})
+                else:
+                    sp_badges = list(sp_dec.get("badges") or ())
+                    if sp_badges:
+                        row_base["badges"] = list(badges) + sp_badges
+                    rk_val = t30_mod.compute_top30_rank_score(
+                        sc_val=sc_val, pc_score=pc_val, has_pc_snap=has_pc_snap, ml_g=ml_g,
+                        state3=state3, rs_20d=rs_20d, structure_type=str(ev.get("structure_type") or ""),
+                        eligible_strats=elig_strats, rare_badges=rare_b, spatial_bonus=float(sp_dec.get("bonus") or 0.0),
+                    )
+                    t30_badges = list(row_base["badges"]) + [
+                        {"label": "炮砖" if rb == "重炮紫砖" else "炮针", "cls": "r", "desc": f"D类稀缺高胜率结构共振：{rb}（+6分）"}
+                        for rb in rare_b
+                    ]
+                    top30_cands.append((
+                        rk_val, ts_code,
+                        {
+                            **row_base, "badges": t30_badges, "zg_strats": elig_strats, "zg_tier": 1, "zg_clean": True,
+                            "top30_rank_score": round(rk_val, 2), "rare_badges": rare_b,
+                            **({"pc_match": {"score": pc_val, "grade": pc_grade, "strat": pc_strat}} if pc_val is not None else {}),
+                        },
+                    ))
+        all_hits.append(row_base)
+        hit_groups_seen: List[str] = []
+        for s in ev["sigs"]:
+            if (g_name := active_sig_to_grp.get(s)) and g_name in grouped:
+                grouped[g_name].append({**row_base, "group": g_name, "sig": s, "badge": _badge_of(s, custom_sig_meta)})
+                if g_name not in hit_groups_seen:
+                    hit_groups_seen.append(g_name)
+        if not is_custom_slot:
+            core_groups = [g for g in hit_groups_seen if g in _CORE_RESONANCE_GROUPS]
+            if len(core_groups) >= 2:
+                grouped["共振"].append({**row_base, "group": "共振"})
+            if c6 in wl_codes:
+                grouped["池内买点"].append({**row_base, "group": "池内买点"})
 
     if live and live_skipped:
         log(f"[selection][live] 无实时快照跳过 {live_skipped} 只（绝不拿昨收冒充今日盘中信号）")
@@ -490,7 +514,7 @@ def build_selection_snapshot(
         {
             "key": g, "name": g, "count": len(grouped[g]),
             "clean_count": sum(1 for r in grouped[g] if r.get("zg_clean") is not False),
-            **({"top30_meta": {"tier1": len(grouped[g]), "tier2": 0, "cap": 30, "mcap_min": 40, "stage": "stage1_hygiene_x_stage2_mainline", "weights": "4d_continuous_v1", "amv_state3": state3, "breadth_l2": breadth_l2, "pc_asof": pc_asof}} if g == "精选Top30" else {}),
+            **({"top30_meta": {"tier1": len(grouped[g]), "tier2": 0, "cap": 30, "mcap_min": 40, "stage": "stage1_hygiene_x_stage2_mainline", "weights": "4d_continuous_v2_spatial", "amv_state3": state3, "breadth_l2": breadth_l2, "pc_asof": pc_asof, "style_pit_ready": has_style_pit, "spatial_boosted_count": sum(1 for r in grouped[g] if float(((r.get("spatial_resonance") or {}).get("bonus")) or 0.0) > 0.0), "spatial_vetoed_count": len(spatial_vetoed_watch), "spatial_vetoed_watch": spatial_vetoed_watch[:12]}} if g == "精选Top30" else {}),
             "rows": grouped[g],
         }
         for g in active_group_order

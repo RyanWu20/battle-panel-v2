@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from tools._common import read_json, ro_connect
 from tools.selection_hygiene import is_20cm_code
+from tools.selection_spatial import evaluate_candidate_spatial_for_top30, load_pit_style_pool_map
 
 ADVISORY_ONLY_FLAGS = frozenset(("上方重套牢", "高位换手过热", "低位换手激活"))
 GROUP_TO_PC_RULER: Dict[str, str] = {"B1": "B1", "B2": "B2", "B3": "B3", "砖形图": "BRICK", "单针": "NEEDLE"}
@@ -320,8 +321,9 @@ def compute_top30_rank_score(
     structure_type: str,
     eligible_strats: Sequence[str],
     rare_badges: Sequence[str],
+    spatial_bonus: float = 0.0,
 ) -> float:
-    """四维连续加权（满分 100 底座 + 结构/共振/D类稀缺事件微调），彻底消除 S/A +100 阶跃断层。"""
+    """四维连续加权（满分 100 底座 + 结构/共振/D类稀缺事件 + 空间共振控权微调 <=6分），消除 +100 阶跃断层。"""
     mg = str(ml_g or "D").upper()
     s_clean = _clamp(float(sc_val), 0.0, 100.0)
     s_pc = _clamp(float(pc_score) if (has_pc_snap and pc_score is not None) else 50.0, 0.0, 100.0)
@@ -335,5 +337,14 @@ def compute_top30_rank_score(
         (3.0 if structure_type == "真N型回踩" else 0.0)
         + (4.0 if len(eligible_strats) >= 2 else 0.0)
         + (6.0 if rare_badges else 0.0)
+        + _clamp(float(spatial_bonus or 0.0), 0.0, 6.0)
     )
     return round(base_100 + bonus, 3)
+
+
+__all__ = [
+    "ADVISORY_ONLY_FLAGS", "GROUP_TO_PC_RULER", "normalize_amv_state3", "recommended_strats_summary",
+    "compute_l2_breadth_pit", "load_pit_perfect_chart_map", "match_pc_for_strats", "has_blocking_trap_or_dirty",
+    "detect_d_class_rare_badges", "filter_top30_strats_by_regime", "compute_top30_rank_score",
+    "load_pit_style_pool_map", "evaluate_candidate_spatial_for_top30",
+]

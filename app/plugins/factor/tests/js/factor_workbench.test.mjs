@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { FACTOR_CSS } from '../../frontend/css.js';
 import factorPlugin from '../../frontend.js';
-import { DEFAULT_MARKET_GATES, FALLBACK_ING, analyzeBasketClient, nextFactorRole } from '../../frontend/market_meta.js';
+import { DEFAULT_MARKET_GATES, FALLBACK_ING, analyzeBasketClient, defaultFactorRole, nextFactorRole } from '../../frontend/market_meta.js';
 import { renderMasterPane, renderTopbar, toggleGateSelection, toggleRegimeCapsule } from '../../frontend/workbench_view.js';
 import { buildDefaultHypothesis, renderInspectorPane } from '../../frontend/inspector_view.js';
 
@@ -278,6 +278,7 @@ test('Factor frontend CSS and all 6 JS files enforce zero bare colors, motion sh
     path.join(PLUGIN_ROOT, 'frontend/workbench_view.js'),
     path.join(PLUGIN_ROOT, 'frontend/inspector_view.js'),
     path.join(PLUGIN_ROOT, 'frontend/arena_view.js'),
+    path.join(PLUGIN_ROOT, 'frontend/reaction_view.js'),
   ];
   for (const fp of jsFiles) {
     const src = fs.readFileSync(fp, 'utf8');
@@ -396,6 +397,113 @@ test('Manual synthesis fires ZERO auto-post on mount/edits, cancels in-flight co
   assert.ok(host.innerHTML.includes('绩优白马'));
   assert.ok(host.innerHTML.includes('红利低波'));
   assert.ok(host.innerHTML.includes('游资弹性'));
+
+  await card.unmount();
+});
+
+test('Factor Workbench V1.8 mounts user base strategies with 0ms dirty switch, renders Mode A 3-col ledger & scan + Mode B zero-bare-code capsules', async () => {
+  assert.equal(FALLBACK_ING.sp_skel_chip_res[1], '骨架筹码强共振');
+  assert.equal(FALLBACK_ING.sp_anti_chase_brk[1], '防半空追高破轨');
+
+  const card = Object.create(factorPlugin.cards[0]);
+  let cookPosts = 0, reactPosts = 0;
+  const host = { innerHTML: '', addEventListener() {} };
+  const userStrategies = [
+    { strategy_id: 'universe_default', label: '全市场自由选股 (默认)', source_kind: 'default' },
+    { strategy_id: 'sel:b2', label: '面板选股 · B2 放量突破', source_kind: 'panel_selection', desc: '多头放量突破' },
+    { strategy_id: 'wl:grp:ths_today', label: '自选分组 · 同花顺今日精选（2只）', source_kind: 'watchlist_group' },
+  ];
+  const ctx = {
+    api: {
+      async get(url) {
+        if (url.startsWith('/catalog')) {
+          return {
+            asof: '2026-12-25', is_replay: false,
+            regimes: [{ id: 'STATE_TREND', label: '主升顺风', days: 30 }],
+            market_gates: DEFAULT_MARKET_GATES,
+            factors: [
+              { factor_id: 'sp_skel_chip_res', cn_name: '骨架筹码强共振', tier: 'A_NATIVE_STRUCTURAL', family: 'dual_line', default_neutralize: 'none', available: true },
+              { factor_id: 'sp_anti_chase_brk', cn_name: '防半空追高破轨', tier: 'A_NATIVE_STRUCTURAL', family: 'dual_line', default_neutralize: 'none', available: true },
+            ],
+            user_strategies: userStrategies,
+            pets: [],
+          };
+        }
+        if (url.startsWith('/user_strategies')) return { ok: true, strategies: userStrategies };
+        return { items: [], cards: [] };
+      },
+      async post(url, body) {
+        if (url === '/cook') cookPosts += 1;
+        if (url === '/react') {
+          reactPosts += 1;
+          if (body.base_strategy_id === 'wl:grp:ths_today') {
+            return {
+              ok: true, reaction_mode: 'SNAPSHOT_REACTION', asof: '2026-12-25', elapsed_ms: 42.1,
+              anti_hindsight_note: '严禁拿今日股池倒推过去一年的伪造历史净值',
+              total_stocks: 2, hit_count: 1, missed_count: 1, warning_count: 1,
+              style_distribution: [{ pool_id: 'whitehorse', label: '🏛️ 绩优白马', count: 1, share_pct: 50 }],
+              hit_capsules: [{ code: '002371.SZ', name: '北方华创', capsule: '北方华创 002371.SZ', style_label: '🏛️ 绩优白马', spatial_group: 'G3', factor_summary: '骨架筹码强共振 P88' }],
+              missed_capsules: [{ code: '600519.SH', name: '贵州茅台', capsule: '贵州茅台 600519.SH', miss_reason: '触发排雷' }],
+              warning_capsules: [{ code: '600519.SH', name: '贵州茅台', capsule: '贵州茅台 600519.SH', style_label: '🏛️ 绩优白马', warning_text: '空间G4：放量跌穿骨架下沿外轨飞刀' }],
+            };
+          }
+          return {
+            ok: true, reaction_mode: 'HISTORICAL_REACTION', asof: '2026-12-25', elapsed_ms: 128.5,
+            base_strategy: { strategy_id: 'sel:b2', label: '面板选股 · B2 放量突破', source_kind: 'panel_selection' },
+            eval_window: { total_days: 420, oos_split_date: '2025-04-01', cost_rt_bps: 25.2 },
+            three_col_ledger: {
+              full: {
+                baseline: { n: 200, win_rate_pct: 51.0, ex10_pct: 0.45, ex20_pct: 0.80, cr5_pct: 9.2, mtm_max_dd_pct: -14.2 },
+                kept: { n: 120, keep_rate_pct: 60.0, win_rate_pct: 57.5, ex10_pct: 1.12, ex20_pct: 2.05, cr5_pct: 5.8, mtm_max_dd_pct: -9.4 },
+                dropped: { n: 80, keep_rate_pct: 40.0, win_rate_pct: 41.2, ex10_pct: -0.55, ex20_pct: -1.08, cr5_pct: 14.3, mtm_max_dd_pct: -18.6 },
+                delta_ex20_pct: 1.25, delta_cr5_pct: -3.4, delta_dd_pct: 4.8,
+              },
+            },
+            curves: { dates: ['2025-01-02', '2026-12-25'], baseline_nav: [1.0, 1.12], kept_nav: [1.0, 1.28], dropped_nav: [1.0, 0.91] },
+            orthogonal_slices: { style_pools: [], amv_weather: [] },
+            single_factor_scan: {
+              scanned_count: 30,
+              best_partners: [{ factor_id: 'sp_skel_chip_res', ingredient_name: '骨架筹码强共振', recommended_role: 'score', disc_delta_ex20_pct: 1.1, oos_delta_ex20_pct: 1.35, oos_keep_rate_pct: 58.0, oos_verified: true }],
+              worst_clashes: [{ factor_id: 'rev_ret_5d', ingredient_name: '短线跌透反弹', recommended_role: 'filter', disc_delta_ex20_pct: -0.6, oos_delta_ex20_pct: -0.95, oos_keep_rate_pct: 48.0, oos_verified: false }],
+            },
+            pack_preview: { pack_id: 'fp_26m12d25_react', guard_passed: true, sample_days: 85, guard_badge: '✓ 提纯有效' },
+          };
+        }
+        return { ok: true };
+      },
+    },
+  };
+
+  await card.mount(host, ctx);
+  // sp_anti_chase_brk defaults to veto role ('🛡️排雷'), and switching baseStrategyId fires ZERO auto POST!
+  assert.equal(defaultFactorRole('sp_anti_chase_brk'), 'veto');
+  assert.equal(defaultFactorRole('sp_skel_chip_res'), 'score');
+  card.selectedFactors = ['sp_skel_chip_res', 'sp_anti_chase_brk'];
+  card.factorRoles = { sp_anti_chase_brk: defaultFactorRole('sp_anti_chase_brk') };
+  card.baseStrategyId = 'sel:b2';
+  card._markDirty();
+  assert.equal(cookPosts, 0);
+  assert.equal(reactPosts, 0);
+  assert.ok(host.innerHTML.includes('测试策略×因子反应'));
+
+  // Manual trigger runs /react Mode A
+  await card._runReaction();
+  assert.equal(reactPosts, 1);
+  assert.equal(cookPosts, 0);
+  assert.ok(host.innerHTML.includes('《三列提纯对照账单》'));
+  assert.ok(host.innerHTML.includes('《单因子化学反应扫描榜'));
+  assert.ok(host.innerHTML.includes('+ 一键加入合成篮'));
+
+  // Switching to static watchlist pool + manual trigger renders Mode B zero-hindsight capsules with ZERO bare 6-digit codes!
+  card.baseStrategyId = 'wl:grp:ths_today';
+  card._markDirty();
+  assert.equal(reactPosts, 1);
+  await card._runReaction();
+  assert.equal(reactPosts, 2);
+  assert.ok(host.innerHTML.includes('北方华创 002371.SZ'));
+  assert.ok(host.innerHTML.includes('贵州茅台 600519.SH'));
+  const bareNoSuffixRe = /(?<!\d)(?:00\d{4}|30\d{4}|60\d{4}|68\d{4})(?!\.(?:SZ|SH)\b|\d)/;
+  assert.equal(bareNoSuffixRe.test(host.innerHTML), false);
 
   await card.unmount();
 });

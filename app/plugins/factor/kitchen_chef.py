@@ -52,6 +52,7 @@ INGREDIENT_META: Dict[str, Tuple[str, str, str, str]] = {
     "dl_pullback_elasticity": ("main_meat", "回踩双线能弹", "以前回踩双线总能弹起来的股性记忆", "pullback"),
     "dl_dist_to_fast": ("main_meat", "贴着快线低吸", "多头趋势里贴近快线买，不追高更踏实", "stabilizer"),
     "b1_trigger_strength": ("main_meat", "B1缩量回踩", "缩量回踩关键支撑位不破的低吸买点", "pullback"),
+    "sp_skel_chip_res": ("main_meat", "骨架筹码强共振", "双轨/通道下沿与120日筹码主峰同踩托底，买在踏实支撑位", "pullback"),
     "mom_ret_20_skip5": ("main_meat", "近一月稳步领跑", "过去一个月持续走强，剔除近5天追高虚火", "trend"),
     "mom_ret_60_skip5": ("main_meat", "近一季长跑领涨", "一个季度都在走强的耐力型选手", "trend"),
     "mom_slope_20d": ("main_meat", "上涨正在提速", "近20天上涨斜率加快的右侧拐点", "aggressive"),
@@ -72,6 +73,7 @@ INGREDIENT_META: Dict[str, Tuple[str, str, str, str]] = {
     "pv_corr_10d": ("side_shield", "日线量价齐升", "涨时放量、跌时缩量的健康量价配合", "pullback"),
     "pv_amihud_20d": ("side_shield", "盘子轻容易拉升", "不用天量资金就能推着走的轻盈弹性", "broth"),
     "twin_mae_5d_guard": ("side_shield", "相似图形少挨跌", "参考历史相似图形的最大回撤做保护", "stabilizer"),
+    "sp_anti_chase_brk": ("side_shield", "防半空追高破轨", "拦截半空悬空追高与放量跌穿下沿外轨飞刀（默认作排雷）", "stabilizer"),
     "m5_excess_skew_10d": ("side_shield", "过滤盘中冲高诱多", "避开盘中突然拉尖又砸回来的钓鱼线", "stabilizer"),
     "fund_roe_ttm": ("tonic_herb", "高ROE真盈利", "财报公告次日才生效的持续赚钱能力", "stabilizer"),
     "fund_gm_yoy": ("tonic_herb", "毛利率同比提升", "产品涨价或成本下降带来的业绩改善", "tonic"),
@@ -107,6 +109,7 @@ def enrich_catalog_factor(item: Dict[str, Any]) -> Dict[str, Any]:
         "role_kind": role,
         "freshness_id": fresh_id,
         "freshness_label": fresh_label,
+        "default_role": _reg.DEFAULT_FACTOR_ROLES.get(fid, "score"),
         "unlock_guide": None if avail else _gates.get_unlock_guide(str(item.get("family") or "")),
     }
 

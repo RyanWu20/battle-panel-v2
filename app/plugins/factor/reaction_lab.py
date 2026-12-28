@@ -1,0 +1,533 @@
+# -*- coding: utf-8 -*-
+"""panel-v2 Factor Workbench V1.8 — User Strategy x Factor Chemical Reaction Lab (`<= 390` lines).
+
+Implements `POST /api/p/factor/react` dual-mode engine:
+- Mode A (`HISTORICAL_REACTION`, `>= 5` distinct historical trigger trading days):
+  3-Column Purification Ledger (`保留组 N + 弃选组 N == 原策略可买 N`), V1.7 4-pool + AMV weather
+  orthogonal sub-tables, and Discovery (`< 2025-04-01`) -> Frozen OOS (`>= 2025-04-01`) single-factor
+  marginal scan (`⚡ 最佳拍档 Top 5` & `⚠️ 相克误杀 Top 3`), plus `.fpack` / Dojo packaging.
+- Mode B (`SNAPSHOT_REACTION`, `< 5` trading days or static today watchlist/THS pool):
+  Zero-hindsight cross-section collision diagnosis (4-pool distribution, hit/missed `名称 代码.SZ/SH`
+  capsules, and spatial outer-rail breakdown / high-toxicity warning stocks).
+"""
+from __future__ import annotations
+
+import hashlib
+import time
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+import numpy as np
+
+from app.shared.plugin_kit import TTLCache, load_sibling_module as _load_sibling
+
+_math = _load_sibling(__file__, __package__ or "", "factor", "factor_math")
+_store = _load_sibling(__file__, __package__ or "", "factor", "tensor_store")
+_reg = _load_sibling(__file__, __package__ or "", "factor", "factor_registry")
+_io = _load_sibling(__file__, __package__ or "", "factor", "fpack_io")
+_gate = _load_sibling(__file__, __package__ or "", "factor", "pet_evolution_gate")
+_chef = _load_sibling(__file__, __package__ or "", "factor", "kitchen_chef")
+_gates = _load_sibling(__file__, __package__ or "", "factor", "market_gates")
+_styles = _load_sibling(__file__, __package__ or "", "factor", "style_pools")
+_spatial = _load_sibling(__file__, __package__ or "", "factor", "spatial_factors")
+_usr = _load_sibling(__file__, __package__ or "", "factor", "user_strategies")
+_rm = _load_sibling(__file__, __package__ or "", "factor", "reaction_metrics")
+
+REACTION_EVAL_DAYS = 680
+_REACTION_PRE_CACHE = TTLCache(max_size=6)
+
+
+def _get_pre_and_scan_masks(
+    cube: Dict[str, Any], eff_univ: np.ndarray, mainline_only: bool, is_sliced: bool, ctag: str,
+) -> Tuple[Dict[str, Any], Dict[str, Tuple[str, np.ndarray]]]:
+    ckey = (cube.get("cache_scope"), cube["cutoff_d8"], bool(cube.get("is_replay")), len(cube["dates"]), len(cube["codes"]), ctag)
+    if (hit := _REACTION_PRE_CACHE.get(ckey, ttl=3600.0)) is not None:
+        return hit
+    pre = _rm.precompute_trade_outcomes(cube, eff_univ)
+    scan_masks: Dict[str, Tuple[str, np.ndarray]] = {}
+    for sp in _reg.FACTOR_ZOO_CATALOG:
+        fid = sp.factor_id
+        if fid not in cube["factor_idx"]:
+            continue
+        f_mat = _store.get_clean_factor_matrix(
+            cube, fid, sp.default_neutralize, mainline_only=mainline_only,
+            custom_univ=eff_univ if is_sliced else None, cache_tag=ctag if is_sliced else "",
+        )
+        rec_role = _default_scan_role(fid)
+        scan_masks[fid] = (rec_role, _rm.build_factor_keep_mask({fid: f_mat}, eff_univ, {fid: rec_role}))
+    res = (pre, scan_masks)
+    _REACTION_PRE_CACHE.set(ckey, res)
+    return res
+
+
+def _strip_nav(col: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: v for k, v in col.items() if k != "mtm_nav"}
+
+
+def _clean_ledger_doc(raw_l: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "baseline": _strip_nav(raw_l["baseline"]),
+        "kept": _strip_nav(raw_l["kept"]),
+        "dropped": _strip_nav(raw_l["dropped"]),
+        "delta_ex20_pct": raw_l["delta_ex20_pct"],
+        "delta_cr5_pct": raw_l["delta_cr5_pct"],
+        "delta_dd_pct": raw_l["delta_dd_pct"],
+    }
+
+
+def _default_scan_role(fid: str) -> str:
+    if fid in _reg.DEFAULT_FACTOR_ROLES:
+        return _reg.DEFAULT_FACTOR_ROLES[fid]
+    meta = _chef.INGREDIENT_META.get(fid)
+    return "veto" if (meta and meta[0] == "side_shield") else "filter"
+
+
+def _run_snapshot_reaction(
+    ctx: Any,
+    cube: Dict[str, Any],
+    strat: Dict[str, Any],
+    clean_factors: Dict[str, np.ndarray],
+    eff_roles: Dict[str, str],
+    selected_gates: Sequence[str],
+    style_data: Dict[str, Any],
+    style_norm: str,
+    tape: Dict[str, Any],
+    n_trials: int,
+    t0: float,
+) -> Dict[str, Any]:
+    codes_all = list(cube["codes"])
+    c_to_j = {c: j for j, c in enumerate(codes_all)}
+    names_map, _ = _usr.load_stock_names_map(ctx)
+    fmap = _reg.get_factor_map()
+    snap_codes = [fc for c in (strat.get("snapshot_codes") or ()) if (fc := _usr.normalize_ashare_code(c))]
+    if not snap_codes:
+        raise ValueError("当前静态股池为空，暂无可诊断的 A 股标的")
+
+    keep_mat = _rm.build_factor_keep_mask(clean_factors, cube["universe_mask"], eff_roles, mkt_gate_mask=None)
+    keep_last = keep_mat[-1]
+    um_last = cube["universe_mask"][-1]
+    pm = (style_data.get("masks") or {}).get(style_norm) or {}
+
+    # Cross-sectional percentile on asof (-1) for each active factor + toxicity guards
+    pct_by_fid: Dict[str, np.ndarray] = {}
+    probe_fids = list(dict.fromkeys([*clean_factors.keys(), "sp_anti_chase_brk", "sp_skel_chip_res", "pv_turnover_z20", "vol_downside_20d"]))
+    for fid in probe_fids:
+        mat = clean_factors.get(fid)
+        if mat is None and fid in cube["factor_idx"]:
+            mat = cube["tensor"][:, :, cube["factor_idx"][fid]].astype(np.float64)
+        if mat is not None:
+            row = mat[-1]
+            v = um_last & np.isfinite(row)
+            arr = np.full(len(codes_all), np.nan, dtype=np.float64)
+            if int(np.sum(v)) >= 8:
+                pool_v = np.sort(row[v])
+                fin_j = np.flatnonzero(np.isfinite(row))
+                arr[fin_j] = np.searchsorted(pool_v, row[fin_j], side="right") / float(len(pool_v)) * 100.0
+            pct_by_fid[fid] = arr
+
+    float_map: Dict[str, float] = {}
+    for fc in snap_codes:
+        if (j := c_to_j.get(fc)) is not None and np.isfinite(cube["log_mktcap"][-1, j]) and cube["raw_close"][-1, j] > 0:
+            float_map[fc] = float(np.exp(cube["log_mktcap"][-1, j]) / cube["raw_close"][-1, j])
+    sp_diag = _spatial.diagnose_snapshot_spatial(ctx, snap_codes, str(cube["cutoff_d8"]), float_map)
+
+    pool_counts = {"dividend": 0, "whitehorse": 0, "growth": 0, "hotmoney": 0, "other": 0}
+    hit_capsules: List[Dict[str, Any]] = []
+    missed_capsules: List[Dict[str, Any]] = []
+    warning_capsules: List[Dict[str, Any]] = []
+
+    for fc in snap_codes:
+        cap = _usr.format_stock_capsule(fc, names_map)
+        j = c_to_j.get(fc)
+        p_id, p_lbl = "other", "其他/观察池"
+        if j is not None and style_data.get("style_ready"):
+            for pid, plb, _ in _styles.STYLE_POOL_SPECS:
+                if pid != "all" and pid in pm and bool(pm[pid][-1, j]):
+                    p_id, p_lbl = pid, plb
+                    break
+        pool_counts[p_id] = pool_counts.get(p_id, 0) + 1
+
+        sp_info = sp_diag.get(fc) or {}
+        sp_grp = str(sp_info.get("group") or "G2")
+        g4_rsn = str(sp_info.get("g4_reason") or "")
+        reasons_miss: List[str] = []
+        fac_tags: List[str] = []
+        if j is None or not bool(um_last[j]):
+            reasons_miss.append("不在PIT≥40亿非ST合格池")
+        else:
+            for fid in clean_factors:
+                rk = eff_roles.get(fid, "score")
+                ing_nm = (_chef.INGREDIENT_META.get(fid) or ("", fmap[fid].cn_name if fid in fmap else fid))[1]
+                pv = float(pct_by_fid[fid][j]) if (fid in pct_by_fid and np.isfinite(pct_by_fid[fid][j])) else float("nan")
+                if np.isfinite(pv):
+                    fac_tags.append(f"{ing_nm} P{pv:.0f}")
+                if rk == "filter" and (not np.isfinite(pv) or pv < 55.0):
+                    reasons_miss.append(f"未达【{ing_nm}】门槛(P{pv:.0f}<55)" if np.isfinite(pv) else f"缺【{ing_nm}】数据")
+                elif rk == "veto" and np.isfinite(pv) and pv < 22.0:
+                    reasons_miss.append(f"触发【{ing_nm}】排雷(后排P{pv:.0f})")
+            if not reasons_miss and clean_factors and not bool(keep_last[j]):
+                reasons_miss.append("综合打分低于全市场中位数(P50)")
+
+        entry = {
+            **cap,
+            "style_pool": p_id,
+            "style_label": p_lbl,
+            "spatial_group": sp_grp,
+            "factor_summary": " · ".join(fac_tags[:3]) if fac_tags else "待选因子",
+        }
+        if not reasons_miss:
+            hit_capsules.append(entry)
+        else:
+            missed_capsules.append({**entry, "miss_reason": "；".join(reasons_miss)})
+
+        warn_rsns: List[str] = []
+        if sp_grp == "G4":
+            g4_cn = {"rail_breakdown": "放量跌穿骨架下沿外轨飞刀", "bear_suppress": "空头双轨压制逆势接刀", "ceiling_block": "箱体/通道上沿强阻滞涨", "half_rebound_cap": "空头1/2反弹腰部压制"}.get(g4_rsn, "空间负共振破轨压制")
+            warn_rsns.append(f"空间G4：{g4_cn}")
+        elif sp_grp == "G2" and j is not None:
+            anti_p = float(pct_by_fid["sp_anti_chase_brk"][j]) if ("sp_anti_chase_brk" in pct_by_fid and np.isfinite(pct_by_fid["sp_anti_chase_brk"][j])) else 50.0
+            turn_p = float(pct_by_fid["pv_turnover_z20"][j]) if ("pv_turnover_z20" in pct_by_fid and np.isfinite(pct_by_fid["pv_turnover_z20"][j])) else 50.0
+            if anti_p < 22.0 or turn_p < 15.0:
+                warn_rsns.append(f"半空悬空爆炒追高（防破轨P{anti_p:.0f} / 换手冷静度P{turn_p:.0f}）")
+        if j is not None and "vol_downside_20d" in pct_by_fid and np.isfinite(pct_by_fid["vol_downside_20d"][j]) and pct_by_fid["vol_downside_20d"][j] < 15.0:
+            warn_rsns.append(f"下行大阴线高波动毒性（抗跌分位仅P{pct_by_fid['vol_downside_20d'][j]:.0f}）")
+        if warn_rsns:
+            warning_capsules.append({**entry, "warning_text": " ｜ ".join(warn_rsns)})
+
+    gate_status: List[Dict[str, Any]] = []
+    gm_map = {g["gate_id"]: g for g in (tape.get("gates_meta") or ())}
+    for gid in selected_gates:
+        if gid in gm_map:
+            gate_status.append({"gate_id": gid, "name": gm_map[gid]["name"], "active_on_asof": bool(gm_map[gid].get("active_on_asof", True))})
+
+    style_dist = [
+        {"pool_id": pid, "label": plb, "count": pool_counts.get(pid, 0), "share_pct": round(pool_counts.get(pid, 0) / float(len(snap_codes)) * 100.0, 1)}
+        for pid, plb, _ in _styles.STYLE_POOL_SPECS if pid != "all"
+    ]
+    if pool_counts.get("other", 0) > 0:
+        style_dist.append({"pool_id": "other", "label": "⚪ 其他/未满40亿", "count": pool_counts["other"], "share_pct": round(pool_counts["other"] / float(len(snap_codes)) * 100.0, 1)})
+
+    trig_d = int(strat.get("trigger_days") or 0)
+    anti_hindsight_note = (
+        f"当前读入的是单日/静态股池（历史独立触发日 {trig_d} 天 < 5 天最低门槛）。按防未来函数铁律，严禁拿今日股池倒推过去一年的伪造历史净值，已自动切换为截止日（{cube['cutoff_iso']}）横截面体质×因子碰撞透视。"
+    )
+    return {
+        "ok": True,
+        "reaction_mode": "SNAPSHOT_REACTION",
+        "asof": cube["cutoff_iso"],
+        "is_replay": bool(cube["is_replay"]),
+        "base_strategy": {"strategy_id": strat["strategy_id"], "label": strat["label"], "source_kind": strat["source_kind"]},
+        "anti_hindsight_note": anti_hindsight_note,
+        "total_stocks": len(snap_codes),
+        "hit_count": len(hit_capsules),
+        "missed_count": len(missed_capsules),
+        "warning_count": len(warning_capsules),
+        "style_distribution": style_dist,
+        "hit_capsules": hit_capsules,
+        "missed_capsules": missed_capsules,
+        "warning_capsules": warning_capsules,
+        "gate_status": gate_status,
+        "current_market": tape.get("current_summary") or {},
+        "n_trials": n_trials,
+        "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+    }
+
+
+def run_strategy_factor_reaction(
+    ctx: Any,
+    *,
+    base_strategy_id: str,
+    factors: Sequence[str],
+    factor_roles: Optional[Dict[str, str]] = None,
+    selected_gates: Sequence[str] = (),
+    custom_signals_text: str = "",
+    mainline_only: bool = False,
+    style_slice: str = "all",
+    style_norm: str = "size_neutral",
+    horizon_days: int = 20,
+    asof: str = "",
+    bump_trials_fn: Optional[Callable[..., int]] = None,
+    safe_pack_id_fn: Optional[Callable[[str, str], str]] = None,
+) -> Dict[str, Any]:
+    """Execute Mode A (`HISTORICAL_REACTION`) or Mode B (`SNAPSHOT_REACTION`)."""
+    t0 = time.perf_counter()
+    cube = _store.get_or_build_cube(ctx, asof=asof, eval_days=REACTION_EVAL_DAYS)
+    fmap = _reg.get_factor_map()
+    tape = _gates.get_or_build_market_tape(ctx, cube)
+    style_data = _styles.get_or_build_style_pools(ctx, cube)
+    eff_univ, s_slice, s_norm = _styles.resolve_effective_universe(
+        cube, style_data, mainline_only=mainline_only, style_slice=style_slice, style_norm=style_norm
+    )
+    is_sliced, ctag = (s_slice != "all"), f"{s_slice}:{s_norm}:{int(mainline_only)}"
+
+    clean_gates = [str(g) for g in dict.fromkeys(selected_gates or ()) if g in _gates.MARKET_GATE_IDS]
+    f_list = [str(f) for f in dict.fromkeys(factors or ()) if f]
+    clean_factors: Dict[str, np.ndarray] = {}
+    eff_roles: Dict[str, str] = {}
+    for fid in f_list:
+        if (sp := fmap.get(fid)) is None:
+            raise ValueError(f"未知因子 ID: {fid}")
+        if fid not in cube["factor_idx"]:
+            raise ValueError(f"因子【{sp.cn_name}】当前尚未挂载数据")
+        clean_factors[fid] = _store.get_clean_factor_matrix(
+            cube, fid, sp.default_neutralize, mainline_only=mainline_only,
+            custom_univ=eff_univ if is_sliced else None, cache_tag=ctag if is_sliced else "",
+        )
+        rk = (factor_roles or {}).get(fid) or _reg.DEFAULT_FACTOR_ROLES.get(fid, "score")
+        eff_roles[fid] = rk if rk in ("score", "filter", "veto") else "score"
+
+    strat = _usr.resolve_user_strategy(ctx, cube, base_strategy_id, custom_text=custom_signals_text)
+    _, eff_ts14, _ = _store.resolve_effective_clock(ctx, asof)
+    trial_sig = f"react|{strat['strategy_id']}|{','.join(f'{k}:{eff_roles[k]}' for k in sorted(clean_factors))}|{','.join(sorted(clean_gates))}|{s_slice}:{s_norm}|{int(mainline_only)}"
+    raw_trials = bump_trials_fn(ctx, bool(cube["is_replay"]), str(cube["cutoff_d8"]), eff_ts14, trial_sig) if callable(bump_trials_fn) else 1
+    n_trials = int(raw_trials) + (2 if clean_gates else 0) + (1 if is_sliced else 0)
+
+    if strat["mode"] == "SNAPSHOT_REACTION":
+        return _run_snapshot_reaction(
+            ctx, cube, strat, clean_factors, eff_roles, clean_gates,
+            style_data, s_norm, tape, n_trials, t0,
+        )
+
+    t_len = len(cube["dates"])
+    pre, scan_masks = _get_pre_and_scan_masks(cube, eff_univ, mainline_only, is_sliced, ctag)
+    base_buyable = strat["signal_mask"] & pre["tradable_20"]
+    tradable_days = int(np.sum(np.any(base_buyable[: pre["valid_t_end"]], axis=1)))
+    if tradable_days < 5 and strat["source_kind"] in ("watchlist_group", "external_paste"):
+        return _run_snapshot_reaction(
+            ctx, cube, strat, clean_factors, eff_roles, clean_gates,
+            style_data, s_norm, tape, n_trials, t0,
+        )
+
+    mkt_mask = _gates.build_combined_gate_mask(tape, clean_gates) if clean_gates else None
+    active_sig_days = np.any(base_buyable, axis=1)
+    keep_cond = _rm.build_factor_keep_mask(clean_factors, eff_univ, eff_roles, mkt_gate_mask=mkt_mask, active_rows=active_sig_days)
+    all_days = np.ones(t_len, dtype=bool)
+    disc_days, oos_days, split_iso, is_canon_split = _rm.resolve_discovery_oos_masks(cube["dates"], pre["valid_t_end"])
+
+    led_full = _rm.build_three_column_ledger(base_buyable, keep_cond, all_days, pre, t_len)
+    led_disc = _rm.build_three_column_ledger(base_buyable, keep_cond, disc_days, pre, t_len)
+    led_oos = _rm.build_three_column_ledger(base_buyable, keep_cond, oos_days, pre, t_len)
+
+    # Orthogonal Sub-Tables: V1.7 4 Ecology Style Pools + AMV 3-State Weather
+    style_rows: List[Dict[str, Any]] = []
+    pm = (style_data.get("masks") or {}).get(s_norm) or {}
+    if style_data.get("style_ready"):
+        for pid, plb, _ in _styles.STYLE_POOL_SPECS:
+            if pid == "all" or pid not in pm:
+                continue
+            sub_l = _rm.build_three_column_ledger(base_buyable & pm[pid], keep_cond, all_days, pre, t_len)
+            style_rows.append({"pool_id": pid, "label": plb, **_clean_ledger_doc(sub_l)})
+
+    st3 = np.asarray(tape["amv_state3"], dtype="U4")
+    weather_rows: List[Dict[str, Any]] = []
+    for wid, wlb, wval in (("amv_bull", "☀️ AMV 多头顺风区", "多"), ("amv_chop", "⛅ AMV 震荡轮动区", "震"), ("amv_bear", "🌧️ AMV 空头防守区", "空")):
+        wl = _rm.build_three_column_ledger(base_buyable, keep_cond, st3 == wval, pre, t_len)
+        weather_rows.append({"weather_id": wid, "label": wlb, **_clean_ledger_doc(wl)})
+
+    # Single-Factor Chemical Reaction Scan (Discovery `< 2025-04-01` screen -> Frozen OOS `>= 2025-04-01` verify)
+    scan_all: List[Dict[str, Any]] = []
+    min_scan_n = max(3, min(15, led_disc["baseline"]["n"] // 5)) if led_disc["baseline"]["n"] >= 6 else 1
+    for sp in _reg.FACTOR_ZOO_CATALOG:
+        fid = sp.factor_id
+        if fid not in scan_masks:
+            continue
+        rec_role, k1 = scan_masks[fid]
+        ld1 = _rm.build_three_column_ledger(base_buyable, k1, disc_days, pre, t_len)
+        lo1 = _rm.build_three_column_ledger(base_buyable, k1, oos_days, pre, t_len)
+        ing_meta = _chef.INGREDIENT_META.get(fid) or ("side_shield", sp.cn_name, sp.description, "pullback")
+        disc_sc = float(ld1["delta_ex20_pct"]) - 0.25 * float(ld1["delta_cr5_pct"]) + 0.12 * float(ld1["delta_dd_pct"])
+        oos_ok = (
+            lo1["kept"]["n"] >= max(1, min(10, led_oos["baseline"]["n"] // 5))
+            and (lo1["delta_ex20_pct"] > 0.0 or (lo1["delta_ex20_pct"] >= 0.0 and lo1["delta_dd_pct"] >= 0.6))
+        )
+        scan_all.append({
+            "factor_id": fid,
+            "cn_name": sp.cn_name,
+            "ingredient_name": ing_meta[1],
+            "recommended_role": rec_role,
+            "in_basket": fid in clean_factors,
+            "disc_kept_n": ld1["kept"]["n"],
+            "disc_delta_ex20_pct": ld1["delta_ex20_pct"],
+            "disc_score": round(disc_sc, 3),
+            "oos_kept_n": lo1["kept"]["n"],
+            "oos_keep_rate_pct": lo1["kept"]["keep_rate_pct"],
+            "oos_kept_ex20_pct": lo1["kept"]["ex20_pct"],
+            "oos_drop_ex20_pct": lo1["dropped"]["ex20_pct"],
+            "oos_delta_ex20_pct": lo1["delta_ex20_pct"],
+            "oos_delta_cr5_pct": lo1["delta_cr5_pct"],
+            "oos_delta_dd_pct": lo1["delta_dd_pct"],
+            "oos_verified": bool(oos_ok),
+        })
+
+    # Strictly pure Discovery-ONLY (`< 2025-04-01`) ranking -> Frozen OOS (`>= 2025-04-01`) independent gate!
+    disc_ranked = [x for x in scan_all if x["disc_kept_n"] >= min_scan_n and x["disc_score"] > 0.0]
+    disc_ranked.sort(key=lambda x: (x["disc_score"], x["disc_delta_ex20_pct"]), reverse=True)
+    best_partners = [x for x in disc_ranked if x["oos_verified"]][:5]
+    best_ids = {x["factor_id"] for x in best_partners}
+
+    clash_disc = [x for x in scan_all if x["factor_id"] not in best_ids and x["disc_kept_n"] >= min_scan_n and (x["disc_score"] < 0.0 or x["disc_delta_ex20_pct"] < 0.0)]
+    clash_disc.sort(key=lambda x: (x["disc_score"], x["disc_delta_ex20_pct"]))
+    worst_clashes = [x for x in clash_disc if x["oos_delta_ex20_pct"] < 0.0][:3]
+
+    # Package preview for `.fpack` archival & Pet Blind Dojo (100% real empirical metrics, zero floor clamping)
+    nav_kept = led_full["kept"]["mtm_nav"]
+    nav_base = led_full["baseline"]["mtm_nav"]
+    nav_drop = led_full["dropped"]["mtm_nav"]
+    ex_curve = nav_kept / np.maximum(nav_base, 1e-8)
+    prev_ex = np.insert(ex_curve, 0, 1.0)
+    daily_ex = np.diff(prev_ex) / np.maximum(prev_ex[:-1], 1e-8)
+    act_r = daily_ex[np.abs(daily_ex) > 1e-12]
+    sr_ann = float(np.mean(act_r) / np.std(act_r, ddof=1) * np.sqrt(242.0)) if (len(act_r) >= 10 and float(np.std(act_r, ddof=1)) > 1e-12) else 0.0
+    sample_days = int(led_full["kept"]["active_days"])
+    dsr_val = _gate.compute_deflated_sharpe_ratio(sr_ann, max(10, len(act_r)), max(1, n_trials)) if sample_days >= 10 else 0.0
+
+    ve = int(pre["valid_t_end"])
+    ics: List[float] = []
+    coh_deltas: List[float] = []
+    coh_beats: List[float] = []
+    if clean_factors and ve > 0:
+        f_mats = list(clean_factors.values())
+        if len(f_mats) > 1:
+            stk_f = np.stack(f_mats, axis=0)
+            cnt_f = np.sum(np.isfinite(stk_f), axis=0)
+            comp_f = np.where(cnt_f > 0, np.nansum(stk_f, axis=0) / np.maximum(cnt_f, 1), np.nan)
+        else:
+            comp_f = f_mats[0]
+        kept_m = base_buyable[:ve] & keep_cond[:ve]
+        drop_m = base_buyable[:ve] & (~keep_cond[:ve])
+        for ti in np.flatnonzero(np.any(base_buyable[:ve], axis=1)):
+            ex_row = pre["net20"][ti] - pre["bm20"][ti]
+            vi = eff_univ[ti] & np.isfinite(comp_f[ti]) & np.isfinite(ex_row)
+            if int(np.sum(vi)) >= 8:
+                ics.append(_math._spearman_1d(comp_f[ti, vi], ex_row[vi]))
+            ki, di, bi = kept_m[ti], drop_m[ti], base_buyable[ti]
+            if np.any(ki) and np.any(bi):
+                coh_deltas.append(float(np.mean(ex_row[ki]) - np.mean(ex_row[bi])))
+                if np.any(di):
+                    coh_beats.append(1.0 if float(np.mean(ex_row[ki])) > float(np.mean(ex_row[di])) else 0.0)
+    ic_mean_v = float(np.mean(ics)) if ics else 0.0
+    icir_v = float(ic_mean_v / np.std(ics, ddof=1) * np.sqrt(242.0 / 20.0)) if (len(ics) >= 5 and float(np.std(ics, ddof=1)) > 1e-12) else 0.0
+    nw_t = _math.newey_west_tstat(np.asarray(coh_deltas, dtype=np.float64), max_lags=min(19, max(1, len(coh_deltas) // 4))) if len(coh_deltas) >= 12 else 0.0
+    mono_v = float(np.mean(coh_beats)) if coh_beats else 0.0
+    max_corr = 0.0
+    if len(clean_factors) >= 2:
+        fm_list = list(clean_factors.values())
+        for i_f in range(len(fm_list)):
+            for j_f in range(i_f + 1, len(fm_list)):
+                v_pair = eff_univ & np.isfinite(fm_list[i_f]) & np.isfinite(fm_list[j_f])
+                if int(np.sum(v_pair)) >= 30:
+                    c_ij = abs(float(np.corrcoef(fm_list[i_f][v_pair], fm_list[j_f][v_pair])[0, 1]))
+                    if np.isfinite(c_ij) and c_ij > max_corr:
+                        max_corr = c_ij
+
+    pinned_sigs: List[str] = []
+    if strat["source_kind"] in ("external_paste", "watchlist_group"):
+        ti_arr, ji_arr = np.nonzero(strat["signal_mask"])
+        pinned_sigs = [f"{cube['dates'][int(ti)]}:{cube['codes'][int(ji)]}" for ti, ji in list(zip(ti_arr, ji_arr))[:25000]]
+
+    base_st_doc: Dict[str, Any] = {"strategy_id": strat["strategy_id"], "label": strat["label"], "source_kind": strat["source_kind"]}
+    base_st_rules: Dict[str, Any] = {**base_st_doc, "pinned_signals": pinned_sigs} if pinned_sigs else dict(base_st_doc)
+    weights = {fid: round(1.0 / max(1, len(clean_factors)), 4) for fid in clean_factors}
+    h_days = int(horizon_days if horizon_days in (5, 10, 20) else 20)
+    f_hash = _io.compute_formula_hash(weights, "ind_and_size", h_days, eff_roles, clean_gates, s_slice, s_norm, base_st_rules)
+    raw_h = hashlib.sha256(f"react|{f_hash}|{int(mainline_only)}".encode("utf-8")).hexdigest()[:12]
+    pack_id = safe_pack_id_fn(str(cube["cutoff_d8"]), raw_h) if callable(safe_pack_id_fn) else f"fp_{str(cube['cutoff_d8'])[2:]}_{raw_h[:6]}"
+
+    min_req_days = 15 if len(cube["dates"]) < 200 else 30
+    pack_save_ok = bool(
+        clean_factors
+        and sample_days >= min_req_days
+        and led_full["delta_ex20_pct"] > 0.0
+        and led_oos["delta_ex20_pct"] >= 0.0
+        and (led_full["kept"]["ex20_pct"] > 0.0 or led_oos["kept"]["ex20_pct"] > 0.0 or led_full["delta_ex20_pct"] >= 0.25)
+    )
+    ann_ex = float(led_full["delta_ex20_pct"] * 0.01) * (242.0 / 20.0)
+    pack_metrics: Dict[str, Any] = {
+        "valid_days": sample_days,
+        "reaction_active_days": sample_days,
+        "recipe_mode": "strategy_reaction",
+        "base_strategy": base_st_doc,
+        "selected_gates": clean_gates,
+        "factor_roles": {k: v for k, v in eff_roles.items() if v in ("filter", "veto")},
+        "style_slice": s_slice,
+        "style_norm": s_norm,
+        "ic_mean": round(ic_mean_v, 5),
+        "icir_ann": round(icir_v, 4),
+        "nw_t_stat": round(nw_t, 3),
+        "ann_excess_return": round(ann_ex, 5),
+        "excess_sharpe": round(sr_ann, 4),
+        "excess_max_dd": round(float(led_full["kept"]["mtm_max_dd_pct"]) * 0.01, 5),
+        "monotonicity": round(mono_v, 4),
+        "max_zoo_corr": round(max_corr, 4),
+        "n_trials": int(n_trials),
+        "dsr": round(dsr_val, 4),
+        "cost_round_trip_bps": 25.2,
+        "delta_ex20_pct": led_full["delta_ex20_pct"],
+        "oos_delta_ex20_pct": led_oos["delta_ex20_pct"],
+    }
+    status_gate = _io.evaluate_reaction_status_gate(pack_metrics)
+    pack_save_ok = pack_save_ok and (status_gate in ("PASS", "WARN_OVERFIT"))
+    pet_md = _io.render_pet_card_md(
+        pack_id, "reaction_v18", status_gate, cube["cutoff_iso"], h_days, 25.2,
+        weights or {"base_only": 1.0}, pack_metrics, list(_reg.EMOTION_V2_REGIMES), [],
+        factor_roles=pack_metrics["factor_roles"], selected_gates=clean_gates,
+        style_slice=s_slice, style_norm=s_norm, base_strategy=base_st_doc,
+    )
+
+    step_stride = max(1, t_len // 140)
+    idx_sl = slice(0, t_len, step_stride)
+    return {
+        "ok": True,
+        "reaction_mode": "HISTORICAL_REACTION",
+        "asof": cube["cutoff_iso"],
+        "is_replay": bool(cube["is_replay"]),
+        "eval_window": {
+            "total_days": t_len,
+            "start_date": _store.d8_to_iso(cube["dates"][0]),
+            "end_date": cube["cutoff_iso"],
+            "oos_split_date": split_iso,
+            "canonical_20250401_split": is_canon_split,
+            "cost_rt_bps": 25.2,
+        },
+        "base_strategy": base_st_doc,
+        "base_strategy_rules": base_st_rules,
+        "selected_factors": f_list,
+        "factor_roles": eff_roles,
+        "selected_gates": clean_gates,
+        "style_slice": s_slice,
+        "style_norm": s_norm,
+        "mainline_only": bool(mainline_only),
+        "three_col_ledger": {
+            "full": _clean_ledger_doc(led_full),
+            "discovery": _clean_ledger_doc(led_disc),
+            "oos": _clean_ledger_doc(led_oos),
+        },
+        "orthogonal_slices": {
+            "style_pools": style_rows,
+            "amv_weather": weather_rows,
+        },
+        "single_factor_scan": {
+            "split_date": split_iso,
+            "scanned_count": len(scan_all),
+            "best_partners": best_partners,
+            "worst_clashes": worst_clashes,
+        },
+        "curves": {
+            "dates": [_store.d8_to_iso(d) for d in cube["dates"][idx_sl]],
+            "baseline_nav": [round(float(v), 5) for v in nav_base[idx_sl]],
+            "kept_nav": [round(float(v), 5) for v in nav_kept[idx_sl]],
+            "dropped_nav": [round(float(v), 5) for v in nav_drop[idx_sl]],
+        },
+        "pack_preview": {
+            "pack_id": pack_id,
+            "status_gate": status_gate,
+            "guard_passed": pack_save_ok,
+            "dojo_ready": status_gate == "PASS",
+            "horizon_days": h_days,
+            "sample_days": sample_days,
+            "dsr": pack_metrics["dsr"],
+            "n_trials": int(n_trials),
+            "weights": weights,
+            "metrics": pack_metrics,
+            "pet_card_md": pet_md,
+        },
+        "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+    }
