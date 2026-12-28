@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import sys
 from typing import Any, Dict, Optional, Sequence, Tuple
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Body, Query
 from app.shared.plugin_kit import load_sibling_module
 
-_C, _D, _SP, _I, _Q, _f10, _OV, _DNA, _TY, _SK, _OD, _root_routes = (load_sibling_module(__file__, __package__ or "", "kline", n) for n in ("common", "daily", "sparks", "intraday", "quote5", "f10", "overview", "dna", "tianyan", "skeleton", "oracle_deck", "root_routes"))
+_C, _D, _SP, _I, _Q, _f10, _OV, _DNA, _TY, _SK, _OD, _CI, _root_routes = (load_sibling_module(__file__, __package__ or "", "kline", n) for n in ("common", "daily", "sparks", "intraday", "quote5", "f10", "overview", "dna", "tianyan", "skeleton", "oracle_deck", "custom_indicators", "root_routes"))
 _sparks_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 AMV_DB, MAX_LIMIT, REGIME_LIB, NOTICE = _C.AMV_DB, _D.MAX_PLUGIN_LIMIT, _C.REGIME_LIB, _D.PLUGIN_NOTICE
 _yellow_white, _avg_price, _intraday_slots = _C._yellow_white, _I._avg_price, _C._slots
@@ -83,4 +83,13 @@ def register(ctx: Any) -> APIRouter:
     @router.get("/skeleton/{ts_code}")
     def skeleton(ts_code: str, period: str = Query(default="d"), limit: int = Query(default=320), mode: str = Query(default="auto"), lookback: int = Query(default=60), include_series: int = Query(default=0)) -> Dict[str, Any]:
         return build_skeleton(ctx, ts_code, period=period, limit=limit, mode=mode, lookback=lookback, include_series=bool(include_series))
+    @router.get("/custom_indicators")
+    def custom_indicators_list() -> Dict[str, Any]:
+        return _CI.list_custom_indicators(ctx)
+    @router.post("/custom_indicators")
+    def custom_indicators_save(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+        return _CI.save_custom_indicator(ctx, payload)
+    @router.post("/custom_indicators/delete")
+    def custom_indicators_delete(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+        return _CI.delete_custom_indicator(ctx, str((payload or {}).get("id") or ""))
     return router
