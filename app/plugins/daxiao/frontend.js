@@ -22,7 +22,8 @@ export default {
         _favs: readFavs(), _sphere: null, _b2: [], _b2Cat: 'all', _b2Sandbox: false, _sim: null,
         _b3: { emo: 75, cap: 10, market: '', act: '', baby: '', sort: 'temp', q: '', scope: 'all' },
         _b4: { q: '', filter: 'all', sort: 'score', dir: 'desc', autoSpin: true, spot: null },
-        _macro: { span: '5y', cat: 'all' },
+        _macro: { span: '5y', cat: 'all', q: '' },
+        _macroSeriesDoc: null, _activeMacroChart: null, _macroStudioPref: null,
       });
       this._onKeyDown = (ev) => { if (this._host && !this._host.hidden && ev.key === 'Escape') this._hideScoreModal(); };
       this._onThemeChange = () => { if (this._root && this._data && this._tab === '1') drawMainTempChart(this._root.querySelector('[data-chart="1"]'), this._data.branch1, this._spanYears); };
@@ -34,11 +35,13 @@ export default {
     async unmount() {
       document.removeEventListener('keydown', this._onKeyDown);
       document.removeEventListener('panel:theme-change', this._onThemeChange);
-      this._destroySphere(); this._root?.remove(); this._root = this._data = this._meta = null;
+      this._destroyMacroChart();
+      this._destroySphere(); this._root?.remove(); this._root = this._data = this._meta = this._macroSeriesDoc = null;
     },
     onDeactivate() { this._sphere?.setActive(false); },
     onActivate() { this._sphere?.setActive(this._tab === '3' && this._poolView === 'sphere'); },
     _destroySphere() { if (this._sphere) { try { this._sphere.destroy(); } catch (e) { /* ignore */ } this._sphere = null; } },
+    _destroyMacroChart() { if (this._activeMacroChart) { try { this._activeMacroChart.destroy(); } catch (e) { /* ignore */ } this._activeMacroChart = null; } },
     async _load() {
       const host = this._host;
       let settled = false, meta = null, data = null, valResp = null;
@@ -57,7 +60,7 @@ export default {
         host.innerHTML = `<div class="dx-empty"><b>大霄观测还没有产物</b><br>${esc(reason)}<br>生成命令：<code>python tools/daxiao/jzz_build.py</code></div>`;
         return;
       }
-      this._data = data; this._scoreMapCache = null; this._resetB2State(); this._resetSimState();
+      this._data = data; this._macroSeriesDoc = null; this._scoreMapCache = null; this._resetB2State(); this._resetSimState();
       if (data.branch3?.slider_default) Object.assign(this._b3, { emo: data.branch3.slider_default.emo, cap: data.branch3.slider_default.cap });
       this._renderShell();
     },
@@ -87,14 +90,19 @@ export default {
       writeFavs(this._favs); toast(added ? `★ 已收藏观测标的 ${c}` : `已取消收藏 ${c}`);
     },
     _syncFavBadges() { this._root?.querySelectorAll('[data-fav-cnt]').forEach((el) => { el.textContent = String(this._favs.size); }); },
-    _hideScoreModal() { const s = this._root?.querySelector('[data-modal="score"]'); if (s && !s.hidden) s.hidden = true; },
+    _hideScoreModal() {
+      this._destroyMacroChart();
+      const s = this._root?.querySelector('[data-modal="score"]');
+      if (s) { s.classList.remove('is-macro-studio'); if (!s.hidden) s.hidden = true; }
+    },
     _pane(k) { return this._root?.querySelector(`[data-pane="${k}"]`) || null; },
     _renderShell() {
       const d = this._data, b2 = d.branch2 || {}, b3 = d.branch3 || {}, b4 = d.branch4 || {};
       const fresh = describeDxFreshness(this._meta, d);
       const poolCnt = (b3.rows || []).length || (b4.rows || []).length;
-      const cntMap = { '1': null, '2': (b2.rows || []).length, '3': poolCnt, '4': (d.macro?.indicators || []).length || 20 };
+      const cntMap = { '1': null, '2': (b2.rows || []).length, '3': poolCnt, '4': (d.macro?.indicators || []).length || 40 };
       if (!TABS.some((t) => t.key === this._tab)) this._tab = '1';
+      this._destroyMacroChart();
       this._destroySphere();
       this._host.innerHTML = `<div class="dx-root">
         <header class="dx-banner card pv-card"><div class="dx-banner-title-row"><h2 class="dx-banner-title">大霄观测台</h2><span class="dx-fresh-pill" data-fresh="${fresh.state}" title="${escAttr(fresh.tip)}"><i class="dx-fresh-dot" aria-hidden="true"></i><b>${esc(fresh.badge)}</b><span> · ${esc(fresh.detail)}</span></span><nav class="dx-tabs-bar" data-pv-glide="pill" role="tablist" aria-label="大霄模块切换">${TABS.map((t) => `<button type="button" role="tab" aria-selected="${t.key === this._tab}" class="dx-tab${t.key === this._tab ? ' on' : ''}" data-tab="${t.key}"><span>${esc(t.label)}</span>${cntMap[t.key] != null ? `<span class="dx-tab-cnt">${cntMap[t.key]}</span>` : ''}</button>`).join('')}</nav></div>

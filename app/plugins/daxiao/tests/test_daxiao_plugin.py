@@ -175,7 +175,58 @@ def test_register_routes():
     router = backend.register(_Ctx("."))
     paths = {getattr(r, "path", "") for r in router.routes}
     assert "/latest" in paths
+    assert "/macro_series" in paths
     assert "/meta" in paths
+
+
+def test_macro_series_readonly_loader(tmp_path):
+    ctx = _Ctx(tmp_path)
+    assert backend.load_macro_series(ctx) is None
+    series_payload = {
+        "schema": 1,
+        "as_of": "2026-12-25",
+        "benchmarks": {"000300": {"code": "000300", "name": "沪深300", "dates": ["2026-12-25"], "closes": [3902.84]}},
+        "series": {"2_CPI": {"key": "2_CPI", "dates": ["2026-11-30"], "avail_dates": ["2026-12-15"], "values": [0.6]}},
+    }
+    (tmp_path / "macro_series_latest.json").write_text(json.dumps(series_payload), encoding="utf-8")
+    (tmp_path / "latest.json").write_text(json.dumps(_artifact()), encoding="utf-8")
+    got = backend.load_macro_series(ctx)
+    assert got is not None and got["series"]["2_CPI"]["avail_dates"][0] == "2026-12-15"
+    meta = backend.build_meta(ctx)
+    assert meta["macro"]["series_available"] is True
+
+
+def test_macro_math_js_matches_python_reference_under_1e6():
+    node_bin = shutil.which("node")
+    if not node_bin:
+        pytest.skip("Node.js 未安装")
+    from tools.daxiao import jzz_macro as jm
+    vals = [1.2 + math.sin(i * 0.37) * 2.4 + (i % 5) * 0.13 for i in range(64)] if "math" in globals() else [1.2 + ((i * 7) % 13 - 6) * 0.31 + (i % 4) * 0.15 for i in range(64)]
+    py_macd = jm.calc_macd(vals, 6, 12, 4)
+    py_boll = jm.calc_boll(vals, 20, 2.0)
+    py_rsi = jm.calc_rsi(vals, 14)
+    m_pairs = [(f"{yr}-{m:02d}-28", 1000.0 + (yr - 2023) * 80.0 + m * 11.0) for yr in (2024, 2025, 2026) for m in range(2, 13)]
+    py_yoy = [r[1] for r in jm.compute_calendar_yoy(m_pairs, "MONTHLY")]
+    mod_url = (HERE / "frontend" / "macro_math.js").resolve().as_uri()
+    script = (
+        f"import {{ calcMACD, calcBOLL, calcRSI, computeCalendarYoY }} from {json.dumps(mod_url)};"
+        f"const vals = {json.dumps(vals)}, pairs = {json.dumps(m_pairs)};"
+        "const m = calcMACD(vals, 6, 12, 4), b = calcBOLL(vals, 20, 2.0), r = calcRSI(vals, 14);"
+        "const y = computeCalendarYoY(pairs.map(p=>p[0]), pairs.map(p=>p[1]), 'MONTHLY').values;"
+        "console.log(JSON.stringify({dif:m.dif, dea:m.dea, hist:m.hist, mid:b.mid, up:b.upper, dn:b.lower, rsi:r, yoy:y}));"
+    )
+    res = subprocess.run([node_bin, "--input-type=module", "-e", script], capture_output=True, text=True, encoding="utf-8")
+    assert res.returncode == 0, res.stderr
+    js = json.loads(res.stdout)
+    for k_js, arr_py in (("dif", py_macd["dif"]), ("dea", py_macd["dea"]), ("hist", py_macd["hist"]),
+                         ("mid", py_boll["mid"]), ("up", py_boll["upper"]), ("dn", py_boll["lower"]), ("rsi", py_rsi), ("yoy", py_yoy)):
+        arr_js = js[k_js]
+        assert len(arr_js) == len(arr_py)
+        for a, b in zip(arr_js, arr_py):
+            if b is None:
+                assert a is None
+            else:
+                assert abs(a - b) < 1e-9, f"{k_js} mismatch: {a} vs {b}"
 
 
 def test_missing_artifact_is_not_an_error(tmp_path):

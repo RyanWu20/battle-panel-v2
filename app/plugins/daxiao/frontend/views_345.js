@@ -6,6 +6,7 @@ import {
   scoreColor, distColor, mktTag,
 } from './helpers.js';
 import { macroCardHtml, bindMacroChartTooltips } from './charts.js';
+import { showMacroDetailModal } from './macro_detail_modal.js';
 
 const sortNullLast = (rows, getV, desc) => rows.sort((a, b) => {
   const va = getV(a), vb = getV(b);
@@ -24,6 +25,8 @@ const dimBars = (r, dims) => dims.map((d) => {
 function openModal(self, titleHtml, bodyHtml, { aria = '', extraBtns = '' } = {}) {
   const scrim = self._root?.querySelector('[data-modal="score"]');
   if (!scrim) return;
+  self._destroyMacroChart?.();
+  scrim.classList.remove('is-macro-studio');
   scrim.hidden = false;
   scrim.innerHTML = `<div class="dx-modal-card" role="dialog" aria-modal="true"${aria ? ` aria-label="${escAttr(aria)}"` : ''}><div class="dx-modal-hd"><div class="dx-modal-title">${titleHtml}</div><div style="display:flex;align-items:center;gap:8px">${extraBtns}<button type="button" class="dx-modal-x" data-modal-close="1" aria-label="关闭">✕</button></div></div><div class="dx-modal-bd">${bodyHtml}</div></div>`;
   scrim.querySelector('[data-modal-close="1"]').onclick = () => self._hideScoreModal();
@@ -296,17 +299,58 @@ export function renderTab3(self) {
 
 const sliceMacroSeries = (ind, spObj) => {
   const e = Object.entries(ind.series || {});
-  return e.length ? e.slice(Math.max(0, e.length - (String(e[0][0]).includes('Q') ? spObj.quarters : spObj.months))) : [];
+  if (!e.length || !spObj || spObj.key === 'all') return e;
+  const lastKey = String(e[e.length - 1][0]);
+  if (/^\d{4}-\d{2}/.test(lastKey) && spObj.years) {
+    const cutYr = Number(lastKey.slice(0, 4)) - spObj.years;
+    const cutStr = `${String(cutYr).padStart(4, '0')}${lastKey.slice(4)}`;
+    const filtered = e.filter(([k]) => String(k) >= cutStr);
+    if (filtered.length >= 2) return filtered;
+  }
+  return e.slice(Math.max(0, e.length - (String(e[0][0]).includes('Q') ? spObj.quarters : spObj.months)));
 };
+
+function resolveMacroCats(inds) {
+  const known = new Set(MACRO_CAT_META.map((c) => c.key));
+  const extra = [];
+  for (const x of inds) {
+    if (x.cat && !known.has(x.cat)) {
+      known.add(x.cat);
+      extra.push({ key: x.cat, title: x.cat, icon: '📊', cls: 'cat-cn' });
+    }
+  }
+  return [...MACRO_CAT_META.filter((c) => inds.some((x) => x.cat === c.key)), ...extra];
+}
 
 function paintMacroBody(self) {
   const host = self._pane('4')?.querySelector('[data-macro-body="1"]');
   if (!host) return;
-  const inds = self._data.macro?.indicators || [], spObj = MACRO_SPANS.find((s) => s.key === self._macro.span) || MACRO_SPANS[2];
-  const cats = self._macro.cat === 'all' ? MACRO_CAT_META : MACRO_CAT_META.filter((c) => c.key === self._macro.cat);
+  const allInds = self._data.macro?.indicators || [];
+  const q = String(self._macro.q || '').trim().toLowerCase();
+  const inds = q
+    ? allInds.filter((x) => String(x.name || '').toLowerCase().includes(q) || String(x.key || '').toLowerCase().includes(q) || String(x.tdx_code || '').toLowerCase().includes(q))
+    : allInds;
+  if (!inds.length) {
+    host.innerHTML = '<div class="dx-card"><div class="dx-empty">未匹配到对应宏观或资金指标，请清空筛选词重试</div></div>';
+    return;
+  }
+  const spObj = MACRO_SPANS.find((s) => s.key === self._macro.span) || MACRO_SPANS[2];
+  const allCats = resolveMacroCats(inds);
+  const cats = self._macro.cat === 'all' ? allCats : allCats.filter((c) => c.key === self._macro.cat);
+  let uidCounter = 0;
   host.innerHTML = cats.map((cat) => {
     const items = inds.filter((x) => x.cat === cat.key);
-    return items.length ? `<section class="dx-macro-cat"><div class="dx-macro-cat-hd"><h3><span>${cat.icon}</span><span>${esc(cat.title)}</span></h3><span class="dx-muted">${items.length} 项指标</span></div><div class="dx-macro-grid">${items.map((ind) => macroCardHtml(ind, cat.cls, spObj, sliceMacroSeries)).join('')}</div></section>` : '';
+    if (!items.length) return '';
+    const isHeroSec = cat.key === '核心共振' || items.every((x) => x.is_hero);
+    if (isHeroSec) {
+      return `<section class="dx-macro-cat dx-hero-sec"><div class="dx-macro-cat-hd"><h3><span>${cat.icon}</span><span>${esc(cat.title)}</span></h3><span class="dx-muted">点击微舱展开 BOLL / 四态 MACD / 指数无前视叠图 ↗</span></div><div class="dx-hero-grid">${items.map((ind) => macroCardHtml(ind, cat.cls, spObj, sliceMacroSeries, uidCounter++)).join('')}</div></section>`;
+    }
+    const prim = items.filter((x) => !x.secondary), sec = items.filter((x) => x.secondary);
+    const primHtml = prim.length ? `<div class="dx-macro-grid">${prim.map((ind) => macroCardHtml(ind, cat.cls, spObj, sliceMacroSeries, uidCounter++)).join('')}</div>` : '';
+    const secHtml = sec.length
+      ? `<details class="dx-sim-fold dx-macro-fold"${q ? ' open' : ''}><summary class="dx-sim-fold-sum"><div class="dx-sim-fold-left"><span class="dx-pill neutral">折叠次级</span><b>更多低频与辅助细分指标（${sec.length} 项：固投 / 贷款 / 进口 / 消费信心 / 工业利润 / 用电 / R007）</b></div><span class="dx-sim-fold-right">点击展开 ▾</span></summary><div class="dx-macro-grid">${sec.map((ind) => macroCardHtml(ind, cat.cls, spObj, sliceMacroSeries, uidCounter++)).join('')}</div></details>`
+      : '';
+    return `<section class="dx-macro-cat"><div class="dx-macro-cat-hd"><h3><span>${cat.icon}</span><span>${esc(cat.title)}</span></h3><span class="dx-muted">${prim.length} 项核心${sec.length ? ` + ${sec.length} 项折叠` : ''}</span></div>${primHtml}${secHtml}</section>`;
   }).join('');
   bindMacroChartTooltips(host, inds, spObj, sliceMacroSeries);
 }
@@ -314,19 +358,26 @@ function paintMacroBody(self) {
 export function renderTab4(self) {
   const pane = self._pane('4'), macro = self._data.macro || {}, inds = macro.indicators || [];
   if (!pane) return;
-  if (!inds.length) { pane.innerHTML = '<div class="dx-card"><div class="dx-empty"><b>宏观经济指标暂未拉取</b><br>请运行 <code>python tools/daxiao/jzz_build.py --index-only</code> 更新宏观序列</div></div>'; return; }
-  const catCounts = { all: inds.length, ...Object.fromEntries(MACRO_CAT_META.map((c) => [c.key, inds.filter((x) => x.cat === c.key).length])) };
-  pane.innerHTML = `<div class="dx-card"><div class="dx-card-hd"><div class="dx-card-title"><h2>🌐 宏观经济 · 国家统计局 20 项核心指标</h2><span class="dx-pill accent">${esc(macro.source || '国家统计局')}</span></div><div class="dx-card-meta">更新至 <b>${esc(macro.as_of || '—')}</b> · ${inds.length} 项指标${macro.stale_cache ? ' <span class="dx-warn">（缓存回退）</span>' : ''}</div></div>`
-    + `${detailsBox('数据说明与口径（发布节奏 · 基准线 · 红绿底色含义）', [
-      '<b>发布节奏：</b>PMI 指标每月最后一日公布；CPI / PPI 每月 9–10 日前后公布；工业增加值、固投、社零及行业细分每月 15 日前后公布；每年 1–2 月统计数据合并在 3 月中旬披露；GDP 每季度结束后 15 日左右发布。',
-      '<b>视觉与基准：</b>PMI 类以 <b>50 荣枯线</b>作虚线参考，高于 50 代表景气扩张（红涨语义），低于 50 代表收缩（绿跌语义）；同比类以 <b>0% 线</b>作基准线；全国城镇调查失业率无扩张属性，仅展示自身区间波动，环比下降为良性改善。',
-    ], 'dx-details', 'margin-top:0;border-top:0;padding-top:0')}`
-    + `<div class="dx-macro-bar"><div class="dx-sc-chips" data-macro-cats="1"><button type="button" class="dx-chip${self._macro.cat === 'all' ? ' on' : ''}" data-mcat="all">全部 ${catCounts.all}</button>${MACRO_CAT_META.map((c) => `<button type="button" class="dx-chip${self._macro.cat === c.key ? ' on' : ''}" data-mcat="${escAttr(c.key)}">${c.icon} ${esc(c.key)} ${catCounts[c.key]}</button>`).join('')}</div><div class="dx-span-seg" data-pv-glide="pill" data-macro-spans="1">${MACRO_SPANS.map((sp) => `<button type="button" data-mspan="${sp.key}"${self._macro.span === sp.key ? ' class="on"' : ''}>${esc(sp.label)}</button>`).join('')}</div></div></div>`
+  if (!inds.length) { pane.innerHTML = '<div class="dx-card"><div class="dx-empty"><b>宏观经济指标暂未拉取</b><br>请运行 <code>python tools/daxiao/jzz_macro.py --sync</code> 秒级刷新宏观序列</div></div>'; return; }
+  const activeCats = resolveMacroCats(inds);
+  const catCounts = { all: inds.length, ...Object.fromEntries(activeCats.map((c) => [c.key, inds.filter((x) => x.cat === c.key).length])) };
+  pane.innerHTML = `<div class="dx-card dx-macro-head-card"><div class="dx-card-hd" style="margin-bottom:8px"><div class="dx-card-title"><h2>🌐 跨周期宏观共振与资金温度台</h2><span class="dx-pill accent">${esc(macro.source || '通达信 7727 免凭据直连')}</span><span class="dx-pill neutral">PIT 法定滞后防前视</span></div><div class="dx-card-meta">最新数据日 <b>${esc(macro.as_of || '—')}</b> · 共 ${inds.length} 项${macro.stale_cache ? ' <span class="dx-warn">（本地缓存兜底）</span>' : ''}</div></div>`
+    + `<div class="dx-macro-bar" style="margin-top:0"><div class="dx-sc-chips" data-macro-cats="1"><button type="button" class="dx-chip${self._macro.cat === 'all' ? ' on' : ''}" data-mcat="all">全部 ${catCounts.all}</button>${activeCats.map((c) => `<button type="button" class="dx-chip${self._macro.cat === c.key ? ' on' : ''}" data-mcat="${escAttr(c.key)}">${c.icon} ${esc(c.key)} ${catCounts[c.key]}</button>`).join('')}</div>`
+    + `<div class="dx-macro-bar-r"><input class="dx-ctl-inp" type="text" data-macro-q="1" placeholder="搜指标 / 7727代码" value="${escAttr(self._macro.q || '')}" style="width:148px"><div class="dx-span-seg" data-pv-glide="pill" data-macro-spans="1">${MACRO_SPANS.map((sp) => `<button type="button" data-mspan="${sp.key}"${self._macro.span === sp.key ? ' class="on"' : ''}>${esc(sp.label)}</button>`).join('')}</div></div></div></div>`
     + '<div data-macro-body="1" style="display:flex;flex-direction:column;gap:12px"></div>';
+
+  const qInp = pane.querySelector('[data-macro-q="1"]');
+  if (qInp) qInp.oninput = () => { self._macro.q = qInp.value; paintMacroBody(self); };
   pane.onclick = (ev) => {
-    const mc = ev.target.closest('[data-mcat]'), ms = ev.target.closest('[data-mspan]');
+    const mc = ev.target.closest('[data-mcat]'), ms = ev.target.closest('[data-mspan]'), card = ev.target.closest('[data-open-macro]');
     if (mc) { self._macro.cat = mc.getAttribute('data-mcat'); pane.querySelectorAll('[data-mcat]').forEach((x) => x.classList.toggle('on', x === mc)); paintMacroBody(self); }
     else if (ms) { self._macro.span = ms.getAttribute('data-mspan'); pane.querySelectorAll('[data-mspan]').forEach((x) => x.classList.toggle('on', x === ms)); paintMacroBody(self); }
+    else if (card) { showMacroDetailModal(self, card.getAttribute('data-open-macro')); }
+  };
+  pane.onkeydown = (ev) => {
+    if (ev.key !== 'Enter' && ev.key !== ' ') return;
+    const card = ev.target.closest?.('[data-open-macro]');
+    if (card) { ev.preventDefault(); showMacroDetailModal(self, card.getAttribute('data-open-macro')); }
   };
   paintMacroBody(self);
 }

@@ -10,8 +10,10 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
 ARTIFACT = "daxiao_latest.json"
-REFRESH_HINT = "收盘链 daxiao_obs 步骤（tools/daxiao/jzz_build.py）生成；约 15–18 分钟，含 eltdx 全量取数；当天重跑走缓存约 1 分钟"
+MACRO_SERIES_ARTIFACT = "macro_series_latest.json"
+REFRESH_HINT = "收盘链 daxiao_obs 步骤（tools/daxiao/jzz_build.py）生成；宏观可由 tools/daxiao/jzz_macro.py --sync 秒级独立刷新"
 _CACHE: Dict[str, Any] = {"key": None, "doc": None}
+_SERIES_CACHE: Dict[str, Any] = {"key": None, "doc": None}
 
 def _path(ctx) -> Path:
     base = Path(ctx.data_dir)
@@ -30,6 +32,19 @@ def load_artifact(ctx) -> Optional[Dict[str, Any]]:
             raise ValueError("latest.json 结构不符（schema != 1）")
         _CACHE.update(key=key, doc=doc)
     return _CACHE["doc"]
+
+def load_macro_series(ctx) -> Optional[Dict[str, Any]]:
+    path = Path(ctx.data_dir) / MACRO_SERIES_ARTIFACT
+    if not path.is_file():
+        return None
+    st = path.stat()
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    if _SERIES_CACHE["key"] != key:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(doc, dict) or doc.get("schema") != 1:
+            raise ValueError("macro_series_latest.json 结构不符（schema != 1）")
+        _SERIES_CACHE.update(key=key, doc=doc)
+    return _SERIES_CACHE["doc"]
 
 def _d8(s: Optional[str]) -> Optional[str]:
     t = str(s).strip()[:10].replace("-", "") if s else ""
@@ -72,7 +87,9 @@ def build_meta(ctx) -> Dict[str, Any]:
         "size": int(st.st_size), "age_seconds": max(0, int(time.time() - st.st_mtime)), "expected8": expected,
         "macro": {"as_of": macro.get("as_of"), "updated": macro.get("updated"),
                   "count": macro.get("count", len(macro.get("indicators") or [])),
-                  "source": macro.get("source") or "国家统计局 (data.stats.gov.cn)", "stale_cache": bool(macro.get("stale_cache"))},
+                  "hero_count": macro.get("hero_count", 0),
+                  "series_available": (path.parent / MACRO_SERIES_ARTIFACT).is_file(),
+                  "source": macro.get("source") or "通达信扩展行情 7727（市场 38 · 免凭据直连）", "stale_cache": bool(macro.get("stale_cache"))},
         "branches": {
             "branch1": _branch_meta(b1.get("as_of"), expected, label="底部区间看板", source="东财沪深300日线 + 中证 PE（2012 起）",
                                     pe_as_of=b1.get("pe_as_of"), pe_stale=bool(b1.get("pe_stale")), pe_gap_days=_gap_days(b1.get("pe_as_of"), b1.get("as_of")),
@@ -97,6 +114,15 @@ def register(ctx) -> APIRouter:
             return JSONResponse({"ok": False, "available": False, "reason": f"产物不可读：{type(exc).__name__}: {exc}", "hint": REFRESH_HINT})
         if doc is None:
             return JSONResponse({"ok": False, "available": False, "reason": "还没有产物", "hint": REFRESH_HINT})
+        return JSONResponse(doc, headers={"Cache-Control": "no-cache, must-revalidate"})
+    @router.get("/macro_series", include_in_schema=False)
+    def macro_series():
+        try:
+            doc = load_macro_series(ctx)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            return JSONResponse({"ok": False, "available": False, "reason": f"宏观序列不可读：{type(exc).__name__}: {exc}", "hint": REFRESH_HINT})
+        if doc is None:
+            return JSONResponse({"ok": False, "available": False, "reason": "还没有宏观完整序列产物", "hint": "python tools/daxiao/jzz_macro.py --sync"})
         return JSONResponse(doc, headers={"Cache-Control": "no-cache, must-revalidate"})
     @router.get("/meta")
     def meta() -> Dict[str, Any]:

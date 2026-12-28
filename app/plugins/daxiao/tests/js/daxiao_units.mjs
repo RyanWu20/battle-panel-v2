@@ -6,6 +6,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import daxiaoMod, { tempOf, zoneOf, indexCodeMeta, buildValuationCrossMap } from '../../frontend.js';
 import { TABS } from '../../frontend/helpers.js';
+import {
+  BLOCKED_OPERATORS, detectMonotonicRaw, isOperatorAllowed, computeCalendarYoY,
+  buildModeView, calcMACD, alignBenchmarkStepAfter, extractInflectionEvents,
+} from '../../frontend/macro_math.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 let failed = 0;
@@ -86,6 +90,56 @@ eq('交叉印章：负增未入下修榜 isTrap=false', crossMap.get('601318')?.
 eq('交叉印章：404 或失败响应静默返回空 Map', buildValuationCrossMap(null).size, 0);
 eq('交叉印章：ok=false 静默返回空 Map', buildValuationCrossMap({ ok: false }).size, 0);
 
+// 4.5 宏观单值数学引擎：算子拉黑、单调序列失真拦截、春节缺1月日历键同比与无前视阶梯对齐
+for (const bad of BLOCKED_OPERATORS) {
+  eq(`全局禁用含成交量/高低价伪算子 ${bad}`, isOperatorAllowed(bad, { mode: 'DEFAULT', isMonotonicRaw: false }), false);
+}
+const monoRaw = Array.from({ length: 36 }, (_, i) => 200 + i * 8.5);
+eq('识别单调增长总量序列', detectMonotonicRaw(monoRaw), true);
+eq('单调 RAW 锁定 RSI', isOperatorAllowed('RSI', { mode: 'RAW', isMonotonicRaw: true }), false);
+eq('单调 RAW 锁定 BOLL', isOperatorAllowed('BOLL', { mode: 'RAW', isMonotonicRaw: true }), false);
+eq('单调 RAW 锁定 PERCENTILE', isOperatorAllowed('PERCENTILE', { mode: 'RAW', isMonotonicRaw: true }), false);
+eq('转为 YOY 后解锁 BOLL/RSI/PERCENTILE', isOperatorAllowed('BOLL', { mode: 'YOY', isMonotonicRaw: false }) && isOperatorAllowed('RSI', { mode: 'YOY', isMonotonicRaw: false }), true);
+
+// 春节缺 1 月序列：每年仅 02..12 共 11 个观测点，绝不可误配 i-12
+const noJanDates = [], noJanVals = [];
+for (const yr of [2024, 2025, 2026]) {
+  for (let m = 2; m <= 12; m++) {
+    noJanDates.push(`${yr}-${String(m).padStart(2, '0')}-28`);
+    noJanVals.push((yr === 2024 ? 100 : yr === 2025 ? 110 : 121) * m);
+  }
+}
+const yoyRes = computeCalendarYoY(noJanDates, noJanVals, 'MONTHLY');
+eq('春节缺1月序列：2025/2026 各11期严格按 YYYY-MM 同比配对', yoyRes.dates.length, 22);
+ok('春节缺1月序列：2026-02 精确配对 2025-02 得 +10.0%', Math.abs(yoyRes.values[11] - 10.0) < 1e-9);
+const brkCut = computeCalendarYoY(['2024-12-31', '2025-12-31', '2026-12-31'], [67.10, 115.5147, 120.1353], 'MONTHLY', { breakYms: ['2025-01'] });
+eq('统计口径断点：无官方可比基数时自动截断跨口径伪尖峰', brkCut.dates, ['2026-12-31']);
+const brkComp = computeCalendarYoY(['2024-12-31', '2025-12-31', '2026-12-31'], [67.10, 115.5147, 120.1353], 'MONTHLY', { breakYms: ['2025-01'], comparableBase: { '2024-12': 111.3069 } });
+ok('统计口径断点：传入央行可比基数时 2025-12 精确还原 +3.78% 同比', brkComp.dates.length === 2 && Math.abs(brkComp.values[0] - 3.7804) < 0.01);
+
+// 四态 MACD 动能柱分类与 available_date 无前视对齐
+const waveVals = Array.from({ length: 48 }, (_, i) => Math.sin(i * 0.45) * 3.0);
+const macdWave = calcMACD(waveVals, 6, 12, 4);
+ok('四态 MACD 完整覆盖扩张与收敛四态', ['up_exp', 'up_con', 'dn_exp', 'dn_con'].every((s) => macdWave.states.includes(s)));
+const pitBench = {
+  code: '000300', name: '沪深300',
+  dates: ['2026-11-28', '2026-11-30', '2026-12-14', '2026-12-15', '2026-12-16'],
+  closes: [3800, 3810, 3920, 3995, 4010],
+};
+const aligned = alignBenchmarkStepAfter(['2026-11-30'], ['2026-12-15'], [0.6], pitBench);
+eq('PIT 防前视对齐：11月报告期必须对齐到法定可用日 12-15 收盘 3995 而非 11-30 的 3810', aligned.atObs[0].close, 3995);
+const t0Inf = performance.now();
+const infEvs = extractInflectionEvents({
+  dates: Array.from({ length: 60 }, (_, i) => `2021-${String((i % 12) + 1).padStart(2, '0')}-28`),
+  availDates: Array.from({ length: 60 }, (_, i) => `2021-${String((i % 12) + 1).padStart(2, '0')}-28`),
+  values: waveVals.concat(waveVals.slice(0, 12)),
+  boll: { lower: Array(60).fill(-2.2) },
+  macd: calcMACD(waveVals.concat(waveVals.slice(0, 12)), 6, 12, 4),
+  benchAligned: null,
+  freq: 'MONTHLY',
+});
+ok('✦ 拐点映射纯确定性提取耗时 < 15ms 且命中低位拐点', (performance.now() - t0Inf) < 15 && infEvs.length >= 1);
+
 // 5. JSDOM 集成校验：单行紧凑顶栏、价值好股池三视图一键切换、点击任一标的弹九维/好股拆解、404 静默降级
 function loadJsdom() {
   const req = createRequire(import.meta.url);
@@ -140,7 +194,13 @@ if (jsdomPkg) {
         { code: '600519', ts_code: '600519.SH', name: '贵州茅台', score: 78.6, grade: '优质好股', action: '持有观察', stars: 4.0, partial: false, dims: { valuation: 75.0, roe: 96.0, dividend: 84.0 }, raw: { pe: 23.4, pb: 8.2, div: 3.45, roe: 23.8, mcap: 19248, report_date: '2026-09-30' } },
       ],
     },
-    macro: { as_of: '2026-11', indicators: [{ key: 'pmi', name: '制造业PMI', cat: '景气前瞻', latest: 50.3, mom: 0.2, threshold: 50, unit: '', series: { '2026-10': 50.1, '2026-11': 50.3 } }] },
+    macro: {
+      as_of: '2026-12-25',
+      indicators: [
+        { key: 'CN_HS300_ERP', tdx_code: '000300_PE+5_CNTY', name: '沪深300 ERP', cat: '核心共振', freq: 'DAILY', is_hero: true, latest: 6.11, mom: 0.08, p10y: 84.9, p10y_label: '10Y P85', threshold: 5.06, unit: '%', lag_days: 1, last: '2026-12-25', available_date: '2026-12-26', series: { '2026-11-30': 6.03, '2026-12-25': 6.11 } },
+        { key: '3_PMI', tdx_code: '3_PMI', name: '官方制造业PMI', cat: '中国宏观', freq: 'MONTHLY', is_hero: false, latest: 49.4, mom: 0.1, p10y: 36.0, threshold: 50, unit: '', lag_days: 2, last: '2026-11-30', available_date: '2026-12-02', series: { '2026-10': 49.3, '2026-11': 49.4 } },
+      ],
+    },
   };
 
   let val404 = false;
@@ -158,6 +218,15 @@ if (jsdomPkg) {
               { code: '600519', peg: 1.85, pe_fwd: 21.0, g_pct: 11.3, analyst_count: 32 },
             ],
             revision: { ok: true, dist: { move_thr_pct: 0.5 }, up_top: [{ code: '600999', chg_pct: 4.2, cls: 'up' }], down_top: [{ code: '600519', chg_pct: -3.6, cls: 'down' }] },
+          },
+        });
+      }
+      if (p === '/macro_series') {
+        return Promise.resolve({
+          schema: 1,
+          benchmarks: { '000300': { code: '000300', name: '沪深300', dates: ['2026-11-30', '2026-12-26'], closes: [3880, 3902] } },
+          series: {
+            CN_HS300_ERP: { key: 'CN_HS300_ERP', tdx_code: '000300_PE+5_CNTY', name: '沪深300 ERP', cat: '核心共振', freq: 'DAILY', unit: '%', threshold: 5.06, lag_days: 1, dates: ['2026-11-29', '2026-12-25'], avail_dates: ['2026-11-30', '2026-12-26'], values: [6.03, 6.11], raw_values: null },
           },
         });
       }
@@ -204,9 +273,19 @@ if (jsdomPkg) {
     host.querySelector('[data-pv="sphere"]').click();
     ok('切换可选 3D 星图视图：懒加载 SVG 球体', !host.querySelector('[data-sphere-wrap="1"]').hidden && !!host.querySelector('.dx-sphere-svg'));
 
-    // 切到第 4 Tab「宏观经济」
+    // 切到第 4 Tab「宏观经济」并验证英雄微舱 + 宽屏 MacroSeriesChart 模态舱左/右键胶囊切换
     host.querySelector('.dx-tab[data-tab="4"]').click();
-    ok('第 4 Tab 宏观经济正常渲染', host.querySelector('[data-pane="4"]').classList.contains('on') && host.querySelectorAll('.dx-macro-card').length === 1);
+    ok('第 4 Tab 宏观经济渲染英雄微舱与紧凑晶格卡', host.querySelector('[data-pane="4"]').classList.contains('on') && host.querySelectorAll('.dx-hero-card').length === 1 && host.querySelectorAll('.dx-macro-card').length === 2);
+    host.querySelector('[data-open-macro="CN_HS300_ERP"]').click();
+    await new Promise((r) => setTimeout(r, 15));
+    const studioScrim = host.querySelector('[data-modal="score"]');
+    ok('点击宏观微舱弹出位于 .dx-pane 之外的宽屏图谱舱', !studioScrim.hidden && studioScrim.classList.contains('is-macro-studio') && !!studioScrim.querySelector('.dx-mstudio-card canvas'));
+    const mainCtl = studioScrim.querySelector('[data-msctl="mainOp"]');
+    eq('主图默认 BOLL云带', mainCtl.textContent.includes('BOLL云带'), true);
+    mainCtl.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    eq('右键反向循环主图胶囊至纯净折线', mainCtl.textContent.includes('纯净折线'), true);
+    studioScrim.querySelector('[data-modal-close="1"]').click();
+    ok('关闭宏观图谱舱并复位 is-macro-studio 类', studioScrim.hidden && !studioScrim.classList.contains('is-macro-studio'));
 
     // 验证 /api/p/valuation/data 404 时静默降级
     val404 = true;

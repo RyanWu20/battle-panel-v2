@@ -18,8 +18,19 @@ export const TABS = [
   ['3', '价值好股池'],
   ['4', '宏观经济'],
 ].map(([key, label]) => ({ key, label }));
-export const MACRO_CAT_META = [['景气前瞻', '景气前瞻类 · 领先指标', '🧭', 'cat-lead'], ['宏观基本面', '宏观基本面类 · 总量验证', '🏛️', 'cat-base'], ['价格与通胀', '价格与通胀类 · 周期与政策', '🌡️', 'cat-price'], ['行业细分', '行业细分景气类 · 板块轮动', '🏭', 'cat-ind']].map(([key, title, icon, cls]) => ({ key, title, icon, cls }));
-export const MACRO_SPANS = [['1y', '近1年', 12, 4], ['3y', '近3年', 36, 12], ['5y', '近5年', 60, 20], ['10y', '近10年', 120, 40], ['all', '全部（最久）', 99999, 99999]].map(([key, label, months, quarters]) => ({ key, label, months, quarters }));
+export const MACRO_CAT_META = [
+  ['核心共振', '五大核心共振 · 跨资产定价锚与周期剪刀差', '✦', 'cat-hero'],
+  ['A股宏观资金', 'A股宏观资金 · 宽基份额与杠杆水位（跨周期参考）', '🏦', 'cat-cap'],
+  ['中国宏观', '中国宏观 · 景气、通胀、货币信用与实体需求', '🇨🇳', 'cat-cn'],
+  ['美国与全球', '美国与全球 · 联储利率锚、海外通胀与就业周期', '🌎', 'cat-us'],
+].map(([key, title, icon, cls]) => ({ key, title, icon, cls }));
+export const MACRO_SPANS = [
+  ['1y', '近1年', 1, 12, 4],
+  ['3y', '近3年', 3, 36, 12],
+  ['5y', '近5年', 5, 60, 20],
+  ['10y', '近10年', 10, 120, 40],
+  ['all', '全量', 99, 99999, 99999],
+].map(([key, label, years, months, quarters]) => ({ key, label, years, months, quarters }));
 
 export { esc };
 export const escAttr = (s) => esc(s);
