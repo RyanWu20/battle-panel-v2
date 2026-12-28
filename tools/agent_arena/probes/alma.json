@@ -1,0 +1,53 @@
+{
+  "host": "alma",
+  "host_label": "Alma",
+  "priority": 10,
+  "default_base_url": "http://127.0.0.1:23001",
+  "base_url_env": "ALMA_API_URL",
+  "known_ports": [23001],
+  "env_keys": ["ALMA_THREAD_ID"],
+  "health_path": "/api/health",
+  "bots_path": "/api/bots?all=1",
+  "thread_detail_path": "/api/threads/{session_id}",
+  "http_search": {
+    "path": "/api/search/threads?q={query}&limit=5"
+  },
+  "provision": {
+    "method": "POST",
+    "path_template": "/api/bots/{bot_slug}/ask",
+    "title_template": "竞技场看盘·{seat_name}",
+    "cooldown_sec": 60,
+    "thread_id_path": "run.threadId"
+  },
+  "transport": {
+    "mode": "http",
+    "method": "POST",
+    "url_template": "{base_url}/api/threads/{session_id}/send",
+    "body_template": {"text": "{{prompt}}"},
+    "accepted_statuses": [200, 202],
+    "busy_statuses": [409],
+    "lost_statuses": [404]
+  },
+  "probe": {
+    "url_template": "{base_url}/api/threads/{session_id}/run-status?reply=1",
+    "busy_path": "busy",
+    "state_path": "state",
+    "done_states": ["done", "idle", "completed"],
+    "reply_id_path": "reply.messageId",
+    "reply_text_path": "reply.text"
+  },
+  "context_hygiene": {
+    "thread_url_template": "{base_url}/api/threads/{session_id}",
+    "model_path": "model",
+    "usage_url_template": "{base_url}/api/threads/{session_id}/context-usage?model={model_urlencoded}",
+    "usage_pct_path": "usagePercent",
+    "usage_threshold_pct": 80.0,
+    "compact_url_template": "{base_url}/api/threads/{session_id}/compact",
+    "compact_timeout_sec": 120.0
+  },
+  "cli_driver": {
+    "driver_id": "alma_cli",
+    "bin": "alma",
+    "args_template": ["thread", "send", "{session_id}", "{prompt}"]
+  }
+}

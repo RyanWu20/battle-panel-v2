@@ -63,7 +63,7 @@ DECLARED_NEW_ROUTES: dict[str, str] = {
     **_prefixed("/api/themes", ("", "/import", "/{pack_id}"), "开源主题包发现/导入/移除接口（core，2026-12-11）"),
     **_prefixed("/api/ai/", ("hosts", "hosts/select", "hosts/pair/init", "hosts/pair/claim", "hosts/pair/confirm", "hosts/pair/clipboard", "hosts/{agent_key}", "runs", "runs/{run_id}", "runs/{run_id}/commit", "runs/{run_id}/cancel", "review/prompt", "concept/prompt", "ask/prompts", "ask/prompt", "ask/fast"), "无 API 宿主桥接/动态自注册/工单/复盘与概念追踪提示词/随手问只读信号卡与单轮SSE闪电直答接口（core，2026-12-27）"),
     **_prefixed("/api/real_ledger", ("", "/parse", "/import", "/delete", "/batch_watchlist"), "只读真实账本查询/解析/导入/同步接口（core，2026-12-14）"),
-    **_prefixed("/api/p/kline/", ("sparks", "dna/{ts_code}", "tianyan/{ts_code}", "overview/{ts_code}", "skeleton/{ts_code}", "custom_indicators", "custom_indicators/delete"), "K 线迷你线/Stock-DNA/主力持仓/概览/自适应操盘骨架/自定义声明式指标接口（kline）"),
+    **_prefixed("/api/p/kline/", ("sparks", "dna/{ts_code}", "tianyan/{ts_code}", "overview/{ts_code}", "skeleton/{ts_code}", "spatial/{ts_code}", "custom_indicators", "custom_indicators/delete"), "K 线迷你线/Stock-DNA/主力持仓/概览/自适应操盘骨架/自定义声明式指标接口（kline）"),
     **_prefixed("/api/p/watchlist/", ("enriched", "state", "search", "add", "remove", "move", "reorder", "group/add", "group/rename", "group/remove", "group/reorder"), "自选池列表/检索/增删移排接口（watchlist）"),
     **_prefixed("/api/p/intraday/", ("breadth-dist", "global-indices", "penetration", "penetration-intraday"), "涨跌分布、外盘分时与多指数龙队穿透率只读接口（intraday）"),
     **_prefixed("/api/p/perfect_chart/", ("meta", "rows", "map", "badges", "detail"), "纯量价完美图产物与孪生详情只读接口（perfect_chart，2026-12-15）"),
@@ -84,11 +84,11 @@ DECLARED_NEW_ROUTES: dict[str, str] = {
     ),
     **_prefixed(
         "/api/p/agent_arena/",
-        ("state", "enabled", "seats", "seats/{agent_id}/profile", "seats/{agent_id}/desktop", "seats/{agent_id}/token", "seats/{agent_id}/pause", "seats/{agent_id}/delete", "seats/{agent_id}/resume_prompt", "seats/{agent_id}/wake_inbox/{item_id}/ack", "seats/{agent_id}/homework", "seats/{agent_id}/coach", "seats/{agent_id}/lifeline", "seats/{agent_id}/campaigns", "seats/{agent_id}/campaign_prompt", "seats/{agent_id}/campaigns/{replay_uid}/archive", "seats/{agent_id}/campaigns/{replay_uid}/detail", "seats/{agent_id}/performance", "seats/{agent_id}/discipline", "seats/{agent_id}/evolution", "seats/{agent_id}/spectate/poll", "seats/{agent_id}/spectate/control", "derby", "derby/campaign_prompts", "kline_marks", "companion/state", "seats/{agent_id}/companion/ask", "skin_packs", "skin_packs/upload", "skin_packs/uninstall", "skin_packs/{pack_id}/{skin_id}/{pose}", "invites", "invites/{invite_id}", "invites/{invite_id}/cancel", "invites/{invite_id}/refresh", "invites/{invite_id}/skin"),
+        ("state", "enabled", "seats", "seats/{agent_id}/profile", "seats/{agent_id}/desktop", "seats/{agent_id}/token", "seats/{agent_id}/wake_approve", "seats/{agent_id}/pending_note", "seats/{agent_id}/pause", "seats/{agent_id}/delete", "seats/{agent_id}/resume_prompt", "seats/{agent_id}/wake_inbox/{item_id}/ack", "seats/{agent_id}/homework", "seats/{agent_id}/coach", "seats/{agent_id}/lifeline", "seats/{agent_id}/campaigns", "seats/{agent_id}/campaign_prompt", "seats/{agent_id}/campaigns/{replay_uid}/archive", "seats/{agent_id}/campaigns/{replay_uid}/detail", "seats/{agent_id}/performance", "seats/{agent_id}/discipline", "seats/{agent_id}/evolution", "seats/{agent_id}/spectate/poll", "seats/{agent_id}/spectate/control", "derby", "derby/campaign_prompts", "derby/random_launch", "kline_marks", "companion/state", "seats/{agent_id}/companion/ask", "skin_packs", "skin_packs/upload", "skin_packs/uninstall", "skin_packs/{pack_id}/{skin_id}/{pose}", "invites", "invites/{invite_id}", "invites/{invite_id}/cancel", "invites/{invite_id}/refresh", "invites/{invite_id}/skin"),
         "Agent Arena 单宠观战插件（agent_arena，2026-12-17）",
     ),
     **_prefixed("/api/p/ths_sync/", ("status", "auth/browser", "auth/login", "auth/logout", "config", "sync", "confirm", "local_push"), "同花顺双向同步独立扩展插件（ths_sync，2026-12-16）"),
-    **_prefixed("/api/p/factor/", ("arena", "catalog", "cook", "eval_fast", "fpacks", "pet_cards", "pet_cards/propose", "pet_cards/{card_id}/approve"), "量化因子工作台 V1–V1.6 插件接口（factor，2026-12-27）"),
+    **_prefixed("/api/p/factor/", ("arena", "catalog", "cook", "eval_fast", "fpacks", "pet_cards", "pet_cards/propose", "pet_cards/{card_id}/approve", "react", "user_strategies"), "量化因子工作台 V1–V1.6 插件接口（factor，2026-12-27）"),
 }
 
 DECLARED_RETIRED_ROUTES: dict[str, str] = {

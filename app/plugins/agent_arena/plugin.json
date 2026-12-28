@@ -35,7 +35,8 @@
     "outputs": ["sim"]
   },
   "config": {
-    "mcp_port": 8819
+    "mcp_port": 8819,
+    "wake_contract_version": "0.9.3.1"
   },
   "depends": []
 }

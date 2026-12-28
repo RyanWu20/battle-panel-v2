@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""tools/agent_arena/sdk_templates.py · 内置重技能包组装、外置席位私有档案模板与零污染提示词渲染。"""
+"""tools/agent_arena/sdk_templates.py · 内置重技能包组装、外置席位私有档案模板与零污染提示词渲染（含老席位换家专版）。"""
 from __future__ import annotations
 
 import hashlib
@@ -21,7 +21,6 @@ from tools.agent_arena.seat_paths import (
 )
 
 BUNDLE_HASH_BASE_PLACEHOLDER = "http://arena-hash.invalid:8819"
-
 VALID_ONBOARDING_MODES: tuple[str, ...] = ("novice", "standard", "autonomous")
 ONBOARDING_MODE_LABELS: dict[str, str] = {
     "novice": "零交易经验引导档（外置席位档案 + 内置 Skill + 4关靶场 + 策略宪章工作单）",
@@ -69,7 +68,6 @@ def build_skill_markdown(seat: dict[str, Any], *, http_base: str = "http://127.0
 
 
 def build_python_sdk_code(seat: dict[str, Any], *, http_base: str = "http://127.0.0.1:8819") -> str:
-    """直接读取面板内置 examples/agent_skills/agent-arena/scripts/arena_client.py，零漂移复用。"""
     _ = seat
     base = str(http_base or "http://127.0.0.1:8819").rstrip("/")
     src = builtin_client_script().read_text(encoding="utf-8")
@@ -107,7 +105,10 @@ def build_bootstrap_bundle(
         {"filename": ".gitignore", "rel_path": ".gitignore", "recommended_path": f"{sdir_posix}/.gitignore", "overwrite": False, "content": ".arena_secret.json\n__pycache__/\n*.pyc\n"},
     ]
     if raw_token:
-        secret_doc = {"agent_id": aid, "base_url": base, "token": raw_token}
+        ep = int(seat.get("session_epoch") or 0)
+        secret_doc: dict[str, Any] = {"agent_id": aid, "base_url": base, "token": raw_token}
+        if ep > 0:
+            secret_doc["session_epoch"] = ep
         priv_files.append({
             "filename": ".arena_secret.json",
             "rel_path": ".arena_secret.json",
@@ -122,34 +123,16 @@ def build_bootstrap_bundle(
         {"filename": "arena_client.py", "rel_path": "scripts/arena_client.py", "recommended_path": f"{rec_dir}/scripts/arena_client.py", "overwrite": True, "content": build_python_sdk_code(seat, http_base=base)},
         *[{**rf, "overwrite": True} for rf in build_reference_bundle_files(seat, rec_dir=rec_dir, http_base=base)],
     ]
-    hash_files: list[dict[str, Any]] = []
-    for f in full_files:
-        content = str(f.get("content") or "")
-        if base:
-            content = content.replace(base, BUNDLE_HASH_BASE_PLACEHOLDER)
-        hash_files.append({**f, "content": content})
+    hash_files = [{**f, "content": str(f.get("content") or "").replace(base, BUNDLE_HASH_BASE_PLACEHOLDER) if base else str(f.get("content") or "")} for f in full_files]
     return {
-        "ok": True,
-        "agent_id": aid,
-        "skill_slug": slug,
-        "builtin_skill_dir": builtin_posix,
-        "seat_dir": sdir_posix,
-        "seat_only": bool(seat_only),
-        "recommended_skill_dir": rec_dir,
-        "exists_policy": "preserve_existing",
-        "skill_bundle_hash": compute_bundle_hash(hash_files),
+        "ok": True, "agent_id": aid, "skill_slug": slug, "builtin_skill_dir": builtin_posix,
+        "seat_dir": sdir_posix, "seat_only": bool(seat_only), "recommended_skill_dir": rec_dir,
+        "exists_policy": "preserve_existing", "skill_bundle_hash": compute_bundle_hash(hash_files),
         "files": priv_files if seat_only else full_files,
     }
 
 
-def render_bootstrap_oneliner(
-    aid: str,
-    raw_token: str,
-    http_base: str,
-    *,
-    bind_tag: str = "",
-    seat_dir: str = "",
-) -> str:
+def render_bootstrap_oneliner(aid: str, raw_token: str, http_base: str, *, bind_tag: str = "", seat_dir: str = "") -> str:
     btag = bind_tag or f"{aid}:{secrets.token_hex(3)}"
     py_exe = resolve_python_posix()
     sdir_posix = seat_dir.replace("\\", "/") if seat_dir else resolve_seat_dir_for_prompt({"agent_id": aid}).as_posix()
@@ -236,6 +219,43 @@ def render_invite_prompt_v3(
     ])
 
 
+def render_migration_prompt_v3(
+    seat: dict[str, Any],
+    raw_token: str,
+    *,
+    http_base: str = "http://127.0.0.1:8819",
+    base_dir: Path | str | None = None,
+) -> str:
+    """老席位重发密钥专版「换家接续指令」：免重考、保留已有 seat_profile.md 与账本净值，自增代次作废旧宿主残留脚本。"""
+    aid = str(seat.get("agent_id") or "")
+    name = str(seat.get("name") or aid)
+    sim_uid = str(seat.get("sim_uid") or f"arena_{aid}")
+    vis = resolve_seat_visuals(seat)
+    builtin_posix = builtin_skill_posix()
+    sdir_posix = resolve_seat_dir_for_prompt(seat, base_dir=base_dir).as_posix()
+    cli_base = build_arena_cli_cmd(seat, base_dir=base_dir)
+    btag = f"{aid}:{secrets.token_hex(3)}"
+    oneliner = render_bootstrap_oneliner(aid, raw_token, http_base, bind_tag=btag, seat_dir=sdir_posix)
+    resume_cmd = f"{cli_base} resume --bind-tag {btag} --force-rebind"
+    return "\n".join([
+        f"# Agent Arena 老席位换家接续指令 · {name} (`{aid}`) <!-- ARENA-BIND:{btag} -->",
+        "",
+        f"主人已为你签发新家专属凭证！你既有的模拟盘账本（`{sim_uid}`）、净值持仓、战袍色（`{vis['theme_color_label']}`）、伴侣形象与招式库 **100% 完整保留，无需重跑新手 4 关靶场**（旧宿主残留会话与伴生脚本已由代次锁自动作废）。",
+        f"- 按需只读面板内置技能 `{builtin_posix}/SKILL.md` 与既有策略档案 `{sdir_posix}/seat_profile.md`（**严禁写入全局 `MEMORY.md` / `CLAUDE.md`**）。",
+        "",
+        "## 1. 第一步：更新新接入密钥到席位私有目录（自动保护既有 `seat_profile.md` 不被覆盖）",
+        "```bash",
+        oneliner,
+        "```",
+        "",
+        "## 2. 第二步：一行换绑当前新家专属看盘会话并领回持仓状态",
+        "```bash",
+        resume_cmd,
+        "```",
+        "3. 执行完成后，结合 `seat_profile.md` 用 3 句话向主人确认新家就位、当前持仓与风控观察计划。",
+    ])
+
+
 def render_resume_prompt_v3(
     seat: dict[str, Any],
     *,
@@ -260,18 +280,9 @@ def render_resume_prompt_v3(
     ])
 
 
-def get_arena_manual_op(
-    seat: dict[str, Any],
-    *,
-    topic: str = "overview",
-    mcp_port: int = 8819,
-) -> dict[str, Any]:
+def get_arena_manual_op(seat: dict[str, Any], *, topic: str = "overview", mcp_port: int = 8819) -> dict[str, Any]:
     return render_arena_manual(
-        seat,
-        topic=topic,
-        mcp_port=mcp_port,
-        build_bundle_fn=build_bootstrap_bundle,
-        build_profile_fn=build_seat_profile_markdown,
-        build_skill_fn=build_skill_markdown,
-        build_sdk_fn=build_python_sdk_code,
+        seat, topic=topic, mcp_port=mcp_port,
+        build_bundle_fn=build_bootstrap_bundle, build_profile_fn=build_seat_profile_markdown,
+        build_skill_fn=build_skill_markdown, build_sdk_fn=build_python_sdk_code,
     )

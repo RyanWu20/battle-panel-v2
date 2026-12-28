@@ -1,0 +1,17 @@
+{
+  "host": "claude_code",
+  "host_label": "Claude Code",
+  "priority": 30,
+  "home_env": "CLAUDE_PROJECTS_DIR",
+  "jsonl_scan": {
+    "root": "~/.claude/projects",
+    "glob": "*.jsonl",
+    "max_files": 20
+  },
+  "transport": {
+    "mode": "cli",
+    "driver_id": "claude_code",
+    "bin": "claude",
+    "args_template": ["--resume", "{session_id}", "-p", "{prompt}"]
+  }
+}

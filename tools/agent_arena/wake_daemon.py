@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""tools/agent_arena/wake_daemon.py · :8819 网关内置盘中哨兵巡检（15s）与陪伴小玩偶快节拍直连守护（1.5s）。"""
+"""tools/agent_arena/wake_daemon.py · :8819 网关内置盘中哨兵巡检（15s）与陪伴小玩偶多宿主快节拍守护（1.5s）。"""
 from __future__ import annotations
 
 import logging
@@ -7,12 +7,9 @@ import threading
 import time
 from typing import Any
 
+from tools.agent_arena import hana_wake as _hw
+from tools.agent_arena.bind_policy import check_session_collision, is_binding_eligible
 from tools.agent_arena.companion_harvest import harvest_pending_companion_replies
-from tools.agent_arena.hana_wake import (
-    auto_bind_calling_session,
-    drain_companion_queue,
-    probe_bound_sessions_streaming,
-)
 from tools.agent_arena.panel_client import PanelClient
 from tools.agent_arena.storage import ArenaStorage, now_sh, redact_tokens
 from tools.agent_arena.wake_heartbeat import mark_wake_stopped, sync_agent_streaming_heartbeat
@@ -22,9 +19,9 @@ LOGGER = logging.getLogger("agent_arena.wake_daemon")
 
 
 def auto_heal_unbound_seats(storage: ArenaStorage, *, finder_fn: Any = None) -> list[dict[str, Any]]:
-    """网关启动时对已报到但尚未记录 bound_session 的历史席位（如 cat01）自动扫描匹配专属看盘会话。"""
+    """网关启动自愈：严禁模糊绑定无精确 ARENA-BIND 握手凭证的外部日常会话。"""
     healed: list[dict[str, Any]] = []
-    find = finder_fn or auto_bind_calling_session
+    find = finder_fn or _hw.auto_bind_calling_session
     for seat in storage.list_seats():
         if str(seat.get("status") or "") not in ("ONLINE", "SLEEPING"):
             continue
@@ -35,13 +32,21 @@ def auto_heal_unbound_seats(storage: ArenaStorage, *, finder_fn: Any = None) -> 
         found = find(aid, str(seat.get("name") or ""))
         if not isinstance(found, dict) or not found.get("session_id"):
             continue
+        clean_b = {k: v for k, v in found.items() if k != "_wake_contract"}
+        wc = found.get("_wake_contract") if isinstance(found.get("_wake_contract"), dict) else None
+        if not is_binding_eligible(seat, clean_b)[0]:
+            continue
+        if check_session_collision(storage, aid, str(clean_b["session_id"]), host=str(clean_b.get("host") or "")):
+            continue
 
-        def _bind(s: dict[str, Any], b: dict[str, Any] = found) -> None:
+        def _bind(s: dict[str, Any], b: dict[str, Any] = clean_b, c: Any = wc) -> None:
             s["bound_session"] = b
             s["wake_transport"] = "bound_session"
+            if isinstance(c, dict):
+                s["wake_contract"] = c
 
         storage.mutate_seat(aid, _bind)
-        healed.append({"agent_id": aid, "bound_session": found})
+        healed.append({"agent_id": aid, "bound_session": clean_b})
     return healed
 
 
@@ -51,28 +56,34 @@ def run_companion_fast_tick(
     *,
     hana_home: Any = None,
     http_get: Any = None,
+    http_request: Any = None,
     bound_deliver_fn: Any = None,
 ) -> dict[str, Any]:
-    """1.5s 快节拍：消费一键陪看/战役唤醒队列 + 同步本机绑定 HANA 会话 isStreaming 实时思考态。"""
+    """1.5s 快节拍：消费一键陪看/副本唤醒队列 + 多宿主实时探活与三源气泡回采。"""
     if not storage.is_arena_enabled():
         return {"skipped": "arena_disabled", "queue": {"processed": 0, "delivered": [], "busy": [], "failed": []}, "streaming": {}}
     cur_dt = now_sh()
-    q_res = drain_companion_queue(
-        storage, panel, hana_home=hana_home, bound_deliver_fn=bound_deliver_fn, now_dt=cur_dt,
+    q_res = _hw.drain_companion_queue(
+        storage, panel, hana_home=hana_home, http_request=http_request,
+        bound_deliver_fn=bound_deliver_fn, now_dt=cur_dt,
     )
-    stream_map = probe_bound_sessions_streaming(storage.list_seats(), hana_home=hana_home, http_get=http_get)
+    stream_map = _hw.probe_bound_sessions_streaming(
+        storage.list_seats(), hana_home=hana_home, http_get=http_get, http_request=http_request,
+    )
     just_delivered = set(q_res.get("delivered_agents") or [])
     if stream_map:
         for aid, st in stream_map.items():
             if st.get("session_lost"):
-                storage.mutate_seat(
-                    aid,
-                    lambda s: s.get("bound_session", {}).__setitem__("state", "LOST") if isinstance(s.get("bound_session"), dict) else None,
-                )
+                def _mark_lost(s: dict[str, Any]) -> None:
+                    if isinstance(s.get("bound_session"), dict):
+                        s["bound_session"]["state"] = "LOST"
+                    if isinstance(s.get("wake_contract"), dict):
+                        s["wake_contract"]["state"] = "LOST"
+                storage.mutate_seat(aid, _mark_lost)
             elif aid in just_delivered:
                 st["is_streaming"] = True
         sync_agent_streaming_heartbeat(storage, stream_map, now_dt=cur_dt)
-    harvested = harvest_pending_companion_replies(storage, stream_map, now_dt=cur_dt)
+    harvested = harvest_pending_companion_replies(storage, stream_map, now_dt=cur_dt, http_request=http_request)
     return {"queue": q_res, "streaming": stream_map, "harvested": harvested}
 
 
@@ -123,25 +134,19 @@ class EmbeddedWakeDaemon:
                 LOGGER.debug("sync_all_seats_skills skipped: %s", redact_tokens(str(exc)))
 
             while not self._stop_evt.is_set():
-                now_mono = time.monotonic()
-                if now_mono >= next_sentinel_mono:
+                if time.monotonic() >= next_sentinel_mono:
                     try:
                         run_once(
-                            self.storage,
-                            panel,
-                            mode="embedded_gateway",
-                            interval_s=self.interval_s,
-                            allow_cli_transport=False,
+                            self.storage, panel, mode="embedded_gateway",
+                            interval_s=self.interval_s, allow_cli_transport=False,
                         )
                     except Exception as exc:  # noqa: BLE001
                         LOGGER.warning("embedded wake_loop error: %s", redact_tokens(str(exc)))
                     next_sentinel_mono = time.monotonic() + self.interval_s
-
                 try:
                     run_companion_fast_tick(self.storage, panel)
                 except Exception as exc:  # noqa: BLE001
                     LOGGER.warning("companion fast tick error: %s", redact_tokens(str(exc)))
-
                 self._stop_evt.wait(self.companion_tick_s)
         finally:
             try:
