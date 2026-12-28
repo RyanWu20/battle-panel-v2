@@ -1,5 +1,5 @@
 // app/plugins/agent_arena/frontend/spectate_animator.js · 双钟解耦追帧流逝播放器 + 回放只读快照缓存（零切页转圈）
-import { bubbleKey } from './spectate_multi_bubbles.js?v=0.9.2';
+import { bubbleKey } from './spectate_multi_bubbles.js?v=0.9.3';
 
 export const PACE_FRAME_MS = { slow: 260, normal: 165, fast: 55 };
 

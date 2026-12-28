@@ -1,8 +1,15 @@
-// app/plugins/agent_arena/frontend/derby_view.js · 伙伴副本训练战绩、单场/同场副本净值走势对比与同副本交锋复盘（全自然中文）
+// app/plugins/agent_arena/frontend/derby_view.js · 模拟副本与战绩总控台（一键随机开考 + Tier A 超额Alpha进化 + Tier B 单场赛马与大金冠决胜）
 import { esc, fmtNum, pct, clsSign } from '../../../web/shared/format.js';
-import { seatSwatchClass, formatDerbyHoverSummary } from './derby_chart.js?v=0.9.2';
-import { labelOfThemeColor, themeColorClass } from './pixel_avatar.js?v=0.9.2';
-import { renderPetAvatarImg, resolveChibiSkinId } from './companion_sprites.js?v=0.9.2';
+import { drawDerbyChart, formatDerbyHoverSummary, hitTestDerbyX, seatSwatchClass } from './derby_chart.js?v=0.9.3';
+import { labelOfThemeColor, themeColorClass } from './pixel_avatar.js?v=0.9.3';
+import { renderPetAvatarImg, resolveChibiSkinId } from './companion_sprites.js?v=0.9.3';
+import { renderCampaignDetailWorkspace } from './campaign_detail_view.js?v=0.9.3';
+import { renderInlineActiveCampaignsCard } from './campaign_view.js?v=0.9.3';
+import { renderDungeonLauncher } from './dungeon_launcher.js?v=0.9.3';
+import { drawAlphaChart, formatAlphaHoverSummary, hitTestAlphaChartX, resolveClickedAlphaWindow, renderTierAProgressionCard } from './dungeon_alpha_chart.js?v=0.9.3';
+import { filterCrossfireItems, renderDungeonDuelSection } from './dungeon_duel_cards.js?v=0.9.3';
+
+export { filterCrossfireItems };
 
 const STATUS_CN = {
   ONLINE: { text: '🟢 在线', cls: 'is-online' },
@@ -11,16 +18,45 @@ const STATUS_CN = {
   PAUSED: { text: '⏸ 休战省流', cls: 'is-paused' },
 };
 
-const CF_FILTERS = [
-  ['all', '全部交锋'],
-  ['head_on', '⚔️ 反手对狙'],
-  ['reject_slap', '🎯 弃子打脸'],
-  ['co_hold', '🤝 同票抱团'],
+export const WIN_FILTERS = [
+  ['all', '全部'],
+  ['multi_pk', '多宠同台PK'],
+  ['random', '随机副本'],
+  ['classic', '经典剧本'],
+  ['crossfire', '仅看同票交锋'],
 ];
 
-export function filterCrossfireItems(items, filterKey = 'all') {
-  const base = (Array.isArray(items) ? items : []).filter((it) => it && it.category !== 'sentinel_clash');
-  return (!filterKey || filterKey === 'all') ? base : base.filter((it) => it.category === filterKey);
+export function filterTierBWindows(windows, filterKey = 'all') {
+  const list = Array.isArray(windows) ? windows : [];
+  if (!filterKey || filterKey === 'all') return list;
+  if (filterKey === 'multi_pk') return list.filter((w) => w?.is_multi_pk || Number(w?.seat_count || 0) >= 2);
+  if (filterKey === 'random') return list.filter((w) => Boolean(w?.is_random));
+  if (filterKey === 'classic') return list.filter((w) => !w?.is_random);
+  if (filterKey === 'crossfire') return list.filter((w) => Boolean(w?.has_crossfire));
+  return list;
+}
+
+export function resolveTierBSelection(windows, selectedWindow = '', filterKey = 'all') {
+  const filtered = filterTierBWindows(windows, filterKey);
+  if (!filtered.length) {
+    return { filtered: [], index: -1, current: null, prevKey: '', nextKey: '', fallbackTriggered: Boolean(selectedWindow) };
+  }
+  const hitIdx = selectedWindow ? filtered.findIndex((w) => w.window_key === selectedWindow) : -1;
+  const index = hitIdx >= 0 ? hitIdx : 0;
+  const current = filtered[index] || null;
+  // filtered 按最新在前排列：◀ 上一场 指向更早一场 (index + 1)，下一场 ▶ 指向更新一场 (index - 1)
+  const prevKey = index + 1 < filtered.length ? filtered[index + 1].window_key : '';
+  const nextKey = index - 1 >= 0 ? filtered[index - 1].window_key : '';
+  return {
+    filtered,
+    index,
+    current,
+    prevKey,
+    nextKey,
+    chronNumber: filtered.length - index,
+    totalFiltered: filtered.length,
+    fallbackTriggered: Boolean(selectedWindow && hitIdx < 0),
+  };
 }
 
 function renderRankMedal(rank) {
@@ -28,34 +64,73 @@ function renderRankMedal(rank) {
 }
 
 export function renderDerbyWorkspace(state, derby, opts = {}) {
+  if (opts.campReplay) {
+    return renderCampaignDetailWorkspace(opts.campReplay);
+  }
   const seats = Array.isArray(state?.seats) ? state.seats : [];
   if (!seats.length) {
     return `
       <section class="aa-card">
         <div class="aa-card-hd">
-          <h3 class="aa-card-t">🏰 副本训练战绩 · 历史沙箱试炼档案</h3>
-          <button type="button" class="aa-btn primary" data-aa-act="open-recruit">➕ 招募首只伙伴席位</button>
+          <h3 class="aa-card-t">🏰 模拟副本与战绩 · 历史沙箱试炼档案</h3>
+          <button type="button" class="aa-btn primary" data-aa-act="open-recruit">+ 招募首只伙伴席位</button>
         </div>
-        <div class="aa-empty"><p>当前尚未招募伙伴席位。招募外部 AI 伙伴后，可发起单宠独闯或多宠同台历史副本训练，并在此复盘历次副本净值走势与交锋战绩。</p></div>
+        <div class="aa-empty"><p>当前尚未招募伙伴席位。招募外部 AI 伙伴后，可一键开启分层随机副本或经典剧本试炼，并在此复盘跨副本超额 Alpha 进化与同票交锋战绩。</p></div>
       </section>
     `;
   }
 
   const benchMode = opts.benchMode || 'both';
   const cfFilter = opts.cfFilter || 'all';
+  const winFilter = opts.winFilter || 'all';
   const spectateUid = opts.spectateUid || '';
   const wins = Array.isArray(derby?.campaign_windows) ? derby.campaign_windows : [];
-  const selWin = derby?.selected_window || '';
+  const selInfo = resolveTierBSelection(wins, derby?.selected_window || '', winFilter);
+  const curWin = selInfo.current;
+  const effWinKey = curWin?.window_key || derby?.selected_window || '';
   const track = derby?.track || {};
   const board = Array.isArray(derby?.leaderboard) ? derby.leaderboard : [];
   const diversity = derby?.diversity || {};
-  const allDungeonCf = filterCrossfireItems(derby?.crossfire?.items, 'all');
-  const cfItems = filterCrossfireItems(allDungeonCf, cfFilter);
   const hoverText = formatDerbyHoverSummary(track, opts.hoverIdx ?? -1);
 
-  const winSelectHtml = wins.length
-    ? `<select class="aa-sel" data-aa-derby-win aria-label="选择历史副本场次">${wins.map((w) => `<option value="${esc(w.window_key)}"${w.window_key === selWin ? ' selected' : ''}>${esc(w.label)}</option>`).join('')}</select>`
-    : '<span class="aa-sub">尚无历史副本训练记录（单宠独闯或多宠同台完赛后自动归档）</span>';
+  const winCountByFilter = Object.fromEntries(
+    WIN_FILTERS.map(([k]) => [k, filterTierBWindows(wins, k).length]),
+  );
+
+  const filterPillsHtml = WIN_FILTERS.map(([k, lbl]) => (
+    `<button type="button" class="aa-seg-pill${winFilter === k ? ' is-on' : ''}" data-aa-act="set-win-filter" data-aa-wfilter="${k}">${esc(lbl)} (${winCountByFilter[k] || 0})</button>`
+  )).join('');
+
+  const curRegBadge = curWin
+    ? `<span class="aa-badge ${curWin.sealed ? 'is-sleeping' : (curWin.is_random ? 'is-pending' : '')}">${curWin.sealed ? '🕶️ 完赛揭晓' : esc(curWin.regime_label || '历史副本')}</span>`
+    : '';
+
+  const stepperHtml = curWin
+    ? `
+      <div class="aa-tierb-nav">
+        <button type="button" class="aa-btn mini" data-aa-act="step-derby-win" data-aa-win="${esc(selInfo.prevKey)}"${!selInfo.prevKey ? ' disabled' : ''} title="切至更早一场副本">◀ 上一场</button>
+        <div class="aa-tierb-cur">
+          <span class="aa-badge aa-num">#${selInfo.chronNumber}/${selInfo.totalFiltered}</span>
+          <strong>${esc(curWin.label || curWin.display_title || '当前副本')}</strong>
+          ${curRegBadge}
+        </div>
+        <button type="button" class="aa-btn mini" data-aa-act="step-derby-win" data-aa-win="${esc(selInfo.nextKey)}"${!selInfo.nextKey ? ' disabled' : ''} title="切至更新一场副本">下一场 ▶</button>
+      </div>
+    `
+    : `<span class="aa-sub">${wins.length ? '当前筛选条件下暂无匹配副本，请切换上方筛选胶囊' : '尚无历史副本记录，点击上方「🎲 一键随机开考」开启首场试炼'}</span>`;
+
+  const seatReplayBtns = Array.isArray(curWin?.seat_replays) && curWin.seat_replays.length
+    ? curWin.seat_replays.map((sr) => {
+        const skin = resolveChibiSkinId(sr.chibi_skin || '', sr, Number(sr.slot_idx || 0));
+        const tcCls = themeColorClass(sr.theme_color, Number(sr.slot_idx || 0));
+        if (sr.status === 'ACTIVE') {
+          const isWatch = Boolean(spectateUid && spectateUid === sr.replay_uid);
+          return `<button type="button" class="aa-sib-pill ${tcCls}" data-aa-act="spectate-seat" data-aa-agent="${esc(sr.agent_id)}" data-aa-replay-uid="${esc(sr.replay_uid)}">${renderPetAvatarImg(skin, { size: 16 })}<span>${esc(sr.name)}</span><span>${isWatch ? '🎥 观战中' : '🎥 实况跟看'}</span></button>`;
+        }
+        const rCls = clsSign(sr.return_pct, 'aa-up', 'aa-down');
+        return `<button type="button" class="aa-sib-pill ${tcCls}" data-aa-act="open-campaign-detail" data-aa-agent="${esc(sr.agent_id)}" data-aa-replay-uid="${esc(sr.replay_uid)}" title="打开「${esc(sr.name)}」本场零消耗逐笔回放">${renderPetAvatarImg(skin, { size: 16 })}<span>${esc(sr.name)}</span><span class="aa-num ${rCls}">${sr.return_pct != null ? pct(sr.return_pct) : '—'}</span><span>📼 战报回放</span></button>`;
+      }).join('')
+    : '';
 
   const legendItems = (track.series || []).map((s) => {
     const rCls = clsSign(s.latest_return_pct, 'aa-up', 'aa-down');
@@ -123,52 +198,40 @@ export function renderDerbyWorkspace(state, derby, opts = {}) {
     `;
   }).join('');
 
-  const cfCountByKey = {
-    all: allDungeonCf.length,
-    head_on: allDungeonCf.filter((x) => x.category === 'head_on').length,
-    reject_slap: allDungeonCf.filter((x) => x.category === 'reject_slap').length,
-    co_hold: allDungeonCf.filter((x) => x.category === 'co_hold').length,
-  };
-  const cfCardsHtml = cfItems.length
-    ? cfItems.map((it) => {
-        const badgeCls = it.tone === 'up' ? 'is-up' : (it.tone === 'down' ? 'is-down' : (it.tone === 'warn' ? 'is-pending' : 'is-sleeping'));
-        const stkBtn = it.ts_code
-          ? `<button type="button" class="aa-code-btn" data-aa-kline="${esc(it.ts_code)}" data-aa-kname="${esc(it.stock_name)}" data-open-kline="${esc(it.ts_code)}" data-open-name="${esc(it.stock_name)}">${esc(it.stock_name)} ${esc(it.ts_code)}</button>`
-          : `<strong>${esc(it.stock_name || '')}</strong>`;
-        const sidesHtml = (it.sides || []).map((s) => {
-          const rBadge = s.role_tone === 'up' ? 'is-up' : (s.role_tone === 'down' ? 'is-down' : (s.role_tone === 'warn' ? 'is-pending' : 'is-sleeping'));
-          return `<div class="aa-cf-side"><div class="aa-form-row"><span class="aa-badge ${rBadge}">${esc(s.role)}</span><strong>${esc(s.agent_name)}</strong>${s.price != null ? `<span class="aa-sub aa-mono">@ ${fmtNum(s.price, 2)}</span>` : ''}</div><div class="aa-sub">${esc(s.reason || '—')}</div></div>`;
-        }).join('');
-        return `
-          <article class="aa-cf-card">
-            <div class="aa-card-hd">
-              <div class="aa-form-row"><span class="aa-badge ${badgeCls}">${esc(it.icon)} ${esc(it.category_label)}</span>${stkBtn}<span class="aa-sub aa-mono">${esc(it.trade_date || '')}</span></div>
-              <span class="aa-badge ${badgeCls}">${esc(it.verdict_badge || '交锋中')}</span>
-            </div>
-            <div class="aa-cf-sides">${sidesHtml}</div>
-            <div class="aa-bubble">⚖️ 副本裁判：${esc(it.verdict || '')}</div>
-          </article>
-        `;
-      }).join('')
-    : `<div class="aa-empty">${seats.length < 2 ? '单宠副本重点观察上方净值回撤与大盘基准对比；招募 2 只及以上伙伴同场进入同一副本时，将在此记录同票反手买卖与弃子打脸交锋。' : '当前所选副本暂未触发同票交锋；当多只伙伴在同一场历史副本中买卖同一标的或一方买入另一方淘汰股时将自动归档对比。'}</div>`;
-
   const divCls = diversity.tone === 'warn' ? 'is-warn' : (diversity.tone === 'up' ? 'is-diverse' : '');
 
   return `
-    <section class="aa-card">
+    ${renderDungeonLauncher(state, derby, {
+      prefs: opts.dungeonPrefs,
+      busy: opts.randomLaunchBusy,
+      drawerOpen: opts.classicDrawerOpen,
+      presets: opts.classicPresets,
+    })}
+    ${renderInlineActiveCampaignsCard(derby?.active_campaigns, opts.activeCampaignDetail, spectateUid)}
+    ${renderTierAProgressionCard(derby?.progression, {
+      metric: opts.alphaMetric,
+      zoom: opts.alphaZoom,
+      selectedWindow: effWinKey,
+      hoverIdx: opts.alphaHoverIdx,
+    })}
+
+    <section class="aa-card" aria-label="单场副本赛马PK与同票交锋解剖舱">
       <div class="aa-card-hd">
         <div class="aa-form-row">
-          <h3 class="aa-card-t">📈 副本训练净值走势（对比大盘基准）</h3>
-          ${winSelectHtml}
+          <h3 class="aa-card-t">📈 副本训练净值走势 · 单场赛马与同票交锋复盘</h3>
         </div>
-        <div class="aa-form-row">
-          <button type="button" class="aa-btn primary mini" data-aa-act="open-campaign-launch" data-aa-check-all="1">🎯 发起副本训练</button>
-        </div>
+        <div class="aa-seg-grp" role="group" aria-label="副本场次筛选">${filterPillsHtml}</div>
       </div>
+
+      <div class="aa-card-hd">
+        ${stepperHtml}
+        ${seatReplayBtns ? `<div class="aa-tierb-replays" role="group" aria-label="本场参战伙伴逐笔战报回放">${seatReplayBtns}</div>` : ''}
+      </div>
+
       <div class="aa-chart-wrap">
         <div class="aa-card-hd">
           <div class="aa-legend">
-            ${legendItems || '<span class="aa-sub">发起历史副本推演后在此绘制伙伴副本净值曲线</span>'}
+            ${legendItems || '<span class="aa-sub">选定或完赛历史副本后在此绘制 0% 起点多宠同台净值赛马曲线</span>'}
             ${(benchMode === 'both' || benchMode === 'sh') ? `<span class="aa-leg-item"><i class="aa-leg-swatch is-sh"></i>🐇 上证指数 ${track.sh_latest_pct != null ? pct(track.sh_latest_pct) : '—'}</span>` : ''}
             ${(benchMode === 'both' || benchMode === 'alla') ? `<span class="aa-leg-item"><i class="aa-leg-swatch is-alla"></i>🐇 全A等权 ${track.alla_latest_pct != null ? pct(track.alla_latest_pct) : '—'}</span>` : ''}
           </div>
@@ -178,9 +241,11 @@ export function renderDerbyWorkspace(state, derby, opts = {}) {
             <button type="button" class="aa-btn mini${benchMode === 'alla' ? ' primary' : ''}" data-aa-act="set-bench" data-aa-bench="alla">仅全A</button>
           </div>
         </div>
-        <canvas class="aa-perf-canvas aa-derby-canvas" data-aa-derby-chart height="240"></canvas>
-        <div class="aa-sub aa-mono" data-aa-derby-hover>${esc(hoverText)}</div>
+        <canvas class="aa-perf-canvas aa-derby-canvas" data-aa-derby-chart height="232"></canvas>
+        <div class="aa-chart-readout aa-mono" data-aa-derby-hover>${esc(hoverText)}</div>
       </div>
+
+      ${renderDungeonDuelSection(derby?.crossfire, { cfFilter, seatCount: seats.length })}
     </section>
 
     <section class="aa-card">
@@ -196,15 +261,108 @@ export function renderDerbyWorkspace(state, derby, opts = {}) {
         </table>
       </div>
     </section>
-
-    <section class="aa-card">
-      <div class="aa-card-hd">
-        <h3 class="aa-card-t">⚔️ 同副本同票交锋复盘（反手对狙 · 弃子打脸 · 同票抱团）</h3>
-        <div class="aa-form-row">
-          ${CF_FILTERS.map(([k, lbl]) => `<button type="button" class="aa-btn mini${cfFilter === k ? ' primary' : ''}" data-aa-act="set-cf-filter" data-aa-cf="${k}">${lbl} (${cfCountByKey[k] || 0})</button>`).join('')}
-        </div>
-      </div>
-      <div class="aa-list">${cfCardsHtml}</div>
-    </section>
   `;
+}
+
+export function drawDerbyViewCharts(card) {
+  const aCanvas = card._view?.querySelector?.('[data-aa-alpha-chart]');
+  if (aCanvas) {
+    card._alphaChartModel = drawAlphaChart(aCanvas, card._derby?.progression, {
+      metric: card._alphaMetric, zoom: card._alphaZoom, selectedWindow: card._derbyWindow, hoverIdx: card._alphaHoverIdx,
+    });
+  }
+  const dCanvas = card._view?.querySelector?.('[data-aa-derby-chart]');
+  if (dCanvas) {
+    card._derbyChartModel = drawDerbyChart(dCanvas, card._derby?.track, { benchMode: card._benchMode, hoverIdx: card._hoverIdx });
+  }
+}
+
+export function handleDerbyCanvasHover(card, ev) {
+  const aCanvas = ev.target?.closest?.('[data-aa-alpha-chart]');
+  if (aCanvas && card._alphaChartModel) {
+    const idx = hitTestAlphaChartX(card._alphaChartModel, ev.clientX - aCanvas.getBoundingClientRect().left);
+    if (idx !== card._alphaHoverIdx) {
+      card._alphaHoverIdx = idx;
+      drawDerbyViewCharts(card);
+      const el = card._view?.querySelector?.('[data-aa-alpha-hover]');
+      if (el) el.textContent = formatAlphaHoverSummary(card._alphaChartModel, idx);
+    }
+    return true;
+  }
+  const dCanvas = ev.target?.closest?.('[data-aa-derby-chart]');
+  if (dCanvas && card._derbyChartModel) {
+    const idx = hitTestDerbyX(card._derbyChartModel, ev.clientX - dCanvas.getBoundingClientRect().left);
+    if (idx !== card._hoverIdx) {
+      card._hoverIdx = idx;
+      drawDerbyViewCharts(card);
+      const el = card._view?.querySelector?.('[data-aa-derby-hover]');
+      if (el) el.textContent = formatDerbyHoverSummary(card._derby?.track, idx);
+    }
+    return true;
+  }
+  return false;
+}
+
+export function handleDerbyCanvasLeave(card, ev) {
+  if (ev.target?.matches?.('[data-aa-alpha-chart]')) {
+    if (card._alphaHoverIdx !== -1) {
+      card._alphaHoverIdx = -1;
+      drawDerbyViewCharts(card);
+      const el = card._view?.querySelector?.('[data-aa-alpha-hover]');
+      if (el) el.textContent = formatAlphaHoverSummary(card._alphaChartModel, -1);
+    }
+    return true;
+  }
+  if (ev.target?.matches?.('[data-aa-derby-chart]')) {
+    if (card._hoverIdx !== -1) {
+      card._hoverIdx = -1;
+      drawDerbyViewCharts(card);
+      const el = card._view?.querySelector?.('[data-aa-derby-hover]');
+      if (el) el.textContent = formatDerbyHoverSummary(card._derby?.track, -1);
+    }
+    return true;
+  }
+  return false;
+}
+
+export async function handleAlphaCanvasClick(card, ev) {
+  const aCanvas = ev.target?.closest?.('[data-aa-alpha-chart]');
+  if (!aCanvas || !card._alphaChartModel) return false;
+  const idx = hitTestAlphaChartX(card._alphaChartModel, ev.clientX - aCanvas.getBoundingClientRect().left);
+  const nextWin = resolveClickedAlphaWindow(card._alphaChartModel, idx, card._derbyWindow);
+  if (nextWin) {
+    if (resolveTierBSelection(card._derby?.campaign_windows || [], nextWin, card._winFilter).fallbackTriggered) card._winFilter = 'all';
+    card._derbyWindow = nextWin;
+    card._hoverIdx = -1;
+    await card._loadDerby();
+    card._render();
+  }
+  return true;
+}
+
+export async function handleDerbyViewAction(card, act, actBtn) {
+  if (act === 'set-derby-agent') {
+    card._derbyAgentFilter = actBtn.getAttribute('data-aa-agent') || 'all';
+    card._alphaHoverIdx = -1; card._hoverIdx = -1;
+    await card._loadDerby(); card._render();
+    return true;
+  }
+  if (act === 'set-alpha-metric') { card._alphaMetric = actBtn.getAttribute('data-aa-metric') || 'alpha'; card._alphaHoverIdx = -1; card._render(); return true; }
+  if (act === 'set-alpha-zoom') { card._alphaZoom = actBtn.getAttribute('data-aa-zoom') || '20'; card._alphaHoverIdx = -1; card._render(); return true; }
+  if (act === 'set-win-filter') {
+    card._winFilter = actBtn.getAttribute('data-aa-wfilter') || 'all';
+    const sel = resolveTierBSelection(card._derby?.campaign_windows || [], card._derbyWindow, card._winFilter);
+    if (sel.current?.window_key && sel.current.window_key !== card._derbyWindow) {
+      card._derbyWindow = sel.current.window_key; card._hoverIdx = -1; await card._loadDerby();
+    }
+    card._render();
+    return true;
+  }
+  if (act === 'step-derby-win') {
+    const wk = actBtn.getAttribute('data-aa-win') || '';
+    if (wk && wk !== card._derbyWindow) { card._derbyWindow = wk; card._hoverIdx = -1; await card._loadDerby(); card._render(); }
+    return true;
+  }
+  if (act === 'set-cf-filter') { card._cfFilter = actBtn.getAttribute('data-aa-cf') || 'all'; card._render(); return true; }
+  return false;
 }

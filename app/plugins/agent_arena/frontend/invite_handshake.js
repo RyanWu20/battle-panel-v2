@@ -1,9 +1,9 @@
 // app/plugins/agent_arena/frontend/invite_handshake.js · 待连接票据 4 态握手反馈弹窗与轮询器（零裸色、兼容重发 Token）
 import { esc } from '../../../web/shared/format.js';
-import { CHIBI_SKINS, renderPetAvatarImg, resolveChibiSkinId } from './companion_sprites.js?v=0.9.2';
-import { labelOfThemeColor, renderChibiSkinGallery, themeColorClass } from './pixel_avatar.js?v=0.9.2';
-import { copyArenaText, emitArenaToast } from './spectate_handshake.js?v=0.9.2';
-import { normalizeHostTier, renderAutoWakeControlRow, renderHostTierSelector, renderWebAiCapabilityCard } from './host_guard.js?v=0.9.2';
+import { CHIBI_SKINS, renderPetAvatarImg, resolveChibiSkinId } from './companion_sprites.js?v=0.9.3';
+import { labelOfThemeColor, renderChibiSkinGallery, themeColorClass } from './pixel_avatar.js?v=0.9.3';
+import { copyArenaText, emitArenaToast } from './spectate_handshake.js?v=0.9.3';
+import { normalizeHostTier, renderAutoWakeControlRow, renderHostTierSelector, renderWebAiCapabilityCard } from './host_guard.js?v=0.9.3';
 
 function fmtClock(sec) {
   const s = Math.max(0, Math.floor(Number(sec || 0)));

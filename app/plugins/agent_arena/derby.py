@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""app/plugins/agent_arena/derby.py · S3 首期多宠「赛博斗蛐蛐」净值赛马跑道、同题擂台与风控契约分野（零 import tools.*）。"""
+"""app/plugins/agent_arena/derby.py · 多宠模拟副本与战绩聚合、同场净值跑道对齐与同题开考指令编排（零 import tools.*）。"""
 from __future__ import annotations
 
 import time
@@ -19,6 +19,7 @@ _STYLE = load_sibling_module(__file__, __package__ or "", "agent_arena", "sentin
 _SPEC = load_sibling_module(__file__, __package__ or "", "agent_arena", "spectate")
 _CF = load_sibling_module(__file__, __package__ or "", "agent_arena", "crossfire")
 _COMP = load_sibling_module(__file__, __package__ or "", "agent_arena", "companion")
+_DANA = load_sibling_module(__file__, __package__ or "", "agent_arena", "dungeon_analytics")
 
 
 def _sf(v: Any) -> float | None:
@@ -66,7 +67,7 @@ def _build_diversity_audit(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "status": "single",
             "tone": "dim",
             "homogenized": False,
-            "summary": "当前仅 1 个参赛席位；再招募 1 只不同性格或不同仓位契约的外部 AI 助手，即可形成多流派对照与同票交火碰撞。",
+            "summary": "当前仅 1 个参赛席位；再招募 1 只不同流派或不同仓位契约的伙伴，即可形成多流派对照与同票交锋碰撞。",
         }
     sigs = {(r["risk_contract"]["style_label"], r["risk_contract"]["max_single_pct"], r["risk_contract"]["max_1r_pct"]) for r in rows}
     pos_sets = [{p.get("ts_code") for p in (r.get("positions") or []) if p.get("ts_code")} for r in rows]
@@ -84,7 +85,7 @@ def _build_diversity_audit(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "tone": "warn",
             "homogenized": True,
             "overlap_pct": overlap_pct,
-            "summary": f"反同质化提醒：{len(rows)} 只宠物当前的流派标签与仓位风控上限完全一致（单票≤{singles[0][0]:.0f}%），建议通过轻投喂或引导自报差异化 risk_contract 拉开进攻/防守错位。",
+            "summary": f"反同质化提醒：{len(rows)} 只伙伴当前的流派标签与仓位风控上限完全一致（单票≤{singles[0][0]:.0f}%），建议引导自报差异化风控契约拉开进攻与防守错位。",
         }
     return {
         "status": "diverse",
@@ -99,10 +100,7 @@ def _build_diversity_audit(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _align_multi_track(
-    ctx: Any,
-    series_by_seat: list[dict[str, Any]],
-) -> dict[str, Any]:
+def _align_multi_track(ctx: Any, series_by_seat: list[dict[str, Any]], *, mask_dates: bool = False) -> dict[str, Any]:
     """将多席位 [(date_d8, label, ret_pct, equity), ...] 对齐到统一时间轴并叠加双基准幽灵兔子。"""
     all_dates: list[str] = sorted({
         pt["date"]
@@ -114,12 +112,12 @@ def _align_multi_track(
         return {"available": False, "dates": [], "labels": [], "sh_returns": [], "alla_returns": [], "series": []}
     if len(all_dates) == 1:
         d0 = all_dates[0]
-        labels = ["起点", _fmt_d8(d0)]
+        labels = ["起点", "Day-001" if mask_dates else _fmt_d8(d0)]
         date_axis = [d0, d0]
         single_day = True
     else:
         date_axis = all_dates
-        labels = [_fmt_d8(d) for d in all_dates]
+        labels = [f"Day-{i + 1:03d}" if mask_dates else _fmt_d8(d) for i, d in enumerate(all_dates)]
         single_day = False
 
     sh_raw = _PERF._load_benchmark_series(ctx, "000001.SH")
@@ -156,11 +154,12 @@ def _align_multi_track(
                     aligned_ret.append(cur_ret)
                     aligned_eq.append(cur_eq)
         out_series.append({
-            "slot_idx": idx,
+            "slot_idx": int(s.get("slot_idx", idx)),
             "agent_id": s["agent_id"],
             "name": s["name"],
             "theme_color": s.get("theme_color") or "",
-            "theme_color_var": s.get("theme_color_var") or "", "chibi_skin": s.get("chibi_skin") or "",
+            "theme_color_var": s.get("theme_color_var") or "",
+            "chibi_skin": s.get("chibi_skin") or "",
             "avatar": s.get("avatar"),
             "returns": aligned_ret,
             "equities": aligned_eq,
@@ -169,7 +168,7 @@ def _align_multi_track(
 
     return {
         "available": bool(out_series),
-        "dates": date_axis,
+        "dates": ["sealed" for _ in date_axis] if mask_dates else date_axis,
         "labels": labels,
         "sh_returns": sh_pts,
         "alla_returns": alla_pts,
@@ -177,83 +176,6 @@ def _align_multi_track(
         "alla_latest_pct": alla_last,
         "series": out_series,
     }
-
-
-def _extract_campaign_points(sim_dir: Path, uid: str, rec: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any], list[dict[str, Any]]]:
-    st = _STORE.read_json_safe(sim_dir / "universes" / uid / "state.json", None) or {}
-    rm = ((st.get("meta") or {}).get("replay") or {}) if isinstance(st.get("meta"), dict) else {}
-    fs = rec.get("final_summary") if isinstance(rec.get("final_summary"), dict) else {}
-    init_cash = _sf(st.get("initial_cash")) or _sf(rec.get("initial_cash")) or 500000.0
-    start_d8 = _d8(rec.get("start_date") or rm.get("start_date") or st.get("trade_date"))
-
-    by_d: dict[str, float] = {}
-    for pt in (st.get("equity_curve") or []):
-        if isinstance(pt, dict) and _d8(pt.get("date") or pt.get("trade_date")) and (_sf(pt.get("equity")) or 0) > 0:
-            by_d[_d8(pt.get("date") or pt.get("trade_date"))] = float(_sf(pt.get("equity")) or init_cash)
-    for dh in (rm.get("day_history") or []):
-        if isinstance(dh, dict) and _d8(dh.get("trade_date")) and (_sf(dh.get("end_equity")) or 0) > 0:
-            by_d[_d8(dh.get("trade_date"))] = float(_sf(dh.get("end_equity")) or init_cash)
-
-    positions: list[dict[str, Any]] = []
-    pos_mv = 0.0
-    for code, pos in (st.get("positions") or {}).items():
-        if not isinstance(pos, dict) or (qty := int(pos.get("qty") or 0)) <= 0:
-            continue
-        cost = _sf(pos.get("avg_cost")) or 0.0
-        lp = _sf(pos.get("last_price")) or cost
-        mv = round(qty * lp, 2)
-        pos_mv += mv
-        positions.append({
-            "ts_code": str(code), "name": str(pos.get("name") or code), "qty": qty,
-            "avg_cost": round(cost, 3), "last_price": round(lp, 3),
-            "pnl_pct": round((lp / cost - 1.0) * 100.0, 2) if cost > 0 else 0.0,
-            "stop_loss_1r": _sf(pos.get("stop_loss_1r")),
-        })
-
-    cur_eq = _sf(fs.get("final_equity"))
-    if cur_eq is None and st:
-        cur_eq = round((_sf(st.get("cash")) or 0.0) + pos_mv, 2)
-    if cur_eq is None:
-        cur_eq = _sf(rec.get("equity")) or init_cash
-
-    cur_d8 = _d8(fs.get("end_date") or st.get("trade_date") or rec.get("trade_date") or start_d8)
-    if cur_d8 and cur_eq > 0:
-        by_d[cur_d8] = round(cur_eq, 2)
-    if start_d8 and start_d8 not in by_d:
-        by_d[start_d8] = round(init_cash, 2)
-
-    pts = [
-        {"date": d8, "label": _fmt_d8(d8), "equity": eq, "ret_pct": round((eq / init_cash - 1.0) * 100.0, 2) if init_cash > 0 else 0.0}
-        for d8, eq in sorted(by_d.items())
-    ]
-    execs = _STORE.read_jsonl_safe(sim_dir / "universes" / uid / "executions.jsonl")
-    win = _PERF._compute_closed_win_stats(execs)
-    mdd = _sf(fs.get("max_drawdown_pct"))
-    if mdd is None:
-        mdd = _PERF._calc_max_drawdown([p["equity"] for p in pts])
-    ret_pct = _sf(fs.get("return_pct"))
-    if ret_pct is None and init_cash > 0:
-        ret_pct = round((cur_eq / init_cash - 1.0) * 100.0, 2)
-
-    meta = {
-        "replay_uid": uid,
-        "title": str(rec.get("name") or st.get("name") or "全景模拟战役"),
-        "status": str(rec.get("status") or "ACTIVE").upper(),
-        "blind_mode": bool(rec.get("blind_mode")),
-        "blind_spec": rec.get("blind_spec") if isinstance(rec.get("blind_spec"), dict) else None,
-        "start_date": start_d8,
-        "end_date": cur_d8,
-        "day_index": int(rm.get("day_index") or rec.get("day_index") or 1),
-        "campaign_days": int(rm.get("campaign_days") or rec.get("campaign_days") or 5),
-        "sim_time": str(st.get("sim_time") or rec.get("sim_time") or "15:00")[:5],
-        "initial_cash": round(init_cash, 2),
-        "equity": round(cur_eq, 2),
-        "return_pct": ret_pct,
-        "max_drawdown_pct": mdd,
-        "trade_count": int(fs.get("trade_count") if fs.get("trade_count") is not None else len(execs)),
-        "win_rate_pct": _sf(fs.get("win_rate")) if fs.get("win_rate") is not None else win["win_rate_pct"],
-    }
-    return pts, meta, positions
 
 
 def build_derby_brief(
@@ -272,20 +194,23 @@ def build_derby_brief(
     active_replays = 0
     total_campaigns = 0
     bundles: list[dict[str, Any]] = []
-    for s in seats:
+    for idx, s in enumerate(seats):
         aid = str(s["agent_id"])
         cdoc = store.load_replay_campaigns(aid).get("campaigns") or {}
         all_uids = set(cdoc.keys()) | {str(u) for u in (s.get("replay_uids") or []) if u}
         total_campaigns += len(all_uids)
         act_uid = str(s.get("active_replay_uid") or "").strip()
-        if act_uid:
-            if str((cdoc.get(act_uid) or {}).get("status") or "ACTIVE").upper() == "ACTIVE":
-                active_replays += 1
+        if act_uid and str((cdoc.get(act_uid) or {}).get("status") or "ACTIVE").upper() == "ACTIVE":
+            active_replays += 1
         acct = _ALPHA.read_sim_account(s["sim_uid"], sim_base_dir=sim_dir)
+        live_execs = _STORE.read_jsonl_safe(sim_dir / "universes" / str(s["sim_uid"]) / "executions.jsonl")
         evs = [e for e in store.read_events(aid, limit=120) if str(e.get("mode") or "live_paper") == "live_paper"]
         bundles.append({
-            "agent_id": aid, "name": str(s.get("name") or aid),
-            "events": evs, "positions": (acct or {}).get("positions") or [],
+            "agent_id": aid, "name": str(s.get("name") or aid), "slot_idx": idx,
+            "chibi_skin": s.get("chibi_skin"), "theme_color": s.get("theme_color"),
+            "initial_cash": (acct or {}).get("initial_cash") or 500000.0,
+            "events": evs, "executions": live_execs,
+            "positions": (acct or {}).get("positions") or [],
             "wake_rules": store.load_wake_rules(aid), "blind_spec": None,
         })
     cf = _CF.detect_crossfire_alerts(ctx, bundles, scope="live", stock_names=names)
@@ -303,75 +228,27 @@ def build_derby_dashboard(
     *,
     scope: str = "live",
     window_key: str = "",
+    agent_filter: str = "all",
     sim_base_dir: Path | None = None,
     stock_names: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """构建 S3 多宠净值赛马跑道、同题战役排行榜、风控契约分野与同票交火警报全量载荷。"""
+    """构建模拟副本双层 Master-Detail 战绩台（Tier A 超额 Alpha 进化 + Tier B 单场赛马与同票皇冠决胜）。"""
     eff_scope = "campaign" if str(scope or "").strip().lower() == "campaign" else "live"
     seats = store.list_seats()
     names = stock_names if isinstance(stock_names, dict) else _ALPHA.load_stock_names(ctx)
     sim_dir = Path(sim_base_dir).resolve() if sim_base_dir is not None else _paths.plugin_out_dir("sim").resolve()
 
-    # 扫描全席位历史/活跃战役，聚合「同起始交易日」可比窗口
-    campaigns_by_win: dict[str, dict[str, tuple[list[dict[str, Any]], dict[str, Any], list[dict[str, Any]]]]] = {}
-    win_titles: dict[str, str] = {}
-    active_replay_by_seat: dict[str, dict[str, Any]] = {}
-    career_by_seat: dict[str, dict[str, Any]] = {}
-
-    for s in seats:
-        aid = str(s["agent_id"])
-        cdoc = (store.load_replay_campaigns(aid).get("campaigns") or {})
-        act_uid = str(s.get("active_replay_uid") or "").strip()
-        all_uids = list(dict.fromkeys(list(cdoc.keys()) + [str(u) for u in (s.get("replay_uids") or []) if u]))
-        fin_rets: list[float] = []
-        act_cnt = 0
-        fin_cnt = 0
-        for uid in all_uids:
-            rec = cdoc.get(uid) or {"replay_uid": uid}
-            pts, meta, pos = _extract_campaign_points(sim_dir, uid, rec)
-            if meta["status"] == "ACTIVE":
-                act_cnt += 1
-            else:
-                fin_cnt += 1
-                if meta.get("return_pct") is not None:
-                    fin_rets.append(float(meta["return_pct"]))
-            if uid == act_uid and meta["status"] == "ACTIVE":
-                active_replay_by_seat[aid] = meta
-            wkey = meta["start_date"]
-            if not wkey:
-                continue
-            win_titles.setdefault(wkey, meta["title"])
-            prev = campaigns_by_win.setdefault(wkey, {}).get(aid)
-            if prev is None or (meta["status"] == "ACTIVE" and prev[1]["status"] != "ACTIVE") or uid == all_uids[-1]:
-                campaigns_by_win[wkey][aid] = (pts, meta, pos)
-        career_by_seat[aid] = {
-            "total_count": len(all_uids),
-            "finished_count": fin_cnt,
-            "active_count": act_cnt,
-            "avg_return_pct": round(sum(fin_rets) / len(fin_rets), 2) if fin_rets else None,
-            "best_return_pct": round(max(fin_rets), 2) if fin_rets else None,
-            "dojo_count": len(s.get("dojo_uids") or []),
-        }
-
-    campaign_windows = sorted(
-        [
-            {
-                "window_key": wk,
-                "start_date": _fmt_d8(wk),
-                "title": win_titles.get(wk) or "历史全景战役",
-                "seat_count": len(m),
-                "active_count": sum(1 for _, meta, _ in m.values() if meta["status"] == "ACTIVE"),
-                "label": f"{_fmt_d8(wk)} 起 · {win_titles.get(wk) or '全景战役'}（{len(m)}宠参赛）",
-            }
-            for wk, m in campaigns_by_win.items()
-        ],
-        key=lambda w: (w["active_count"] > 0, w["seat_count"], w["window_key"]),
-        reverse=True,
+    ana = _DANA.build_dungeon_windows_and_progression(
+        ctx, store, seats, sim_dir=sim_dir, window_key=window_key, agent_filter=agent_filter,
     )
-
-    sel_win = _d8(window_key)
-    if eff_scope == "campaign" and (not sel_win or sel_win not in campaigns_by_win):
-        sel_win = campaign_windows[0]["window_key"] if campaign_windows else ""
+    campaigns_by_win = ana["campaigns_by_win"]
+    active_replay_by_seat = ana["active_replay_by_seat"]
+    career_by_seat = ana["career_by_seat"]
+    campaign_windows = ana["campaign_windows"]
+    sel_win = ana["selected_window"] if eff_scope == "campaign" else _d8(window_key)
+    sel_win_obj = next((w for w in campaign_windows if w["window_key"] == sel_win), None)
+    mask_dates = bool(sel_win_obj and sel_win_obj.get("sealed"))
+    sealed_random = bool(mask_dates and sel_win_obj and sel_win_obj.get("is_random"))
 
     leaderboard: list[dict[str, Any]] = []
     track_inputs: list[dict[str, Any]] = []
@@ -394,14 +271,16 @@ def build_derby_dashboard(
             win_st = _PERF._compute_closed_win_stats(live_execs)
             pts = [
                 {"date": p["date"], "label": p["label"], "ret_pct": p["pet_ret_pct"], "equity": p["equity"]}
-                for p in (curve.get("points") or [])
-                if p.get("pet_ret_pct") is not None
+                for p in (curve.get("points") or []) if p.get("pet_ret_pct") is not None
             ]
             ret_pct = (acct or {}).get("return_pct") if acct else curve.get("latest_return_pct")
-            track_inputs.append({"agent_id": aid, "name": aname, "theme_color": s.get("theme_color"), "theme_color_var": s.get("theme_color_var"), "chibi_skin": s.get("chibi_skin"), "avatar": s.get("avatar"), "initial_cash": (acct or {}).get("initial_cash") or 500000.0, "points": pts})
+            track_inputs.append({"slot_idx": idx, "agent_id": aid, "name": aname, "theme_color": s.get("theme_color"), "theme_color_var": s.get("theme_color_var"), "chibi_skin": s.get("chibi_skin"), "avatar": s.get("avatar"), "initial_cash": (acct or {}).get("initial_cash") or 500000.0, "points": pts})
             cf_bundles.append({
-                "agent_id": aid, "name": aname,
+                "agent_id": aid, "name": aname, "slot_idx": idx,
+                "chibi_skin": s.get("chibi_skin"), "theme_color": s.get("theme_color"),
+                "initial_cash": (acct or {}).get("initial_cash") or 500000.0, "campaign_status": "ACTIVE",
                 "events": [e for e in all_evs[-360:] if str(e.get("mode") or "live_paper") == "live_paper"],
+                "executions": live_execs,
                 "positions": (acct or {}).get("positions") or [],
                 "wake_rules": store.load_wake_rules(aid), "blind_spec": None,
             })
@@ -421,14 +300,24 @@ def build_derby_dashboard(
         else:
             entry = (campaigns_by_win.get(sel_win) or {}).get(aid) if sel_win else None
             if entry is not None:
-                pts, cmeta, cpos = entry
+                pts, cmeta, cpos, cexecs = entry
                 ref_end_d8 = max(ref_end_d8, cmeta.get("end_date") or "")
-                track_inputs.append({"agent_id": aid, "name": aname, "theme_color": s.get("theme_color"), "theme_color_var": s.get("theme_color_var"), "chibi_skin": s.get("chibi_skin"), "avatar": s.get("avatar"), "initial_cash": cmeta["initial_cash"], "points": pts})
+                track_inputs.append({"slot_idx": idx, "agent_id": aid, "name": aname, "theme_color": s.get("theme_color"), "theme_color_var": s.get("theme_color_var"), "chibi_skin": s.get("chibi_skin"), "avatar": s.get("avatar"), "initial_cash": cmeta["initial_cash"], "points": pts})
                 camp_evs = [e for e in all_evs if str(e.get("mode") or "") == "replay_campaign" and str(e.get("sim_uid") or "") == cmeta["replay_uid"]]
+                raw_bs = cmeta.get("blind_spec") if isinstance(cmeta.get("blind_spec"), dict) else None
+                cf_bs = None if sealed_random else ({k: v for k, v in raw_bs.items() if k not in ("date_to_alias", "date_map")} if (mask_dates and raw_bs) else raw_bs)
                 cf_bundles.append({
-                    "agent_id": aid, "name": aname, "events": camp_evs,
-                    "positions": cpos, "wake_rules": [], "blind_spec": cmeta.get("blind_spec"),
+                    "agent_id": aid, "name": aname, "slot_idx": idx,
+                    "chibi_skin": s.get("chibi_skin"), "theme_color": s.get("theme_color"),
+                    "initial_cash": cmeta["initial_cash"], "campaign_status": cmeta["status"],
+                    "events": camp_evs, "executions": cexecs,
+                    "positions": cpos, "wake_rules": [], "blind_spec": cf_bs,
                 })
+                pub_meta = {k: v for k, v in cmeta.items() if k != "blind_spec"}
+                if mask_dates:
+                    pub_meta["title"] = str((sel_win_obj or {}).get("display_title") or _CAMP.build_active_blind_masker(cmeta, names)["seal_title"](pub_meta.get("title")))
+                    pub_meta["start_date"] = ""
+                    pub_meta["end_date"] = ""
                 leaderboard.append({
                     "slot_idx": idx, "agent_id": aid, "name": aname, "status": s.get("status"),
                     "theme_color": s.get("theme_color"), "theme_color_label": s.get("theme_color_label"),
@@ -439,7 +328,7 @@ def build_derby_dashboard(
                     "win_rate_pct": cmeta["win_rate_pct"], "trade_count": cmeta["trade_count"],
                     "position_count": len(cpos), "positions": cpos,
                     "discipline_1r_rate_pct": disc_sum.get("discipline_1r_rate_pct"),
-                    "risk_contract": rc, "active_replay": act_rep, "campaign_meta": cmeta, "career": career_by_seat.get(aid),
+                    "risk_contract": rc, "active_replay": act_rep, "campaign_meta": pub_meta, "career": career_by_seat.get(aid),
                 })
             else:
                 leaderboard.append({
@@ -453,10 +342,10 @@ def build_derby_dashboard(
                     "risk_contract": rc, "active_replay": act_rep, "campaign_meta": None, "career": career_by_seat.get(aid),
                 })
 
-    track = _align_multi_track(ctx, track_inputs)
+    track = _align_multi_track(ctx, track_inputs, mask_dates=mask_dates)
     sh_latest = track.get("sh_latest_pct")
     leaderboard.sort(
-        key=lambda r: (1 if r.get("return_pct") is not None else 0, float(r.get("return_pct") or -9999.0)),
+        key=lambda r: (1 if r.get("return_pct") is not None else 0, float(r["return_pct"]) if r.get("return_pct") is not None else -9999.0),
         reverse=True,
     )
     for rank_idx, row in enumerate(leaderboard, start=1):
@@ -469,13 +358,40 @@ def build_derby_dashboard(
     crossfire = _CF.detect_crossfire_alerts(
         ctx, cf_bundles, scope=eff_scope, stock_names=names, ref_end_date=ref_end_d8,
     )
+    if mask_dates and isinstance(crossfire.get("items"), list):
+        if sealed_random:
+            win_entries = (campaigns_by_win.get(sel_win) or {}) if sel_win else {}
+            first_bs = next((t[1].get("blind_spec") for t in win_entries.values() if isinstance(t[1].get("blind_spec"), dict)), None)
+            rc_all = [p.get("ts_code") for r in leaderboard for p in (r.get("positions") or []) if isinstance(p, dict)]
+            rc_all.extend(it.get("ts_code") for it in crossfire["items"] if isinstance(it, dict))
+            masker = _CAMP.build_active_blind_masker({"blind_spec": first_bs, "is_random_dungeon": True}, names, raw_codes=rc_all)
+            ac, scrub = masker["alias_code"], masker["scrub_text"]
+            for r in leaderboard:
+                r["positions"] = [{**p, "ts_code": ac(p.get("ts_code")), "name": ac(p.get("ts_code"))} for p in (r.get("positions") or []) if isinstance(p, dict)]
+        else:
+            ac, scrub = None, lambda x: _CAMP._REGIME_LEAK_RE.sub("盲测保密", _CAMP._DATE_LEAK_RE.sub("盲测日", str(x or "")))
+        for idx_cf, it in enumerate(crossfire["items"]):
+            if ac is not None:
+                al = ac(it.get("ts_code"))
+                it["id"] = f"{it.get('category') or 'cf'}|{al}|{idx_cf:03d}"
+                it["ts_code"], it["stock_name"] = al, al
+            it["trade_date"] = "盲测推演中"
+            it["sort_key"] = f"sealed_{idx_cf:03d}"
+            it["verdict"] = scrub(it.get("verdict"))
+            for sd_it in (it.get("sides") or []):
+                if isinstance(sd_it, dict):
+                    sd_it["reason"] = scrub(sd_it.get("reason"))
     diversity = _build_diversity_audit(leaderboard)
 
     return {
         "scope": eff_scope,
+        "agent_filter": ana["agent_filter"],
         "seat_count": len(seats),
         "selected_window": sel_win,
+        "selected_window_meta": sel_win_obj,
         "campaign_windows": campaign_windows,
+        "active_campaigns": ana["active_campaigns"],
+        "progression": ana["progression"],
         "track": track,
         "leaderboard": leaderboard,
         "diversity": diversity,
@@ -500,10 +416,10 @@ def build_batch_campaign_prompts(
         raise ValueError("当前尚未招募任何席位，请先招募席位")
 
     req_ids = [str(x).strip().lower() for x in (params.get("agent_ids") or []) if str(x).strip()]
-    if req_ids:
-        target_seats = [s for s in all_seats if s["agent_id"] in req_ids]
-    else:
-        target_seats = [s for s in all_seats if str(s.get("status") or "") != "PAUSED"] or all_seats
+    target_seats = (
+        [s for s in all_seats if s["agent_id"] in req_ids] if req_ids
+        else ([s for s in all_seats if str(s.get("status") or "") != "PAUSED"] or all_seats)
+    )
     if not target_seats:
         raise ValueError("未找到匹配的参赛席位")
 
@@ -529,43 +445,30 @@ def build_batch_campaign_prompts(
             "cohort_id": cohort_id,
         })
         prompt = _CAMP.render_campaign_exam_prompt(
-            s,
-            preset_id=preset_id,
-            start_date=start_date,
-            campaign_days=campaign_days,
-            initial_cash=initial_cash,
-            blind_mode=blind_mode,
-            title=default_title,
-            mcp_port=mcp_port,
+            s, preset_id=preset_id, start_date=start_date, campaign_days=campaign_days,
+            initial_cash=initial_cash, blind_mode=blind_mode, title=default_title, mcp_port=mcp_port,
         )
         if notify_inbox:
             mode_cn = "盲测" if blind_mode else "明牌"
             store.dispatch_campaign_notice(
-                aid,
-                f"全景模拟战役开考：{default_title}（{mode_cn}，{campaign_days}日，共{len(target_seats)}宠）",
-                prompt,
+                aid, f"全景模拟战役开考：{default_title}（{mode_cn}，{campaign_days}日，共{len(target_seats)}宠）", prompt,
             )
         wake_info = (
             _COMP.enqueue_campaign_wake(store, s, exam_prompt=prompt, title=default_title, blind_mode=blind_mode, campaign_days=campaign_days)
             if auto_wake else {"auto_wake": False, "wake_status": "MANUAL_COPY", "wake_label": "📋 手动复制开考指令", "req_id": ""}
         )
         items.append({
-            "agent_id": aid,
-            "name": str(s.get("name") or aid),
-            "status": str(s.get("status") or ""),
-            "chibi_skin": str(s.get("chibi_skin") or ""),
-            "theme_color": str(s.get("theme_color") or ""),
-            "ticket_id": tk["ticket_id"],
-            "cursor_seq": tk["cursor_seq"],
-            "notified_inbox": notify_inbox,
-            "needs_manual_copy": not bool(wake_info.get("auto_wake")),
-            "exam_prompt": prompt,
-            **wake_info,
+            "agent_id": aid, "name": str(s.get("name") or aid), "status": str(s.get("status") or ""),
+            "chibi_skin": str(s.get("chibi_skin") or ""), "theme_color": str(s.get("theme_color") or ""),
+            "ticket_id": tk["ticket_id"], "cursor_seq": tk["cursor_seq"],
+            "notified_inbox": notify_inbox, "needs_manual_copy": not bool(wake_info.get("auto_wake")),
+            "exam_prompt": prompt, **wake_info,
         })
 
     return {
         "count": len(items),
         "auto_woken_count": sum(1 for x in items if x.get("auto_wake")),
+        "cohort_id": cohort_id,
         "blind_mode": blind_mode,
         "campaign_days": campaign_days,
         "title": title or preset_id or start_date,

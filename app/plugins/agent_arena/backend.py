@@ -28,6 +28,7 @@ _INV = load_sibling_module(__file__, __package__ or "", "agent_arena", "invites"
 _CDET = load_sibling_module(__file__, __package__ or "", "agent_arena", "campaign_detail")
 _EVO = load_sibling_module(__file__, __package__ or "", "agent_arena", "evolution")
 _PNOTE = load_sibling_module(__file__, __package__ or "", "agent_arena", "pending_note")
+_RDUN = load_sibling_module(__file__, __package__ or "", "agent_arena", "random_dungeon")
 
 
 class CreateSeatBody(BaseModel):
@@ -184,7 +185,7 @@ def register(ctx: Any, *, sim_base_dir: Optional[Path] = None) -> APIRouter:
         camp_ov = _CAMP.build_replay_overview(store, ctx, seat, sim_base_dir=sim_base_dir, stock_names=names)
         act_c = camp_ov.get("active")
         active_replay_brief = (
-            {k: act_c.get(k) for k in ("replay_uid", "name", "blind_mode", "day_index", "campaign_days", "trade_date", "sim_time", "phase_label", "equity", "return_pct")}
+            {k: act_c.get(k) for k in ("replay_uid", "name", "blind_mode", "is_random_dungeon", "day_index", "campaign_days", "trade_date", "sim_time", "phase_label", "equity", "return_pct")}
             if isinstance(act_c, dict) else None
         )
 
@@ -459,10 +460,15 @@ def register(ctx: Any, *, sim_base_dir: Optional[Path] = None) -> APIRouter:
             raise
 
     @router.get("/derby")
-    def get_derby(scope: str = Query(default="live"), window_key: str = Query(default="")) -> dict[str, Any]:
+    def get_derby(
+        scope: str = Query(default="live"), window_key: str = Query(default=""), agent_filter: str = Query(default="all"),
+    ) -> dict[str, Any]:
         try:
             names = _ALPHA.load_stock_names(ctx)
-            data = _DERBY.build_derby_dashboard(ctx, store, scope=scope, window_key=window_key, sim_base_dir=sim_base_dir, stock_names=names)
+            data = _DERBY.build_derby_dashboard(
+                ctx, store, scope=scope, window_key=window_key, agent_filter=agent_filter,
+                sim_base_dir=sim_base_dir, stock_names=names,
+            )
             return {"ok": True, **data}
         except Exception as exc:  # noqa: BLE001
             _handle_err(exc)
@@ -544,4 +550,5 @@ def register(ctx: Any, *, sim_base_dir: Optional[Path] = None) -> APIRouter:
     _CDET.register_campaign_detail_routes(router, ctx, store, sim_base_dir=sim_base_dir)
     _EVO.register_evolution_routes(router, ctx, store, sim_base_dir=sim_base_dir)
     _PNOTE.register_pending_note_routes(router, store)
+    _RDUN.register_random_dungeon_routes(router, ctx, store, mcp_port=mcp_port)
     return router

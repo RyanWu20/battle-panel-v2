@@ -1,7 +1,7 @@
 // app/plugins/agent_arena/frontend/homework.js · 「💬 盘中捎话与交易互动」：单槽捎句话、选股超额对照与鱼干/木鱼纯主人解压小印章
 import { esc, fmtNum, pct, clsSign } from '../../../web/shared/format.js';
-import { groupByStock, fmtStockLabel } from './funnel.js?v=0.9.2';
-import { renderNoteBar, renderPendingNoteMeta } from './note_bar.js?v=0.9.2';
+import { groupByStock, fmtStockLabel } from './funnel.js?v=0.9.3';
+import { renderNoteBar, renderPendingNoteMeta } from './note_bar.js?v=0.9.3';
 
 export const WOODFISH_ICON_SVG = '<svg class="aa-wf-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 14.5c0-4.6 3.5-8 8.3-8 4.4 0 7.7 3 7.7 7.1 0 3.4-2.8 5.9-7.4 5.9H9.5c-2.9 0-5-2-5-5z" fill="currentColor" fill-opacity="0.16"/><path d="M13.5 13.8h6.7"/><circle cx="13.0" cy="13.8" r="1.1" fill="currentColor" stroke="none"/><path d="M4.0 4.6l5.2 2.4"/><circle cx="9.6" cy="7.2" r="1.45" fill="currentColor" stroke="none"/></svg>';
 

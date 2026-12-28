@@ -1,7 +1,7 @@
 // app/plugins/agent_arena/frontend/spectate_slot_cards.js · 右上角按宠固定一席播报卡（同单合并、关键交易防顶、折叠近期动态、增量 DOM 防闪烁）
 import { esc } from '../../../web/shared/format.js';
-import { renderPetAvatarImg, resolveChibiSkinId } from './companion_sprites.js?v=0.9.2';
-import { bubbleKey, filterBubblesByScope, isKeyTradeBubble } from './spectate_multi_bubbles.js?v=0.9.2';
+import { renderPetAvatarImg, resolveChibiSkinId } from './companion_sprites.js?v=0.9.3';
+import { bubbleKey, filterBubblesByScope, isKeyTradeBubble } from './spectate_multi_bubbles.js?v=0.9.3';
 
 export const SYSTEM_SLOT_PREFIX = '__sys__:';
 export const MAX_SLOT_CARDS = 8;

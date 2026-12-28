@@ -2,36 +2,19 @@
 """tools/agent_arena/wake_loop.py · 外置独立盘中哨兵 --loop 调度器（零常驻系统服务，前台运行）。"""
 from __future__ import annotations
 
-import argparse
-import copy
-import datetime as _dt
-import json
-import logging
-import subprocess
-import sys
-import time
+import argparse, copy, datetime as _dt, json, logging, subprocess, sys, time
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
-
 import httpx
-
 from tools.agent_arena.auction_ops import evaluate_sector_move_rule, evaluate_stock_wake_rule
 from tools.agent_arena.auth import ArenaError, TokenRedactingFilter
 from tools.agent_arena.hana_wake import deliver_bound_session_wake
 from tools.agent_arena.nightly_review import is_evening_pulse_window, run_evening_reviews, update_wake_state_atomic
 from tools.agent_arena.panel_client import DEFAULT_PANEL_URL, PanelClient, normalize_ts_code
-from tools.agent_arena.pending_note_ops import (
-    ack_pending_note,
-    claim_pending_note,
-    collect_wake_focus_codes,
-    extract_wake_attach_extras,
-    has_active_replay_campaign,
-)
+from tools.agent_arena.pending_note_ops import ack_pending_note, claim_pending_note, collect_wake_focus_codes, extract_wake_attach_extras, has_active_replay_campaign
 from tools.agent_arena.skill_sync import prepare_seat_skill_before_wake
-from tools.agent_arena.storage import (
-    ArenaStorage, TZ_SH, atomic_write_json, exclusive_lock, now_sh, read_json_safe, redact_tokens,
-)
+from tools.agent_arena.storage import ArenaStorage, TZ_SH, atomic_write_json, exclusive_lock, now_sh, read_json_safe, redact_tokens
 from tools.agent_arena.style_profiles import MIN_GLOBAL_COOLDOWN_MIN
 from tools.agent_arena.trade_calendar import is_trading_day as _is_trading_day
 from tools.agent_arena.wake_context_pack import (

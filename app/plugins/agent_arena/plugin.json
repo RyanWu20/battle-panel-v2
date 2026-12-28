@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "agent_arena",
   "name": "AI伙伴管理台",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "min_core_version": "0.5.0",
   "enabled": true,
   "kind": "domain",
@@ -25,7 +25,8 @@
     ]
   },
   "data": {
-    "read": ["track_pool.db"],
+    "read": ["track_pool.db", "amv_board.db"],
+    "parquet": ["tdx_5m", "tdx_1m"],
     "panel": ["amv_regime_latest", "panic_breadth"],
     "json": ["stock_names"],
     "lib": [],

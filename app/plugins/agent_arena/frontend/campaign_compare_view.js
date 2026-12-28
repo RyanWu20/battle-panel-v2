@@ -1,8 +1,8 @@
 // app/plugins/agent_arena/frontend/campaign_compare_view.js · 同场多宠横向对比视图（同轴净值赛马 + 核心指标对照表 + 联合交锋时间轴）
 import { esc, fmtNum, pct, clsSign } from '../../../web/shared/format.js';
-import { renderPetAvatarImg, resolveChibiSkinId } from './companion_sprites.js?v=0.9.2';
-import { seatSwatchClass } from './derby_chart.js?v=0.9.2';
-import { THEME_COLOR_META, THEME_COLOR_ORDER, labelOfThemeColor, resolveThemeColorId, themeColorClass } from './pixel_avatar.js?v=0.9.2';
+import { renderPetAvatarImg, resolveChibiSkinId } from './companion_sprites.js?v=0.9.3';
+import { seatSwatchClass } from './derby_chart.js?v=0.9.3';
+import { THEME_COLOR_META, THEME_COLOR_ORDER, labelOfThemeColor, resolveThemeColorId, themeColorClass } from './pixel_avatar.js?v=0.9.3';
 
 function normSortKey(pt) {
   const sk = String(pt?.sort_key || '').trim();

@@ -128,17 +128,21 @@ def test_live_derby_track_risk_divergence_and_four_crossfires(tmp_path: Path) ->
     # 1) 反手对狙：20261210 alpha 买 600519.SH @ 100，beta 卖 600519.SH @ 100（后续涨至 110，买方胜 +10%）
     # 2) 弃子打脸：20261214 beta 买 000001.SZ 时淘汰 300308.SZ，alpha 却重仓买 300308.SZ @ 400（后续涨至 440，买方打脸 +10%）
     store.append_event(s_alpha, "ORDER_SUBMIT", {"ts_code": "600519.SH", "side": "BUY", "price": 100.0, "stop_loss_1r": 94.0, "thesis": "放量企稳反转"}, trade_date="20261210", sim_time="10:05:00")
+    store.append_event(s_alpha, "ORDER_FILL", {"ts_code": "600519.SH", "side": "BUY", "execution": {"ts_code": "600519.SH", "side": "BUY", "qty": 100, "price": 100.0}}, trade_date="20261210", sim_time="10:05:00")
     store.append_event(s_beta, "ORDER_SUBMIT", {"ts_code": "600519.SH", "side": "SELL", "price": 100.0, "thesis": "触及估值上沿止盈"}, trade_date="20261210", sim_time="10:12:00")
+    store.append_event(s_beta, "ORDER_FILL", {"ts_code": "600519.SH", "side": "SELL", "execution": {"ts_code": "600519.SH", "side": "SELL", "qty": 100, "price": 100.0}}, trade_date="20261210", sim_time="10:12:00")
     store.append_event(s_beta, "ORDER_SUBMIT", {
         "ts_code": "000001.SZ", "side": "BUY", "price": 10.0, "stop_loss_1r": 9.1,
         "thesis": "低市净率安全垫",
         "rejected_candidates": [{"ts_code": "300308.SZ", "reason": "短期涨幅过大怕追高站岗"}],
     }, trade_date="20261214", sim_time="09:45:00")
+    store.append_event(s_beta, "ORDER_FILL", {"ts_code": "000001.SZ", "side": "BUY", "execution": {"ts_code": "000001.SZ", "side": "BUY", "qty": 1000, "price": 10.0}}, trade_date="20261214", sim_time="09:45:00")
     store.append_event(s_alpha, "ORDER_SUBMIT", {
         "ts_code": "300308.SZ", "side": "BUY", "price": 400.0, "stop_loss_1r": 376.0,
         "thesis": "算力主线核心龙头分歧转一致",
         "rejected_candidates": [{"ts_code": "300750.SZ", "reason": "弹性不及算力前排"}],
     }, trade_date="20261214", sim_time="10:00:00")
+    store.append_event(s_alpha, "ORDER_FILL", {"ts_code": "300308.SZ", "side": "BUY", "execution": {"ts_code": "300308.SZ", "side": "BUY", "qty": 100, "price": 400.0}}, trade_date="20261214", sim_time="10:00:00")
 
     r_state = client.get("/api/p/agent_arena/state")
     assert r_state.status_code == 200
@@ -234,6 +238,7 @@ def test_campaign_derby_blind_translation_batch_prompts_and_peer_replays(tmp_pat
     s1, s2 = store.get_seat("pet_one"), store.get_seat("pet_two")
     assert s1 and s2
     store.append_event(s1, "ORDER_SUBMIT", {"ts_code": "300308.SZ", "side": "BUY", "price": 200.0, "thesis": "确认 STK-A 率先反核领涨"}, mode="replay_campaign", sim_uid=uid1, trade_date="20251120", sim_time="09:45:00")
+    store.append_event(s1, "ORDER_FILL", {"ts_code": "300308.SZ", "side": "BUY", "execution": {"ts_code": "300308.SZ", "side": "BUY", "qty": 200, "price": 200.0}}, mode="replay_campaign", sim_uid=uid1, trade_date="20251120", sim_time="09:45:00")
     store.append_event(s2, "CANDIDATE_REJECT", {"ts_code": "300308.SZ", "reason": "担心 STK-Z 冲高回落先放弃"}, mode="replay_campaign", sim_uid=uid2, trade_date="20251120", sim_time="09:40:00")
 
     # 3. 验证同题战役擂台：自动归入 20251120 窗口 + 同质化风控预警 + 跨随机盲测罩识别弃子打脸并同声传译真实股名

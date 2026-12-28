@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -11,50 +12,19 @@ from app.shared.plugin_kit import load_sibling_module
 
 _SEAT_PATHS = load_sibling_module(__file__, __package__ or "", "agent_arena", "seat_paths")
 
-PHASE_LABELS: dict[str, str] = {
-    "premarket": "盘前晨读",
-    "open_auction": "集合竞价",
-    "intraday": "盘中推演",
-    "closed": "已收盘",
-    "revealed": "已破壁揭晓",
-}
-
+PHASE_LABELS: dict[str, str] = {"premarket": "盘前晨读", "open_auction": "集合竞价", "intraday": "盘中推演", "closed": "已收盘", "revealed": "已破壁揭晓"}
 BP_KIND_LABELS: dict[str, str] = {
-    "impulse": "盘中脉冲",
-    "limit_up": "触及涨停",
-    "seal_break": "涨停炸板",
-    "limit_down": "触及跌停",
-    "cond_trigger": "条件单触发",
-    "cond_executed": "条件单成交",
-    "cond_pending": "条件单挂单",
-    "pending_filled": "挂单成交",
-    "alert_hit": "预警命中",
-    "news": "快讯断点",
+    "impulse": "盘中脉冲", "limit_up": "触及涨停", "seal_break": "涨停炸板", "limit_down": "触及跌停", "cond_trigger": "条件单触发",
+    "cond_executed": "条件单成交", "cond_pending": "条件单挂单", "pending_filled": "挂单成交", "alert_hit": "预警命中", "news": "快讯断点",
 }
-
 TOOL_LABELS: dict[str, str] = {
-    "replay_start": "开启全景战役",
-    "replay_step": "推演时间步进",
-    "replay_jump_anomaly": "跳转盘中异动",
-    "replay_reveal": "收盘破壁揭晓",
-    "replay_next_day": "推进下一交易日",
-    "replay_stop": "结束归档战役",
-    "get_market_overview": "大盘环境体检",
-    "get_sector_leaders": "板块主线扫描",
-    "get_stock_brief": "个股全景侦查",
-    "compare_stocks": "候选股横向对比",
-    "get_news_brief": "关联快讯排查",
-    "get_account_state": "账户持仓核查",
+    "replay_start": "开启全景战役", "replay_step": "推演时间步进", "replay_jump_anomaly": "跳转盘中异动", "replay_reveal": "收盘破壁揭晓",
+    "replay_next_day": "推进下一交易日", "replay_stop": "结束归档战役", "get_market_overview": "大盘环境体检", "get_sector_leaders": "板块主线扫描",
+    "get_stock_brief": "个股全景侦查", "compare_stocks": "候选股横向对比", "get_news_brief": "关联快讯排查", "get_account_state": "账户持仓核查",
 }
-
 DOJO_SCENARIO_LABELS: dict[str, str] = {
-    "mainline_seat": "主线卡位赛",
-    "high_fade": "高位退潮逃生",
-    "mistake_retest": "错题重考",
-    "random_blind": "随机双盲快测",
-    "ice_rebound": "冰点情绪修复",
-    "mainline_divergence": "主线分歧博弈",
-    "trend_hold": "趋势持仓考验",
+    "mainline_seat": "主线卡位赛", "high_fade": "高位退潮逃生", "mistake_retest": "错题重考", "random_blind": "随机双盲快测",
+    "ice_rebound": "冰点情绪修复", "mainline_divergence": "主线分歧博弈", "trend_hold": "趋势持仓考验",
 }
 
 
@@ -122,6 +92,140 @@ def _name_of(code: str, stock_names: dict[str, str]) -> str:
     if not code:
         return ""
     return stock_names.get(code) or stock_names.get(code.split(".")[0]) or code
+
+
+_DATE_LEAK_RE = re.compile(r"\b20\d{2}(?:[-/.]\d{2}[-/.]\d{2}|\d{4})\b")
+_REGIME_LEAK_RE = re.compile(r"(顺风主升|震荡轮动|急跌逆风|冰点修复)")
+_RND_CODE_RE = re.compile(r"#(\d{4})\b")
+
+
+def _d8_norm(raw: Any) -> str:
+    s = "".join(ch for ch in str(raw or "") if ch.isdigit())
+    return s[:8] if (len(s) >= 8 and s[:2] == "20") else ""
+
+
+def build_active_blind_masker(
+    rec: dict[str, Any] | None,
+    stock_names: dict[str, str] | None,
+    *,
+    raw_dates: list[Any] | None = None,
+    raw_codes: list[Any] | None = None,
+    extra_names: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """为进行中（未完赛）盲测战役构建确定性日期/股票代码/简称/体制标签脱敏器。"""
+    rec_d = rec if isinstance(rec, dict) else {}
+    bs = rec_d.get("blind_spec") if isinstance(rec_d.get("blind_spec"), dict) else {}
+    names_map = dict(stock_names or {})
+    for src_n in (bs.get("code_to_name"), extra_names):
+        if isinstance(src_n, dict):
+            for k, v in src_n.items():
+                if k and v:
+                    names_map[str(k).strip().upper()] = str(v)
+
+    d2a: dict[str, str] = {}
+    for src_d in (bs.get("date_to_alias"), bs.get("date_map")):
+        if isinstance(src_d, dict):
+            for k, v in src_d.items():
+                dk = _d8_norm(k)
+                if dk and v:
+                    d2a[dk] = str(v)
+    next_day_seq = 1
+    used_days = {v.upper() for v in d2a.values()}
+    for d in sorted({x for x in (_d8_norm(r) for r in (raw_dates or [])) if x}):
+        if d not in d2a:
+            while f"DAY-{next_day_seq:03d}" in used_days:
+                next_day_seq += 1
+            d2a[d] = f"Day-{next_day_seq:03d}"
+            used_days.add(f"DAY-{next_day_seq:03d}")
+            next_day_seq += 1
+
+    c2a: dict[str, str] = {}
+    if isinstance(bs.get("code_to_alias"), dict):
+        for k, v in bs["code_to_alias"].items():
+            if k and v:
+                c2a[str(k).strip().upper()] = str(v).strip().upper()
+    if isinstance(bs.get("alias_to_code"), dict):
+        for al, cd in bs["alias_to_code"].items():
+            if al and cd:
+                c2a.setdefault(str(cd).strip().upper(), str(al).strip().upper())
+    next_code_seq = 1
+    used_codes = set(c2a.values())
+
+    def alias_code(raw_code: Any) -> str:
+        nonlocal next_code_seq
+        c = str(raw_code or "").strip().upper()
+        if not c or c.startswith("STK-"):
+            return c
+        if c not in c2a:
+            while f"STK-{next_code_seq:03d}" in used_codes:
+                next_code_seq += 1
+            al = f"STK-{next_code_seq:03d}"
+            c2a[c] = al
+            used_codes.add(al)
+            next_code_seq += 1
+        return c2a[c]
+
+    for rc in (raw_codes or []):
+        alias_code(rc)
+
+    def alias_day(raw_d: Any, fallback_idx: int | None = None) -> str:
+        s = str(raw_d or "").strip()
+        if s.upper().startswith(("DAY-", "PRE-")):
+            return s
+        dk = _d8_norm(s)
+        if dk:
+            if dk not in d2a:
+                idx = fallback_idx if (fallback_idx and fallback_idx > 0) else (len(d2a) + 1)
+                d2a[dk] = f"Day-{int(idx):03d}"
+            return d2a[dk]
+        return f"Day-{int(fallback_idx):03d}" if (fallback_idx and fallback_idx > 0) else "盲测日"
+
+    def scrub_text(raw_txt: Any) -> str:
+        txt = str(raw_txt or "")
+        if not txt:
+            return ""
+        for real_c, al in sorted(c2a.items(), key=lambda kv: -len(kv[0])):
+            nm = _name_of(real_c, names_map)
+            if nm and nm != real_c and len(nm) >= 2:
+                txt = txt.replace(nm, al)
+            txt = txt.replace(real_c, al)
+            c6 = real_c.split(".")[0]
+            if len(c6) == 6 and c6.isdigit():
+                txt = re.sub(rf"\b{re.escape(c6)}\b", al, txt)
+        txt = _DATE_LEAK_RE.sub(lambda m: d2a.get(_d8_norm(m.group(0)), "盲测日"), txt)
+        for dk, dal in d2a.items():
+            md = f"{dk[4:6]}-{dk[6:8]}"
+            txt = re.sub(rf"(?<![\d-]){re.escape(md)}(?![\d-])", dal, txt)
+        return _REGIME_LEAK_RE.sub("盲测保密", txt)
+
+    def seal_title(raw_title: Any) -> str:
+        t = str(raw_title or "").strip()
+        is_rand = bool(rec_d.get("is_random_dungeon") or str(rec_d.get("preset_id") or "").startswith("rnd_") or "随机" in t)
+        if is_rand:
+            m = _RND_CODE_RE.search(t)
+            code4 = str(rec_d.get("dungeon_code") or (m.group(1) if m else "")).strip()
+            return f"神秘随机副本 #{code4}" if code4 else "神秘随机副本（盲测中）"
+        return scrub_text(t) or "全景模拟战役（盲测中）"
+
+    return {"alias_code": alias_code, "alias_day": alias_day, "scrub_text": scrub_text, "seal_title": seal_title}
+
+
+def is_cohort_still_active(store: Any, self_aid: str, rec: dict[str, Any] | None) -> bool:
+    """检查同 cohort_id 下是否仍有任何参战席位处于 ACTIVE 未完赛态（不受 include_siblings=0 影响）。"""
+    cid = str((rec or {}).get("cohort_id") or "").strip()
+    if not cid or not hasattr(store, "list_seats"):
+        return False
+    for s in store.list_seats():
+        said = str(s.get("agent_id") or "")
+        if not said or said == self_aid:
+            continue
+        pmap = store.load_replay_campaigns(said).get("campaigns") or {}
+        act_u = str(s.get("active_replay_uid") or "").strip()
+        for uid_k, crec in pmap.items():
+            if isinstance(crec, dict) and str(crec.get("cohort_id") or "").strip() == cid:
+                if str(crec.get("status") or ("ACTIVE" if uid_k == act_u else "FINISHED")).upper() == "ACTIVE":
+                    return True
+    return False
 
 
 def _format_timeline_row(ev: dict[str, Any], stock_names: dict[str, str]) -> dict[str, Any]:
@@ -229,52 +333,66 @@ def _build_active_detail(
 
     bps_raw = list(rm.get("breakpoints") or [])
     breakpoints = [
-        {
-            "time": str(b.get("time") or str(b.get("at") or "")[:5]),
-            "kind_label": BP_KIND_LABELS.get(str(b.get("kind") or ""), "盘中事件"),
-            "ts_code": str(b.get("ts_code") or ""),
-            "name": str(b.get("name") or _name_of(str(b.get("ts_code") or ""), stock_names)),
-            "detail": str(b.get("detail") or ""),
-        }
-        for b in reversed(bps_raw[-14:])
-        if isinstance(b, dict)
+        {"time": str(b.get("time") or str(b.get("at") or "")[:5]), "kind_label": BP_KIND_LABELS.get(str(b.get("kind") or ""), "盘中事件"), "ts_code": str(b.get("ts_code") or ""), "name": str(b.get("name") or _name_of(str(b.get("ts_code") or ""), stock_names)), "detail": str(b.get("detail") or "")}
+        for b in reversed(bps_raw[-14:]) if isinstance(b, dict)
     ]
-
     camp_evs = [e for e in events if str(e.get("mode") or "") == "replay_campaign" and str(e.get("sim_uid") or "") == uid]
     timeline = [_format_timeline_row(e, stock_names) for e in reversed(camp_evs[-28:])]
+    day_idx = int(rm.get("day_index") or rec.get("day_index") or 1)
+    raw_title = str(st.get("name") or rec.get("name") or "全景模拟战役")
+    is_rand = bool(rec.get("is_random_dungeon") or str(rec.get("preset_id") or "").startswith("rnd_") or "随机" in raw_title)
+    day_hist = [
+        {"day_index": int(d.get("day_index") or 1), "trade_date": _fmt_d8(d.get("trade_date")), "end_equity": _sf(d.get("end_equity")), "revealed": bool(d.get("revealed"))}
+        for d in (rm.get("day_history") or []) if isinstance(d, dict)
+    ]
+    day_reps = [dict(r) for r in (rec.get("day_reports") or []) if isinstance(r, dict)]
+
+    if blind_mode:
+        extra_n = {str(p["ts_code"]).upper(): str(p["name"]) for p in positions if p.get("ts_code") and p.get("name")}
+        for b in breakpoints:
+            if b.get("ts_code") and b.get("name"):
+                extra_n[str(b["ts_code"]).upper()] = str(b["name"])
+        masker = build_active_blind_masker(
+            rec, stock_names,
+            raw_dates=[rm.get("start_date"), rec.get("start_date"), st.get("trade_date"), rec.get("trade_date")]
+            + [d.get("trade_date") for d in day_hist] + [r.get("trade_date") for r in day_reps]
+            + [e.get("trade_date") for e in camp_evs[-28:]],
+            raw_codes=[p.get("ts_code") for p in positions] + [b.get("ts_code") for b in breakpoints]
+            + [t.get("ts_code") for t in timeline],
+            extra_names=extra_n,
+        )
+        ac, ad, scrub = masker["alias_code"], masker["alias_day"], masker["scrub_text"]
+        for p in positions:
+            al = ac(p.get("ts_code"))
+            p["ts_code"], p["name"], p["blind_alias"] = al, al, al
+        for b in breakpoints:
+            al = ac(b.get("ts_code"))
+            b["ts_code"], b["name"], b["detail"] = al, al, scrub(b.get("detail"))
+        for row_t, ev_t in zip(timeline, reversed(camp_evs[-28:])):
+            al = ac(row_t.get("ts_code"))
+            tm_s = str(ev_t.get("sim_time") or "")[:5]
+            row_t["at"] = f"{ad(ev_t.get('trade_date'), day_idx)} {tm_s}".strip()
+            row_t["ts_code"], row_t["name"], row_t["detail"] = al, al, scrub(row_t.get("detail"))
+        for d in day_hist:
+            d["trade_date"] = ad(d.get("trade_date"), d.get("day_index"))
+        for idx_r, r in enumerate(day_reps):
+            r["trade_date"] = ad(r.get("trade_date"), int(r.get("day_index") or (idx_r + 1)))
+        disp_name = masker["seal_title"](raw_title)
+        disp_start = ""
+        disp_td = ad(st.get("trade_date") or rec.get("trade_date"), day_idx)
+    else:
+        disp_name = raw_title
+        disp_start = _fmt_d8(rm.get("start_date") or rec.get("start_date"))
+        disp_td = _fmt_d8(st.get("trade_date") or rec.get("trade_date"))
 
     return {
-        "replay_uid": uid,
-        "name": str(st.get("name") or rec.get("name") or "全景模拟战役"),
-        "blind_mode": blind_mode,
-        "status": "ACTIVE",
-        "start_date": _fmt_d8(rm.get("start_date") or rec.get("start_date")),
-        "trade_date": _fmt_d8(st.get("trade_date") or rec.get("trade_date")),
-        "sim_time": sim_time[:5],
-        "day_index": int(rm.get("day_index") or rec.get("day_index") or 1),
+        "replay_uid": uid, "name": disp_name, "blind_mode": blind_mode, "is_random_dungeon": is_rand, "status": "ACTIVE",
+        "start_date": disp_start, "trade_date": disp_td, "sim_time": sim_time[:5], "day_index": day_idx,
         "campaign_days": int(rm.get("campaign_days") or rec.get("campaign_days") or 5),
-        "phase": phase,
-        "phase_label": PHASE_LABELS.get(phase, "推演中"),
-        "initial_cash": round(init_cash, 2),
-        "equity": equity,
-        "cash": round(cash or 0.0, 2),
-        "market_value": round(pos_mv, 2),
-        "return_pct": ret_pct,
-        "day_pnl_pct": day_pnl_pct,
-        "positions": positions,
-        "breakpoints": breakpoints,
-        "timeline": timeline,
-        "day_history": [
-            {
-                "day_index": int(d.get("day_index") or 1),
-                "trade_date": _fmt_d8(d.get("trade_date")),
-                "end_equity": _sf(d.get("end_equity")),
-                "revealed": bool(d.get("revealed")),
-            }
-            for d in (rm.get("day_history") or [])
-            if isinstance(d, dict)
-        ],
-        "day_reports": list(rec.get("day_reports") or []),
+        "phase": phase, "phase_label": PHASE_LABELS.get(phase, "推演中"),
+        "initial_cash": round(init_cash, 2), "equity": equity, "cash": round(cash or 0.0, 2), "market_value": round(pos_mv, 2),
+        "return_pct": ret_pct, "day_pnl_pct": day_pnl_pct,
+        "positions": positions, "breakpoints": breakpoints, "timeline": timeline, "day_history": day_hist, "day_reports": day_reps,
     }
 
 
@@ -346,28 +464,24 @@ def build_replay_overview(
             pf_val = round(min(3.0, gp / gl), 2) if gl > 1e-9 else (3.0 if gp > 0 else None)
 
         status_raw = str(rec.get("status") or "FINISHED").upper()
+        is_blind_h = bool(rec.get("blind_mode"))
+        sealed_h = is_blind_h and (status_raw == "ACTIVE" or is_cohort_still_active(store, aid, rec))
+        h_title = build_active_blind_masker(rec, names)["seal_title"](rec.get("name") or st.get("name") or "历史全景战役") if sealed_h else str(rec.get("name") or st.get("name") or "历史全景战役")
         history.append({
-            "replay_uid": uid,
-            "name": str(rec.get("name") or st.get("name") or "历史全景战役"),
-            "blind_mode": bool(rec.get("blind_mode")),
-            "start_date": _fmt_d8(rec.get("start_date") or rm.get("start_date")),
-            "end_date": _fmt_d8(fs.get("end_date") or st.get("trade_date") or rec.get("trade_date")),
+            "replay_uid": uid, "name": h_title, "blind_mode": is_blind_h,
+            "start_date": "" if sealed_h else _fmt_d8(rec.get("start_date") or rm.get("start_date")),
+            "end_date": "" if sealed_h else _fmt_d8(fs.get("end_date") or st.get("trade_date") or rec.get("trade_date")),
             "days_completed": int(fs.get("days_completed") or rm.get("day_index") or rec.get("day_index") or 1),
             "campaign_days": int(rec.get("campaign_days") or rm.get("campaign_days") or 5),
-            "initial_cash": round(init_cash, 2),
-            "final_equity": round(final_eq, 2),
-            "return_pct": ret_pct,
-            "max_drawdown_pct": mdd,
-            "win_rate": _sf(fs.get("win_rate")),
-            "profit_factor": pf_val,
-            "discipline_1r_rate_pct": c_1r,
-            "has_detail_log": bool(execs or decs or st.get("equity_curve")),
+            "initial_cash": round(init_cash, 2), "final_equity": round(final_eq, 2), "return_pct": ret_pct,
+            "max_drawdown_pct": mdd, "win_rate": _sf(fs.get("win_rate")), "profit_factor": pf_val,
+            "discipline_1r_rate_pct": c_1r, "has_detail_log": bool(execs or decs or st.get("equity_curve")),
             "trade_count": int(fs.get("fill_count") if fs.get("fill_count") is not None else (fs.get("trade_count") if fs.get("trade_count") is not None else len(execs))),
             "roundtrip_count": int(fs.get("roundtrip_count") if fs.get("roundtrip_count") is not None else 0),
             "pass_count": int(fs.get("pass_count") if fs.get("pass_count") is not None else sum(1 for d in decs if str(d.get("action") or "").upper() == "PASS")),
             "violation_count": int(fs.get("violation_count") if fs.get("violation_count") is not None else sum(1 for d in decs if d.get("discipline_flags"))),
             "status_label": "已归档" if status_raw == "ARCHIVED" else "已结束",
-            "ended_at": str(rec.get("ended_at") or rec.get("updated_at") or st.get("updated_at") or ""),
+            "ended_at": "" if sealed_h else str(rec.get("ended_at") or rec.get("updated_at") or st.get("updated_at") or ""),
         })
     history.sort(key=lambda r: str(r.get("ended_at") or ""), reverse=True)
 
@@ -431,16 +545,8 @@ def build_replay_overview(
 
 
 def render_campaign_exam_prompt(
-    seat: dict[str, Any],
-    *,
-    preset_id: str = "",
-    start_date: str = "",
-    campaign_days: int = 5,
-    initial_cash: float = 500000.0,
-    blind_mode: bool = False,
-    title: str = "",
-    mcp_port: int = 8819,
-    base_dir: Path | str | None = None,
+    seat: dict[str, Any], *, preset_id: str = "", start_date: str = "", campaign_days: int = 5,
+    initial_cash: float = 500000.0, blind_mode: bool = False, title: str = "", mcp_port: int = 8819, base_dir: Path | str | None = None,
 ) -> str:
     """生成可直接粘贴给外部 Agent 的全景模拟战役开考提示词（不含明文密钥）。"""
     aid = str(seat.get("agent_id") or "")

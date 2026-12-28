@@ -394,3 +394,105 @@ def build_timeline_and_trades(
         if row.get("is_ledger"):
             trades.append(row)
     return timeline, trades, counters
+
+
+def mask_active_blind_detail(
+    payload: dict[str, Any], rec: dict[str, Any], stock_names: dict[str, str],
+) -> dict[str, Any]:
+    """对尚未完赛（或同场仍有伙伴 ACTIVE）的盲测战役复盘载荷执行全字段日期/股票代码/K线脱敏。"""
+    summary = dict(payload.get("summary") or {})
+    eq_pts = [dict(p) for p in (payload.get("equity_curve") or []) if isinstance(p, dict)]
+    timeline = [dict(r) for r in (payload.get("timeline") or []) if isinstance(r, dict)]
+    stocks = [dict(s) for s in (payload.get("stocks") or []) if isinstance(s, dict)]
+    siblings = [dict(s) for s in (payload.get("siblings") or []) if isinstance(s, dict)]
+    day_reps = [dict(r) for r in (payload.get("day_reports") or []) if isinstance(r, dict)]
+
+    raw_dates: list[Any] = [rec.get("start_date"), summary.get("start_date"), summary.get("end_date")]
+    raw_dates.extend(p.get("date") for p in eq_pts)
+    raw_dates.extend(r.get("trade_date") for r in timeline)
+    raw_dates.extend(r.get("trade_date") for r in day_reps)
+    for sib in siblings:
+        raw_dates.extend(p.get("date") for p in (sib.get("equity_curve") or []) if isinstance(p, dict))
+
+    extra_names: dict[str, str] = {}
+    raw_codes: list[Any] = []
+    for s_it in stocks:
+        c = str(s_it.get("ts_code") or "").upper()
+        if c:
+            raw_codes.append(c)
+            if s_it.get("name"):
+                extra_names[c] = str(s_it["name"])
+    for r in timeline:
+        c = str(r.get("ts_code") or "").upper()
+        if c:
+            raw_codes.append(c)
+            if r.get("stock_name"):
+                extra_names.setdefault(c, str(r["stock_name"]))
+        for ps in (r.get("positions_snapshot") or []):
+            if isinstance(ps, dict) and ps.get("ts_code"):
+                pc = str(ps["ts_code"]).upper()
+                raw_codes.append(pc)
+                if ps.get("name"):
+                    extra_names.setdefault(pc, str(ps["name"]))
+
+    masker = _CAMP.build_active_blind_masker(rec, stock_names, raw_dates=raw_dates, raw_codes=raw_codes, extra_names=extra_names)
+    ac, ad, scrub = masker["alias_code"], masker["alias_day"], masker["scrub_text"]
+
+    summary["name"] = masker["seal_title"](summary.get("name"))
+    summary["sealed_blind"] = True
+    summary["start_date"] = ""
+    summary["end_date"] = ""
+    summary["ended_at"] = ""
+
+    for p in eq_pts:
+        dal = ad(p.get("date"))
+        tm = str(p.get("time") or "09:30")[:5]
+        p["date"], p["sort_key"], p["label"] = dal, f"{dal} {tm}:00", f"{dal} {tm}"
+
+    for sib in siblings:
+        sib_curve = [dict(p) for p in (sib.get("equity_curve") or []) if isinstance(p, dict)]
+        for p in sib_curve:
+            dal = ad(p.get("date"))
+            tm = str(p.get("time") or "09:30")[:5]
+            p["date"], p["sort_key"], p["label"] = dal, f"{dal} {tm}:00", f"{dal} {tm}"
+        sib["equity_curve"] = sib_curve
+
+    for s_it in stocks:
+        al = ac(s_it.get("ts_code"))
+        s_it["ts_code"], s_it["name"], s_it["has_kline"] = al, al, False
+        mks = [dict(mk) for mk in (s_it.get("markers") or []) if isinstance(mk, dict)]
+        for mk in mks:
+            mk["trade_date"] = ad(mk.get("trade_date"))
+            mk["thesis"] = scrub(mk.get("thesis"))
+        s_it["markers"] = mks
+
+    for r in timeline:
+        dal = ad(r.get("trade_date"))
+        tm_f = hms(r.get("sim_time") or "09:30:00")
+        r["trade_date"], r["sort_key"], r["at"] = dal, f"{dal} {tm_f}", f"{dal} {tm_f[:5]}".strip()
+        if r.get("ts_code"):
+            al = ac(r["ts_code"])
+            r["ts_code"], r["stock_name"] = al, al
+        r["detail"] = scrub(r.get("detail"))
+        r["thesis"] = scrub(r.get("thesis"))
+        r["thought"] = scrub(r.get("thought"))
+        r["reason"] = scrub(r.get("reason"))
+        r["positions_snapshot"] = [
+            {**ps, "ts_code": ac(ps.get("ts_code")), "name": ac(ps.get("ts_code"))}
+            for ps in (r.get("positions_snapshot") or []) if isinstance(ps, dict)
+        ]
+
+    for idx_r, dr in enumerate(day_reps):
+        dr["trade_date"] = ad(dr.get("trade_date"), int(dr.get("day_index") or (idx_r + 1)))
+
+    return {
+        **payload,
+        "summary": summary,
+        "siblings": siblings,
+        "equity_curve": eq_pts,
+        "stocks": stocks,
+        "kline_by_code": {},
+        "timeline": timeline,
+        "trades": [r for r in timeline if r.get("is_ledger")],
+        "day_reports": day_reps,
+    }

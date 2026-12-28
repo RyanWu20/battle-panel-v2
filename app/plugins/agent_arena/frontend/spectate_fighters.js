@@ -1,13 +1,13 @@
 // app/plugins/agent_arena/frontend/spectate_fighters.js · 全景观战独立可拖拽分体参战桌宠舞台（自由摆放、坐标记忆、点击切视角）
 import { esc, pct, clsSign } from '../../../web/shared/format.js';
-import { CHIBI_SKINS, renderChibiSpriteStack, resolveChibiSkinId } from './companion_sprites.js?v=0.9.2';
-import { buildOverheadStackHtml } from './spectate_multi_bubbles.js?v=0.9.2';
+import { CHIBI_SKINS, renderChibiSpriteStack, resolveChibiSkinId } from './companion_sprites.js?v=0.9.3';
+import { buildOverheadStackHtml } from './spectate_multi_bubbles.js?v=0.9.3';
 import {
   buildFighterHoldingsPillHtml,
   formatSpectateFighterClock,
   isClockDesynced,
   normalizeFighterHoldings,
-} from './spectate_holdings_pill.js?v=0.9.2';
+} from './spectate_holdings_pill.js?v=0.9.3';
 
 export const SPECTATE_FIGHTERS_ID = 'aa-spectate-fighters';
 export const LS_SPECTATE_POS_KEY = 'v2.aa.spectate.petPos';

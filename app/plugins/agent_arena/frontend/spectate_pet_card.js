@@ -1,6 +1,6 @@
 // app/plugins/agent_arena/frontend/spectate_pet_card.js · 观战桌宠右键专属极简详情卡片（锚定 unitEl 头顶、分段仓位条复用 sim-dc-posbar 风格）
 import { esc, fmtNum, pct, clsSign } from '../../../web/shared/format.js';
-import { renderPetAvatarImg, resolveChibiSkinId } from './companion_sprites.js?v=0.9.2';
+import { renderPetAvatarImg, resolveChibiSkinId } from './companion_sprites.js?v=0.9.3';
 
 export const SPECTATE_PET_CARD_ID = 'aa-sp-pet-card';
 export const PET_CARD_STYLE_ID = 'aa-sp-pet-card-css';

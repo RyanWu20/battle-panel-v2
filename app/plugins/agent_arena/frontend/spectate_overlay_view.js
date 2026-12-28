@@ -1,9 +1,9 @@
 // app/plugins/agent_arena/frontend/spectate_overlay_view.js · 全站 AI 伴飞顶栏进度导播条 × 独立分体桌宠样式（零裸色、z-index<=200）
 import { esc, fmtNum, pct, clsSign } from '../../../web/shared/format.js';
-import { renderPixelAvatarSvg } from './pixel_avatar.js?v=0.9.2';
-import { renderPetAvatarImg, resolveChibiSkinId } from './companion_sprites.js?v=0.9.2';
-import { renderSpectateFightersHtml } from './spectate_fighters.js?v=0.9.2';
-import { bubbleKey } from './spectate_multi_bubbles.js?v=0.9.2';
+import { renderPixelAvatarSvg } from './pixel_avatar.js?v=0.9.3';
+import { renderPetAvatarImg, resolveChibiSkinId } from './companion_sprites.js?v=0.9.3';
+import { renderSpectateFightersHtml } from './spectate_fighters.js?v=0.9.3';
+import { bubbleKey } from './spectate_multi_bubbles.js?v=0.9.3';
 
 export const SPECTATE_LAYER_ID = 'aa-spectate-layer';
 export const SPECTATE_STYLE_ID = 'aa-spectate-overlay-css';

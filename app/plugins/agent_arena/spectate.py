@@ -122,6 +122,10 @@ def create_launch_ticket(store: Any, seat: dict[str, Any], params: dict[str, Any
         "title": str(params.get("title") or params.get("preset_id") or params.get("start_date") or "全景模拟战役"),
         "blind_mode": bool(params.get("blind_mode", False)),
         "cohort_id": str(params.get("cohort_id") or "").strip(),
+        "sealed_start_date": str(params.get("sealed_start_date") or "").strip(),
+        "campaign_days": int(params.get("campaign_days") or 5),
+        "dungeon_code": str(params.get("dungeon_code") or "").strip(),
+        "is_random_dungeon": bool(params.get("is_random_dungeon", False)),
     }
 
     def _mut(doc: dict[str, Any]) -> None:

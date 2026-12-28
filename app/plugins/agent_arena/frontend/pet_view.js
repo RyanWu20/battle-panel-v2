@@ -1,13 +1,13 @@
 // app/plugins/agent_arena/frontend/pet_view.js · 顶部控制栏、席位招募邀请函（含伴侣形象防撞车画廊）与席位持仓状态卡片
 import { esc, fmtNum, pct, clsSign } from '../../../web/shared/format.js';
-import { renderCampaignLaunchModal } from './campaign_view.js?v=0.9.2';
-import { renderSpectateHandshakeModal } from './spectate_handshake.js?v=0.9.2';
-import { THEME_COLOR_META, THEME_COLOR_ORDER, labelOfThemeColor, renderChibiSkinGallery, renderProfileModal, themeColorClass } from './pixel_avatar.js?v=0.9.2';
-import { CHIBI_SKINS, renderPetAvatarImg, resolveChibiSkinId } from './companion_sprites.js?v=0.9.2';
-import { renderSkinPacksModal } from './skin_pack_modal.js?v=0.9.2';
-import { renderPetStrengthSection } from './pet_strength_view.js?v=0.9.2';
-import { renderInviteHandshakeModal } from './invite_handshake.js?v=0.9.2';
-import { normalizeHostTier, renderAutoWakeControlRow, renderHostTierSelector, renderWebAiCapabilityCard } from './host_guard.js?v=0.9.2';
+import { renderCampaignLaunchModal } from './campaign_view.js?v=0.9.3';
+import { renderSpectateHandshakeModal } from './spectate_handshake.js?v=0.9.3';
+import { THEME_COLOR_META, THEME_COLOR_ORDER, labelOfThemeColor, renderChibiSkinGallery, renderProfileModal, themeColorClass } from './pixel_avatar.js?v=0.9.3';
+import { CHIBI_SKINS, renderPetAvatarImg, resolveChibiSkinId } from './companion_sprites.js?v=0.9.3';
+import { renderSkinPacksModal } from './skin_pack_modal.js?v=0.9.3';
+import { renderPetStrengthSection } from './pet_strength_view.js?v=0.9.3';
+import { renderInviteHandshakeModal } from './invite_handshake.js?v=0.9.3';
+import { normalizeHostTier, renderAutoWakeControlRow, renderHostTierSelector, renderWebAiCapabilityCard } from './host_guard.js?v=0.9.3';
 
 function resolveSeatStatusBadge(seat) {
   if (!seat) return { text: '⚪ 暂无席位', cls: '', lost: false };
@@ -25,9 +25,11 @@ const STYLE_LABELS = {
   value: '价值波段',
 };
 
-export function renderTopbar(state) {
+export function renderTopbar(state, opts = {}) {
   const seats = Array.isArray(state?.seats) ? state.seats : [];
   const activeId = state?.active_agent_id || state?.seat?.agent_id || '';
+  const isDerby = opts.activeTab === 'derby';
+  const derbyFilter = String(opts.derbyAgentFilter || 'all');
   const seat = state?.seat || null;
   const st = resolveSeatStatusBadge(seat);
   const sbTitle = seat?.session_binding?.label || '';
@@ -49,15 +51,18 @@ export function renderTopbar(state) {
     <button type="button" class="aa-menu-item" data-aa-act="disable-arena">🔇 关闭桌宠陪伴（纯看盘）</button>
   `;
 
+  const allPillHtml = (isDerby && seats.length)
+    ? `<button type="button" class="aa-desk-all${derbyFilter === 'all' ? ' is-active' : ''}" data-aa-act="set-derby-agent" data-aa-agent="all" aria-pressed="${derbyFilter === 'all' ? 'true' : 'false'}" title="汇总全部伙伴副本赛马与超额 Alpha 进化">👥 全部伙伴</button>`
+    : '';
   const deskItems = seats.map((s, idx) => {
     const onDesk = s.desktop_enabled !== false;
-    const isActive = s.agent_id === activeId;
+    const isActive = isDerby ? (derbyFilter === s.agent_id) : (s.agent_id === activeId);
     const sSkin = resolveChibiSkinId(s.chibi_skin || '', s, idx);
     const pauseTag = s.status === 'PAUSED' ? ' · 休战中' : '';
-    return `<div class="aa-desk-chip ${themeColorClass(s.theme_color, idx)}${onDesk ? ' is-on' : ''}${isActive ? ' is-active' : ''}"><label class="aa-desk-chk" title="勾选在桌面常驻显示 ${esc(s.name)}"><input type="checkbox" data-aa-desk-toggle="${esc(s.agent_id)}"${onDesk ? ' checked' : ''} aria-label="桌面常驻显示 ${esc(s.name)}"></label><button type="button" class="aa-desk-pick" data-aa-act="select-seat" data-aa-keep-tab="1" data-aa-agent="${esc(s.agent_id)}" aria-current="${isActive ? 'true' : 'false'}" title="点击切换查看「${esc(s.name)}」(${esc(s.agent_id)})${pauseTag}">${renderPetAvatarImg(sSkin, { size: 15 })}<span>${esc(s.name)}</span></button></div>`;
+    return `<div class="aa-desk-chip ${themeColorClass(s.theme_color, idx)}${onDesk ? ' is-on' : ''}${isActive ? ' is-active' : ''}"><label class="aa-desk-chk" title="勾选在桌面常驻显示 ${esc(s.name)}"><input type="checkbox" data-aa-desk-toggle="${esc(s.agent_id)}"${onDesk ? ' checked' : ''} aria-label="桌面常驻显示 ${esc(s.name)}"></label><button type="button" class="aa-desk-pick" data-aa-act="select-seat" data-aa-keep-tab="1" data-aa-agent="${esc(s.agent_id)}" aria-current="${isActive ? 'true' : 'false'}" title="点击切换查看「${esc(s.name)}」${pauseTag}">${renderPetAvatarImg(sSkin, { size: 15 })}<span>${esc(s.name)}</span></button></div>`;
   }).join('');
   const deskBarHtml = seats.length
-    ? `<div class="aa-desk-bar" role="group" aria-label="伙伴切换与桌面常驻"><span class="aa-sub">🖥️ 伙伴常驻 / 点击切换：</span>${deskItems}</div>`
+    ? `<div class="aa-desk-bar" role="group" aria-label="伙伴切换与桌面常驻"><span class="aa-sub">${isDerby ? '🏰 副本视角筛选 / 常驻：' : '🖥️ 伙伴常驻 / 点击切换：'}</span>${allPillHtml}${deskItems}</div>`
     : '';
 
   return `
@@ -279,8 +284,8 @@ export function renderModal(modal, state = null, opts = {}) {
           <div class="aa-field">
             <label>网关写权限范围</label>
             <select class="aa-sel" name="scope">
-              <option value="full_trade" selected>⚔️ full_trade（完整模拟交易与条件单权限）</option>
-              <option value="readonly_companion">👀 readonly_companion（纯盘中只读陪看 · 服务端硬禁下单 403）</option>
+              <option value="full_trade" selected>⚔️ 完整模拟交易与条件单权限</option>
+              <option value="readonly_companion">👀 纯盘中只读陪看（不参与模拟下单）</option>
             </select>
           </div>
           <div class="aa-form-row">

@@ -1,6 +1,6 @@
 // app/plugins/agent_arena/frontend/funnel.js · 灵魂①「钻草丛架狙」哨兵清单、战情唤醒包与简化 4 幕侦查直播
 import { esc, fmtNum, pct, clsSign } from '../../../web/shared/format.js';
-import { normalizeHostTier, renderAutoWakeControlRow, renderHostTierSelector, renderWebAiCapabilityCard } from './host_guard.js?v=0.9.2';
+import { normalizeHostTier, renderAutoWakeControlRow, renderHostTierSelector, renderWebAiCapabilityCard } from './host_guard.js?v=0.9.3';
 
 const RULE_LABELS = {
   price_above: '突破上沿',

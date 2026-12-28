@@ -103,8 +103,10 @@ test('renderCampaignTabs, renderDerbyWorkspace, unified renderCampaignLaunchModa
     derby_brief: { seat_count: 2, active_replay_seats: 2, crossfire_count: 2, total_campaigns: 3 },
   };
   const tabsHtml = renderCampaignTabs(state, 'derby');
+  assert.match(tabsHtml, /实盘陪伴/);
   assert.match(tabsHtml, /实盘战绩/);
-  assert.match(tabsHtml, /副本训练战绩/);
+  assert.match(tabsHtml, /模拟副本与战绩/);
+  assert.doesNotMatch(tabsHtml, /data-aa-tab="campaign"/);
   assert.match(tabsHtml, /2宠参训中/);
 
   const derby = {
@@ -132,7 +134,7 @@ test('renderCampaignTabs, renderDerbyWorkspace, unified renderCampaignLaunchModa
   assert.match(html, /副本训练净值走势/);
   assert.match(html, /伙伴副本训练战绩榜与风控契约分野/);
   assert.match(html, /完赛 2 场/);
-  assert.match(html, /同副本同票交锋复盘/);
+  assert.match(html, /同票交锋决胜台/);
   assert.match(html, /自报契约 · 短线游资/);
   assert.match(html, /反手对狙 · 物理接盘/);
   assert.match(html, /弃子打脸 · 审美分歧/);

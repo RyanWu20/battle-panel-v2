@@ -1,25 +1,28 @@
-// app/plugins/agent_arena/frontend.js · AI 伙伴管理台主入口（单宠陪伴养成 + 多宠同台观赛，支持一键纯看盘静默）
-import { ensureArenaCss } from './frontend/css.js?v=0.9.2';
-import { readGhostPref, writeGhostPref, renderGhostView } from './frontend/ghost_pill.js?v=0.9.2';
-import { renderTopbar, renderPetSoulCard, renderModal } from './frontend/pet_view.js?v=0.9.2';
-import { renderSniperCard } from './frontend/funnel.js?v=0.9.2';
-import { renderHomeworkParts, patchHomeworkTailDom } from './frontend/homework.js?v=0.9.2';
-import { renderLiveViewPreservingNoteInput, shouldIgnoreNoteEnter, syncNoteDraftFromInput, submitPendingNote, revokePendingNote } from './frontend/note_bar.js?v=0.9.2';
-import { renderCampaignTabs, renderActiveCampaignBanner, renderCampaignWorkspace } from './frontend/campaign_view.js?v=0.9.2';
-import { spawnFloatPop, commitStampBatch, enqueueStampClick } from './frontend/stamps.js?v=0.9.2';
-import { bindPerfChartTheme, drawPerfChart, formatHoverSummary, hitTestChartX } from './frontend/perf_chart.js?v=0.9.2';
-import { renderPerformanceWorkspace } from './frontend/performance_view.js?v=0.9.2';
-import { drawDerbyChart, formatDerbyHoverSummary, hitTestDerbyX } from './frontend/derby_chart.js?v=0.9.2';
-import { renderDerbyWorkspace } from './frontend/derby_view.js?v=0.9.2';
-import { emitArenaToast as emitToast, openArenaKline as openKline, copyArenaText as copyText, openCampaignLaunchModal, submitCampaignLaunchForm, archiveAgentCampaign, stopHandshakePoller } from './frontend/spectate_handshake.js?v=0.9.2';
-import { getSpectateOverlay } from './frontend/spectate_overlay.js?v=0.9.2';
-import { handleModalSkinPickClick } from './frontend/pixel_avatar.js?v=0.9.2';
-import { bootCompanionOverlay } from './frontend/companion_overlay.js?v=0.9.2';
-import { renderPendingInvitesBar, stopInvitePoller, handleInviteAction, submitRecruitInviteForm, startRotateTokenHandshake } from './frontend/invite_handshake.js?v=0.9.2';
-import { drawReplayCharts, stopReplayTimer, seekReplayCursor, handleReplayCanvasHover, handleReplayCanvasClick, handleReplayAction } from './frontend/campaign_replay_player.js?v=0.9.2';
-import { handleHostGuardAction } from './frontend/host_guard.js?v=0.9.2';
+// app/plugins/agent_arena/frontend.js · AI 伙伴管理台主入口（3页签合并：实盘陪伴 / 实盘战绩 / 模拟副本与战绩 + 一键随机副本 + 双层超额Alpha）
+import { ensureArenaCss } from './frontend/css.js?v=0.9.3';
+import { readGhostPref, writeGhostPref, renderGhostView } from './frontend/ghost_pill.js?v=0.9.3';
+import { renderTopbar, renderPetSoulCard, renderModal } from './frontend/pet_view.js?v=0.9.3';
+import { renderSniperCard } from './frontend/funnel.js?v=0.9.3';
+import { renderHomeworkParts, patchHomeworkTailDom } from './frontend/homework.js?v=0.9.3';
+import { renderLiveViewPreservingNoteInput, shouldIgnoreNoteEnter, syncNoteDraftFromInput, submitPendingNote, revokePendingNote } from './frontend/note_bar.js?v=0.9.3';
+import { renderCampaignTabs, renderActiveCampaignBanner } from './frontend/campaign_view.js?v=0.9.3';
+import { spawnFloatPop, commitStampBatch, enqueueStampClick } from './frontend/stamps.js?v=0.9.3';
+import { bindPerfChartTheme, drawPerfChart, formatHoverSummary, hitTestChartX } from './frontend/perf_chart.js?v=0.9.3';
+import { renderPerformanceWorkspace } from './frontend/performance_view.js?v=0.9.3';
+import { renderDerbyWorkspace, resolveTierBSelection, drawDerbyViewCharts, handleDerbyCanvasHover, handleDerbyCanvasLeave, handleAlphaCanvasClick, handleDerbyViewAction } from './frontend/derby_view.js?v=0.9.3';
+import { readDungeonPrefs, handleDungeonLauncherAction } from './frontend/dungeon_launcher.js?v=0.9.3';
+import { emitArenaToast as emitToast, openArenaKline as openKline, copyArenaText as copyText, openCampaignLaunchModal, submitCampaignLaunchForm, archiveAgentCampaign, stopHandshakePoller } from './frontend/spectate_handshake.js?v=0.9.3';
+import { getSpectateOverlay } from './frontend/spectate_overlay.js?v=0.9.3';
+import { handleModalSkinPickClick } from './frontend/pixel_avatar.js?v=0.9.3';
+import { bootCompanionOverlay } from './frontend/companion_overlay.js?v=0.9.3';
+import { renderPendingInvitesBar, stopInvitePoller, handleInviteAction, submitRecruitInviteForm, startRotateTokenHandshake } from './frontend/invite_handshake.js?v=0.9.3';
+import { drawReplayCharts, stopReplayTimer, seekReplayCursor, handleReplayCanvasHover, handleReplayCanvasClick, handleReplayAction } from './frontend/campaign_replay_player.js?v=0.9.3';
+import { handleHostGuardAction } from './frontend/host_guard.js?v=0.9.3';
 
-const VALID_TABS = new Set(['live', 'campaign', 'perf', 'derby']);
+export function normalizeArenaTab(rawTab) {
+  const t = String(rawTab || '').trim();
+  return (t === 'campaign' || t === 'derby') ? 'derby' : (t === 'perf' ? 'perf' : 'live');
+}
 
 export default {
   cards: [{
@@ -34,11 +37,14 @@ export default {
       this._host = host; this._ctx = ctx; this._unmounted = false; this._activeId = '';
       this._state = null; this._homework = null; this._campaigns = null;
       this._perf = null; this._evolution = null; this._derby = null;
-      const reqTab = String(ctx?.card?.args?.tab || '');
-      this._tab = VALID_TABS.has(reqTab) ? reqTab : 'live';
-      this._derbyScope = 'campaign'; this._derbyWindow = ''; this._cfFilter = 'all';
+      this._tab = normalizeArenaTab(ctx?.card?.args?.tab);
+      this._derbyScope = 'campaign'; this._derbyWindow = ''; this._derbyAgentFilter = 'all';
+      this._winFilter = 'all'; this._cfFilter = 'all';
+      this._alphaMetric = 'alpha'; this._alphaZoom = '20'; this._alphaHoverIdx = -1;
       this._benchMode = 'both'; this._discFilter = 'all'; this._hoverIdx = -1; this._hostTier = 'full_local';
-      this._chartModel = null; this._derbyChartModel = null; this._modal = null;
+      this._chartModel = null; this._derbyChartModel = null; this._alphaChartModel = null; this._modal = null;
+      this._dungeonPrefs = readDungeonPrefs(); this._randomLaunchBusy = false;
+      this._classicDrawerOpen = false; this._classicPresets = null;
       this._ghost = readGhostPref(); this._folds = new Set();
       this._noteDrafts = new Map(); this._noteComposing = false; this._noteBusy = false;
       this._fishDelta = 0; this._woodfishDelta = 0; this._rowStampDeltas = new Map();
@@ -50,7 +56,9 @@ export default {
       this._spectate = getSpectateOverlay(this._onSpectateSync);
       this._companion = bootCompanionOverlay();
       this._onExpandArena = () => { if (!this._unmounted && this._ghost) { this._ghost = false; writeGhostPref(false); this._render(); } };
+      this._onOpenCard = (ev) => { const d = ev?.detail; if (!this._unmounted && d?.cardId === 'agent_arena.main' && d?.args?.tab) { this._tab = normalizeArenaTab(d.args.tab); if (this._tab === 'derby' && !this._derby) void this._loadDerby().then(() => this._render()); else this._render(); } };
       document.addEventListener('aa:expand-arena', this._onExpandArena);
+      document.addEventListener('panel:open-card', this._onOpenCard);
 
       host.innerHTML = '<div class="aa-root"><div class="aa-view"></div><div class="aa-pop-layer" aria-hidden="true"></div></div>';
       this._root = host.firstChild;
@@ -75,8 +83,10 @@ export default {
       this._unsubTheme = bindPerfChartTheme(() => {
         if (this._unmounted || this._ghost) return;
         if (this._tab === 'perf') this._drawPerfChart();
-        if (this._tab === 'derby') this._drawDerbyChart();
-        if (this._tab === 'campaign' && this._campReplay) drawReplayCharts(this);
+        if (this._tab === 'derby') {
+          if (this._campReplay) drawReplayCharts(this);
+          else drawDerbyViewCharts(this);
+        }
       });
 
       await this._loadAll();
@@ -85,9 +95,7 @@ export default {
     async unmount() {
       this._unmounted = true;
       this._stopCheckinPoll();
-      stopHandshakePoller(this);
-      stopInvitePoller(this);
-      stopReplayTimer(this);
+      stopHandshakePoller(this); stopInvitePoller(this); stopReplayTimer(this);
       if (this._spectate?._subs && this._onSpectateSync) this._spectate._subs.delete(this._onSpectateSync);
       this._flushStampBatches(true);
       if (this._unsubTheme) { this._unsubTheme(); this._unsubTheme = null; }
@@ -100,7 +108,8 @@ export default {
       }
       if (this._onKeyDown) document.removeEventListener('keydown', this._onKeyDown);
       if (this._onExpandArena) document.removeEventListener('aa:expand-arena', this._onExpandArena);
-      this._root = this._view = this._popLayer = this._chartModel = this._derbyChartModel = this._campReplay = this._host = null;
+      if (this._onOpenCard) document.removeEventListener('panel:open-card', this._onOpenCard);
+      this._root = this._view = this._popLayer = this._chartModel = this._derbyChartModel = this._alphaChartModel = this._campReplay = this._host = null;
     },
 
     async refresh() {
@@ -108,10 +117,7 @@ export default {
     },
 
     async _runSilent(fn) {
-      if (typeof window !== 'undefined' && typeof window.__v2ShellRunSilent === 'function') {
-        return await window.__v2ShellRunSilent(fn);
-      }
-      return await fn();
+      return (typeof window !== 'undefined' && typeof window.__v2ShellRunSilent === 'function') ? await window.__v2ShellRunSilent(fn) : await fn();
     },
 
     _stopCheckinPoll() { if (this._checkinTimer) { clearInterval(this._checkinTimer); this._checkinTimer = null; } },
@@ -130,11 +136,22 @@ export default {
       }, 3000);
     },
 
+    _derbyQuery(winKey = this._derbyWindow) {
+      return `scope=campaign&window_key=${encodeURIComponent(winKey || '')}&agent_filter=${encodeURIComponent(this._derbyAgentFilter || 'all')}`;
+    },
+
     async _loadDerby(silent = false) {
-      const qs = `scope=${encodeURIComponent(this._derbyScope)}&window_key=${encodeURIComponent(this._derbyWindow)}`;
-      const fn = () => this._ctx.api.get(`/derby?${qs}`).catch(() => null);
-      this._derby = silent ? await this._runSilent(fn) : await fn();
+      const fetchFn = (wk) => () => this._ctx.api.get(`/derby?${this._derbyQuery(wk)}`).catch(() => null);
+      this._derby = silent ? await this._runSilent(fetchFn(this._derbyWindow)) : await fetchFn(this._derbyWindow)();
       if (this._derby?.selected_window !== undefined) this._derbyWindow = this._derby.selected_window || '';
+      if (this._derby && this._winFilter !== 'all') {
+        const sel = resolveTierBSelection(this._derby.campaign_windows, this._derbyWindow, this._winFilter);
+        if (sel.fallbackTriggered && sel.current?.window_key && sel.current.window_key !== this._derbyWindow) {
+          this._derbyWindow = sel.current.window_key;
+          const next = silent ? await this._runSilent(fetchFn(this._derbyWindow)) : await fetchFn(this._derbyWindow)();
+          if (next) this._derby = next;
+        }
+      }
     },
 
     async _loadAll(silent = false) {
@@ -145,13 +162,12 @@ export default {
           const st = await this._ctx.api.get(`/state${q}`);
           if (this._unmounted) return null;
           const aid = st?.active_agent_id || '';
-          const dQs = `scope=${encodeURIComponent(this._derbyScope)}&window_key=${encodeURIComponent(this._derbyWindow)}`;
           const [hw, camps, perf, evo, derby] = await Promise.all([
             aid ? this._ctx.api.get(`/seats/${encodeURIComponent(aid)}/homework`) : null,
             aid ? this._ctx.api.get(`/seats/${encodeURIComponent(aid)}/campaigns`).catch(() => null) : null,
             aid ? this._ctx.api.get(`/seats/${encodeURIComponent(aid)}/performance`).catch(() => null) : null,
             aid ? this._ctx.api.get(`/seats/${encodeURIComponent(aid)}/evolution`).catch(() => null) : null,
-            this._tab === 'derby' ? this._ctx.api.get(`/derby?${dQs}`).catch(() => null) : Promise.resolve(this._derby),
+            this._tab === 'derby' ? this._ctx.api.get(`/derby?${this._derbyQuery()}`).catch(() => null) : Promise.resolve(this._derby),
           ]);
           return { st, aid, hw, camps, perf, evo, derby };
         };
@@ -179,10 +195,11 @@ export default {
       const modalInner = renderModal(this._modal, this._state, { hostTier: this._hostTier });
       const modalHtml = `<div class="aa-modal-scrim"${this._modal ? '' : ' hidden'}>${modalInner}</div>`;
       const spUid = this._spectate?.getState?.()?.replayUid || '';
+      const topOpts = { activeTab: this._tab, derbyAgentFilter: this._derbyAgentFilter };
       if (this._tab === 'live') {
         renderLiveViewPreservingNoteInput(this, {
           activeAgentId: this._activeId,
-          topHtml: renderTopbar(this._state),
+          topHtml: renderTopbar(this._state, topOpts),
           invitesHtml: renderPendingInvitesBar(this._state),
           tabsHtml: renderCampaignTabs(this._state, this._tab),
           bannerHtml: renderActiveCampaignBanner(this._state, spUid),
@@ -197,14 +214,19 @@ export default {
         if (stage) stage.scrollTop = prevTop;
         return;
       }
-      let bodyHtml = '';
-      if (this._tab === 'campaign') bodyHtml = renderCampaignWorkspace(this._state, this._campaigns, spUid, this._campReplay);
-      else if (this._tab === 'perf') bodyHtml = renderPerformanceWorkspace(this._state, this._perf, { benchMode: this._benchMode, discFilter: this._discFilter, hoverIdx: this._hoverIdx, evolution: this._evolution });
-      else bodyHtml = renderDerbyWorkspace(this._state, this._derby, { derbyScope: this._derbyScope, benchMode: this._benchMode, cfFilter: this._cfFilter, hoverIdx: this._hoverIdx, spectateUid: spUid });
-      this._view.innerHTML = `${renderTopbar(this._state)}${renderPendingInvitesBar(this._state)}${renderCampaignTabs(this._state, this._tab)}${bodyHtml}${modalHtml}`;
+      const bodyHtml = this._tab === 'perf'
+        ? renderPerformanceWorkspace(this._state, this._perf, { benchMode: this._benchMode, discFilter: this._discFilter, hoverIdx: this._hoverIdx, evolution: this._evolution })
+        : renderDerbyWorkspace(this._state, this._derby, {
+            benchMode: this._benchMode, cfFilter: this._cfFilter, winFilter: this._winFilter,
+            hoverIdx: this._hoverIdx, alphaMetric: this._alphaMetric, alphaZoom: this._alphaZoom, alphaHoverIdx: this._alphaHoverIdx,
+            spectateUid: spUid, dungeonPrefs: this._dungeonPrefs, randomLaunchBusy: this._randomLaunchBusy,
+            classicDrawerOpen: this._classicDrawerOpen, classicPresets: this._classicPresets,
+            activeCampaignDetail: (this._derbyAgentFilter === 'all' || this._derbyAgentFilter === this._activeId) ? (this._campaigns?.active || null) : null, campReplay: this._campReplay,
+          });
+      this._view.innerHTML = `${renderTopbar(this._state, topOpts)}${renderPendingInvitesBar(this._state)}${renderCampaignTabs(this._state, this._tab)}${bodyHtml}${modalHtml}`;
       if (this._tab === 'perf') this._drawPerfChart();
-      if (this._tab === 'derby') this._drawDerbyChart();
-      if (this._tab === 'campaign' && this._campReplay) drawReplayCharts(this);
+      else if (this._campReplay) drawReplayCharts(this);
+      else drawDerbyViewCharts(this);
       if (stage) stage.scrollTop = prevTop;
     },
 
@@ -231,12 +253,8 @@ export default {
         simSession: poll.sim_session,
         cursorSeq: typeof poll.cursor_seq === 'number' ? poll.cursor_seq : 0,
         blindMode: Boolean(poll.blind_mode),
-        control: poll.control,
-        lifeline: poll.lifeline,
-        agentStatus: poll.agent_status,
-        feedItems: poll.feed_items,
-        bubbleItems: poll.bubble_items,
-        peerReplays: poll.peer_active_replays,
+        control: poll.control, lifeline: poll.lifeline, agentStatus: poll.agent_status,
+        feedItems: poll.feed_items, bubbleItems: poll.bubble_items, peerReplays: poll.peer_active_replays,
         autoJumpCard,
       });
     },
@@ -246,17 +264,7 @@ export default {
       if (canvas) this._chartModel = drawPerfChart(canvas, this._perf?.curve, { benchMode: this._benchMode, hoverIdx: this._hoverIdx });
     },
 
-    _drawDerbyChart() {
-      const canvas = this._view?.querySelector?.('[data-aa-derby-chart]');
-      if (canvas) this._derbyChartModel = drawDerbyChart(canvas, this._derby?.track, { benchMode: this._benchMode, hoverIdx: this._hoverIdx });
-    },
-
     _updateHoverBar() {
-      if (this._tab === 'derby') {
-        const el = this._view?.querySelector?.('[data-aa-derby-hover]');
-        if (el) el.textContent = formatDerbyHoverSummary(this._derby?.track, this._hoverIdx);
-        return;
-      }
       const el = this._view?.querySelector?.('[data-aa-chart-hover]');
       if (!el) return;
       const pts = this._perf?.curve?.points || [];
@@ -271,13 +279,8 @@ export default {
     },
 
     _handleMouseMove(ev) {
-      if (this._tab === 'campaign' && handleReplayCanvasHover(this, ev)) return;
-      const dCanvas = ev.target?.closest?.('[data-aa-derby-chart]');
-      if (dCanvas && this._derbyChartModel) {
-        const idx = hitTestDerbyX(this._derbyChartModel, ev.clientX - dCanvas.getBoundingClientRect().left);
-        if (idx !== this._hoverIdx) { this._hoverIdx = idx; this._drawDerbyChart(); this._updateHoverBar(); }
-        return;
-      }
+      if (this._tab === 'derby' && this._campReplay && handleReplayCanvasHover(this, ev)) return;
+      if (this._tab === 'derby' && handleDerbyCanvasHover(this, ev)) return;
       const canvas = ev.target?.closest?.('[data-aa-perf-chart]');
       if (!canvas || !this._chartModel) return;
       const idx = hitTestChartX(this._chartModel, ev.clientX - canvas.getBoundingClientRect().left);
@@ -285,11 +288,10 @@ export default {
     },
 
     _handleMouseLeave(ev) {
-      const isPerf = ev.target?.matches?.('[data-aa-perf-chart]');
-      const isDerby = ev.target?.matches?.('[data-aa-derby-chart]');
-      if ((!isPerf && !isDerby) || this._hoverIdx === -1) return;
+      if (this._tab === 'derby' && handleDerbyCanvasLeave(this, ev)) return;
+      if (!ev.target?.matches?.('[data-aa-perf-chart]') || this._hoverIdx === -1) return;
       this._hoverIdx = -1;
-      if (isDerby) this._drawDerbyChart(); else this._drawPerfChart();
+      this._drawPerfChart();
       this._updateHoverBar();
     },
 
@@ -329,8 +331,6 @@ export default {
         }
         const repCodeSel = ev.target?.closest?.('[data-aa-rep-code-filter]');
         if (repCodeSel && this._campReplay) { this._campReplay.filterCode = String(repCodeSel.value || 'all'); this._render(); return; }
-        const winSel = ev.target?.closest?.('[data-aa-derby-win]');
-        if (winSel) { this._derbyWindow = String(winSel.value || ''); await this._loadDerby(); this._render(); return; }
         const tcRadio = ev.target?.closest?.('[data-aa-profile-form] input[name="theme_color"]');
         if (tcRadio && this._modal?.kind === 'profile') {
           const form = tcRadio.closest('form');
@@ -361,8 +361,7 @@ export default {
       if (await handleModalSkinPickClick(this, ev, emitToast)) return;
       const pickAv = ev.target?.closest?.('[data-aa-pick-avatar]');
       if (pickAv && this._modal?.kind === 'profile') {
-        const pid = pickAv.getAttribute('data-aa-pick-avatar') || '';
-        const hit = (this._state?.avatar_presets || []).find((p) => p.id === pid);
+        const hit = (this._state?.avatar_presets || []).find((p) => p.id === (pickAv.getAttribute('data-aa-pick-avatar') || ''));
         if (hit) { this._modal.draftPreset = hit.id; this._modal.draftRows = hit.rows.slice(); this._render(); }
         return;
       }
@@ -388,35 +387,41 @@ export default {
         }
         return;
       }
-      if (this._tab === 'campaign' && handleReplayCanvasClick(this, ev)) return;
+      if (this._tab === 'derby' && this._campReplay && handleReplayCanvasClick(this, ev)) return;
+      if (this._tab === 'derby' && await handleAlphaCanvasClick(this, ev)) return;
       const actBtn = ev.target?.closest?.('[data-aa-act]');
       if (!actBtn) return;
       const act = actBtn.getAttribute('data-aa-act');
       if (handleHostGuardAction(this, act, actBtn, emitToast)) return;
       if (await handleInviteAction(this, act, actBtn)) return;
       if (await handleReplayAction(this, act, actBtn)) return;
+      if (await handleDungeonLauncherAction(this, act, actBtn, emitToast, (poll) => this._launchSpectateFromPoll(poll, 'intraday.main'))) return;
+      if (await handleDerbyViewAction(this, act, actBtn)) return;
       if (act === 'submit-note') { await submitPendingNote(this, emitToast); return; }
       if (act === 'revoke-note') { await revokePendingNote(this, emitToast); return; }
       if (act === 'switch-tab') {
         const livInp = this._view?.querySelector?.('[data-aa-note-input]');
         if (livInp) syncNoteDraftFromInput(this, livInp);
         this._noteComposing = false;
-        const nextTab = String(actBtn.getAttribute('data-aa-tab') || 'live');
-        if (nextTab !== 'campaign' && this._campReplay) stopReplayTimer(this);
-        this._tab = VALID_TABS.has(nextTab) ? nextTab : 'live';
-        this._hoverIdx = -1;
+        const nextTab = normalizeArenaTab(actBtn.getAttribute('data-aa-tab'));
+        if (nextTab !== 'derby' && this._campReplay) { stopReplayTimer(this); this._campReplay = null; }
+        this._tab = nextTab; this._hoverIdx = -1; this._alphaHoverIdx = -1;
         if (this._tab === 'derby' && !this._derby) await this._loadDerby();
         this._render();
         return;
       }
-      if (act === 'set-cf-filter') { this._cfFilter = actBtn.getAttribute('data-aa-cf') || 'all'; this._render(); return; }
       if (act === 'select-seat') {
         const aid = actBtn.getAttribute('data-aa-agent') || '', keepTab = actBtn.getAttribute('data-aa-keep-tab') === '1';
-        if (aid && (!keepTab || aid !== this._activeId)) {
+        if (!aid) return;
+        if (keepTab && this._tab === 'derby') {
+          this._derbyAgentFilter = aid; this._activeId = aid; this._alphaHoverIdx = -1; this._hoverIdx = -1;
+          await this._loadAll();
+          return;
+        }
+        if (!keepTab || aid !== this._activeId) {
           const livInp = this._view?.querySelector?.('[data-aa-note-input]');
           if (livInp) syncNoteDraftFromInput(this, livInp);
-          this._noteComposing = false;
-          this._flushStampBatches(true);
+          this._noteComposing = false; this._flushStampBatches(true);
           this._fishDelta = 0; this._woodfishDelta = 0; this._rowStampDeltas.clear();
           this._activeId = aid; if (!keepTab) this._tab = 'live'; await this._loadAll();
         }
@@ -431,7 +436,7 @@ export default {
         return;
       }
       if (act === 'finish-multi-to-derby') {
-        stopHandshakePoller(this); this._modal = null; this._tab = 'derby'; this._derbyScope = 'campaign';
+        stopHandshakePoller(this); this._modal = null; this._tab = 'derby';
         await this._loadDerby(true); this._render();
         return;
       }
@@ -454,20 +459,15 @@ export default {
       if (act === 'cancel-handshake') {
         const mItems = Array.isArray(this._modal?.items) ? this._modal.items : [];
         stopHandshakePoller(this);
-        const idsToClear = mItems.length ? mItems.map((x) => x.agent_id) : (this._activeId ? [this._activeId] : []);
-        for (const id of idsToClear) {
+        for (const id of (mItems.length ? mItems.map((x) => x.agent_id) : (this._activeId ? [this._activeId] : []))) {
           void this._ctx.api.post(`/seats/${encodeURIComponent(id)}/spectate/control`, { spectate_active: false, paused: false, clear_ticket: true }).catch(() => null);
         }
-        this._modal = null;
-        this._render();
+        this._modal = null; this._render();
         return;
       }
-      if (act === 'archive-campaign' && this._activeId) {
-        try {
-          await archiveAgentCampaign(this, actBtn.getAttribute('data-aa-replay-uid') || '', this._spectate);
-        } catch (err) {
-          emitToast(`归档战役失败：${err?.message || err}`);
-        }
+      if (act === 'archive-campaign') {
+        try { await archiveAgentCampaign(this, actBtn.getAttribute('data-aa-replay-uid') || '', this._spectate, actBtn.getAttribute('data-aa-agent') || this._activeId); }
+        catch (err) { emitToast(`归档副本失败：${err?.message || err}`); }
         return;
       }
       if (act === 'toggle-fold') { const k = actBtn.getAttribute('data-aa-fold') || '', on = !this._folds.has(k); if (on) this._folds.add(k); else this._folds.delete(k); actBtn.closest('[data-aa-fold-box]')?.classList.toggle('is-open', on); actBtn.setAttribute('aria-expanded', String(on)); return; }
@@ -487,8 +487,7 @@ export default {
         emitToast(ok ? '📋 已复制到剪贴板，快去粘贴给你的外部 Agent！' : '复制失败，请手动全选文本框');
       } else if (act === 'copy-resume' && this._activeId) {
         const res = await this._ctx.api.get(`/seats/${encodeURIComponent(this._activeId)}/resume_prompt`);
-        const prompt = res?.resume_prompt || '';
-        const ok = await copyText(prompt);
+        const prompt = res?.resume_prompt || '', ok = await copyText(prompt);
         this._modal = { kind: 'prompt', title: '🔄 换新会话接续（自动切换后台看盘会话）', text: prompt, hint: '当原看盘会话快满时，既可在原会话内直接压缩，也可新开一个干净会话粘贴下方指令——执行后后台哨兵会自动换绑到这个新会话继续陪你看盘，绝不乱建新会话。' };
         this._render();
         if (ok) emitToast('🔄 会话接续指令已复制到剪贴板');
@@ -537,13 +536,12 @@ export default {
           const res = await this._ctx.api.post(`/seats/${encodeURIComponent(aid)}/delete`, { archive_ledger });
           this._modal = null;
           if (this._activeId === aid) this._activeId = res?.next_active_agent_id || '';
+          if (this._derbyAgentFilter === aid) this._derbyAgentFilter = 'all';
           this._derby = null;
           await this._loadAll(true);
           emitToast(`🗑️ 已删除席位「${res?.deleted_name || aid}」`);
         } else if (form.matches('[data-aa-profile-form]') && this._activeId) {
-          const name = String(fd.get('name') || '').trim();
-          const theme_color = String(fd.get('theme_color') || '').trim();
-          const chibi_skin = String(fd.get('chibi_skin') || '').trim();
+          const name = String(fd.get('name') || '').trim(), theme_color = String(fd.get('theme_color') || '').trim(), chibi_skin = String(fd.get('chibi_skin') || '').trim();
           const rows = String(fd.get('avatar_rows') || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
           await this._ctx.api.post(`/seats/${encodeURIComponent(this._activeId)}/profile`, { name, theme_color, chibi_skin, avatar: { rows } });
           if (chibi_skin) this._companion?.setCharacterSkin?.(chibi_skin);

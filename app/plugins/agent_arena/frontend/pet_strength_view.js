@@ -1,6 +1,6 @@
 // app/plugins/agent_arena/frontend/pet_strength_view.js · 宠物等级徽章、经验进度条、五维战力 SVG 雷达与反差诊断卡片（纯 token、零裸色）
 import { esc } from '../../../web/shared/format.js';
-import { themeColorClass } from './pixel_avatar.js?v=0.9.2';
+import { themeColorClass } from './pixel_avatar.js?v=0.9.3';
 
 export const DEFAULT_RADAR_DIMENSIONS = [
   { key: 'offense', label: '进攻', defaultScore: 50 },

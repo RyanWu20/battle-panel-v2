@@ -1,5 +1,5 @@
 // app/plugins/agent_arena/frontend/stamps.js · 小鱼干/木鱼纯主人端解压飘字、桌宠表情联动与防抖批量计数（对智能体 100% 静默）
-import { WOODFISH_ICON_SVG } from './homework.js?v=0.9.2';
+import { WOODFISH_ICON_SVG } from './homework.js?v=0.9.3';
 
 function decRowStampDelta(hostObj, refTs, action, count) {
   if (!refTs || !(hostObj?._rowStampDeltas instanceof Map)) return;

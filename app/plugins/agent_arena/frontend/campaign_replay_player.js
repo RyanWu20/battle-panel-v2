@@ -2,10 +2,10 @@
 import {
   drawCampaignCompareEquityChart, drawCampaignEquityChart, drawCampaignKlineChart,
   formatEquityHoverText, formatKlineHoverText, hitTestSeriesX,
-} from './campaign_replay_chart.js?v=0.9.2';
-import { buildCompareEquityTrack, formatCompareEquityHoverText } from './campaign_compare_view.js?v=0.9.2';
-import { matchCatFilter, resolveReplaySiblings } from './campaign_detail_view.js?v=0.9.2';
-import { emitArenaToast } from './spectate_handshake.js?v=0.9.2';
+} from './campaign_replay_chart.js?v=0.9.3';
+import { buildCompareEquityTrack, formatCompareEquityHoverText } from './campaign_compare_view.js?v=0.9.3';
+import { matchCatFilter, resolveReplaySiblings } from './campaign_detail_view.js?v=0.9.3';
+import { emitArenaToast } from './spectate_handshake.js?v=0.9.3';
 
 const SPEEDS = [0.5, 1, 2, 4];
 const detailKeyOf = (aid, uid) => `${String(aid || '').trim()}::${String(uid || '').trim()}`;
@@ -105,7 +105,7 @@ export async function openCampaignDetail(card, agentId, replayUid) {
   const uid = String(replayUid || '').trim();
   if (!aid || !uid) return;
   stopReplayTimer(card);
-  card._tab = 'campaign';
+  card._tab = 'derby';
   if (card._activeId !== aid) card._activeId = aid;
   const reqSeq = 1;
   const rp = {
