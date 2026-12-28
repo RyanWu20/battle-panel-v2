@@ -1,8 +1,8 @@
 /** K线 v2 标签层、悬停级联右键菜单集成、自选分组浮层与复权详情卡（纯 ESM，零裸色值）。 */
-import { COLORS as LAB_COLORS, SHAPES as LAB_SHAPES, SHAPE_LABEL, DEFAULT_COLOR as LAB_DEF_COLOR, MAX_PER_CODE as LAB_MAX, TEXT_MAX as LAB_TEXT_MAX, readAll as readAllLabels, readCode as readLabels, readOn as readLabelsOn, writeOn as writeLabelsOn, addLabel, updateLabel, removeLabel, clearCode as clearCodeLabels } from '../labels.js?v=0.9.79';
-import { createCtxMenu, readAuxFlags } from './ctx_menu.js?v=0.9.79';
-import { applyAuxLock, isHelperLineLocked, postJsonApi, readAuxLock, setAllAuxLock, toggleSingleLineLock } from './helper_line_drag.js?v=0.9.79';
-import { clampPop, esc, fmt } from './theme.js?v=0.9.79';
+import { COLORS as LAB_COLORS, SHAPES as LAB_SHAPES, SHAPE_LABEL, DEFAULT_COLOR as LAB_DEF_COLOR, MAX_PER_CODE as LAB_MAX, TEXT_MAX as LAB_TEXT_MAX, readAll as readAllLabels, readCode as readLabels, readOn as readLabelsOn, writeOn as writeLabelsOn, addLabel, updateLabel, removeLabel, clearCode as clearCodeLabels } from '../labels.js?v=0.9.80';
+import { createCtxMenu, readAuxFlags } from './ctx_menu.js?v=0.9.80';
+import { applyAuxLock, isHelperLineLocked, postJsonApi, readAuxLock, setAllAuxLock, toggleSingleLineLock } from './helper_line_drag.js?v=0.9.80';
+import { clampPop, esc, fmt } from './theme.js?v=0.9.80';
 
 const POP_ID = 'klv2-popover', DLG_ID = 'klv2-dialog';
 const MMDD_RE = /^(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/;

@@ -1,8 +1,8 @@
 /**
  * K线 v2 · 体检抽屉内「恶庄 DNA 体检」卡片（纯 ESM，零裸色值，Node 可导入）。
  */
-import { isStockCode } from './store.js?v=0.9.79';
-import { d8Of, esc, fmt, fmtPct, num } from './theme.js?v=0.9.79';
+import { isStockCode } from './store.js?v=0.9.80';
+import { d8Of, esc, fmt, fmtPct, num } from './theme.js?v=0.9.80';
 
 const STYLE_ID = 'klv2-dna-sec-css', SCOPE_DAILY = 'dna_drawer';
 const LEVEL_CLS = Object.freeze({ bad: 'bad', warn: 'warn', clean: 'good', na: 'mut' });

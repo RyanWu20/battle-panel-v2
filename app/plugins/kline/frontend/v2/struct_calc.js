@@ -1,6 +1,6 @@
 /** K线 v2 结构划线纯数学引擎（未补缺口 / N日破与未破前高 / NECK抗毛刺多触点因果切线与按态共识目标融合，纯 ESM，零 DOM，零裸色值）。 */
-import { calcBarsNeckline, clamp, fin } from './anchor_math.js?v=0.9.79';
-import { detectConsensusTargets, mergeTargetResonances } from './consensus_targets.js?v=0.9.79';
+import { calcBarsNeckline, clamp, fin } from './anchor_math.js?v=0.9.80';
+import { detectConsensusTargets, mergeTargetResonances } from './consensus_targets.js?v=0.9.80';
 
 export function normBars(raw) {
   const arr = Array.isArray(raw) ? raw : [];

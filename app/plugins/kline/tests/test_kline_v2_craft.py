@@ -64,13 +64,13 @@ def test_v2_wave_a_craft_and_embedded_hooks_node_runtime() -> None:
 
     script = r"""
 import assert from 'node:assert/strict';
-import { createKlineStore } from './app/plugins/kline/frontend/v2/store.js?v=0.9.79';
-import { createDataCache } from './app/plugins/kline/frontend/v2/data_cache.js?v=0.9.79';
-import { createKlineHost, createKlineKeyHandler } from './app/plugins/kline/frontend/v2/host.js?v=0.9.79';
-import { buildContextMenuTree, computeFlyoutPosition, readAuxFlags, togglePureAuxState } from './app/plugins/kline/frontend/v2/ctx_menu.js?v=0.9.79';
-import { classifyCostDrag, computeDragQty, computeTpSlMetrics } from './app/plugins/kline/frontend/v2/overlay_drag.js?v=0.9.79';
-import { formatDeltaPct, helperLineSpec, layoutRightPills } from './app/plugins/kline/frontend/v2/overlay_lines.js?v=0.9.79';
-import { buildHelperLines, createLatestRunner, resolvePrimaryCost } from './app/plugins/kline/frontend/v2/host_addons.js?v=0.9.79';
+import { createKlineStore } from './app/plugins/kline/frontend/v2/store.js?v=0.9.80';
+import { createDataCache } from './app/plugins/kline/frontend/v2/data_cache.js?v=0.9.80';
+import { createKlineHost, createKlineKeyHandler } from './app/plugins/kline/frontend/v2/host.js?v=0.9.80';
+import { buildContextMenuTree, computeFlyoutPosition, readAuxFlags, togglePureAuxState } from './app/plugins/kline/frontend/v2/ctx_menu.js?v=0.9.80';
+import { classifyCostDrag, computeDragQty, computeTpSlMetrics } from './app/plugins/kline/frontend/v2/overlay_drag.js?v=0.9.80';
+import { formatDeltaPct, helperLineSpec, layoutRightPills } from './app/plugins/kline/frontend/v2/overlay_lines.js?v=0.9.80';
+import { buildHelperLines, createLatestRunner, resolvePrimaryCost } from './app/plugins/kline/frontend/v2/host_addons.js?v=0.9.80';
 
 // 1. Store isolation: remoteSync=false + readUserPrefsOnce=true reads once, never writes back
 const liveLs = {
@@ -539,14 +539,14 @@ function flushRafs() {
   while (rafQueue.length && guard < 30) { guard += 1; const fn = rafQueue.shift(); fn(); }
 }
 
-const { createKlineStore } = await import('./app/plugins/kline/frontend/v2/store.js?v=0.9.79');
-const { createDataCache } = await import('./app/plugins/kline/frontend/v2/data_cache.js?v=0.9.79');
-const { createKlineHost } = await import('./app/plugins/kline/frontend/v2/host.js?v=0.9.79');
-const { mountEmbeddedV2 } = await import('./app/plugins/kline/frontend/v2/index.js?v=0.9.79');
-const { createOverlayDragController, computeRightEdgeOffset } = await import('./app/plugins/kline/frontend/v2/overlay_drag.js?v=0.9.79');
-const { createIntradayChart } = await import('./app/plugins/kline/frontend/v2/chart_intraday.js?v=0.9.79');
-const { createCtxMenu } = await import('./app/plugins/kline/frontend/v2/ctx_menu.js?v=0.9.79');
-const { isF10Sealed, mountF10Drawer } = await import('./app/plugins/kline/frontend/v2/drawer_f10.js?v=0.9.79');
+const { createKlineStore } = await import('./app/plugins/kline/frontend/v2/store.js?v=0.9.80');
+const { createDataCache } = await import('./app/plugins/kline/frontend/v2/data_cache.js?v=0.9.80');
+const { createKlineHost } = await import('./app/plugins/kline/frontend/v2/host.js?v=0.9.80');
+const { mountEmbeddedV2 } = await import('./app/plugins/kline/frontend/v2/index.js?v=0.9.80');
+const { createOverlayDragController, computeRightEdgeOffset } = await import('./app/plugins/kline/frontend/v2/overlay_drag.js?v=0.9.80');
+const { createIntradayChart } = await import('./app/plugins/kline/frontend/v2/chart_intraday.js?v=0.9.80');
+const { createCtxMenu } = await import('./app/plugins/kline/frontend/v2/ctx_menu.js?v=0.9.80');
+const { isF10Sealed, mountF10Drawer } = await import('./app/plugins/kline/frontend/v2/drawer_f10.js?v=0.9.80');
 
 // --- Regression 1: mountEmbeddedV2 (Dojo mode) must initialize with ZERO TDZ ReferenceError ---
 const dojoRoot = doc.createElement('div');

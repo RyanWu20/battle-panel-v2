@@ -1,8 +1,8 @@
 /**
  * K线 v2 多宠同图买卖点像素旗帜、1R 止损虚线与白盒论据气泡挂件（K线 LC 图元 + 分时 2D Canvas 共用，纯 ESM，零裸色值，Node 可导入）。
  */
-import { d8Of, esc, fmt, lsGet, lsSet, num, readPalette, withCanvasAlpha } from './theme.js?v=0.9.79';
-import { isTiIndex } from './store.js?v=0.9.79';
+import { d8Of, esc, fmt, lsGet, lsSet, num, readPalette, withCanvasAlpha } from './theme.js?v=0.9.80';
+import { isTiIndex } from './store.js?v=0.9.80';
 
 const STYLE_ID = 'klv2-arena-marks-css', LS_KEY = 'v2.kline.arenaMarks';
 const PAL_KEY_OF = Object.freeze({ amber: 'warn', cyan: 'cyan', violet: 'purple', coral: 'up', mint: 'down', sakura: 'signalMain', cobalt: 'accent', tangerine: 'mfOrange' });
@@ -110,8 +110,16 @@ function drawStopLinePill(ctx, sl, yCss, bounds, pillYs, pal, hr, vr) {
   return { x0: bx, y0: by, x1: bx + bw, y1: by + bh, lineX0: lx, kind: 'stop', item: sl };
 }
 
-function drawPetFlagBox(ctx, mark, isBuy, geom, pal, hr, vr) {
-  const { bx, by, bw, bh, tipX, dir } = geom, color = resolvePetCanvasColor(pal, mark.theme_color);
+function calcFlagWidth(ctx, label, hr) {
+  if (!label || label.length <= 1) return 30;
+  const tw = ctx?.measureText ? ctx.measureText(label).width / Math.max(0.5, hr || 1) : label.length * 6.5;
+  return Math.max(38, Math.ceil(18 + tw + 6));
+}
+
+function drawPetFlagBox(ctx, mark, isBuy, geom, pal, hr, vr, labelOverride = '') {
+  const { bx, by, bw, bh, tipX, dir } = geom;
+  const label = labelOverride || (isBuy ? 'B' : 'S'), isMixed = label === 'T';
+  const color = isMixed ? (pal.accent || resolvePetCanvasColor(pal, mark.theme_color)) : resolvePetCanvasColor(pal, mark.theme_color);
   ctx.fillStyle = color; ctx.beginPath();
   if (dir > 0) {
     ctx.moveTo(Math.round(tipX * hr), Math.round((by - 5) * vr));
@@ -123,12 +131,14 @@ function drawPetFlagBox(ctx, mark, isBuy, geom, pal, hr, vr) {
     ctx.lineTo(Math.round((tipX + 4) * hr), Math.round((by + bh) * vr));
   }
   ctx.closePath(); ctx.fill();
-  ctx.fillStyle = isBuy ? color : (pal.card || pal.bg); ctx.strokeStyle = color; ctx.lineWidth = Math.max(1.2, 1.55 * hr);
+  const solidFill = isBuy && !isMixed;
+  ctx.fillStyle = solidFill ? color : (pal.card || pal.bg); ctx.strokeStyle = color; ctx.lineWidth = Math.max(1.2, 1.55 * hr);
   ctx.beginPath(); ctx.rect(Math.round(bx * hr), Math.round(by * vr), Math.round(bw * hr), Math.round(bh * vr)); ctx.fill(); ctx.stroke();
-  paintPixelAvatar(ctx, mark.avatar_rows, (bx + 2) * hr, (by + 2) * vr, 12 * hr, isBuy ? (pal.bg || color) : color, pal);
-  ctx.fillStyle = isBuy ? (pal.bg || pal.fgStrong) : color;
+  paintPixelAvatar(ctx, mark.avatar_rows, (bx + 2) * hr, (by + 2) * vr, 12 * hr, solidFill ? (pal.bg || color) : color, pal);
+  const textX = label.length > 1 ? (bx + 16 + (bw - 16) * 0.5) : (bx + 22);
+  ctx.fillStyle = solidFill ? (pal.bg || pal.fgStrong) : color;
   ctx.font = `bold ${Math.round(10 * hr)}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText(isBuy ? 'B' : 'S', Math.round((bx + 22) * hr), Math.round((by + bh * 0.5 + 0.5) * vr));
+  ctx.fillText(label, Math.round(textX * hr), Math.round((by + bh * 0.5 + 0.5) * vr));
 }
 
 export function matchArenaMarksToBars(marks, bars) {
@@ -141,18 +151,30 @@ export function matchArenaMarksToBars(marks, bars) {
     if (digits.length >= 12) (minuteByDay[d8] ||= []).push({ bar: b, idx, hm: digits.slice(8, 12) });
   });
   if (!dayList.length) return [];
-  const buyStack = Object.create(null), sellStack = Object.create(null), out = [];
+  const groups = new Map(), out = [];
   marks.forEach((m) => {
-    const md8 = d8Of(m?.trade_date); if (md8.length !== 8) return;
+    if (!m || typeof m !== 'object') return;
+    const md8 = d8Of(m.trade_date); if (md8.length !== 8) return;
     let hit = null;
     if (minuteByDay[md8]?.length) {
-      const targetHm = String(m?.time_hm || '15:00').replace(/\D/g, '').slice(0, 4).padEnd(4, '0'), arr = minuteByDay[md8];
+      const targetHm = String(m.time_hm || '15:00').replace(/\D/g, '').slice(0, 4).padEnd(4, '0'), arr = minuteByDay[md8];
       hit = arr.find((x) => x.hm >= targetHm) || arr[arr.length - 1];
     } else hit = byDay[md8] || dayList.find((x) => x.d8 >= md8);
     if (!hit) return;
-    const isBuy = String(m.side || '').toUpperCase() === 'BUY', stackMap = isBuy ? buyStack : sellStack;
-    const slot = stackMap[hit.idx] || 0; stackMap[hit.idx] = slot + 1;
-    out.push({ mark: m, isBuy, slot, barIdx: hit.idx, time: hit.bar.time, anchorPrice: isBuy ? Number(hit.bar.low) : Number(hit.bar.high) });
+    const isBuy = String(m.side || '').toUpperCase() === 'BUY', key = `${hit.idx}`;
+    let g = groups.get(key);
+    if (!g) {
+      g = { mark: m, marks: [m], count: 1, hasBuy: isBuy, hasSell: !isBuy, isMixed: false, label: isBuy ? 'B' : 'S', isBuy, slot: 0, barIdx: hit.idx, time: hit.bar.time, anchorPrice: isBuy ? Number(hit.bar.low) : Number(hit.bar.high) };
+      groups.set(key, g);
+      out.push(g);
+    } else {
+      g.marks.push(m);
+      g.count = g.marks.length;
+      if (isBuy) g.hasBuy = true; else g.hasSell = true;
+      g.isMixed = g.hasBuy && g.hasSell;
+      if (g.isMixed) { g.label = 'T'; g.isBuy = false; g.anchorPrice = Number(hit.bar.high); }
+      else g.label = `${g.hasBuy ? 'B' : 'S'}×${g.count}`;
+    }
   });
   return out;
 }
@@ -308,13 +330,16 @@ export function createArenaMarksPrimitive(opts) {
           (S.points || []).forEach((pt) => {
             const xCss = ts.timeToCoordinate(pt.time), anchorY = S.series.priceToCoordinate(pt.anchorPrice);
             if (xCss == null || anchorY == null) return;
-            const bw = 30, bh = 16, yMinC = bh * 0.5 + 6, yMaxC = Math.max(yMinC, paneH - bh * 0.5 - 6);
+            const marksList = Array.isArray(pt.marks) && pt.marks.length ? pt.marks : [pt.mark];
+            const count = marksList.length, label = pt.label || (count > 1 ? `${pt.isBuy ? 'B' : 'S'}×${count}` : (pt.isBuy ? 'B' : 'S'));
+            ctx.font = `bold ${Math.round(10 * hr)}px sans-serif`;
+            const bw = calcFlagWidth(ctx, label, hr), bh = 16, yMinC = bh * 0.5 + 6, yMaxC = Math.max(yMinC, paneH - bh * 0.5 - 6);
             let dir = pt.isBuy ? 1 : -1;
             if ((dir > 0 && anchorY + 19 > yMaxC) || (dir < 0 && anchorY - 19 < yMinC)) dir = -dir;
             const cy = clampNum(anchorY + dir * (19 + pt.slot * 21), yMinC, yMaxC);
             const bx = clampNum(xCss - bw * 0.5, 2, Math.max(2, paneW - bw - 2)), by = cy - bh * 0.5, tipX = clampNum(xCss, bx + 5, bx + bw - 5);
-            drawPetFlagBox(ctx, pt.mark, pt.isBuy, { bx, by, bw, bh, tipX, dir }, pal, hr, vr);
-            S.screenBoxes.push({ x0: bx - 2, y0: by - 4, x1: bx + bw + 2, y1: by + bh + 4, kind: 'mark', item: pt.mark });
+            drawPetFlagBox(ctx, pt.mark, pt.isBuy, { bx, by, bw, bh, tipX, dir }, pal, hr, vr, label);
+            S.screenBoxes.push({ x0: bx - 2, y0: by - 4, x1: bx + bw + 2, y1: by + bh + 4, kind: 'mark', item: pt.mark, items: marksList });
           });
           ctx.restore();
         });
@@ -468,12 +493,19 @@ export function createArenaMarksAddon(store, chrome, candleChart, opts) {
     if (!tipEl || !tipHost) return;
     if (!hit) { hideTip(paneKey); return; }
     tipPane = paneKey;
-    const shown = hit.hits.slice(0, 4);
+    const shown = [];
+    (hit.hits || []).forEach((h) => {
+      if (h.kind === 'mark' && Array.isArray(h.items) && h.items.length) {
+        h.items.forEach((it) => { if (it && typeof it === 'object') shown.push({ kind: 'mark', item: it }); });
+      } else if (h?.item) shown.push(h);
+    });
     tipEl.innerHTML = shown.map((h) => {
       const it = h.item, av = miniAvatarSvg(it.avatar_rows, it.theme_color);
-      if (h.kind === 'stop') return `<div class="klv2-at-item"><div class="klv2-at-hd">${av}<span>${esc(it.name)}</span><span class="klv2-at-side is-stop">1R 止损 ${fmt(it.stop_loss_1r)}</span></div><div class="klv2-at-meta">在持 ${esc(it.qty || 0)} 股${it.avg_cost ? ` · 成本 ${fmt(it.avg_cost)}` : ''}</div></div>`;
+      if (h.kind === 'stop') return `<div class="klv2-at-item"><div class="klv2-at-hd">${av}<span>${esc(it.name || it.agent_id || '')}</span><span class="klv2-at-side is-stop">1R 止损 ${fmt(it.stop_loss_1r)}</span></div><div class="klv2-at-meta">在持 ${esc(it.qty || 0)} 股${it.avg_cost ? ` · 成本 ${fmt(it.avg_cost)}` : ''}</div></div>`;
       const isBuy = String(it.side || '').toUpperCase() === 'BUY', slTxt = num(it.stop_loss_1r) > 0 ? ` · 1R止损 ${fmt(it.stop_loss_1r)}` : '';
-      return `<div class="klv2-at-item"><div class="klv2-at-hd">${av}<span>${esc(it.name)}</span><span class="klv2-at-side ${isBuy ? 'is-buy' : 'is-sell'}">${isBuy ? '▲ 买入' : '▼ 卖出'} @ ${fmt(it.price)}</span></div><div class="klv2-at-meta">${esc(fmtDate8(it.trade_date))} ${esc(it.time_hm || '')}${it.qty ? ` · ${esc(it.qty)}股` : ''}${esc(slTxt)}</div>${it.thesis ? `<div class="klv2-at-th">“${esc(it.thesis)}”</div>` : ''}</div>`;
+      const amtVal = num(it.amount) > 0 ? num(it.amount) : (num(it.qty) > 0 && num(it.price) > 0 ? num(it.qty) * num(it.price) : 0);
+      const amtTxt = amtVal > 0 ? ` · ${fmt(amtVal)}元` : '';
+      return `<div class="klv2-at-item"><div class="klv2-at-hd">${av}<span>${esc(it.name || it.agent_id || '')}</span><span class="klv2-at-side ${isBuy ? 'is-buy' : 'is-sell'}">${isBuy ? '▲ 买入' : '▼ 卖出'} @ ${fmt(it.price)}</span></div><div class="klv2-at-meta">${esc(fmtDate8(it.trade_date))} ${esc(it.time_hm || '')}${it.qty ? ` · ${esc(it.qty)}股` : ''}${esc(amtTxt)}${esc(slTxt)}</div>${it.thesis ? `<div class="klv2-at-th">“${esc(it.thesis)}”</div>` : ''}</div>`;
     }).join('');
     tipEl.hidden = false;
     let ox = 0, oy = 0;

@@ -1,9 +1,9 @@
 /** K线 v2 悬停自动展开级联右键菜单（3 分组高频交易动线 + 辅助线标签菜单）。 */
-import { COLORS as LAB_COLORS, SHAPES as LAB_SHAPES, SHAPE_LABEL } from '../labels.js?v=0.9.79';
-import { isIntradayPeriod } from './store.js?v=0.9.79';
-import { formatDeltaPct } from './overlay_lines.js?v=0.9.79';
-import { isHelperLineLocked, readAuxLock } from './helper_line_drag.js?v=0.9.79';
-import { esc } from './theme.js?v=0.9.79';
+import { COLORS as LAB_COLORS, SHAPES as LAB_SHAPES, SHAPE_LABEL } from '../labels.js?v=0.9.80';
+import { isIntradayPeriod } from './store.js?v=0.9.80';
+import { formatDeltaPct } from './overlay_lines.js?v=0.9.80';
+import { isHelperLineLocked, readAuxLock } from './helper_line_drag.js?v=0.9.80';
+import { esc } from './theme.js?v=0.9.80';
 
 const CTX_ID = 'klv2-ctxmenu', HOVER_OPEN_MS = 88, HOVER_CLOSE_MS = 110, SEP = { sep: true };
 export const COND_TYPES = Object.freeze([

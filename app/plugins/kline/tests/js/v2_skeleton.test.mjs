@@ -4,17 +4,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { createDataCache } from '../../frontend/v2/data_cache.js?v=0.9.79';
-import { MAIN_KEYS, createDefaultSettings, createKlineStore, mergeSettingsInto } from '../../frontend/v2/store.js?v=0.9.79';
-import { createIndPanel } from '../../frontend/v2/ind_panel.js?v=0.9.79';
-import { buildCandleHudIndicators, resolveDefaultTrendVis } from '../../frontend/v2/sub_legend.js?v=0.9.79';
-import { createHostChrome } from '../../frontend/v2/host_chrome.js?v=0.9.79';
-import { createSkeletonPrimitive, layoutAnchorCallouts, syncScalePillsDom } from '../../frontend/v2/skeleton_render.js?v=0.9.79';
-import { fuseSkeletonStruct } from '../../frontend/v2/struct_calc.js?v=0.9.79';
-import { buildSkeletonCardModel, mountSkeletonSection } from '../../frontend/v2/skeleton_section.js?v=0.9.79';
-import { mountScoreDrawer } from '../../frontend/v2/drawer_score.js?v=0.9.79';
-import { calcNecklineAnchors } from '../../frontend/v2/anchor_math.js?v=0.9.79';
-import { FAST_CANDIDATES, MA_CANDIDATES, MIN_PERIOD_RATIO, MIN_VALID_BARS, SLOW_CANDIDATES, calcSkeleton, limitPctOf, summarizeSkeletonHud } from '../../frontend/v2/skeleton_calc.js?v=0.9.79';
+import { createDataCache } from '../../frontend/v2/data_cache.js?v=0.9.80';
+import { MAIN_KEYS, createDefaultSettings, createKlineStore, mergeSettingsInto } from '../../frontend/v2/store.js?v=0.9.80';
+import { createIndPanel } from '../../frontend/v2/ind_panel.js?v=0.9.80';
+import { buildCandleHudIndicators, resolveDefaultTrendVis } from '../../frontend/v2/sub_legend.js?v=0.9.80';
+import { createHostChrome } from '../../frontend/v2/host_chrome.js?v=0.9.80';
+import { createSkeletonPrimitive, layoutAnchorCallouts, syncScalePillsDom } from '../../frontend/v2/skeleton_render.js?v=0.9.80';
+import { fuseSkeletonStruct } from '../../frontend/v2/struct_calc.js?v=0.9.80';
+import { buildSkeletonCardModel, mountSkeletonSection } from '../../frontend/v2/skeleton_section.js?v=0.9.80';
+import { mountScoreDrawer } from '../../frontend/v2/drawer_score.js?v=0.9.80';
+import { calcNecklineAnchors } from '../../frontend/v2/anchor_math.js?v=0.9.80';
+import { FAST_CANDIDATES, MA_CANDIDATES, MIN_PERIOD_RATIO, MIN_VALID_BARS, SLOW_CANDIDATES, calcSkeleton, limitPctOf, summarizeSkeletonHud } from '../../frontend/v2/skeleton_calc.js?v=0.9.80';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const V2_DIR = path.resolve(HERE, '../../frontend/v2');
@@ -584,6 +584,6 @@ test('static guards: skeleton_calc.js, skeleton_render.js, skeleton_section.js, 
     assert.deepEqual(src.match(/#[0-9a-fA-F]{3,8}\b/g) || [], [], `${name} must have zero raw hex`);
     assert.deepEqual(src.match(/rgba?\([^)]*\)/g) || [], [], `${name} must have zero raw rgb/rgba`);
     const imps = [...src.matchAll(/from\s+['"](\.[^'"]+)['"]/g)].map((m) => m[1]);
-    for (const spec of imps) assert.ok(spec.endsWith('?v=0.9.79'), `${name} import ${spec} missing ?v=0.9.79`);
+    for (const spec of imps) assert.ok(spec.endsWith('?v=0.9.80'), `${name} import ${spec} missing ?v=0.9.80`);
   }
 });

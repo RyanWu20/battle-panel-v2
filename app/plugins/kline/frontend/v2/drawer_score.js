@@ -1,11 +1,11 @@
 /**
  * K线 v2 · v6 个股体检抽屉与画布内联胶囊（消费 /api/p/score/hints_map，纯 ESM，零裸色值）。
  */
-import { isStockCode } from './store.js?v=0.9.79';
-import { mountDnaSection } from './dna_section.js?v=0.9.79';
-import { mountPcSection } from './pc_section.js?v=0.9.79';
-import { mountSkeletonSection } from './skeleton_section.js?v=0.9.79';
-import { esc, mkEl, num } from './theme.js?v=0.9.79';
+import { isStockCode } from './store.js?v=0.9.80';
+import { mountDnaSection } from './dna_section.js?v=0.9.80';
+import { mountPcSection } from './pc_section.js?v=0.9.80';
+import { mountSkeletonSection } from './skeleton_section.js?v=0.9.80';
+import { esc, mkEl, num } from './theme.js?v=0.9.80';
 
 const SCOPE_DRAWER = 'drawer_score', SCOPE_HUD = 'hud_score';
 const WAVE_META = Object.freeze({ 1: { cls: 'good', txt: '1波建仓', desc: '第1波·建仓' }, 2: { cls: 'core', txt: '2波鱼身', desc: '第2波·拉升鱼身' }, 3: { cls: 'warn', txt: '3波鱼尾', desc: '第3波·冲刺鱼尾' } });

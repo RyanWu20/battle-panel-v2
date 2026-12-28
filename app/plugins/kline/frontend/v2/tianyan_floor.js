@@ -1,7 +1,7 @@
 /** K线 v2 主图底部「天眼地平线」高质感图元（纯 ESM，零裸色值，零 shadowBlur，Node 可导入）。 */
-import { num, withCanvasAlpha } from './theme.js?v=0.9.79';
-import { aCircle, aFill, aStroke, aText, barSpacing, clamp, drawOrb, makeBmPrimitive, strokeLine, subCurve, traceSmooth, visibleBounds } from './candle_trend_render.js?v=0.9.79';
-import { fillCapGrad } from './sub_render.js?v=0.9.79';
+import { num, withCanvasAlpha } from './theme.js?v=0.9.80';
+import { aCircle, aFill, aStroke, aText, barSpacing, clamp, drawOrb, makeBmPrimitive, strokeLine, subCurve, traceSmooth, visibleBounds } from './candle_trend_render.js?v=0.9.80';
+import { fillCapGrad } from './sub_render.js?v=0.9.80';
 
 export function computeHorizonEma(values, period = 12) {
   const arr = Array.isArray(values) ? values : [], out = new Array(arr.length).fill(null), k = 2 / (Math.max(2, Math.floor(Number(period) || 12)) + 1);

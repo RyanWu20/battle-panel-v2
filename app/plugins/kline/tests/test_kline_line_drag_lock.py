@@ -82,24 +82,24 @@ globalThis.localStorage = dom.window.localStorage;
 globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
 globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
 
-const {{ createKlineStore }} = await import('./app/plugins/kline/frontend/v2/store.js?v=0.9.79');
+const {{ createKlineStore }} = await import('./app/plugins/kline/frontend/v2/store.js?v=0.9.80');
 const {{
   readAuxLock, isHelperLineLocked, isLinkedPreviewLocked, describeAuxLockHint,
   setAllAuxLock, toggleAuxBucketLock, toggleSingleLineLock, applyAuxLock,
   resolveDraggedAlertType, createHelperLineDragController,
-}} = await import('./app/plugins/kline/frontend/v2/helper_line_drag.js?v=0.9.79');
-const {{ helperLineSpec, paintHelperLines, hitTestPlacedLines, createHelperLinesPrimitive }} = await import('./app/plugins/kline/frontend/v2/overlay_lines.js?v=0.9.79');
-const {{ buildHelperLines }} = await import('./app/plugins/kline/frontend/v2/host_addons.js?v=0.9.79');
-const {{ createOverlayDragController }} = await import('./app/plugins/kline/frontend/v2/overlay_drag.js?v=0.9.79');
-const {{ buildContextMenuTree, buildLineTagMenuTree }} = await import('./app/plugins/kline/frontend/v2/ctx_menu.js?v=0.9.79');
-const {{ createOverlayController }} = await import('./app/plugins/kline/frontend/v2/overlays.js?v=0.9.79');
-const {{ createAlertsBar }} = await import('./app/plugins/kline/frontend/v2/alerts_bar.js?v=0.9.79');
-const {{ createHostChrome }} = await import('./app/plugins/kline/frontend/v2/host_chrome.js?v=0.9.79');
-const {{ renderHudScoreChip }} = await import('./app/plugins/kline/frontend/v2/drawer_score.js?v=0.9.79');
-const {{ renderBoardStrip }} = await import('./app/plugins/kline/frontend/v2/split_info.js?v=0.9.79');
-const {{ createIntradayChart }} = await import('./app/plugins/kline/frontend/v2/chart_intraday.js?v=0.9.79');
-const {{ createCandleChart }} = await import('./app/plugins/kline/frontend/v2/chart_candle.js?v=0.9.79');
-const {{ defaultSlots }} = await import('./app/plugins/kline/frontend/v2/data_cache.js?v=0.9.79');
+}} = await import('./app/plugins/kline/frontend/v2/helper_line_drag.js?v=0.9.80');
+const {{ helperLineSpec, paintHelperLines, hitTestPlacedLines, createHelperLinesPrimitive }} = await import('./app/plugins/kline/frontend/v2/overlay_lines.js?v=0.9.80');
+const {{ buildHelperLines }} = await import('./app/plugins/kline/frontend/v2/host_addons.js?v=0.9.80');
+const {{ createOverlayDragController }} = await import('./app/plugins/kline/frontend/v2/overlay_drag.js?v=0.9.80');
+const {{ buildContextMenuTree, buildLineTagMenuTree }} = await import('./app/plugins/kline/frontend/v2/ctx_menu.js?v=0.9.80');
+const {{ createOverlayController }} = await import('./app/plugins/kline/frontend/v2/overlays.js?v=0.9.80');
+const {{ createAlertsBar }} = await import('./app/plugins/kline/frontend/v2/alerts_bar.js?v=0.9.80');
+const {{ createHostChrome }} = await import('./app/plugins/kline/frontend/v2/host_chrome.js?v=0.9.80');
+const {{ renderHudScoreChip }} = await import('./app/plugins/kline/frontend/v2/drawer_score.js?v=0.9.80');
+const {{ renderBoardStrip }} = await import('./app/plugins/kline/frontend/v2/split_info.js?v=0.9.80');
+const {{ createIntradayChart }} = await import('./app/plugins/kline/frontend/v2/chart_intraday.js?v=0.9.80');
+const {{ createCandleChart }} = await import('./app/plugins/kline/frontend/v2/chart_candle.js?v=0.9.80');
+const {{ defaultSlots }} = await import('./app/plugins/kline/frontend/v2/data_cache.js?v=0.9.80');
 
 // ============================================================================
 // 1. 双层防误触锁状态机 + 持久化 + 智能展开规则（总锁 / 分类锁 / 单线锁）
