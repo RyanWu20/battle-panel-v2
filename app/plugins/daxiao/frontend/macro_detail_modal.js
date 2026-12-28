@@ -94,7 +94,6 @@ export async function showMacroDetailModal(self, indKey) {
     + `<div class="dx-modal-hd dx-mstudio-hd">`
       + `<div class="dx-mstudio-title">`
         + `<b>${esc(ind.name)}</b>`
-        + `<span class="dx-modal-code">${esc(ind.tdx_code || ind.key)}</span>`
         + `<span class="dx-pill neutral">${esc(freqTxt)} · 滞后+${esc(ind.lag_days || 1)}d · 可用日 ${esc(ind.available_date || ind.last || '—')}</span>`
         + `${ind.p10y != null ? `<span class="dx-pill accent">${esc(ind.p10y_label || `10Y P${Math.round(ind.p10y)}`)}</span>` : ''}`
       + `</div>`
@@ -119,7 +118,7 @@ export async function showMacroDetailModal(self, indKey) {
       + `<div class="dx-tip dx-mchart-tip" data-mchart-tip="1"></div>`
     + `</div>`
     + `<div class="dx-mstudio-foot">`
-      + `<span><b>指标口径：</b>${esc(ind.desc || '通达信 7727 市场 38 权威宏观序列')}</span>`
+      + `<span><b>指标释义：</b>${esc(ind.desc || '跨周期宏观与资金观测序列')}</span>`
       + `${ind.impact ? `<span><b>跨周期传导：</b>${esc(ind.impact)}</span>` : ''}`
       + `${ind.note ? `<span class="dx-muted"><b>注记：</b>${esc(ind.note)}</span>` : ''}`
     + `</div>`
@@ -180,19 +179,22 @@ export async function showMacroDetailModal(self, indKey) {
       if (!readoutEl) return;
       const u = esc(r.unit || '');
       const diffCls = r.diff == null ? 'dx-flat' : (ind.invert_mom ? (r.diff < 0 ? 'dx-down' : r.diff > 0 ? 'dx-up' : 'dx-flat') : clsNum(r.diff));
-      const avMmDd = r.availDate && r.availDate.length >= 10 ? r.availDate.slice(5, 10) : (r.availDate || '—');
+      const avMmDd = ind.freq !== 'DAILY' && r.availDate && r.availDate !== r.reportDate && r.availDate.length >= 10 ? r.availDate.slice(5, 10) : '';
       const parts = [
-        `<span class="dx-muted">${esc(r.reportDate || '—')} (${esc(avMmDd)})</span>`,
+        `<span class="dx-muted">${esc(r.reportDate || '—')}${avMmDd ? ` (${esc(avMmDd)})` : ''}</span>`,
         `<b>${num(r.value, Math.abs(r.value || 0) >= 1000 ? 1 : 2)}${u}</b>`,
         `<span class="${diffCls}">${r.diff != null ? `${sgn(r.diff, Math.abs(r.diff) >= 100 ? 1 : 2)}${u}` : '—'}</span>`,
       ];
+      if (pref.benchCode !== 'NONE' && r.benchClose != null) {
+        parts.push(`<span class="dx-mread-bench"><i class="dx-mread-dot"></i>${esc(r.benchName)} <b>${num(r.benchClose, 0)}</b></span>`);
+      }
       if (pref.mainOp === 'BOLL') {
         const bTxt = r.boll && r.boll[0] != null ? `${fmtCompact(r.boll[0])}/${fmtCompact(r.boll[1])}/${fmtCompact(r.boll[2])}` : '—';
         parts.push(`<span class="dx-muted">BOLL ${bTxt}</span>`);
       }
       if (pref.subOp.startsWith('MACD')) {
         const mTxt = r.macd && r.macd[0] != null
-          ? `DIF ${fmtCompact(r.macd[0])} DEA ${fmtCompact(r.macd[1])} 柱 ${sgn(r.macd[2], Math.abs(r.macd[2] || 0) >= 100 ? 1 : 2)}`
+          ? `MACD ${fmtCompact(r.macd[0])}/${fmtCompact(r.macd[1])}/${sgn(r.macd[2], Math.abs(r.macd[2] || 0) >= 100 ? 1 : 2)}`
           : 'MACD —';
         parts.push(`<span class="dx-muted">${mTxt}</span>`);
       } else if (pref.subOp === 'RSI') {
@@ -201,9 +203,6 @@ export async function showMacroDetailModal(self, indKey) {
         parts.push(`<span class="dx-muted">ROC ${r.roc != null ? sgn(r.roc, 2) : '—'}</span>`);
       } else if (pref.subOp === 'CCI') {
         parts.push(`<span class="dx-muted">CCI ${r.cci != null ? num(r.cci, 1) : '—'}</span>`);
-      }
-      if (pref.benchCode !== 'NONE' && r.benchClose != null) {
-        parts.push(`<span class="dx-mread-bench">${esc(r.benchName)} <b>${num(r.benchClose, 0)}</b></span>`);
       }
       readoutEl.innerHTML = parts.filter(Boolean).join('<i class="dx-mread-sep">|</i>');
     },

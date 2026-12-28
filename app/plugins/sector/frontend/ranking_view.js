@@ -304,7 +304,7 @@ export function renderRankingWorkbench(c, C, rawAllRows) {
     const tdMn = el('td', {
       class: `col-mn ${clsNum(mn)}${mnBar.cls}`,
       style: mnBar.style,
-      title: `主力动向（L2_AMO复刻，${winN}日累加，${fm.main_days || 0}日有效，亿元）`,
+      title: `主力资金净流入（${winN}日累加，${fm.main_days || 0}日有效，亿元）`,
     }, mn == null ? '—' : `${mn > 0 ? '+' : ''}${(mn / 10000).toFixed(2)}亿`);
 
     const tdAct = el('td', { class: 'col-act' });

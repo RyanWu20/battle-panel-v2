@@ -44,7 +44,7 @@ export function paint(st) {
 
 function html(st) {
   const track = st.track;
-  if (!track) return '<p class="muted">板块轮动加载中…（/api/p/sector/track）</p>';
+  if (!track) return '<p class="muted">板块轮动加载中…</p>';
   const snaps = snapsOf(track);
   if (!snaps.length) return '<p class="muted">当天暂无板块快照（盘中 60s 采样后出现；交易日外显示最近收盘）</p>';
   const wt = st.chg === 'w' ? '加权' : '等权', tail = ` ｜ 归属日 ${esc(track.date || '—')} ｜ ${snaps.length} 点`;

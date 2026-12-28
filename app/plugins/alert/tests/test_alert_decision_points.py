@@ -149,7 +149,7 @@ def test_frontend_has_decision_block_markers():
     assert "/alert/decision_points" in src
     assert "/alert/wake_switch" in src
     assert "唤醒总开关已关闭" in src, "关闭态必须有醒目横幅文案"
-    assert "不标已满足/未满足" in src
+    assert "另有计划外命中项" in src
 
 
 # ---------------------------------------------------------------- 数据装配

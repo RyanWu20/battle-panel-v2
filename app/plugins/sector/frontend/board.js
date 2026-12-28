@@ -20,7 +20,7 @@ const COLS = [
   ['d', '权重变化', 'ch-dl', '权重变化 = 当前日权重 − 基准日权重（单位 pp=百分点）；点此排序'],
   ['amv_pct', '活跃涨跌', 'ch-ap', '活跃涨跌 = 0AMV 活跃市值区间涨跌幅（%）；点此排序'],
   ['real_pct', '真实涨跌', 'ch-rl', '真实涨跌 = 同花顺板块指数涨跌幅（%）；点此排序'],
-  ['main', '主力净流入', 'ch-mn', '主力动向（eltdx L2_AMO复刻，区间累加，亿元）；点此排序'],
+  ['main', '主力净流入', 'ch-mn', '主力资金净流入（区间累加，亿元）；点此排序'],
   [null, '在榜', 'th-hits', '近 30 个交易日进入「当前周期 + 当前排序键」同侧榜（前10% / 后10%）的天数；悬停看逐日排名轨迹'],
   [null, '', '', null],
 ];
@@ -234,7 +234,7 @@ export function buildPanel(o) {
       el('span', { class: 'delta ' + (isExit ? 'flat' : clsNum(r.d)) + dlBar.cls, style: dlBar.style }, fmtPp(r.d)),
       el('span', { class: 'amvp ' + clsNum(ap) + apBar.cls, style: apBar.style }, fmtPctNum(ap)),
       el('span', { class: 'realp ' + clsNum(rp) + rpBar.cls, style: rpBar.style }, fmtPctNum(rp)),
-      el('span', { class: 'mainp ' + (mn == null ? 'flat' : (mn > 0 ? 'flow-pos' : (mn < 0 ? 'flow-neg' : 'flat'))) + mnBar.cls, style: mnBar.style, title: `主力动向（L2_AMO复刻，${wn}日累加，${fm.main_days || 0}日有效，亿元）` }, mn == null ? '—' : `${mn > 0 ? '+' : ''}${(mn / 10000).toFixed(2)}亿`),
+      el('span', { class: 'mainp ' + (mn == null ? 'flat' : (mn > 0 ? 'flow-pos' : (mn < 0 ? 'flow-neg' : 'flat'))) + mnBar.cls, style: mnBar.style, title: `主力资金净流入（${wn}日累加，${fm.main_days || 0}日有效，亿元）` }, mn == null ? '—' : `${mn > 0 ? '+' : ''}${(mn / 10000).toFixed(2)}亿`),
       htEl, el('span', { class: 'chev' }, '›'),
     );
     li.append(row, el('div', { class: 'row-body' }));

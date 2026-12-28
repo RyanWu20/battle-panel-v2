@@ -40,7 +40,7 @@ export function newsChipsHtml(newsState) {
   const s = newsState || {}, m = s.meta || {}, counts = m.counts || {}, focus = m.focus || {}, cl = m.cleaning || {};
   const chips = NEWS_VIEWS.map((v) => {
     const dis = v.id === 'mine' && m.focus && focus.ok === false, active = s.view === v.id, cnt = counts[v.countKey] == null ? '—' : num(counts[v.countKey]);
-    return `<button type="button" class="ev-chip${active ? ' is-active' : ''}" data-news-view="${esc(v.id)}" aria-pressed="${active}"${dis ? ` disabled title="${esc(focus.reason || 'focus_levels.json 不可用')}"` : ''}><span>${esc(v.label)}</span><b>${esc(cnt)}</b>${dis ? '<span class="ev-chip-na">关注池不可用</span>' : ''}</button>`;
+    return `<button type="button" class="ev-chip${active ? ' is-active' : ''}" data-news-view="${esc(v.id)}" aria-pressed="${active}"${dis ? ` disabled title="${esc((focus.reason || '关注池暂不可用').replace(/focus_levels\.json/g, '关注池'))}"` : ''}><span>${esc(v.label)}</span><b>${esc(cnt)}</b>${dis ? '<span class="ev-chip-na">关注池不可用</span>' : ''}</button>`;
   }).join('');
   const removed = Number(cl.removed || 0), folded = Number(cl.folded_total || 0), noiseTotal = Number(cl.noise_total || 0), hideNoise = !!s.hideNoise;
   const cleanPill = removed > 0 ? `<span class="ev-clean-badge" title="原始 ${num(cl.raw_total)} 条，清洗合并后 ${num(cl.dedup_total)} 条">已合 ${num(removed)} 条重复</span>` : '';
@@ -114,11 +114,11 @@ const stateCard = (title, desc, acts = '') =>
 export function newsFeedHtml(newsState) {
   const s = newsState || {}, rows = Array.isArray(s.rows) ? s.rows : [];
   if (s.error && !rows.length) return stateCard('今日快讯暂不可用', errText(s.error), '<button type="button" class="ev-btn is-primary" data-news-act="refresh">重试拉取</button><button type="button" class="ev-btn" data-news-act="goto-timeline">切到事件时间轴</button>');
-  if (s.loading && !rows.length) return stateCard('正在读取今日快讯…', '只读接入 /api/p/news/meta 与 /api/p/news/list');
+  if (s.loading && !rows.length) return stateCard('正在读取今日快讯…', '请稍候');
   if (!rows.length) {
     const focus = s.meta?.focus || {}, allCnt = Number(s.meta?.counts?.all || 0);
     const desc = s.q ? `没有匹配关键词「${s.q}」的快讯。`
-      : (s.view === 'mine' && s.meta && focus.ok === false) ? `关注池不可用（${focus.reason || 'focus_levels.json 缺失'}），暂无法筛选「跟我有关」。`
+      : (s.view === 'mine' && s.meta && focus.ok === false) ? `关注池暂不可用（${(focus.reason || '未就绪').replace(/focus_levels\.json/g, '关注池')}），暂无法筛选「跟我有关」。`
       : (EMPTY_MSG[s.view] || '当前视图暂无快讯。');
     return stateCard('暂无匹配的今日快讯', desc,
       (s.q ? '<button type="button" class="ev-btn is-primary" data-news-act="clear-q">清空关键词</button>' : '')

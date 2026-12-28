@@ -57,27 +57,27 @@ export const DEFAULT_PEERS = [
 export const UNLOCK_GUIDES = {
   twin_mae: {
     badge: '🔒 待挂载孪生包',
-    artifact: 'data/panel_v2/factor/twin_mae_ref.npz',
+    artifact: '16维历史相似K线离线矩阵包',
     summary: '需全市场 16 维历史相似 K 线离线矩阵包（本地轻薄本实时现算会卡顿，设计为离线预制包）。',
-    steps: '① 用 Colab 云端显卡加载 OH_Colab_Datasets 日线面板跑历史孪生检索；② 导出 twin_mae_ref.npz 放入 data/panel_v2/factor/ 后点顶栏「同步数据」即自动点亮。',
+    steps: '① 用云端显卡加载历史日线面板跑相似形态检索；② 放入历史孪生预制包后点顶栏「同步数据」即自动点亮。',
   },
   intraday_5m: {
     badge: '🔒 待挂载5分钟包',
-    artifact: 'data/panel_v2/factor/panel_5m_compact.npz',
+    artifact: '5分钟K线日频微观摘要包',
     summary: '需 5 分钟 K 线提炼的日频微观摘要包（早尾盘抢筹 / 上攻放量占比 / 脉冲偏度）。',
-    steps: '① 从本机 qmt312 五分钟库或云端 5m 缓存按日聚合出无未来函数的日频摘要；② 存为 data/panel_v2/factor/panel_5m_compact.npz 后点「同步数据」即点亮。',
+    steps: '① 按日聚合无未来函数的 5 分钟微观摘要；② 放入五分钟摘要包后点「同步数据」即点亮。',
   },
   pit_fundamental: {
     badge: '🔒 待补财报明细列',
-    artifact: 'data/track_pool.db :: fundamental (ep_ttm / bp_lf / ocf_to_np / debt_ratio)',
-    summary: '当前本地 track_pool.db 财务表仅含 ROE 与毛利率，缺少估值倒数、现金流含金量与负债率列（严守零造假红线未用假数填充）。',
-    steps: '① 运行本地财报补齐脚本回填上述 4 列（必须带真实 announce_time 公告日以执行次日生效）；② 点「同步数据」即可全部解锁。',
+    artifact: '财报估值倒数、现金流含金量与资产负债率',
+    summary: '当前本地财务数据仅含 ROE 与毛利率，缺少估值倒数、现金流含金量与负债率（严守零造假红线未用假数填充）。',
+    steps: '① 回填带真实公告日（次日生效）的财报明细指标；② 点「同步数据」即可全部解锁。',
   },
   default: {
     badge: '🔒 待补数据源',
-    artifact: 'data/amv_board.db :: sector_daily',
+    artifact: '行业板块日频映射与历史样本',
     summary: '当前数据窗口缺少对应板块映射或历史样本。',
-    steps: '确认本地数据库同步至最新交易日后点击顶栏「同步数据」重新扫描。',
+    steps: '确认本地行情与板块数据同步至最新交易日后点击顶栏「同步数据」重新扫描。',
   },
 };
 

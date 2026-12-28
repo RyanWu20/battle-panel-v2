@@ -70,7 +70,7 @@ export default {
         return `<div class="news-row${r.mine ? ' mine' : ''}${S.seen.has(r.uid) ? ' seen' : ''}" data-ctx="news" data-uid="${esc(r.uid)}" data-name="${esc(r.title_show)}"><div class="news-t">${esc(r.time)}</div><div class="news-dot ${dot}"></div><div class="news-star s${stars}" title="${esc(r.importance_why || '')}">${starStr(stars)}</div><div class="news-main">${stockTagsHtml(r.codes, r.names, r.codes_more)}<span class="news-title" title="${esc(r.title_show)}">${esc(r.title_show)}</span></div><div class="news-src" title="${esc(multi ? `${r.group_sources} 家同报（已折叠为一行）` : srcLabel)}">${esc(srcLabel)}</div></div>`;
       };
       const renderList = () => {
-        if (!S.rows.length) return setEmpty((S.view === 'mine' && !S.meta?.focus?.ok) ? '关注池不可用（focus_levels.json 缺失），先跑一次焦点位构建' : (EMPTY_TXT[S.view] || '暂无条目'));
+        if (!S.rows.length) return setEmpty((S.view === 'mine' && !S.meta?.focus?.ok) ? '关注池暂不可用，请先刷新焦点位' : (EMPTY_TXT[S.view] || '暂无条目'));
         $list.innerHTML = S.rows.map(rowHtml).join('') + (S.rows.length < S.total ? `<div class="news-more"><button type="button" data-k="more">再看 ${Math.min(PAGE, S.total - S.rows.length)} 条（共 ${S.total}）</button></div>` : '');
       };
       const renderHome = () => {

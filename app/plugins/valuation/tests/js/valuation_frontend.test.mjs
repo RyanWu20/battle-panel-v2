@@ -161,6 +161,9 @@ test('import 期零 DOM 副作用、3 Tab 收敛、单文件 <= 600 行、零裸
     for (const m of src.matchAll(/font-size\s*:\s*([0-9.]+)rem\b/g)) {
       assert.ok(Number(m[1]) >= 0.675, `${rel} 存在低于 0.675rem 的字号: ${m[1]}rem`);
     }
+    for (const m of src.matchAll(/font-size\s*[:=]\s*['"]?([0-9.]+)(?:px)?(?=px\b|['"])/g)) {
+      assert.ok(Number(m[1]) >= 10.8, `${rel} 存在低于 10.8px (0.675rem) 的像素字号: ${m[0]}`);
+    }
   }
 
   // T2D 契约：禁在 .val-root 加 container-type，必须在 .val-stage 开启；合成层 scaleX 取代 width 布局过渡；双通道降级齐全
@@ -268,7 +271,7 @@ test('JSDOM：原生三页切换、大霄交叉微标与九维悬停摘要、404
     assert.equal(host.querySelectorAll('.val-tab').length, 3);
     assert.equal(host.querySelector('.val-tab[data-val-tab="news"]'), null, '重复的事件资讯 Tab 已摘除');
     assert.equal(host.querySelector('.val-root').style.height, '', '外层滚动统一，不应给 val-root 锁死内层固定高度');
-    assert.ok(host.querySelector('.val-fresh-pill').textContent.includes('产物新鲜'));
+    assert.ok(host.querySelector('.val-fresh-pill').textContent.includes('实时就绪'));
 
     // 2. Page 1：10 列紧凑成长池 + 大霄交叉印章与悬停九维摘要
     const ths = host.querySelectorAll('#poolTable thead th');
@@ -286,11 +289,33 @@ test('JSDOM：原生三页切换、大霄交叉微标与九维悬停摘要、404
     assert.equal(tipEl.style.display, 'block');
     assert.ok(tipEl.innerHTML.includes('大霄九维 86.2 分') && tipEl.innerHTML.includes('估值历史分位'), '悬停大霄微标应展示九维拆解摘要');
 
-    // 现价涨跌维持红涨绿跌
+    // 主数值中性等宽（--fg-strong），边际涨跌胶囊维持红涨绿跌
     const upPx = host.querySelector('#poolTable tbody tr[data-code="601138"] td:nth-child(3)');
-    assert.ok(upPx.querySelector('.val-cell-main.val-tone-up') && upPx.querySelector('.val-cell-sub.val-tone-up'));
+    assert.ok(!upPx.querySelector('.val-cell-main.val-tone-up') && upPx.querySelector('.val-cell-sub.val-tone-up .val-chg-pill'));
     const dnPx = host.querySelector('#poolTable tbody tr[data-code="002475"] td:nth-child(3)');
-    assert.ok(dnPx.querySelector('.val-cell-main.val-tone-down') && dnPx.querySelector('.val-cell-sub.val-tone-down'));
+    assert.ok(!dnPx.querySelector('.val-cell-main.val-tone-down') && dnPx.querySelector('.val-cell-sub.val-tone-down .val-chg-pill'));
+    assert.equal(host.querySelectorAll('.val-kpis .val-laser-fill').length, 6, '6 个微舱英雄卡均应配备 4px 激光分位轨');
+
+    // 毛玻璃 ▾ 下拉直选菜单：左键展开、Esc 优先收菜单不误关弹窗、右键快捷循环
+    const sortTrig = host.querySelector('[data-valtrig="sortKey"]');
+    const sortMenu = host.querySelector('[data-valmenu="sortKey"]');
+    assert.ok(sortTrig && sortMenu.hidden, '排序胶囊下拉菜单初始收起');
+    sortTrig.click();
+    assert.equal(sortMenu.hidden, false, '左键点击 ▾ 排序胶囊应展开毛玻璃菜单');
+    assert.ok(sortMenu.querySelector('.val-drop-opt.on .val-drop-chk')?.textContent.includes('✓'));
+    host.querySelector('[data-calc-code="601138"]').click();
+    const modalMask = host.querySelector('.val-modal-mask');
+    assert.ok(modalMask.classList.contains('show'), '点击放大镜弹出 PEG 拆解弹窗');
+    assert.equal(/ELTDX|不构成投资建议|ths_board\.db|snapshots\.csv/i.test(host.textContent), false, '去碎碎念：零工程与免责声明套话');
+    sortTrig.click();
+    assert.equal(sortMenu.hidden, false);
+    document.dispatchEvent(new hostDom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.ok(sortMenu.hidden && modalMask.classList.contains('show'), '下拉展开时按 Esc 应优先关菜单而不误关弹窗');
+    document.dispatchEvent(new hostDom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.equal(modalMask.classList.contains('show'), false, '菜单已关时再按 Esc 正常关闭弹窗');
+    sortTrig.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    assert.ok(host.querySelector('[data-valtrig="sortKey"]').textContent.includes('PEG(CAGR)'), '右键点击胶囊快捷轮换排序字段');
+    host.querySelector('[data-valopt="sortKey"][data-valval="peg"]').click();
 
     // 散点图连续点击钉住多个标的 + 再次点击取消单个钉住
     const clickDot = (code) => {

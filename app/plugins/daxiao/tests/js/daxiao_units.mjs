@@ -245,6 +245,12 @@ if (jsdomPkg) {
 
     // 切到第 3 Tab「价值好股池」
     host.querySelector('.dx-tab[data-tab="3"]').click();
+    eq('价值好股池渲染 5 舱英雄微舱带', host.querySelectorAll('[data-b3-sum="1"] .dx-bento-hero').length, 5);
+    const mktTrig = host.querySelector('[data-dxtrig="market"]'), mktMenu = host.querySelector('[data-dxmenu="market"]');
+    mktTrig.click();
+    eq('价值好股池带 ▾ 市场胶囊左键展开毛玻璃直选菜单', !mktMenu.hidden && mktTrig.getAttribute('aria-expanded') === 'true', true);
+    document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    eq('按 Esc 优先收起好股池下拉菜单', mktMenu.hidden, true);
     eq('好股列表完整保留 3 只好股票', host.querySelectorAll('[data-b3-tbody="1"] tr[data-raw-code]').length, 3);
     ok('好股列表命中 PEG 预期上修微标', host.querySelector('[data-b3-tbody="1"] [data-peg-cross="600999"]')?.textContent.includes('PEG 0.48 · 预期上修'));
     ok('好股列表命中预期下修陷阱警示微标', host.querySelector('[data-b3-tbody="1"] [data-peg-cross="600519"]')?.textContent.includes('PEG 1.85 · 预期下修'));
@@ -273,8 +279,9 @@ if (jsdomPkg) {
     host.querySelector('[data-pv="sphere"]').click();
     ok('切换可选 3D 星图视图：懒加载 SVG 球体', !host.querySelector('[data-sphere-wrap="1"]').hidden && !!host.querySelector('.dx-sphere-svg'));
 
-    // 切到第 4 Tab「宏观经济」并验证英雄微舱 + 宽屏 MacroSeriesChart 模态舱左/右键胶囊切换
+    // 切到第 4 Tab「宏观经济」并验证英雄微舱 + 零7727碎碎念 + 宽屏 MacroSeriesChart 模态舱左/右键胶囊切换
     host.querySelector('.dx-tab[data-tab="4"]').click();
+    eq('全面板去碎碎念：大霄 4 个 Tab 零 7727 / eltdx / 东财datacenter 字样', /7727|市场\s*38|eltdx|东财datacenter|jzz_macro\.py|jzz_build\.py/i.test(host.textContent), false);
     ok('第 4 Tab 宏观经济渲染英雄微舱与紧凑晶格卡', host.querySelector('[data-pane="4"]').classList.contains('on') && host.querySelectorAll('.dx-hero-card').length === 1 && host.querySelectorAll('.dx-macro-card').length === 2);
     host.querySelector('[data-open-macro="CN_HS300_ERP"]').click();
     await new Promise((r) => setTimeout(r, 15));
@@ -302,6 +309,18 @@ if (jsdomPkg) {
     eq('404 静默降级后好股池仍完整保留且零脏微标', host.querySelectorAll('[data-peg-cross]').length, 0);
 
     await card.unmount();
+    const fsMod = await import('node:fs');
+    const pathMod = await import('node:path');
+    const urlMod = await import('node:url');
+    const feRoot = pathMod.resolve(pathMod.dirname(urlMod.fileURLToPath(import.meta.url)), '../../');
+    const feFiles = ['frontend.js', ...fsMod.readdirSync(pathMod.join(feRoot, 'frontend')).filter((f) => f.endsWith('.js')).map((f) => 'frontend/' + f)];
+    let tinyFont = null;
+    for (const rel of feFiles) {
+      const src = fsMod.readFileSync(pathMod.join(feRoot, rel), 'utf8');
+      for (const m of src.matchAll(/font-size\s*:\s*([0-9.]+)rem\b/g)) if (Number(m[1]) < 0.675) tinyFont = `${rel}:${m[0]}`;
+      for (const m of src.matchAll(/(?:font-size\s*[:=]\s*['"]?|font\s*=\s*['"`](?:[0-9]+\s+)?)([0-9.]+)(?:px)?(?=px\b|['"])/g)) if (Number(m[1]) < 10.8) tinyFont = `${rel}:${m[0]}`;
+    }
+    eq('T4 字号守门：daxiao 前端 CSS/SVG/Canvas 零低于 0.675rem (10.8px) 字号', tinyFont, null);
   } finally {
     delete globalThis.window;
     delete globalThis.document;

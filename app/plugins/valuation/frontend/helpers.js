@@ -17,6 +17,74 @@ export const pegTone = (v) => (!isNum(v) ? 'dim' : (+v < THRESHOLDS.pegLow ? 'do
 export const spreadOf = (r) => (r?.eps_min != null && r.eps_max != null && r.eps_cur > 0 ? (r.eps_max - r.eps_min) / r.eps_cur * 100 : null);
 export const growthDiff = (r) => (r?.g_pct != null && r.cagr_fwd2y_pct != null ? Number(r.g_pct) - Number(r.cagr_fwd2y_pct) : null);
 export const normCode6 = (c) => String(c ?? '').trim().replace(/\..*$/, '');
+export const clampPct = (v) => Math.max(0, Math.min(100, isNum(v) ? Number(v) : 0));
+
+export function valLaserRailHtml(pct, tip = '') {
+  const p = clampPct(pct);
+  return `<div class="val-laser-track"${tip ? ` title="${esc(tip)}"` : ''}><div class="val-laser-rail"><i class="val-laser-fill" style="transform:scaleX(${(p / 100).toFixed(3)})"></i><span class="val-laser-dot" style="left:${p.toFixed(1)}%"></span></div></div>`;
+}
+
+export function valHeroCabinHtml({ id = '', label, val, unit = '', pill = '', pillTone = '', sub = '', railPct = 50, railTip = '' }) {
+  const pCls = pillTone ? ` is-${pillTone}` : '';
+  const body = `<div class="val-kpi-hd"><span class="val-kpi-lab">${esc(label)}</span>${pill ? `<span class="val-kpi-pill${pCls}">${esc(pill)}</span>` : ''}</div>`
+    + `<div class="val-kpi-val">${esc(val)}${unit ? `<small>${esc(unit)}</small>` : ''}</div>`
+    + valLaserRailHtml(railPct, railTip)
+    + `<div class="val-kpi-sub">${esc(sub)}</div>`;
+  return id
+    ? `<button type="button" class="val-kpi" data-kpi-id="${esc(id)}">${body}</button>`
+    : `<div class="val-kpi is-static">${body}</div>`;
+}
+
+export function valDropHtml(key, prefix, opts, curVal, { activeWhenNot = null, rightAlign = false, id = '' } = {}) {
+  const hit = opts.find(([v]) => String(v) === String(curVal)) || opts[0] || ['', '—'];
+  const isOn = activeWhenNot !== null ? String(curVal) !== String(activeWhenNot) : false;
+  const txt = prefix ? `${prefix}: ${hit[1]}` : hit[1];
+  const items = opts.map(([v, lbl]) => {
+    const on = String(v) === String(curVal);
+    return `<button type="button" role="option" aria-selected="${on}" class="val-drop-opt${on ? ' on' : ''}" data-valopt="${esc(key)}" data-valval="${esc(v)}"><span>${esc(lbl)}</span><i class="val-drop-chk" aria-hidden="true">${on ? '✓' : ''}</i></button>`;
+  }).join('');
+  return `<div class="val-drop-wrap${rightAlign ? ' is-right' : ''}"${id ? ` id="${esc(id)}"` : ''} data-valdrop="${esc(key)}">`
+    + `<button type="button" class="val-drop-pill${isOn ? ' on' : ''}" data-valtrig="${esc(key)}" aria-haspopup="listbox" aria-expanded="false" title="左键展开直选菜单 · 右键快捷轮换"><span data-vallbl="${esc(key)}">${esc(txt)}</span><i class="val-drop-caret" aria-hidden="true">▾</i></button>`
+    + `<div class="val-drop-menu" role="listbox" data-valmenu="${esc(key)}" hidden>${items}</div></div>`;
+}
+
+export function bindValDrops(container, closeValMenus, getSpec) {
+  if (!container) return;
+  container.addEventListener('click', (ev) => {
+    const opt = ev.target?.closest?.('[data-valopt]');
+    if (opt && container.contains(opt)) {
+      ev.stopPropagation();
+      const k = opt.getAttribute('data-valopt'), v = opt.getAttribute('data-valval');
+      closeValMenus?.();
+      const sp = getSpec(k);
+      if (sp) sp.set(v);
+      return;
+    }
+    const trig = ev.target?.closest?.('[data-valtrig]');
+    if (trig && container.contains(trig)) {
+      ev.stopPropagation();
+      const wrap = trig.closest('[data-valdrop]'), wasOpen = wrap?.classList.contains('open');
+      closeValMenus?.();
+      if (!wasOpen && wrap) {
+        wrap.classList.add('open');
+        trig.setAttribute('aria-expanded', 'true');
+        const m = wrap.querySelector('[data-valmenu]');
+        if (m) m.hidden = false;
+      }
+    }
+  });
+  container.addEventListener('contextmenu', (ev) => {
+    const trig = ev.target?.closest?.('[data-valtrig]');
+    if (!trig || !container.contains(trig)) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const k = trig.getAttribute('data-valtrig'), sp = getSpec(k);
+    if (!sp || !sp.opts?.length) return;
+    closeValMenus?.();
+    const idx = Math.max(0, sp.opts.findIndex(([v]) => String(v) === String(sp.cur)));
+    sp.set(sp.opts[(idx + 1) % sp.opts.length][0]);
+  });
+}
 
 const DX_DEFAULT_DIMS = [
   ['valuation', '估值历史分位'], ['roe', 'ROE稳定性'], ['profit', '盈利能力'],
@@ -67,11 +135,11 @@ export function buildDaxiaoCrossMap(dxDoc) {
 }
 
 export function describeArtifactStatus(meta) {
-  if (!meta?.available) return { state: 'missing', badge: '产物缺失', detail: '尚未生成，请先刷新数据', title: meta?.reason || '估值产物不存在' };
-  const t = String(meta.mtime_text || '未知时间'), age = fmtAge(meta.age_seconds), base = `${t} · ${fmtSize(meta.size)} · ${age}`;
+  if (!meta?.available) return { state: 'missing', badge: '数据待同步', detail: '尚未就绪，请点击右侧刷新数据', title: meta?.reason || '估值数据尚未就绪' };
+  const t = String(meta.mtime_text || '未知时间'), age = fmtAge(meta.age_seconds), base = `${t} · ${age}`;
   return meta.stale
-    ? { state: 'stale', badge: '偏旧警示', detail: `${base}（建议重跑）`, title: `产物已超过 20 小时未更新（${age}），建议点击右侧「刷新数据」重新生成` }
-    : { state: 'fresh', badge: '产物新鲜', detail: base, title: `产物更新于 ${t}（${age}）` };
+    ? { state: 'stale', badge: '数据待更新', detail: base, title: `数据更新于 ${t}（${age}），可点击右侧「刷新数据」同步最新行情` }
+    : { state: 'fresh', badge: '实时就绪', detail: base, title: `数据更新于 ${t}（${age}）` };
 }
 
 export function resolvePanelMode(themeBase, bodyBgColor) {

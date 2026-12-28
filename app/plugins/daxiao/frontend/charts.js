@@ -5,32 +5,52 @@ const MC_GRID = { W: 360, H: 60, L: 6, R: 8, T: 6, B: 6, iw: 346, ih: 48 };
 const MC_HERO = { W: 360, H: 70, L: 6, R: 8, T: 7, B: 7, iw: 346, ih: 56 };
 const FREQ_SHORT = { DAILY: '日', WEEKLY: '周', MONTHLY: '月', QUARTERLY: '季' };
 
-function bindSvgHover(svg, tip, hl, hdot, { W, L, iw, n, tipW, tipY }, render) {
+function bindSvgHover(svg, tip, hl, hdot, { W, L, iw, n, tipW, tipY }, render, onLeave) {
   svg.addEventListener('mousemove', (ev) => {
     const r = svg.getBoundingClientRect();
     const i = Math.max(0, Math.min(n - 1, Math.round((((ev.clientX - r.left) / (r.width || 1) * W) - L) / iw * (n - 1))));
     const { xPos, yPos, html } = render(i);
     hl.setAttribute('x1', xPos); hl.setAttribute('x2', xPos); hl.style.display = 'block';
     if (hdot && yPos != null) { hdot.setAttribute('cx', xPos); hdot.setAttribute('cy', yPos); hdot.style.display = 'block'; }
-    tip.style.display = 'block'; tip.innerHTML = html;
-    tip.style.left = `${Math.min(Math.max(6, ev.clientX - r.left + 10), Math.max(12, r.width - tipW))}px`;
-    tip.style.top = `${Math.max(4, ev.clientY - r.top - tipY)}px`;
+    if (tip && html) {
+      tip.style.display = 'block'; tip.innerHTML = html;
+      tip.style.left = `${Math.min(Math.max(6, ev.clientX - r.left + 10), Math.max(12, r.width - tipW))}px`;
+      tip.style.top = `${Math.max(4, ev.clientY - r.top - tipY)}px`;
+    }
   });
-  svg.addEventListener('mouseleave', () => { tip.style.display = hl.style.display = 'none'; if (hdot) hdot.style.display = 'none'; });
+  svg.addEventListener('mouseleave', () => {
+    if (tip) tip.style.display = 'none';
+    hl.style.display = 'none';
+    if (hdot) hdot.style.display = 'none';
+    if (onLeave) onLeave();
+  });
 }
 
-export function drawMainTempChart(host, branch1, spanYears) {
+export function drawMainTempChart(host, branch1, spanYears, onReadout) {
   if (!host) return;
   const s = branch1?.series || {}, allDates = s.dates || [], allTemp = s.temp || [], allClose = s.close || [];
   const totalN = Math.min(allDates.length, allTemp.length, allClose.length);
   if (totalN < 2) { host.innerHTML = '<div class="dx-empty">曲线数据不足</div>'; return; }
   const start = Math.max(0, totalN - (spanYears === 1 ? 250 : spanYears === 2 ? 500 : totalN));
   const dates = allDates.slice(start), temp = allTemp.slice(start), close = allClose.slice(start);
-  const n = dates.length, W = Math.max(420, Math.round(host.clientWidth || 780)), H = 264, L = 44, R = 60, T = 14, B = 28, iw = W - L - R, ih = H - T - B;
+  const n = dates.length, W = Math.max(420, Math.round(host.clientWidth || 780)), H = 264, L = 42, R = 64, T = 14, B = 28, iw = W - L - R, ih = H - T - B;
   const cMin = Math.min(...close), cMax = Math.max(...close), pad = (cMax - cMin) * 0.1 || 1, lo = cMin - pad, hi = cMax + pad;
   const x = (i) => L + iw * i / (n - 1), yT = (v) => T + ih * (1 - v / 100), yP = (v) => T + ih * (1 - (v - lo) / (hi - lo));
   const tPts = temp.map((v, i) => `${x(i).toFixed(1)},${yT(v ?? 0).toFixed(1)}`), step = Math.max(1, Math.round(n / 6)), xTicks = [];
   for (let i = 0; i < n; i += step) xTicks.push(`<text class="ax" x="${x(i)}" y="${H - 8}" text-anchor="middle">${esc(String(dates[i]).slice(0, 7))}</text>`);
+  const lastT = temp[n - 1], lastP = close[n - 1];
+  let lyT = Math.max(T + 9, Math.min(T + ih - 9, yT(lastT ?? 50))), lyP = Math.max(T + 9, Math.min(T + ih - 9, yP(lastP)));
+  if (Math.abs(lyT - lyP) < 17) {
+    const mid = (lyT + lyP) / 2;
+    lyT = lyT <= lyP ? Math.max(T + 9, mid - 8.5) : Math.min(T + ih - 9, mid + 8.5);
+    lyP = lyT <= lyP ? Math.min(T + ih - 9, lyT + 17) : Math.max(T + 9, lyT - 17);
+  }
+  const rx = W - R + 3, rw = R - 6;
+  const rightCaps = `<g aria-hidden="true">`
+    + `<rect x="${rx}" y="${(lyT - 8).toFixed(1)}" width="${rw}" height="16" rx="4" style="fill:color-mix(in srgb,var(--chart-1) 20%,var(--card));stroke:color-mix(in srgb,var(--chart-1) 52%,var(--line));stroke-width:1"/>`
+    + `<text class="ax" x="${rx + rw / 2}" y="${(lyT + 3.5).toFixed(1)}" text-anchor="middle" style="fill:var(--fg-strong);font-weight:700">${num(lastT, 1)}°</text>`
+    + `<rect x="${rx}" y="${(lyP - 8).toFixed(1)}" width="${rw}" height="16" rx="4" style="fill:color-mix(in srgb,var(--chart-2) 20%,var(--card));stroke:color-mix(in srgb,var(--chart-2) 52%,var(--line));stroke-width:1"/>`
+    + `<text class="ax" x="${rx + rw / 2}" y="${(lyP + 3.5).toFixed(1)}" text-anchor="middle" style="fill:var(--fg-strong);font-weight:700">${Math.round(lastP)}</text></g>`;
   const parts = [
     `<rect class="band-low" x="${L}" y="${yT(25)}" width="${iw}" height="${yT(0) - yT(25)}"/><rect class="band-hi" x="${L}" y="${yT(100)}" width="${iw}" height="${yT(65) - yT(100)}"/>`,
     ...[0, 25, 50, 75, 100].map((v) => `<line class="grid" x1="${L}" y1="${yT(v)}" x2="${W - R}" y2="${yT(v)}"/><text class="ax" x="${L - 8}" y="${yT(v) + 3.5}" text-anchor="end">${v}</text>`),
@@ -38,13 +58,27 @@ export function drawMainTempChart(host, branch1, spanYears) {
     ...[25, 65].map((v) => `<line class="ref" x1="${L}" y1="${yT(v)}" x2="${W - R}" y2="${yT(v)}"/>`),
     ...xTicks, `<polygon class="area-t" points="${L},${yT(0)} ${tPts.join(' ')} ${(L + iw).toFixed(1)},${yT(0)}"/>`,
     `<polyline class="line-p" points="${close.map((v, i) => `${x(i).toFixed(1)},${yP(v).toFixed(1)}`).join(' ')}"/><polyline class="line-t" points="${tPts.join(' ')}"/>`,
+    rightCaps,
     `<line class="hover-line" data-hl="1" x1="0" y1="${T}" x2="0" y2="${T + ih}" style="display:none"/>`,
+    `<circle data-hdot="1" cx="0" cy="0" r="3.5" style="fill:var(--chart-1);stroke:var(--card);stroke-width:1.5;display:none"/>`,
   ];
   host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="市场位置温度与沪深300走势">${parts.join('')}</svg><div class="dx-tip"></div>`;
   const svg = host.querySelector('svg');
-  bindSvgHover(svg, host.querySelector('.dx-tip'), svg.querySelector('[data-hl="1"]'), null, { W, L, iw, n, tipW: 150, tipY: 58 }, (i) => ({
-    xPos: x(i).toFixed(1), html: `<b>${esc(dates[i])}</b><br>温度 <b>${num(temp[i], 1)}</b> 分（${esc(zoneOf(temp[i])[0])}）<br>沪深300 <b>${num(close[i], 2)}</b>`,
-  }));
+  const emitIdx = (i) => {
+    if (!onReadout) return;
+    const dt = i > 0 ? (temp[i] - temp[i - 1]) : null;
+    const dp = i > 0 && close[i - 1] ? ((close[i] / close[i - 1] - 1) * 100) : null;
+    onReadout({ date: dates[i], temp: temp[i], zone: zoneOf(temp[i])[0], close: close[i], dt, dp });
+  };
+  emitIdx(n - 1);
+  bindSvgHover(svg, host.querySelector('.dx-tip'), svg.querySelector('[data-hl="1"]'), svg.querySelector('[data-hdot="1"]'), { W, L, iw, n, tipW: 158, tipY: 58 }, (i) => {
+    emitIdx(i);
+    return {
+      xPos: x(i).toFixed(1),
+      yPos: yT(temp[i] ?? 50).toFixed(1),
+      html: `<b>${esc(dates[i])}</b><br>温度 <b>${num(temp[i], 1)}°</b>（${esc(zoneOf(temp[i])[0])}）<br>沪深300 <b>${num(close[i], 2)}</b>`,
+    };
+  }, () => emitIdx(n - 1));
 }
 
 export function macroCardHtml(ind, catCls, spObj, sliceMacroSeries, uidIdx = 0) {

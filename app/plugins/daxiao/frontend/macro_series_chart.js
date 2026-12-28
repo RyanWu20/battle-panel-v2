@@ -28,7 +28,7 @@ function sliceBySpan(view, spanKey, freq) {
 
 function drawPillTag(ctx, x, y, text, bg, fg, alignRight = false) {
   ctx.save();
-  ctx.font = '600 10.5px system-ui, sans-serif';
+  ctx.font = '600 11px system-ui, sans-serif';
   const tw = ctx.measureText(text).width;
   const pw = tw + 10, ph = 17, rx = alignRight ? x - pw : x, ry = y - ph / 2;
   ctx.fillStyle = bg;
@@ -180,7 +180,7 @@ export function createMacroSeriesChart(stageEl, opts = {}) {
 
     // 1. 网格线与左/右坐标标尺
     ctx.strokeStyle = pal.lineSoft; ctx.lineWidth = 1;
-    ctx.font = `10.5px ${pal.fontNum}`;
+    ctx.font = `11px ${pal.fontNum}`;
     for (let g = 0; g <= 4; g++) {
       const gv = yLo + (yHi - yLo) * (g / 4), gy = Math.round(yMain(gv)) + 0.5;
       ctx.beginPath(); ctx.moveTo(L, gy); ctx.lineTo(W - R, gy); ctx.stroke();
@@ -267,7 +267,7 @@ export function createMacroSeriesChart(stageEl, opts = {}) {
       if (state.benchScale !== 'norm') {
         for (let g = 0; g <= 2; g++) {
           const bv = bLo + (bHi - bLo) * (g / 2), by = yBenchFn(bv);
-          ctx.fillStyle = pal.chart2; ctx.font = `10px ${pal.fontNum}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+          ctx.fillStyle = pal.dim; ctx.font = `11px ${pal.fontNum}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
           ctx.fillText(bv.toFixed(0), W - R + 6, by);
         }
       }
@@ -368,7 +368,7 @@ export function createMacroSeriesChart(stageEl, opts = {}) {
           for (let i = 0; i < n; i++) if (arr[i] != null) { const px = xOfIdx(i), py = ySub(arr[i]); started ? ctx.lineTo(px, py) : (ctx.moveTo(px, py), started = true); }
           ctx.stroke(); ctx.restore();
         }
-        ctx.fillStyle = pal.dim; ctx.font = `10px ${pal.fontMono}`; ctx.textAlign = 'left';
+        ctx.fillStyle = pal.dim; ctx.font = `11px ${pal.fontMono}`; ctx.textAlign = 'left';
         ctx.fillText(`MACD(${params.join(',')}) · 四态能量柱`, L + 4, subTop + 8);
       } else if (state.subOp === 'RSI' && model.rsi) {
         const yRsi = (v) => subTop + subH * (1 - v / 100);
@@ -377,13 +377,13 @@ export function createMacroSeriesChart(stageEl, opts = {}) {
           ctx.save(); ctx.strokeStyle = rv === 50 ? pal.lineSoft : pal.warn; ctx.globalAlpha = rv === 50 ? 1 : 0.45;
           if (rv !== 50) ctx.setLineDash([3, 3]);
           ctx.beginPath(); ctx.moveTo(L, ry); ctx.lineTo(W - R, ry); ctx.stroke(); ctx.restore();
-          ctx.fillStyle = pal.dim; ctx.font = `9.5px ${pal.fontNum}`; ctx.textAlign = 'right'; ctx.fillText(String(rv), L - 7, ry);
+          ctx.fillStyle = pal.dim; ctx.font = `11px ${pal.fontNum}`; ctx.textAlign = 'right'; ctx.fillText(String(rv), L - 7, ry);
         }
         ctx.save(); ctx.strokeStyle = pal.chart3; ctx.lineWidth = 1.7; ctx.beginPath();
         let st = false;
         for (let i = 0; i < n; i++) if (model.rsi[i] != null) { const px = xOfIdx(i), py = yRsi(model.rsi[i]); st ? ctx.lineTo(px, py) : (ctx.moveTo(px, py), st = true); }
         ctx.stroke(); ctx.restore();
-        ctx.fillStyle = pal.dim; ctx.font = `10px ${pal.fontMono}`; ctx.textAlign = 'left'; ctx.fillText('RSI(14) 强弱区间', L + 4, subTop + 8);
+        ctx.fillStyle = pal.dim; ctx.font = `11px ${pal.fontMono}`; ctx.textAlign = 'left'; ctx.fillText('RSI(14) 强弱区间', L + 4, subTop + 8);
       } else {
         const arr = state.subOp === 'CCI' ? (model.cci || []) : (model.roc || []);
         const valid = arr.filter((v) => v != null);
@@ -395,14 +395,14 @@ export function createMacroSeriesChart(stageEl, opts = {}) {
         let st = false;
         for (let i = 0; i < n; i++) if (arr[i] != null) { const px = xOfIdx(i), py = yOsc(arr[i]); st ? ctx.lineTo(px, py) : (ctx.moveTo(px, py), st = true); }
         ctx.stroke(); ctx.restore();
-        ctx.fillStyle = pal.dim; ctx.font = `10px ${pal.fontMono}`; ctx.textAlign = 'left';
+        ctx.fillStyle = pal.dim; ctx.font = `11px ${pal.fontMono}`; ctx.textAlign = 'left';
         ctx.fillText(state.subOp === 'CCI' ? '均值偏离 CCI(14)' : 'ROC 周期动量', L + 4, subTop + 8);
       }
     }
 
     // 7. X 轴时间刻度
     const tickCnt = Math.min(6, n);
-    ctx.fillStyle = pal.dim; ctx.font = `10px ${pal.fontMono}`; ctx.textBaseline = 'bottom';
+    ctx.fillStyle = pal.dim; ctx.font = `11px ${pal.fontMono}`; ctx.textBaseline = 'bottom';
     for (let k = 0; k < tickCnt; k++) {
       const idx = Math.round((k / Math.max(1, tickCnt - 1)) * (n - 1));
       ctx.textAlign = k === 0 ? 'left' : (k === tickCnt - 1 ? 'right' : 'center');

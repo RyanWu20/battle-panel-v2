@@ -76,7 +76,7 @@ export function timelineDetailHtml(ev, data, openIdx) {
 export function timelineViewHtml(tlState) {
   const s = tlState || {};
   if (s.error && !s.data) return `<div class="ev-state-card pv-card card"><div class="ev-state-title">事件台账不可用</div><div class="ev-state-desc">${esc(errText(s.error))}</div><div class="ev-state-acts"><button type="button" class="ev-btn is-primary" data-tl-act="retry">重试读取</button></div></div>`;
-  if (s.loading && !s.data) return '<div class="ev-state-card pv-card card"><div class="ev-state-title">正在读取事件时间轴…</div><div class="ev-state-desc">只读接入 /api/p/event/data</div></div>';
+  if (s.loading && !s.data) return '<div class="ev-state-card pv-card card"><div class="ev-state-title">正在读取事件时间轴…</div><div class="ev-state-desc">请稍候</div></div>';
   const data = s.data || {}, filtered = filterTimelineEvents(Array.isArray(data.events) ? data.events : [], { status: s.status, q: s.q });
   const selected = filtered.find((e) => e.id === s.selId) || filtered[0] || null;
   const effState = selected && selected.id !== s.selId ? { ...s, selId: selected.id } : s;

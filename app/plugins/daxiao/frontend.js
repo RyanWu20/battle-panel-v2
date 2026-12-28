@@ -28,17 +28,26 @@ export default {
       this._onKeyDown = (ev) => {
         if (this._host && !this._host.hidden && ev.key === 'Escape') {
           if (this._closeMacroMenu?.()) return;
+          if (this._closeDxMenus?.()) return;
           this._hideScoreModal();
         }
       };
-      this._onThemeChange = () => { if (this._root && this._data && this._tab === '1') drawMainTempChart(this._root.querySelector('[data-chart="1"]'), this._data.branch1, this._spanYears); };
+      this._onDocClick = (ev) => {
+        if (this._root && !ev.target?.closest?.('[data-dxdrop],[data-mswrap]')) {
+          this._closeMacroMenu?.();
+          this._closeDxMenus?.();
+        }
+      };
+      this._onThemeChange = () => { if (this._root && this._data && this._tab === '1') drawMainTempChart(this._root.querySelector('[data-chart="1"]'), this._data.branch1, this._spanYears, this._onTempReadout); };
       document.addEventListener('keydown', this._onKeyDown);
+      document.addEventListener('click', this._onDocClick);
       document.addEventListener('panel:theme-change', this._onThemeChange);
       if (typeof document !== 'undefined' && !document.getElementById(STYLE_ID)) document.head.appendChild(Object.assign(document.createElement('style'), { id: STYLE_ID, textContent: DAXIAO_CSS }));
       await this._load();
     },
     async unmount() {
       document.removeEventListener('keydown', this._onKeyDown);
+      document.removeEventListener('click', this._onDocClick);
       document.removeEventListener('panel:theme-change', this._onThemeChange);
       this._destroyMacroChart();
       this._destroySphere(); this._root?.remove(); this._root = this._data = this._meta = this._macroSeriesDoc = null;
@@ -61,8 +70,8 @@ export default {
       this._meta = meta;
       this._valCrossMap = buildValuationCrossMap(valResp);
       if (!data || data.ok === false || !data.branch1) {
-        const reason = data?.reason || data?.hint || meta?.reason || '接口无响应';
-        host.innerHTML = `<div class="dx-empty"><b>大霄观测还没有产物</b><br>${esc(reason)}<br>生成命令：<code>python tools/daxiao/jzz_build.py</code></div>`;
+        const reason = data?.reason || data?.hint || meta?.reason || '快照暂未就绪';
+        host.innerHTML = `<div class="dx-empty"><b>暂未生成大霄观测快照</b><br>${esc(reason)}</div>`;
         return;
       }
       this._data = data; this._macroSeriesDoc = null; this._scoreMapCache = null; this._resetB2State(); this._resetSimState();
@@ -121,6 +130,17 @@ export default {
         try { await this._load(); toast('✓ 大霄观测台已重新载入'); } finally { reloadBtn.disabled = false; reloadBtn.textContent = '重新载入'; }
       };
       scrim.onclick = (ev) => { if (ev.target === scrim) this._hideScoreModal(); };
+      this._closeDxMenus = () => {
+        let closed = false;
+        this._root?.querySelectorAll('[data-dxdrop].open').forEach((w) => {
+          closed = true;
+          w.classList.remove('open');
+          w.querySelector('[data-dxtrig]')?.setAttribute('aria-expanded', 'false');
+          const m = w.querySelector('[data-dxmenu]');
+          if (m) m.hidden = true;
+        });
+        return closed;
+      };
       [renderTab1, renderTab2, renderTab3, renderTab4].forEach((fn) => fn(this));
     },
     _switchTab(rawKey) {
@@ -131,7 +151,7 @@ export default {
       this._root.querySelectorAll('.dx-pane').forEach((p) => p.classList.toggle('on', p.getAttribute('data-pane') === k));
       const outer = this._host?.closest?.('#stage') || this._host?.parentElement;
       if (outer) outer.scrollTop = 0;
-      if (k === '1') drawMainTempChart(this._root?.querySelector('[data-chart="1"]'), this._data.branch1, this._spanYears);
+      if (k === '1') drawMainTempChart(this._root?.querySelector('[data-chart="1"]'), this._data.branch1, this._spanYears, this._onTempReadout);
       this._sphere?.setActive(k === '3' && this._poolView === 'sphere');
     },
   }],

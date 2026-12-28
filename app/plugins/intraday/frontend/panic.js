@@ -209,7 +209,7 @@ function panicBoxHtml(p, allA) {
 }
 
 export function panicHtml(p, allA) {
-  if (!p) return '<p class="it-muted">恐慌广度加载中…（/api/panic）</p>';
+  if (!p) return '<p class="it-muted">恐慌广度加载中…</p>';
   if (!p.ok) return `<p class="it-muted">恐慌广度暂不可用：${esc(p.error || p.hint || p.detail || 'no data')}</p>`;
   const st = PANIC_CLS[p.state] || 'normal';
   const items = (p.items || []).map((x) => {

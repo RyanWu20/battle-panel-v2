@@ -86,7 +86,7 @@ export default {
       S.grid = indexgrid.createState(gridHost, { api, compactEl: quotesBody, toolHost: secQuotes.querySelector('.ig-toolhost'), getSpark: () => S.spark, getAmvLive: () => S.amv, getQuotes: () => S.intraday && S.intraday.market_quotes });
       indexgrid.bind(S.grid);
       const amvNote = div('it-src', ''); amvNote.hidden = true;
-      mountSec(secHold, '持仓实时状态', '只读展示（/api/p/amv/live）', '', amvNote, holdBody);
+      mountSec(secHold, '持仓实时状态', '', '', amvNote, holdBody);
 
       const pickBoard = (code, opts) => {
         if (!code) return;
@@ -101,7 +101,7 @@ export default {
       };
       const invalidateTrack = () => { S.trackRaw = null; S.trackAt = 0; };
       const reloadTrack = async () => { invalidateTrack(); await loadSector(true); };
-      mountSec(secEvo, '板块双向贡献演化', '日内贡献演变折线 + 双向排行 + 拖拽框选（/api/p/sector/track）', '', evoBody);
+      mountSec(secEvo, '板块双向贡献演化', '日内贡献演变折线 · 双向排行 · 拖拽框选', '', evoBody);
       S.evo = evo.createState(wrap, evoBody, {
         api, track: () => S.trackRaw, reloadTrack, summary: () => S.track, pickBoard: pickBoard,
         boardOnly: true,
@@ -117,7 +117,7 @@ export default {
       };
 
       const researchBody = div('rs-wrap-host');
-      mountSec(secResearch, '板块与个股研究', '左栏板块排名 / 中栏成分股（/api/p/amv/research）', '', researchBody);
+      mountSec(secResearch, '板块与个股研究', '左栏板块排名 · 中栏成分股', '', researchBody);
       S.research = research.createState(wrap, researchBody, api); research.bind(S.research);
 
       mountSec(secTurnover, '两市量能 · 市场广度', '', '', turnoverBody);
@@ -136,7 +136,7 @@ export default {
 
       const renderHead = () => paintHeadState(S, PANIC_CLS, isCloseFrozen, setText);
       const renderSummary = () => S.wb && workbench.renderSummary(S.wb, { intraday: S.intraday, panic: S.panic, amv: S.amv, breadth: S.breadth }, PANIC_CLS);
-      const renderHold = () => setHtml(holdBody, '<div class="it-split-hd">持仓（/api/p/amv/live · 只读）</div>' + holdHtml(S.amv), 'hold');
+      const renderHold = () => setHtml(holdBody, '<div class="it-split-hd">当前持仓</div>' + holdHtml(S.amv), 'hold');
       const renderTurnover = () => {
         const to = (S.intraday && S.intraday.market_turnover) || {};
         const dist = (isReplayNow() && (!S.breadthDist || !S.breadthDist.sim_replay))

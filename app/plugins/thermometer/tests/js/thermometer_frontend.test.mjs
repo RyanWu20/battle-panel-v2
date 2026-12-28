@@ -659,12 +659,12 @@ test('JSDOM：PREOPEN 竞价观察与开盘溢价 + POST_CLOSE_LIVE + 缺失溢�
     assert.ok(cleared.includes(secondTid), '切回 CLOSE 时必须清理实时定时器');
     assert.equal(scheduled.length, 2, '非实时态不得新建轮询定时器');
 
-    // 4) 异常/无 today 文案同步包含 sentiment 与 kline / stock_names.json
+    // 4) 异常/无 today 文案引导同步日线与情绪快照（零底层库表/文件名碎碎念）
     curEmotion = { ok: true, today: null };
     host.querySelector('.thm-btn').click();
     await new Promise((r) => setTimeout(r, 20));
     const errText = host.querySelector('.thm-msg').textContent;
-    assert.ok(errText.includes('sentiment') && errText.includes('kline') && errText.includes('stock_names.json'));
+    assert.ok(errText.includes('情绪指数暂未就绪') && errText.includes('日线与情绪快照') && errText.includes('立即执行盘后日更'));
 
     await thmMod.cards[0].unmount();
   } finally {
@@ -880,5 +880,5 @@ test('轻快照指纹与缺数据引导模型：健康态返回 null，缺失轻
 
   const g2 = buildGuideModel(fullMeta, { sentiment_rows: 12 }, { date: '2026-12-14' });
   assert.ok(g2 && g2.shortHistory && g2.title === '历史样本不足');
-  assert.ok(g2.message.includes('/setup'));
+  assert.ok(g2.message.includes('联网初始化') && g2.message.includes('立即执行盘后日更'));
 });

@@ -162,7 +162,7 @@ function renderMarketMaster(st) {
           <b style="color:var(--fg-strong)">🔓 【${esc(openLocked.ingredient_name)}】点亮解锁指引（底层：${esc(openLocked.cn_name)}）</b>
           <button type="button" class="fw-chip" data-fw-act="close-unlock">收起 ▴</button>
         </div>
-        <div>缺失数据包 / 字段：<span class="fw-unlock-code">${esc(openLocked.unlock_guide?.artifact || openLocked.unavailable_reason || '')}</span></div>
+        <div>待补数据项：<span class="fw-unlock-code">${esc(openLocked.unlock_guide?.artifact || openLocked.unavailable_reason || '')}</span></div>
         <div class="fw-dim">${esc(openLocked.unlock_guide?.summary || '')}</div>
         <div style="color:var(--fg-strong)"><b>解锁步骤：</b>${esc(openLocked.unlock_guide?.steps || '')}</div>
       </div>` : ''}`}

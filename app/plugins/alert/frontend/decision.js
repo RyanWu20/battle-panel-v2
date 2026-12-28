@@ -77,8 +77,8 @@ export function renderWakeBanner(dp) {
   banner.append(
     el('b', '', sane ? '唤醒总开关已关闭 —— 现在不会叫醒夏天' : '唤醒总开关状态异常，按「开」处理'),
     div('al-dpw-desc', sane
-      ? `评估照常跑、命中照常落 wake_events.jsonl、面板命中照常显示；只停了「新建会话叫醒」这一步，alert 的 QQ 推送不受影响。关闭于 ${sw.updated_at || '—'}，操作者 ${sw.by || '—'}。`
-      : `开关文件读不出或字段非法（${sw.reason || '—'}），程序按「开」执行：误唤醒比漏唤醒安全，但你不能以为已经关了。`),
+      ? `监控评估与面板命中展示照常运行；仅暂停「新建会话叫醒」，QQ 推送不受影响。关闭于 ${sw.updated_at || '—'}，操作者 ${sw.by || '—'}。`
+      : `唤醒开关状态暂未就绪（${sw.reason || '—'}），当前默认保持「开启」以免漏提醒。`),
     btn(sane ? '恢复叫醒' : '重置为开', 'pri', 'wake-switch', { en: '1' }),
   );
   return banner;
@@ -111,7 +111,7 @@ export function renderDp({ st, onToggleFold }) {
   body.append(kp);
 
   if (!plan.present) {
-    const msgMap = { not_generated: '今日计划未生成：盘前 build_wake_plan.py 今天还没落盘（或今天不是交易日）。', trade_date_mismatch: `计划文件日期不符：文件里 meta.trade_date = ${plan.trade_date || '—'}，与今天不符，按口径拒收。`, unreadable: '计划文件无法解析：JSON 解析失败（写到一半/被改坏），不拿它充数。' };
+    const msgMap = { not_generated: '今日盘前唤醒计划尚未生成（或今日非交易日）。', trade_date_mismatch: `计划日期（${plan.trade_date || '—'}）与今日不符，已忽略旧计划。`, unreadable: '今日计划内容异常，暂无法读取。' };
     body.append(div('al-empty', (msgMap[plan.reason] || msgMap.unreadable) + (plan.latest_plan_date ? `最近一份可用计划：${plan.latest_plan_date}（仅提示，不是今天的数据）。` : '回溯 10 天也没有可用计划。')));
   } else {
     (plan.items || []).forEach((it) => {
@@ -130,13 +130,12 @@ export function renderDp({ st, onToggleFold }) {
 
   if (tl.length) {
     const fl = div('al-flow');
-    tl.forEach((r) => { const row = div('al-fr'); row.append(div('t', t8(r.ts)), div('s', `${r.dp_id || ''}　${r.theme || ''}`), div('d', r.trigger_text || '（无 trigger_values）')); fl.append(row); });
+    tl.forEach((r) => { const row = div('al-fr'); row.append(div('t', t8(r.ts)), div('s', `${r.dp_id || ''}　${r.theme || ''}`), div('d', r.trigger_text || '（无触发明细）')); fl.append(row); });
     body.append(fl);
   } else if (plan.present) body.append(div('al-empty', '今日无命中：评估器在窗口内跑满 60s 一轮也没触发条件，这是正常态（不是数据缺失）。'));
 
-  const un = hits.unplanned || [], src = (dp.caliber && dp.caliber.sources) || {};
-  if (un.length) body.append(div('al-dp-note', '另有命中的 dp 不在今日计划里：' + un.map((u) => `${u.dp_id} × ${u.count}（最后 ${t8(u.last_ts)}）`).join('、') + '。计划白天重渲或长期预警额外跑过，原样列出不改口径。'));
-  body.append(div('al-dp-note', '只读：命中次数/触发值全部取 wake_events.jsonl 原值，面板不重算条件；计划条目原样展示，不标已满足/未满足。数据源：' + [src.plan, src.events, src.status, src.switch].filter(Boolean).join(' / ')));
+  const un = hits.unplanned || [];
+  if (un.length) body.append(div('al-dp-note', '另有计划外命中项：' + un.map((u) => `${u.dp_id} × ${u.count}（最后 ${t8(u.last_ts)}）`).join('、') + '。'));
   box.append(body);
   return box;
 }

@@ -11,7 +11,7 @@ const TOAST_MS = 3200, NOTE_TAG = 'panel', TRADE_MODE = 'paper';
 
 function accountHtml(S) {
   const A = S.account;
-  if (!A) return '<p class="pp-muted">账户读取中…（/api/paper_account）</p>';
+  if (!A) return '<p class="pp-muted">账户读取中…</p>';
   if (A.__error) return A.__status === 404
     ? '<p class="pp-muted">纸面账本未生成（尚无纸面成交）——首次纸面成交后自动出现。</p>'
     : `<p class="pp-err">账户读取失败：${esc(A.__error)}</p>`;
@@ -31,7 +31,7 @@ function accountHtml(S) {
       + `<td class="n ${pnlCls}">${money(p.pnl_amount)}</td><td class="n">${fz == null ? '—' : num(fz, 0)}</td></tr>`;
   }).join('');
   return html + tblHtml(['代码 / 名称', '数量', '可卖', '成本', '现价', '市值', '盈亏', '冻结'], [1, 2, 3, 4, 5, 6, 7], body, ' style="margin-top:6px"')
-    + `<p class="pp-src" style="margin-top:4px">纸面口径：${esc(a.updated_at || '—')} ｜ 现价缺失项回退成本价并标「成本」（不编造） ｜ 冻结股数取自 /api/ledger 的 frozen_by_code</p>`;
+    + `<p class="pp-src" style="margin-top:4px">更新于 ${esc(a.updated_at || '—')} ｜ 无实时行情项按成本价估算并标「成本」</p>`;
 }
 
 export default {
@@ -56,10 +56,7 @@ export default {
       const status = Object.assign(div('pp-err'), { hidden: true }), toast = Object.assign(div('pp-toast', ''), { hidden: true });
       const [secAcc, secForm, secOrders, secConds, secCondForm] = Array.from({ length: 5 }, () => div('pp-sec'));
       const feedBar = div('pp-feed');
-      const src = div('pp-src', '数据源：/api/paper_account（账户）· /api/order/list（当日委托 + 条件单 + 指标）'
-        + '· /api/ledger?mode=paper（冻结股数）· /api/paper/feed/status（行情诊断）。'
-        + '写端点一律 POST：/api/order/place · /api/order/cancel · /api/condition/add · /api/condition/cancel · /api/condition/evaluate（force=1）。'
-        + '本卡不写任何文件，账本写入全在 core 的纸面服务；实盘通道不存在。');
+      const src = Object.assign(div('pp-src', ''), { hidden: true });
       wrap.append(top, status, secAcc, secForm, secOrders, secConds, secCondForm, feedBar, toast, src);
       root.append(wrap);
       S.el = { top, badgeMode, sub, status, toast, secAcc, secForm, secOrders, secConds, secCondForm, feedBar };
@@ -172,7 +169,7 @@ export default {
             api.get('/api/paper/feed/status').catch((e) => ({ __error: errText(e) })),
           ]);
           if (!S.alive) return;
-          const frozen = {};
+          const frozen = Object.assign({}, ledger?.frozen_by_code || {});
           (ledger?.positions || []).forEach((r) => { if (r?.code) frozen[r.code] = r.frozen_qty; });
           Object.assign(S, { account, list, ledger, feed, frozen });
           syncNameEcho(); render();

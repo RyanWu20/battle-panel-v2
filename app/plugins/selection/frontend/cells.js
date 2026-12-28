@@ -172,7 +172,7 @@ export function readHints(j) {
 }
 export const readScore = (j) => (j && !j.__error && j.available && j.map)
   ? { state: 'ok', map: j.map, tags: j.tags || {}, caliber: j.caliber || '', asof: j.asof || null, stale: !!j.stale, reason: '' }
-  : { state: 'none', map: {}, tags: {}, caliber: '', asof: null, stale: false, reason: (j && j.__error) ? (j.__status === 404 ? '未装载 score 插件（/api/p/score/map 404）' : String(j.__error)) : ((j && j.reason) || '打分数据不可用') };
+  : { state: 'none', map: {}, tags: {}, caliber: '', asof: null, stale: false, reason: (j && j.__error) ? (j.__status === 404 ? '打分数据暂不可用' : String(j.__error)) : ((j && j.reason) || '打分数据不可用') };
 export function attachScoreRows(d, sc) {
   const ok = sc && sc.state === 'ok';
   const fill = (rows) => { for (const r of (rows || [])) { const c6 = code6Of(r), hit = ok ? sc.map[c6] : null; r._ds = (hit && hit[0] != null) ? hit[0] : null; r._dg = (hit && hit[1]) || null; r._dp = (ok && sc.tags) ? (sc.tags[c6] || '') : ''; } };

@@ -17,7 +17,7 @@ export function fmtDate8(d8) { const s = String(d8 || '').replace(/\D/g, ''); re
 export function describeIntradayEmpty(data, intradayDate) {
   const d8 = String(intradayDate || data?.date || '').replace(/\D/g, '').slice(0, 8), dTxt = d8.length === 8 ? fmtDate8(d8) : '', isHist = !!intradayDate;
   const title = isHist && dTxt ? `暂无历史分时（${dTxt}）` : '暂无分时数据';
-  const body = (data?.reason && String(data.reason).trim()) || (isHist ? `${dTxt ? `${dTxt} ` : ''}未获取到历史分时数据（eltdx 服务器未收录该日分钟数据，或当日停牌/非交易日）` : '当前标的暂无分时数据（可能休市、停牌或行情源暂不可用）');
+  const body = (data?.reason && String(data.reason).trim()) || (isHist ? `${dTxt ? `${dTxt} ` : ''}未获取到历史分时数据（历史行情未收录该日分钟数据，或当日停牌/非交易日）` : '当前标的暂无分时数据（可能休市、停牌或行情源暂不可用）');
   return { title, body, isHist, dTxt };
 }
 export function fmtHudAmt(v) { const n = num(v); if (n == null) return '—'; const a = Math.abs(n); return a >= 1e8 ? `${(n / 1e8).toFixed(2)}亿` : (a >= 1e4 ? `${(n / 1e4).toFixed(1)}万` : n.toFixed(0)); }

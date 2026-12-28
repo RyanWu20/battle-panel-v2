@@ -134,7 +134,7 @@ export default {
         ["窗口内分位", data.pct_5y == null ? "—" : `${data.pct_5y}%`],
         ["历史峰值", data.peak_all?.value != null ? `${data.peak_all.value}` : "—"],
         ["峰值日期", data.peak_all?.date || "—"],
-      ]), div("amv-sub", "口径：同花顺申万2021 二级行业（90 个，与板块页面同源）90 日累计收益横截面标准差×4（hcl_calc_ths.py 落盘，本卡只读不重算）；区间 30–70 正常、>70 分化；历史仅约 4 年，分位/峰值为窗口内值"));
+      ]), div("amv-sub", "申万二级行业（90 个）90 日累计收益横截面标准差×4；区间 30–70 正常、>70 分化（近 4 年窗口分位）"));
     },
     async unmount() { this._root = null; this._ctx = null; },
     async refresh() { if (this._root && this._ctx) await this.mount(this._root, this._ctx); },

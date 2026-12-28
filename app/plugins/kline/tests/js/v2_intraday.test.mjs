@@ -738,7 +738,7 @@ test('historical intraday: null prev_close fallback, centered empty state & desc
   const rEmpty = paintIntradayCanvas(cvEmpty, null, {
     palette: pal, width: 600, height: 300, padT: 48,
     emptyTitle: '暂无历史分时（2003-06-09）',
-    emptyText: '2003-06-09 暂无历史分时数据（eltdx 服务器未收录该日分钟数据，或当日停牌/非交易日）',
+    emptyText: '2003-06-09 暂无历史分时数据（历史行情未收录该日分钟数据，或当日停牌/非交易日）',
   });
   assert.equal(rEmpty.layout, null);
   assert.equal(cvEmpty.stackDepth(), 0);
@@ -754,7 +754,7 @@ test('historical intraday: null prev_close fallback, centered empty state & desc
   assert.equal(h1.title, '暂无历史分时（2003-06-09）');
   assert.ok(h1.body.includes('2003-06-09'));
   const h2 = describeIntradayEmpty({ date: '20030609' }, '20030609');
-  assert.ok(h2.body.includes('eltdx'));
+  assert.ok(h2.body.includes('未收录'));
   const t0 = describeIntradayEmpty(null, null);
   assert.equal(t0.isHist, false);
   assert.equal(t0.title, '暂无分时数据');

@@ -80,7 +80,7 @@ export function gatesHtml(gates, dash, ledger) {
     ? (g2Warns.length
       ? g2Warns.map((i) => `${i.name || i.ts_code || '—'}${i.state === 'RED' ? ' 触线' : ' 逼近'}（${num(i.price)} vs ${num(i.stop_price)}）`).join('；')
       : (g2Items.length ? `已布防 ${g2Items.length} 只持仓止损线，暂未触线` : '暂无触发持仓止损警告'))
-    : '/api/p/dashboard/gates 暂不可用';
+    : '风控状态暂不可用';
   const g2CapCls = m.zone === 'over' ? ' is-danger' : (m.zone === 'near' ? ' is-warn' : '');
   const g2Chips = `<span class="gl-chip">实际 ${m.actualPosPct === null ? '—' : `${num(m.actualPosPct)}%`}</span>`
     + `<span class="gl-chip${g2CapCls}">${m.capPct === null ? '上限 —' : `${m.capSource || '上限'} ${num(m.capPct, 0)}%`}</span>`;
@@ -92,9 +92,9 @@ export function gatesHtml(gates, dash, ledger) {
     g3?.pool_size != null && `<span class="gl-chip">选股命中 ${esc(g3.pool_size)} 只</span>`,
   ].filter(Boolean).join('');
 
-  return gateLampCard('市场状态', 'gate1', g.gate1 || null, g1Chips, '/api/p/dashboard/gates 暂不可用')
+  return gateLampCard('市场状态', 'gate1', g.gate1 || null, g1Chips, '风控状态暂不可用')
     + gateLampCard('仓位上限', 'gate2', g2, g2Chips, g2Reason)
-    + gateLampCard('风控闸门', 'gate3', g3, g3Chips, '/api/p/dashboard/gates 暂不可用');
+    + gateLampCard('风控闸门', 'gate3', g3, g3Chips, '风控状态暂不可用');
 }
 
 const ZONE_LABELS = { over: '超仓位上限', near: '接近上限', safe: '仓位可控' };
@@ -141,7 +141,7 @@ const kpiCard = ({ label, tag, val, sub, valCls = '', cardGlowCls = '' }) =>
   `<div class="kpi dash-card ${cardGlowCls}"><div class="kpi-hd"><span class="k">${esc(label)}</span>${tag ? `<span class="kpi-tag">${esc(tag)}</span>` : ''}</div><div class="v ${valCls}">${val}</div><div class="s ${valCls}">${sub}</div></div>`;
 
 export function kpisHtml(ledger, dash, gates) {
-  if (ledger == null) return '<p class="muted">账本加载中…（/api/ledger）</p>';
+  if (ledger == null) return '<p class="muted">账本加载中…</p>';
   if (ledger.__error) return `<p class="muted">账本加载失败：${esc(ledger.__error)}</p>`;
   if (ledger.ok === false) return `<p class="muted">账本不可用（mode=${esc(ledger.mode || '—')}）：${esc(ledger.error || '未返回 ok')}</p>`;
   const a = ledger.account || {}, ps = Array.isArray(ledger.positions) ? ledger.positions : [];

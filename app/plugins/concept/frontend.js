@@ -22,8 +22,7 @@ const SHELL_HTML = '<header class="cp-hero pv-card card">'
   + '<button type="button" class="cp-btn is-primary" data-cpact="open-ai-master" title="免 API Key 一键更新概念追踪总表或复制契约提示词">✨ 更新概念追踪</button>'
   + '<button type="button" class="cp-btn" data-cpact="reload">刷新</button></div></header>'
   + '<div class="cp-err" data-k="status" hidden></div><div class="cp-toolbar pv-card card" data-k="toolbar"></div>'
-  + '<div class="cp-body" data-k="body"><div class="cp-split" data-k="split"><div class="cp-master" data-k="master" role="listbox" aria-label="题材图谱列表"></div><section class="cp-detail pv-card card" data-k="detail" aria-live="polite"></section></div></div>'
-  + '<div class="cp-src">定位：题材图谱 · 产业链追踪（聚焦核心题材催化演进、上游→中游→下游产业链映射与多股并列看盘；区分于「板块 → 概念」层的同花顺 390 概念资金异动榜）。数据源：/api/concept.json（总表索引与 ?slug= 跟踪笔记，只读），点成分股直达 K 线多股并列，点板块直达板块详情。</div>';
+  + '<div class="cp-body" data-k="body"><div class="cp-split" data-k="split"><div class="cp-master" data-k="master" role="listbox" aria-label="题材图谱列表"></div><section class="cp-detail pv-card card" data-k="detail" aria-live="polite"></section></div></div>';
 
 export default {
   cards: [{
