@@ -237,7 +237,7 @@ def _fetch_live_bars_map(ts_codes: Sequence[str], log=print) -> Dict[str, Tuple[
         with TdxClient(timeout=15, probe_hosts=False) as cli:
             for i in range(0, len(full_list), 80):
                 with contextlib.suppress(Exception):
-                    for s in cli.quotes.get_snapshots(full_list[i : i + 80]) or ():
+                    for s in cli.quotes.get_snapshots(full_list[i : i + 80], on_missing="skip") or ():
                         ts, last = full_to_ts.get(str(getattr(s, "full_code", "") or "").lower()), float(getattr(s, "last_price", 0) or 0)
                         if ts and last > 0:
                             op = float(getattr(s, "open_price", 0) or 0) or last

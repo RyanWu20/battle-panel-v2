@@ -87,7 +87,7 @@ def build_etf_snapshot(data_dir: Path, panel_dir: Optional[Path] = None, *, out_
     with TdxClient(timeout=15, probe_hosts=False) as cli:
         for i in range(0, len(all_fcs), 80):
             try:
-                for s in cli.quotes.get_snapshots(all_fcs[i:i + 80]) or ():
+                for s in cli.quotes.get_snapshots(all_fcs[i:i + 80], on_missing="skip") or ():
                     if (fc := str(getattr(s, "full_code", "") or "").lower()) and (amt := float(getattr(s, "amount", 0) or 0)) > 0:
                         amt_by_fc[fc] = amt
             except Exception:  # noqa: BLE001

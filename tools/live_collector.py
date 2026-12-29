@@ -114,13 +114,52 @@ def _parse_quote_rec(rec: Any) -> Optional[Tuple[str, Dict[str, Any]]]:
         return None
     price, pre, raw_vs = _pick_float(rec, ("price", "last_price", "last", "close")), _pick_float(rec, ("pre_close", "pre_close_price", "last_close_price", "last_close", "prev_close")), g("vol_shares")
     vol_sh = _pick_float(rec, ("vol_shares",)) if (raw_vs is not None and not isinstance(raw_vs, bool)) else _pick_float(rec, ("total_hand", "volume_lots", "volume")) * 100.0
-    ts_code, qt = _code6_to_ts(code_raw), g("quote_time")
+    ts_code, qt = _code6_to_ts(code_raw), _norm_quote_hms(g("quote_time"))
     code6 = ts_code.split(".")[0]
     return code6, {
         "code": code6, "ts_code": ts_code, "name": str(g("name") or "") or code6, "price": price, "pre_close": pre,
         "open": _pick_float(rec, ("open_price", "open")), "change_pct": round((price / pre - 1.0) * 100.0, 4) if (price > 0.0 and pre > 0.0) else 0.0,
-        "vol_shares": max(0.0, vol_sh), "amount": max(0.0, _pick_float(rec, ("amount",))), "quote_time": str(qt) if qt is not None else None,
+        "vol_shares": max(0.0, vol_sh), "amount": max(0.0, _pick_float(rec, ("amount",))), "quote_time": qt,
     }
+
+
+def _norm_quote_hms(qt: Any) -> Optional[str]:
+    """将 eltdx 3.3.9+ datetime.time（含微秒）或时间字符串归一为干净的 HH:MM:SS。"""
+    if isinstance(qt, dt.datetime):
+        qt = qt.time()
+    if isinstance(qt, dt.time):
+        return f"{qt.hour:02d}:{qt.minute:02d}:{qt.second:02d}"
+    if isinstance(qt, str) and (s := qt.strip()):
+        t_part = s.split(" ")[-1].split("T")[-1].split(".")[0]
+        if len(t_part) == 5 and t_part[2] == ":":
+            t_part = f"{t_part}:00"
+        if len(t_part) == 8 and t_part[2] == ":" and t_part[5] == ":":
+            try:
+                hh, mm, ss = int(t_part[0:2]), int(t_part[3:5]), int(t_part[6:8])
+                if 0 <= hh < 24 and 0 <= mm < 60 and 0 <= ss < 60:
+                    return f"{hh:02d}:{mm:02d}:{ss:02d}"
+            except ValueError:
+                return None
+    return None
+
+
+def _hms_to_sec(hms: str) -> Optional[int]:
+    if len(hms) == 8 and hms[2] == ":" and hms[5] == ":":
+        try:
+            return int(hms[0:2]) * 3600 + int(hms[3:5]) * 60 + int(hms[6:8])
+        except ValueError:
+            return None
+    return None
+
+
+def _full_quote_ts(hms: Optional[str], trade_date: str, phase: str, asof: str) -> str:
+    """盘中交易时段拼接 trade_date + HH:MM:SS（禁超前于采集时刻防停牌残留昨收时刻）；盘外回退 asof。"""
+    if phase in ("MORNING", "NOON_BREAK", "AFTERNOON") and hms and "09:15:00" <= hms <= "15:05:59":
+        q_sec = _hms_to_sec(hms)
+        a_sec = _hms_to_sec(asof[11:19]) if len(asof) >= 19 else None
+        if q_sec is not None and (a_sec is None or q_sec <= a_sec + 60):
+            return f"{trade_date} {hms}"
+    return asof
 
 
 def _median_pct_of_quotes(stock_quotes: Dict[str, Dict[str, Any]]) -> Optional[float]:
@@ -356,7 +395,7 @@ def collect_once(
 
     intraday_path, ex_i = p_dir / "intraday.json", read_json(p_dir / "intraday.json", {})
     market_quotes_out = [{"code": ts, "name": q.get("name") or nm, "price": round(float(q.get("price") or 0.0), 2), "change_pct": round(float(q.get("change_pct") or 0.0), 2),
-                          "amount": round(float(q.get("amount") or 0.0), 2), "volume": round(float(q.get("vol_shares") or 0.0), 2), "quote_time": q.get("quote_time") or asof, "source": "eltdx:snapshot"}
+                          "amount": round(float(q.get("amount") or 0.0), 2), "volume": round(float(q.get("vol_shares") or 0.0), 2), "quote_time": _full_quote_ts(q.get("quote_time"), trade_date, phase, asof), "source": "eltdx:snapshot"}
                          for ts, _fc, nm in MAJOR_INDICES if (q := raw_indices.get(ts))]
     forecast_amt, turnover_extra, hm_now = (round(total_mkt_amt / day_frac, 2) if day_frac > 0 else total_mkt_amt), {}, t_now.strftime("%H:%M")
     if isinstance(to5 := raw_indices.get("__turnover_5m__"), dict):
@@ -386,7 +425,7 @@ def collect_once(
         "market_turnover": {"total_amount": round(total_mkt_amt, 2), "progress": round(day_frac, 4), "estimated": phase != "CLOSED", "source": "eltdx:snapshot", "asof": asof, "forecast_full_day_amount": forecast_amt, **turnover_extra},
         "market_breadth": {"advance": adv, "decline": dec, "flat": flat, "total": adv + dec + flat, **breadth_extra, "source": "eltdx:snapshot", "asof": asof},
     }
-    wl_quotes_out = {ts: {"price": round(q["price"], 4), "pre_close": round(q["pre_close"], 4), "change_pct": round(q["change_pct"], 4), "quote_time": q.get("quote_time"), "volume": round(q["vol_shares"], 2), "amount": round(q["amount"], 2)}
+    wl_quotes_out = {ts: {"price": round(q["price"], 4), "pre_close": round(q["pre_close"], 4), "change_pct": round(q["change_pct"], 4), "quote_time": _full_quote_ts(q.get("quote_time"), trade_date, phase, asof), "volume": round(q["vol_shares"], 2), "amount": round(q["amount"], 2)}
                      for ts in wl_ts_codes if (q := stock_quotes.get(ts.split(".")[0]))}
     wl_quotes_doc = {"meta": {"schema_version": "1.0.0", "document_type": "watchlist_quotes", "generated_at": asof, "source": "tools/live_collector.py"}, "asof": asof, "quotes": wl_quotes_out}
 
