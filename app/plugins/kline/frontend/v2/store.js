@@ -55,6 +55,8 @@ export const amtLimitPct = (code) => { const d = normCode(code).replace(/\D/g, '
 export const normalizePeriod = (raw, fb = 'd') => { const k0 = String(raw ?? '').trim().toLowerCase(); if (!k0) return fb; const k = PERIOD_ALIAS[k0] || k0; return PERIODS.includes(k) ? k : fb; };
 export const isIntradayPeriod = (p) => p === 't' || p === 't5';
 export const isCandlePeriod = (p) => CANDLE_PERIODS.includes(p);
+export const CHART_STYLES = Object.freeze(['glass', 'obsidian', 'classic']);
+export const normalizeChartStyle = (v) => ((v === 'obsidian' || v === 'vol') ? 'obsidian' : (v === 'classic' ? 'classic' : 'glass'));
 
 const mkLines = (specs, w) => specs.map(([label, period, color]) => (w ? { label, period, color, width: w, visible: true } : { label, period, color, visible: true }));
 export const createDefaultMain = () => ({
@@ -115,7 +117,7 @@ export function mergeSettingsInto(target, raw) {
   t.intradaySub = Array.isArray(t.intradaySub) ? t.intradaySub.filter((k) => INTRA_SUB_KEYS.includes(k)) : ['vol'];
   if (!['minimal', 'standard', 'rich'].includes(t.infoDensity)) t.infoDensity = 'standard';
   if (!['horz', 'dots', 'none', 'grid'].includes(t.canvasBg)) t.canvasBg = 'horz';
-  if (!['glass', 'vol', 'classic'].includes(t.chartStyle)) t.chartStyle = 'glass';
+  t.chartStyle = normalizeChartStyle(t.chartStyle);
   if (t.chipBasis !== 'total') t.chipBasis = 'free';
   if (!['hybrid', 'triangle', 'uniform'].includes(t.chipDist)) t.chipDist = 'hybrid';
   const cd = Number(t.chipDecay); t.chipDecay = (Number.isFinite(cd) && cd >= 0.5 && cd <= 2) ? cd : 1;

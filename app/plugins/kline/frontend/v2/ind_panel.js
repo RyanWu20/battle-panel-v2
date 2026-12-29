@@ -1,6 +1,6 @@
 /** K线 v2 顶栏「指标 ▾」与「图层 ▾」双浮层面板（含三套指标模板任选禁用/恢复，纯 ESM，零裸色值）。 */
 import { clampPop, esc, lsGet, lsSet, readCssToken, readPalette } from './theme.js?v=0.9.80';
-import { enabledTplIndices, INTRA_SUB_KEYS, isTplEnabled, MAIN_KEYS, SUB_KEYS, TPL_COUNT, TPL_GLYPHS } from './store.js?v=0.9.80';
+import { enabledTplIndices, INTRA_SUB_KEYS, isTplEnabled, MAIN_KEYS, normalizeChartStyle, SUB_KEYS, TPL_COUNT, TPL_GLYPHS } from './store.js?v=0.9.80';
 import { getSharedCustomIndStore } from './custom_ind_store.js?v=0.9.80';
 import { formatBuyReplaySummary } from './buy_replay_calc.js?v=0.9.80';
 
@@ -26,7 +26,7 @@ function resolveHex(val, fallback) {
   return fallback || readPalette().accent;
 }
 const moveOrder = (arr, from, to) => { const out = arr.slice(); if (from >= 0 && from < out.length && to >= 0 && to < out.length && from !== to) out.splice(to, 0, out.splice(from, 1)[0]); return out; };
-const TOOL_BTNS = { cstyle: (v) => ({ chartStyle: v || 'glass' }), cbg: (v) => ({ canvasBg: v || 'horz' }), density: (v) => ({ infoDensity: v || 'standard' }), tpslop: (v) => ({ tpslOp: Number(v) || 0.35 }), chipbasis: (v) => ({ chipBasis: v === 'total' ? 'total' : 'free' }), chipdecay: (v) => ({ chipDecay: Number(v) || 1 }), chipdist: (v) => ({ chipDist: v === 'triangle' ? 'triangle' : 'hybrid' }) };
+const TOOL_BTNS = { cstyle: (v) => ({ chartStyle: normalizeChartStyle(v) }), cbg: (v) => ({ canvasBg: v || 'horz' }), density: (v) => ({ infoDensity: v || 'standard' }), tpslop: (v) => ({ tpslOp: Number(v) || 0.35 }), chipbasis: (v) => ({ chipBasis: v === 'total' ? 'total' : 'free' }), chipdecay: (v) => ({ chipDecay: Number(v) || 1 }), chipdist: (v) => ({ chipDist: v === 'triangle' ? 'triangle' : 'hybrid' }) };
 const PARAM_SETTERS = {
   vis: (c, t, i) => { if (c.lines?.[i]) c.lines[i].visible = t.checked; }, col: (c, t, i) => { if (c.lines?.[i]) c.lines[i].color = t.value; },
   per: (c, t, i) => { if (c.lines?.[i]) { const n = clampInt(t.value, 1, 250, 5); c.lines[i].period = n; c.lines[i].label = 'MA' + n; } },
@@ -152,7 +152,7 @@ export function createIndPanel(store) {
     layers(pop) {
       const s = stNow(), st = s.settings || {}, t = st.tools || {}, vb = Number(s.visibleBars) || 60;
       const toolCks = [['adjust', '复权事件', t.adjust !== false], ['bs', '买卖点', t.bs !== false], ['cost', '持仓成本线', !!t.cost], ['alerts', '预警线', t.alerts !== false], ['dn', '动能K染色', !!t.dn], ['dna', '恶庄案发现场', !!t.dna], ['tianyanFloor', '天眼底图（主图底部）', !!t.tianyanFloor]].map(([tk, lb, on]) => ck('tool', lb, on, ` data-tk="${tk}"`)).join('');
-      const viewRows = [['图表质感', 'cstyle', [['glass', '琉璃丝带'], ['vol', '量能色温'], ['classic', '经典']], t.chartStyle || 'glass'], ['画布背景', 'cbg', [['horz', '极简'], ['dots', '点阵'], ['none', '纯净'], ['grid', '网格']], t.canvasBg || 'horz'], ['信息密度', 'density', [['minimal', '极简'], ['standard', '标准'], ['rich', '丰富']], t.infoDensity || 'standard']].map(([lb, a, items, cur]) => popRow(lb, seg(a, items, cur))).join('');
+      const viewRows = [['图表质感', 'cstyle', [['glass', '琉璃丝带'], ['obsidian', '曜石刀锋'], ['classic', '经典']], normalizeChartStyle(t.chartStyle)], ['画布背景', 'cbg', [['horz', '极简'], ['dots', '点阵'], ['none', '纯净'], ['grid', '网格']], t.canvasBg || 'horz'], ['信息密度', 'density', [['minimal', '极简'], ['standard', '标准'], ['rich', '丰富']], t.infoDensity || 'standard']].map(([lb, a, items, cur]) => popRow(lb, seg(a, items, cur))).join('');
       pop.innerHTML = `<div class="klv2-pop-hd"><span>图层与视图</span><button type="button" class="klv2-mini-btn" data-act="close">✕</button></div><div class="klv2-pop-sec">分时图层</div>${volDiffHtml(s, t)}<div class="klv2-pop-sec">主图叠加</div><div class="klv2-pop-grid">${toolCks}</div>`
         + (t.tianyanFloor ? popRow('天眼底图版本', seg('ty_mode', TY_MODES, st.sub?.tianyanP?.mode || 'auto')) : '')
         + (t.chips ? popRow('筹码口径', seg('chipbasis', [['free', '自由流通'], ['total', '总流通']], t.chipBasis || 'free')) + popRow('衰减 / 分布', seg('chipdecay', [[0.8, '慢'], [1, '标'], [1.2, '快']], Number(t.chipDecay) || 1) + seg('chipdist', [['hybrid', '混合'], ['triangle', '三角']], t.chipDist || 'hybrid')) : '')

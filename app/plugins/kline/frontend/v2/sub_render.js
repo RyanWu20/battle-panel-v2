@@ -103,10 +103,10 @@ export function createKdjCraftPrimitive(opts) {
       ctx.restore();
     }],
     ['normal', (ctx, S, pal, hr, vr, bm, ts) => {
-      const n = S.bars.length, [i0, i1] = visibleBounds(ts, n);
+      const n = S.bars.length, [i0, i1] = visibleBounds(ts, n), isObs = S.style === 'obsidian' || S.style === 'vol';
       drawSmoothLineRuns(ctx, S.kdj.k, n, i0, i1, ts, S.series, hr, vr, pal.white, pal.isDark ? 0.78 : 0.74, 1.2, { bmW: bm.width });
       drawSmoothLineRuns(ctx, S.kdj.d, n, i0, i1, ts, S.series, hr, vr, pal.warn, pal.isDark ? 0.74 : 0.70, 1.2, { bmW: bm.width });
-      drawSmoothLineRuns(ctx, S.kdj.j, n, i0, i1, ts, S.series, hr, vr, pal.signalMain, 0.94, 1.25, { depth: true, minA: 0.55, maxW: 1.85, halo: true, orbR: 1.9, bmW: bm.width, isDark: pal.isDark });
+      drawSmoothLineRuns(ctx, S.kdj.j, n, i0, i1, ts, S.series, hr, vr, pal.signalMain, 0.94, 1.25, isObs ? { bmW: bm.width, isDark: pal.isDark } : { depth: true, minA: 0.55, maxW: 1.85, halo: true, orbR: 1.9, bmW: bm.width, isDark: pal.isDark });
     }],
   ], opts, ready);
 }

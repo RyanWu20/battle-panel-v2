@@ -87,7 +87,7 @@ const fakeLs = {
 const fakeFetch = async () => { remoteCalls += 1; return { ok: true, json: async () => ({}) }; };
 const isoStore = createKlineStore({ storage: fakeLs, fetch: fakeFetch, remoteSync: false, readUserPrefsOnce: true });
 assert.equal(isoStore.get().visibleBars, 120, 'should read user visibleBars once');
-assert.equal(isoStore.get().settings.tools.chartStyle, 'vol', 'should read user chartStyle once');
+assert.equal(isoStore.get().settings.tools.chartStyle, 'obsidian', 'legacy vol chartStyle auto-migrates cleanly to obsidian');
 assert.equal(isoStore.get().marks.order, false, 'should read user marks once');
 isoStore.applySettings({ tools: { chartStyle: 'classic' } });
 isoStore.setAuxLines({ cost: false, order: true, tpsl: false, alerts: false, bs: false });

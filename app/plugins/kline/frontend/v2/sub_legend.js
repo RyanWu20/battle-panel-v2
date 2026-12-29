@@ -52,7 +52,8 @@ export function buildSubLegendRows(snap) {
     if ((solo > 0 && pi !== solo) || (h > 0 && h < 18)) return;
     const parts = [], add = (label, val, color) => parts.push({ label, val, color });
     if (key === 'amount') {
-      add('成交额', fmtYi(b.amount), 'var(--dim)'); add('MA10', fmtYi(ind.amountMA10?.[i]), 'var(--accent)'); add('MA20', fmtYi(ind.amountMA20?.[i]), 'var(--mf-orange)');
+      const isClassic = s.chartStyle === 'classic';
+      add('成交额', fmtYi(b.amount), 'var(--dim)'); add('MA10', fmtYi(ind.amountMA10?.[i]), isClassic ? 'var(--warn)' : 'var(--accent)'); add('MA20', fmtYi(ind.amountMA20?.[i]), isClassic ? 'var(--fg)' : 'var(--mf-orange)');
       const virt = s.virt, vp = virt ? (virt.progress ?? virt.p) : null;
       if (virt && i === virt.idx && num(b.amount) > 0 && vp > 0.02 && vp < 0.999) add('虚拟', fmtYi(virt.estimatedAmount ?? (b.amount / vp)), 'var(--accent)');
     } else if (key === 'amv') {
@@ -65,7 +66,8 @@ export function buildSubLegendRows(snap) {
     } else if (key === 'brick') {
       const bc = ind.brick?.candles?.[i]; add('砖形图', fmt(ind.brick?.values?.[i], 2), (!bc || bc.close >= bc.open) ? 'var(--up)' : 'var(--down)');
     } else if (key === 'macd') {
-      const hv = num(ind.macd?.hist?.[i]); add('MACD', '', 'var(--dim)'); add('DIF', fmt(ind.macd?.dif?.[i], 2), 'var(--accent)'); add('DEA', fmt(ind.macd?.dea?.[i], 2), 'var(--warn)'); add('柱', fmt(hv, 2), (hv != null && hv < 0) ? 'var(--down)' : 'var(--up)');
+      const hv = num(ind.macd?.hist?.[i]), isClassic = s.chartStyle === 'classic';
+      add('MACD', '', 'var(--dim)'); add('DIF', fmt(ind.macd?.dif?.[i], 2), isClassic ? 'var(--fg)' : 'var(--accent)'); add('DEA', fmt(ind.macd?.dea?.[i], 2), 'var(--warn)'); add('柱', fmt(hv, 2), (hv != null && hv < 0) ? 'var(--down)' : 'var(--up)');
     } else if (key === 'rsi') {
       (ind.rsiLines || []).forEach((l, rIdx) => add(l.label || ('RSI' + l.period), fmt(ind.rsi?.[rIdx]?.[i], 1), l.color || 'var(--accent)'));
     } else if (key === 'tianyan') {

@@ -579,10 +579,10 @@ test('createCandleChart: persistent LC v5 singleton updates strictly in-place on
     assert.equal(counts.series[1].opts.color, 'var(--warn)', 'sYellow must always use pal.line1 in classic');
     assert.equal(counts.series[2].opts.color, 'var(--fg)', 'sWhite must always use pal.white in classic');
     const amtLines = counts.series.filter((s) => s.pi === 1 && s.type === 'L');
-    assert.equal(amtLines[0].opts.color, 'var(--accent)', 'amount MA10 must use pal.line2 in classic');
-    assert.equal(amtLines[1].opts.color, 'var(--mf-orange)', 'amount MA20 must use pal.mfOrange in classic');
+    assert.equal(amtLines[0].opts.color, 'var(--warn)', 'amount MA10 uses classic Yuanhang yellow (pal.warn)');
+    assert.equal(amtLines[1].opts.color, 'var(--fg)', 'amount MA20 uses classic Yuanhang white/ink (pal.white)');
     const macdLines = counts.series.filter((s) => s.pi === 5 && s.type === 'L');
-    assert.equal(macdLines[0].opts.color, 'var(--accent)', 'MACD DIF must use pal.accent in classic');
+    assert.equal(macdLines[0].opts.color, 'var(--fg)', 'MACD DIF uses classic Yuanhang white/ink (pal.white)');
     assert.equal(macdLines[1].opts.color, 'var(--warn)', 'MACD DEA must use pal.warn in classic');
     // Legacy persisted settings containing sub.mf=true & paneOrder with 'mf' must NEVER create an mf sub-pane
     fakeStore._legacyMf = true;
@@ -1043,22 +1043,41 @@ test('chartStyle craft primitives: glass/vol candles, silk/slope MAs, KDJ single
   const white = [20.4, 20.5, 21.2, 22.0];
   const maLines = [{ color: pal.accent, width: 1, values: [null, 20.8, 21.5, 22.2] }];
 
-  // 1) Styled candles (glass + vol + classic no-op)
-  const cPrim = createStyledCandlesPrimitive({ palette: pal, enabled: true, style: 'glass', bars });
+  // 1) Styled candles (glass + obsidian + classic crisp Yuanhang hollow/gold-limit-up/extremes + disabled no-op)
+  const cPrim = createStyledCandlesPrimitive({ palette: pal, enabled: true, style: 'glass', code: '600519.SH', bars });
   cPrim.attached({ chart: mockChart, series: mockSeries, requestUpdate: () => {} });
   cPrim.paneViews()[0].renderer().draw(target);
   assert.ok(cv.ops.some((o) => o.op === 'createLinearGradient'), 'glass candle uses vertical gradient');
   assert.equal(cv.stackDepth(), 0);
   assert.equal(cv.finalAlpha(), 1);
-  cPrim.update({ style: 'vol' });
+  const cvObs = makeMockCanvas(480, 240);
+  const tObs = { useBitmapCoordinateSpace(fn) { fn({ context: cvObs.getContext('2d'), horizontalPixelRatio: 1, verticalPixelRatio: 1, bitmapSize: { width: 480, height: 240 } }); } };
+  cPrim.update({ style: 'obsidian' });
+  cPrim.paneViews()[0].renderer().draw(tObs);
+  assert.ok(cvObs.ops.some((o) => o.op === 'fillRect' && o.style === pal.amtGold || o.style === pal.fgStrong), 'obsidian renders top blade catchlight & limit-up gold');
+  assert.ok(cvObs.ops.some((o) => o.op === 'fillText' && o.text.includes('24.00')), 'obsidian renders viewport high extreme callout');
+  assert.ok(cvObs.ops.some((o) => o.op === 'fillText' && o.text.includes('19.00')), 'obsidian renders viewport low extreme callout');
+  assert.equal(cvObs.stackDepth(), 0);
+  const cvCl = makeMockCanvas(480, 240);
+  const tCl = { useBitmapCoordinateSpace(fn) { fn({ context: cvCl.getContext('2d'), horizontalPixelRatio: 1, verticalPixelRatio: 1, bitmapSize: { width: 480, height: 240 } }); } };
+  cPrim.update({ enabled: true, style: 'classic', code: '600519.SH' });
+  cPrim.paneViews()[0].renderer().draw(tCl);
+  assert.equal(cvCl.ops.filter((o) => o.op === 'strokeRect').length, 0, 'classic candles use 4-edge integer fillRect instead of blurry strokeRect');
+  assert.ok(cvCl.ops.some((o) => o.op === 'fillRect' && o.style === pal.amtGold), 'classic limit-up bar (20.6 -> 22.8, +10.68%) renders golden hollow frame');
+  assert.ok(cvCl.ops.some((o) => o.op === 'fillText' && o.text === '←24.00'), 'classic renders viewport high extreme <-24.00');
+  assert.ok(cvCl.ops.some((o) => o.op === 'fillText' && o.text === '←19.00'), 'classic renders viewport low extreme <-19.00');
+  assert.equal(cvCl.stackDepth(), 0);
+  const cvClNoZt = makeMockCanvas(480, 240);
+  const tClNoZt = { useBitmapCoordinateSpace(fn) { fn({ context: cvClNoZt.getContext('2d'), horizontalPixelRatio: 1, verticalPixelRatio: 1, bitmapSize: { width: 480, height: 240 } }); } };
+  cPrim.update({ allowZt: false });
+  cPrim.paneViews()[0].renderer().draw(tClNoZt);
+  assert.equal(cvClNoZt.ops.some((o) => o.op === 'fillRect' && o.style === pal.amtGold), false, 'weekly/index allowZt=false suppresses false gold limit-up frame');
+  const opsBeforeDisabled = cv.ops.length;
+  cPrim.update({ enabled: false, style: 'classic', allowZt: true });
   cPrim.paneViews()[0].renderer().draw(target);
-  assert.equal(cv.stackDepth(), 0);
-  const opsBeforeClassic = cv.ops.length;
-  cPrim.update({ enabled: false, style: 'classic' });
-  cPrim.paneViews()[0].renderer().draw(target);
-  assert.equal(cv.ops.length, opsBeforeClassic, 'classic disables styled candle primitive');
+  assert.equal(cv.ops.length, opsBeforeDisabled, 'disabled candle primitive is a clean no-op');
 
-  // 2) Trend lines (glass silk ribbon + depth MAs, vol slope temperature + depth MAs)
+  // 2) Trend lines (glass silk ribbon + depth MAs, obsidian constant-width zero-orb MAs + restrained ribbon)
   const tPrim = createTrendLinesPrimitive({ palette: pal, enabled: true, style: 'glass', bars, yellow, white, showYellow: true, showWhite: true, cloudActive: false, maLines });
   tPrim.attached({ chart: mockChart, series: mockSeries, requestUpdate: () => {} });
   assert.equal(tPrim.paneViews().length, 2);
@@ -1066,11 +1085,14 @@ test('chartStyle craft primitives: glass/vol candles, silk/slope MAs, KDJ single
   assert.equal(tPrim.paneViews()[1].zOrder(), 'normal');
   tPrim.paneViews().forEach((v) => v.renderer().draw(target));
   assert.ok(cv.ops.some((o) => o.op === 'quadraticCurveTo'), 'trend lines use smooth quadratic curves');
-  assert.ok(cv.ops.some((o) => o.op === 'arc'), 'trend lines draw terminal luminous orbs');
-  tPrim.update({ style: 'vol', cloudActive: true });
-  tPrim.paneViews().forEach((v) => v.renderer().draw(target));
-  assert.equal(cv.stackDepth(), 0);
-  assert.equal(cv.finalAlpha(), 1);
+  assert.ok(cv.ops.some((o) => o.op === 'arc'), 'glass trend lines draw terminal luminous orbs');
+  const cvTrObs = makeMockCanvas(480, 240);
+  const tTrObs = { useBitmapCoordinateSpace(fn) { fn({ context: cvTrObs.getContext('2d'), horizontalPixelRatio: 1, verticalPixelRatio: 1, bitmapSize: { width: 480, height: 240 } }); } };
+  tPrim.update({ style: 'obsidian', cloudActive: true });
+  tPrim.paneViews().forEach((v) => v.renderer().draw(tTrObs));
+  assert.equal(cvTrObs.ops.filter((o) => o.op === 'arc').length, 0, 'obsidian trend lines omit terminal glowing orbs');
+  assert.equal(cvTrObs.stackDepth(), 0);
+  assert.equal(cvTrObs.finalAlpha(), 1);
 
   // 3) KDJ craft primitive (bottom zero-smoothing vertical silk pills, ZERO 80/20 fillRects + B trigger + normal smooth K/D/J)
   assert.equal(isNeedleSignal(30, 85), true);
@@ -1141,13 +1163,15 @@ test('chartStyle craft primitives: glass/vol candles, silk/slope MAs, KDJ single
   const rowsClassic = buildSubLegendRows({ panes: [200, 80], keys: ['kdj'], solo: -1, kd: bars, ind: { kdj }, idx: 2, chartStyle: 'classic' });
   assert.deepEqual(rowsClassic[0].parts.map((p) => p.label), ['KDJ', 'J', '短', '长']);
 
-  // 6) Store default + validation + ind_panel 图表质感 control
+  // 6) Store default + legacy vol->obsidian migration + ind_panel 图表质感 control
   const st = createKlineStore({ storage: { getItem: () => null, setItem: () => {} } });
   assert.equal(st.get().settings.tools.chartStyle, 'glass');
   st.applySettings({ tools: { chartStyle: 'bogus' } }, { persist: false, remote: false });
   assert.equal(st.get().settings.tools.chartStyle, 'glass');
   st.applySettings({ tools: { chartStyle: 'vol' } }, { persist: false, remote: false });
-  assert.equal(st.get().settings.tools.chartStyle, 'vol');
+  assert.equal(st.get().settings.tools.chartStyle, 'obsidian', 'legacy vol setting maps cleanly to obsidian');
+  st.applySettings({ tools: { chartStyle: 'obsidian' } }, { persist: false, remote: false });
+  assert.equal(st.get().settings.tools.chartStyle, 'obsidian');
 
   const prevDoc = globalThis.document;
   const pop = { id: 'klv2-popover', className: 'klv2-pop', hidden: true, dataset: {}, style: {}, innerHTML: '', querySelectorAll: () => [], getBoundingClientRect: () => ({ width: 300, height: 320 }) };
@@ -1155,7 +1179,8 @@ test('chartStyle craft primitives: glass/vol candles, silk/slope MAs, KDJ single
   try {
     const panel = createIndPanel(st, null, {});
     panel.openLayers(null);
-    assert.ok(pop.innerHTML.includes('图表质感') && pop.innerHTML.includes('琉璃丝带') && pop.innerHTML.includes('量能色温') && pop.innerHTML.includes('经典'));
+    assert.ok(pop.innerHTML.includes('图表质感') && pop.innerHTML.includes('琉璃丝带') && pop.innerHTML.includes('曜石刀锋') && pop.innerHTML.includes('经典'));
+    assert.equal(pop.innerHTML.includes('量能色温'), false, 'retired 量能色温 option must not appear');
     pop.onclick({ stopPropagation() {}, target: { closest: () => ({ dataset: { act: 'cstyle', v: 'classic' } }) } });
     assert.equal(st.get().settings.tools.chartStyle, 'classic');
     panel.destroy();
@@ -1293,21 +1318,22 @@ test('createAmountBarsPrimitive: glass/vol rounded hollow bull & dual-color fake
   assert.equal(cvGlass.stackDepth(), 0);
   assert.equal(cvGlass.finalAlpha(), 1);
 
-  // 2) vol mode: same rounded hollow + dual gradient contract with zero strokeRect & balanced stack
+  // 2) obsidian (and legacy vol alias): crisp blade bars + dual gradient fakeBear/fakeBull with zero strokeRect
   const cvVol = makeMockCanvas(320, 200);
-  prim.update({ style: 'vol', virt: null });
+  prim.update({ style: 'obsidian', virt: null });
   prim.paneViews()[0].renderer().draw(mkTarget(cvVol));
-  assert.equal(cvVol.ops.filter((o) => o.op === 'strokeRect').length, 0, 'vol amount bars must not use sharp strokeRect');
+  assert.equal(cvVol.ops.filter((o) => o.op === 'strokeRect').length, 0, 'obsidian amount bars must not use sharp strokeRect');
   assert.equal(cvVol.ops.filter((o) => o.op === 'createLinearGradient' && o.g.stops.length === 4).length, 2);
   assert.equal(cvVol.stackDepth(), 0);
   assert.equal(cvVol.finalAlpha(), 1);
 
-  // 3) classic mode: preserves sharp strokeRect for hollow bars and top-block fillRect for fakeBear/fakeBull
+  // 3) classic mode: uses crisp 4-edge integer fillRect hollow bars (zero blurry strokeRect) & solid green bear bars
   const cvClassic = makeMockCanvas(320, 200);
   prim.update({ style: 'classic' });
   prim.paneViews()[0].renderer().draw(mkTarget(cvClassic));
-  assert.ok(cvClassic.ops.filter((o) => o.op === 'strokeRect').length >= 3, 'classic mode keeps sharp strokeRect for bull/fakeBear/fakeBull');
-  assert.ok(cvClassic.ops.some((o) => o.op === 'fillRect' && o.style === pal.amtRed), 'classic fakeBear keeps top-block fillRect');
+  assert.equal(cvClassic.ops.filter((o) => o.op === 'strokeRect').length, 0, 'classic hollow bars avoid half-pixel blurry strokeRect');
+  assert.ok(cvClassic.ops.filter((o) => o.op === 'fillRect' && o.style === pal.amtRed).length >= 8, 'classic bull & fakeBull bars draw 4-edge crisp integer fillRect frames');
+  assert.ok(cvClassic.ops.some((o) => o.op === 'fillRect' && o.style === pal.amtGreen && o.alpha >= 0.9), 'classic bear bars draw high-contrast solid emerald fillRect');
   assert.equal(cvClassic.stackDepth(), 0);
   assert.equal(cvClassic.finalAlpha(), 1);
 });
