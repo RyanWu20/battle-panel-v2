@@ -1,18 +1,17 @@
 # -*- coding: utf-8 -*-
-"""panel-v2 Quantitative Factor Workbench V1.6 — Thin FastAPI Router (`backend.py`, <= 600 lines)."""
+"""panel-v2 Quantitative Factor Workbench V1.9 — Thin FastAPI Router (`backend.py`, <= 400 lines)."""
 from __future__ import annotations
 
 import contextlib
-from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
-import hashlib, json, time
+import hashlib
+import json
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional, Tuple
+import time
+from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, Field
 
-from app.shared.arena_qfq import norm_d8
 from app.shared.plugin_kit import load_sibling_module as _load_sibling
 
 _math = _load_sibling(__file__, __package__ or "", "factor", "factor_math")
@@ -27,69 +26,16 @@ _arena = _load_sibling(__file__, __package__ or "", "factor", "strategy_arena")
 _styles = _load_sibling(__file__, __package__ or "", "factor", "style_pools")
 _usr = _load_sibling(__file__, __package__ or "", "factor", "user_strategies")
 _react = _load_sibling(__file__, __package__ or "", "factor", "reaction_lab")
+_deep = _load_sibling(__file__, __package__ or "", "factor", "deep_verify")
+_schemas = _load_sibling(__file__, __package__ or "", "factor", "schemas")
+_pack_routes = _load_sibling(__file__, __package__ or "", "factor", "pack_routes")
 
 FACTOR_ZOO_CATALOG, EMOTION_V2_REGIMES = _reg.FACTOR_ZOO_CATALOG, _reg.EMOTION_V2_REGIMES
 EMOTION_REGIME_LABELS, PET_PERSONA_REGISTRY = _reg.EMOTION_REGIME_LABELS, _gate.PET_PERSONA_REGISTRY
+EvalFastReq, ReactReq, DeepVerifyReq = _schemas.EvalFastReq, _schemas.ReactReq, _schemas.DeepVerifyReq
+ArenaReq, ProposePetCardReq, ApprovePetCardReq = _schemas.ArenaReq, _schemas.ProposePetCardReq, _schemas.ApprovePetCardReq
+
 _CATALOG_IC_CACHE: Dict[tuple, Dict[str, tuple]] = {}
-
-
-class EvalFastReq(BaseModel):
-    factors: List[str] = Field(..., min_length=1, max_length=5)
-    horizon_days: Literal[5, 10, 20] = 5
-    neutralize_mode: Literal["default", "none", "size_only", "ind_and_size"] = "default"
-    combine_mode: Literal["equal", "rank_average", "icir_weighted", "custom"] = "equal"
-    custom_weights: Optional[Dict[str, float]] = None
-    enabled_regimes: List[str] = Field(default_factory=lambda: list(EMOTION_V2_REGIMES))
-    selected_gates: List[str] = Field(default_factory=list)
-    factor_roles: Dict[str, Literal["score", "filter", "veto"]] = Field(default_factory=dict)
-    mainline_only: bool = False
-    style_slice: Literal["all", "dividend", "whitehorse", "growth", "hotmoney"] = "all"
-    style_norm: Literal["size_neutral", "raw_share"] = "size_neutral"
-    owner_pet: Optional[str] = None
-    slot: Optional[Literal["pool_filter", "wake_trigger", "size_multiplier", "risk_veto"]] = None
-    recipe_mode: Literal["standard", "fast_stir", "slow_stew", "weather_special", "strategy_reaction"] = "standard"
-    base_strategy_id: str = ""
-    custom_signals_text: str = Field(default="", max_length=40000)
-    asof: str = ""
-
-
-class ReactReq(BaseModel):
-    base_strategy_id: str = Field(..., min_length=1, max_length=96)
-    factors: List[str] = Field(default_factory=list, max_length=5)
-    factor_roles: Dict[str, Literal["score", "filter", "veto"]] = Field(default_factory=dict)
-    selected_gates: List[str] = Field(default_factory=list)
-    custom_signals_text: str = Field(default="", max_length=40000)
-    horizon_days: Literal[5, 10, 20] = 20
-    mainline_only: bool = False
-    style_slice: Literal["all", "dividend", "whitehorse", "growth", "hotmoney"] = "all"
-    style_norm: Literal["size_neutral", "raw_share"] = "size_neutral"
-    asof: str = ""
-
-
-class ArenaReq(BaseModel):
-    strategy_source: Literal["basket", "builtin_peer", "custom_signals"] = "basket"
-    factors: List[str] = Field(default_factory=list, max_length=5)
-    factor_roles: Dict[str, Literal["score", "filter", "veto"]] = Field(default_factory=dict)
-    builtin_peer_id: str = "peer_b2"
-    custom_signals_text: str = Field(default="", max_length=40000)
-    peer_benchmark_id: str = "peer_b2"
-    horizon_days: Literal[5, 10, 20] = 5
-    mainline_only: bool = False
-    style_slice: Literal["all", "dividend", "whitehorse", "growth", "hotmoney"] = "all"
-    style_norm: Literal["size_neutral", "raw_share"] = "size_neutral"
-    asof: str = ""
-
-
-class ProposePetCardReq(EvalFastReq):
-    owner_pet: str
-    hypothesis: str = Field(..., min_length=1, max_length=280)
-    trigger_source: Literal["sentinel_2100", "post_dojo", "intraday"] = "post_dojo"
-
-
-class ApprovePetCardReq(BaseModel):
-    approved: bool = True
-
-
 _TZ_CN = timezone(timedelta(hours=8))
 
 
@@ -129,7 +75,46 @@ def _bump_trials(ctx: Any, in_replay: bool, eff_d8: str = "", eff_ts14: str = ""
 
 
 def _list_visible_fpacks(ctx: Any, eff_d8: str, eff_ts14: str = "") -> List[Dict[str, Any]]:
-    return [{k: v for k, v in it.items() if k != "_dir"} for it in _usr.list_visible_fpacks(ctx, eff_d8, eff_ts14)]
+    return [{k: v for k, v in it.items() if not str(k).startswith("_")} for it in _usr.list_visible_fpacks(ctx, eff_d8, eff_ts14)]
+
+
+def _apply_roles_with_local_math(
+    clean_factors: Dict[str, np.ndarray],
+    eff_univ: np.ndarray,
+    factor_roles: Dict[str, str],
+    *,
+    combine_mode: str,
+    fwd_returns_for_icir: Optional[np.ndarray],
+    horizon_days: int,
+    custom_weights: Optional[Dict[str, float]],
+) -> Tuple[np.ndarray, Dict[str, float]]:
+    """Use `backend._math.combine_factors` directly so `_backend._math` monkeypatching remains 100% effective."""
+    roles = {k: v for k, v in (factor_roles or {}).items() if k in clean_factors and v in ("filter", "veto")}
+    if not roles:
+        return _math.combine_factors(
+            clean_factors, eff_univ, mode=combine_mode,
+            fwd_returns_for_icir=fwd_returns_for_icir, horizon_days=horizon_days, custom_weights=custom_weights,
+        )
+    score_mats = {k: m for k, m in clean_factors.items() if k not in roles}
+    if score_mats:
+        base_sig, sc_w = _math.combine_factors(
+            score_mats, eff_univ, mode=combine_mode,
+            fwd_returns_for_icir=fwd_returns_for_icir, horizon_days=horizon_days,
+            custom_weights={k: v for k, v in (custom_weights or {}).items() if k in score_mats} or None,
+        )
+        weights = {k: float(sc_w.get(k, 0.0)) for k in clean_factors}
+    else:
+        base_sig, weights = _math.combine_factors(clean_factors, eff_univ, mode="equal")
+    gated = np.where(np.isfinite(base_sig), np.clip(base_sig, -5.0, 5.0), np.nan)
+    for fid, rk in roles.items():
+        mat, q_cut, pen = clean_factors[fid], (65.0 if rk == "filter" else 20.0), (12.0 if rk == "filter" else 25.0)
+        for t in range(eff_univ.shape[0]):
+            valid = eff_univ[t] & np.isfinite(mat[t]) & np.isfinite(gated[t])
+            if int(np.sum(valid)) >= 10:
+                fail = valid & (mat[t] < float(np.percentile(mat[t, valid], q_cut)))
+                if np.any(fail):
+                    gated[t, fail] = gated[t, fail] - pen + 0.01 * np.clip(mat[t, fail], -3.0, 3.0)
+    return gated, weights
 
 
 def _run_evaluation(ctx: Any, req: EvalFastReq, *, n_trials_override: Optional[int] = None) -> Dict[str, Any]:
@@ -151,13 +136,14 @@ def _run_evaluation(ctx: Any, req: EvalFastReq, *, n_trials_override: Optional[i
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     is_sliced, ctag = (s_slice != "all"), f"{req.style_slice}:{req.style_norm}"
 
-    clean_factors, uses_fund, neut_set = {}, is_sliced, set()
+    clean_factors, factor_neut_map, uses_fund, neut_set = {}, {}, is_sliced, set()
     for fid in dict.fromkeys(req.factors):
         if (sp := fmap.get(fid)) is None:
             raise HTTPException(status_code=400, detail=f"未知因子 ID: {fid}")
         if fid not in cube["factor_idx"]:
             raise HTTPException(status_code=400, detail=f"因子 {sp.cn_name} 当前不可用：{cube['unavailable'].get(fid, '暂缺数据')}")
         eff_n = sp.default_neutralize if req.neutralize_mode == "default" else req.neutralize_mode
+        factor_neut_map[fid] = eff_n
         neut_set.add(eff_n)
         uses_fund = uses_fund or (sp.tier == "C_PIT_FUNDAMENTAL")
         clean_factors[fid] = _store.get_clean_factor_matrix(cube, fid, eff_n, mainline_only=req.mainline_only, custom_univ=eff_univ if is_sliced else None, cache_tag=ctag if is_sliced else "")
@@ -165,7 +151,7 @@ def _run_evaluation(ctx: Any, req: EvalFastReq, *, n_trials_override: Optional[i
     min_stks = 10 if (is_sliced or req.mainline_only or len(cube["codes"]) < 60) else 30
     fwd_full = _store.compute_forward_open_returns(cube["open_prices"], req.horizon_days)
     clean_roles = {k: str(v) for k, v in (req.factor_roles or {}).items() if k in clean_factors and v in ("filter", "veto")}
-    comp_sig, weights = _arena.apply_factor_roles(
+    comp_sig, weights = _apply_roles_with_local_math(
         clean_factors, eff_univ, clean_roles,
         combine_mode="equal" if req.combine_mode == "custom" else req.combine_mode,
         fwd_returns_for_icir=fwd_full if req.combine_mode == "icir_weighted" else None,
@@ -237,7 +223,7 @@ def _run_evaluation(ctx: Any, req: EvalFastReq, *, n_trials_override: Optional[i
         dsr_val = dsr_full
 
     neut_tag = next(iter(neut_set)) if len(neut_set) == 1 else "ind_and_size"
-    f_hash = _io.compute_formula_hash(weights, neut_tag, req.horizon_days, clean_roles, clean_gates, s_slice, s_norm)
+    f_hash = _io.compute_formula_hash(weights, neut_tag, req.horizon_days, clean_roles, clean_gates, s_slice, s_norm, mainline_only=bool(req.mainline_only))
     full_hash = hashlib.sha256(f"{req.recipe_mode}|{f_hash}|{','.join(sorted(enabled_regs))}|{int(bool(req.mainline_only))}{v16_ext}".encode("utf-8")).hexdigest()[:12]
     pack_id = _safe_pack_id(cube["cutoff_d8"], full_hash)
 
@@ -271,16 +257,28 @@ def _run_evaluation(ctx: Any, req: EvalFastReq, *, n_trials_override: Optional[i
     }
     has_pet = req.owner_pet in PET_PERSONA_REGISTRY
     slot = req.slot or (PET_PERSONA_REGISTRY[req.owner_pet].preferred_slot if has_pet else "pool_filter")
-    pet_md = _io.render_pet_card_md(pack_id, "local_fast", status_gate, cube["cutoff_iso"], req.horizon_days, metrics["cost_round_trip_bps"], weights, metrics, enabled_regs, muted_regs, owner_pet=req.owner_pet if has_pet else None, slot=slot if has_pet else None, factor_roles=clean_roles, selected_gates=clean_gates, style_slice=s_slice, style_norm=s_norm)
+    pet_md = _io.render_pet_card_md(
+        pack_id, "local_fast", status_gate, cube["cutoff_iso"], req.horizon_days, metrics["cost_round_trip_bps"],
+        weights, metrics, enabled_regs, muted_regs, owner_pet=req.owner_pet if has_pet else None,
+        slot=slot if has_pet else None, factor_roles=clean_roles, selected_gates=clean_gates, style_slice=s_slice, style_norm=s_norm,
+    )
     return {
-        "cube": cube, "comp_sig": comp_sig[sl_ev], "bt_res": bt_res, "uses_fund": uses_fund, "neut_tag": neut_tag, "enabled_regs": enabled_regs, "muted_regs": muted_regs, "clean_roles": clean_roles, "clean_gates": clean_gates, "style_slice": s_slice, "style_norm": s_norm, "slot": slot, "dates_eval": dates_s,
+        "cube": cube, "comp_sig": comp_sig[sl_ev], "bt_res": bt_res, "uses_fund": uses_fund, "neut_tag": neut_tag,
+        "factor_neut_map": factor_neut_map, "enabled_regs": enabled_regs, "muted_regs": muted_regs,
+        "clean_roles": clean_roles, "clean_gates": clean_gates, "style_slice": s_slice, "style_norm": s_norm, "slot": slot, "dates_eval": dates_s,
         "response": {
             "ok": True, "pack_id": pack_id, "asof": cube["cutoff_iso"], "is_replay": cube["is_replay"], "status_gate": status_gate,
             "horizon_days": req.horizon_days, "neutralize_mode": neut_tag, "combine_mode": req.combine_mode, "mainline_only": req.mainline_only,
-            "style_slice": s_slice, "style_norm": s_norm,
-            "weights": weights, "metrics": metrics, "q_terminal_returns": bt_res["q_terminal_returns"], "tradability_audit": bt_res["tradability_audit"],
+            "style_slice": s_slice, "style_norm": s_norm, "weights": weights, "metrics": metrics,
+            "q_terminal_returns": bt_res["q_terminal_returns"], "tradability_audit": bt_res["tradability_audit"],
             "ic_decay": ic_decay, "redundancy": {"passed": red_res["passed"], "max_abs_corr": red_res["max_abs_corr"], "conflict_factor": red_res["conflict_factor"]},
-            "curves": {"dates": [_store.d8_to_iso(d) for d in dates_s[1:-1]], "q_navs": [[round(float(v), 5) for v in row] for row in bt_res["q_navs"]], "bench_nav": [round(float(v), 5) for v in bt_res["bench_nav"]], "excess_nav": [round(float(v), 5) for v in bt_res["excess_nav"]]},
+            "curves": {
+                "curve_kind": "quantile5",
+                "dates": [_store.d8_to_iso(d) for d in dates_s[1:-1]],
+                "q_navs": [[round(float(v), 5) for v in row] for row in bt_res["q_navs"]],
+                "bench_nav": [round(float(v), 5) for v in bt_res["bench_nav"]],
+                "excess_nav": [round(float(v), 5) for v in bt_res["excess_nav"]],
+            },
             "enabled_regimes": enabled_regs, "muted_regimes": muted_regs, "selected_gates": clean_gates, "factor_roles": clean_roles,
             "pet_card_md": pet_md, "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
         },
@@ -301,22 +299,19 @@ def register(ctx: Any) -> APIRouter:
             iso = f"{eff_d8[:4]}-{eff_d8[4:6]}-{eff_d8[6:8]}" if len(eff_d8) == 8 else eff_d8
             factors_empty = [_chef.enrich_catalog_factor({"factor_id": sp.factor_id, "cn_name": sp.cn_name, "tier": sp.tier, "family": sp.family, "direction": sp.direction, "default_neutralize": sp.default_neutralize, "pit_source": sp.pit_source, "description": sp.description, "available": False, "unavailable_reason": str(exc), "ic_60d": 0.0, "icir_60d": 0.0}) for sp in FACTOR_ZOO_CATALOG]
             return {
-                "ok": True, "degraded": True, "degraded_reason": str(exc),
-                "asof": iso, "asof_d8": eff_d8, "is_replay": in_rep,
+                "ok": True, "degraded": True, "degraded_reason": str(exc), "asof": iso, "asof_d8": eff_d8, "is_replay": in_rep,
                 "universe_summary": {"total_candidates": 0, "active_on_asof": 0, "mainline_on_asof": 0, "eval_days": 0, "min_mktcap_yi": 40},
                 "current_regime": "STATE_DIVERGE",
                 "regimes": [{"id": st, "label": EMOTION_REGIME_LABELS[st], "days": 0} for st in EMOTION_V2_REGIMES],
-                "stalls": list(_chef.MARKET_STALLS),
-                "gate_stall": dict(_gates.MARKET_GATE_STALL), "market_gates": [], "current_market": {},
-                "peers_catalog": list(_arena.PEER_SPECS),
-                "style_ready": False,
+                "stalls": list(_chef.MARKET_STALLS), "gate_stall": dict(_gates.MARKET_GATE_STALL), "market_gates": [], "current_market": {},
+                "peers_catalog": list(_arena.PEER_SPECS), "style_ready": False,
                 "style_pools": [{"pool_id": pid, "label": lb, "desc": ds, "available": pid == "all", "active_on_asof": 0, "avg_daily_stocks": 0} for pid, lb, ds in _styles.STYLE_POOL_SPECS],
-                "style_pools_by_norm": {},
-                "style_norms": [{"id": a, "label": b, "desc": c} for a, b, c in _styles.STYLE_NORM_SPECS],
+                "style_pools_by_norm": {}, "style_norms": [{"id": a, "label": b, "desc": c} for a, b, c in _styles.STYLE_NORM_SPECS],
                 "style_unlock_guide": dict(_styles.STYLE_UNLOCK_GUIDE),
                 "user_strategies": _usr.list_user_strategies(ctx, asof=asof)["strategies"],
                 "factors": factors_empty, "pets": [], "counts": {"fpacks": 0, "pending_approval": 0},
             }
+
         t_len, in_rep, sl60 = len(cube["dates"]), bool(cube["is_replay"]), slice(max(0, len(cube["dates"]) - 66), len(cube["dates"]))
         ic_key = (cube.get("cache_scope"), cube["cutoff_d8"], in_rep, t_len, len(cube["codes"]))
         ic_file = Path(ctx.data_dir) / "cache" / f"catalog_ic60_{cube['cutoff_d8']}_{t_len}_{len(cube['codes'])}.json"
@@ -338,16 +333,29 @@ def register(ctx: Any) -> APIRouter:
                     ic_file.parent.mkdir(parents=True, exist_ok=True)
                     ic_file.write_text(json.dumps(snap, ensure_ascii=False), encoding="utf-8")
         snap_map = _CATALOG_IC_CACHE[ic_key]
-        factors_out: List[Dict[str, Any]] = []
-        for sp in FACTOR_ZOO_CATALOG:
-            avail = sp.factor_id in cube["factor_idx"]
-            ic60, icir60 = snap_map.get(sp.factor_id, (0.0, 0.0))
-            factors_out.append(_chef.enrich_catalog_factor({"factor_id": sp.factor_id, "cn_name": sp.cn_name, "tier": sp.tier, "family": sp.family, "direction": sp.direction, "default_neutralize": sp.default_neutralize, "pit_source": sp.pit_source, "description": sp.description, "available": avail, "unavailable_reason": None if avail else cube["unavailable"].get(sp.factor_id, "暂缺数据源"), "ic_60d": ic60, "icir_60d": icir60}))
-
+        factors_out = [
+            _chef.enrich_catalog_factor({
+                "factor_id": sp.factor_id, "cn_name": sp.cn_name, "tier": sp.tier, "family": sp.family,
+                "direction": sp.direction, "default_neutralize": sp.default_neutralize, "pit_source": sp.pit_source,
+                "description": sp.description, "available": sp.factor_id in cube["factor_idx"],
+                "unavailable_reason": None if sp.factor_id in cube["factor_idx"] else cube["unavailable"].get(sp.factor_id, "暂缺数据源"),
+                "ic_60d": snap_map.get(sp.factor_id, (0.0, 0.0))[0], "icir_60d": snap_map.get(sp.factor_id, (0.0, 0.0))[1],
+            })
+            for sp in FACTOR_ZOO_CATALOG
+        ]
         _, eff_ts14, _ = _store.resolve_effective_clock(ctx, asof)
         ledger, card_meta = _bridge.load_pet_ledger(ctx)
         proj = _bridge.project_ledger_asof(ledger, card_meta, cube["cutoff_d8"], eff_ts14=eff_ts14, strict_pit=True)
-        pets_out = [{"pet_name": nm, "style_title": sp.style_title, "allowed_families": sorted(sp.allowed_families), "forbidden_factors": sorted(sp.forbidden_factors), "target_prior": sp.target_prior, "preferred_slot": sp.preferred_slot, "max_equipped_cards": sp.max_equipped_cards, "weekly_trial_cap": sp.weekly_trial_cap, "cumulative_trials": proj["cumulative_trials"].get(nm, 0), "active_equipped_count": sum(1 for c in proj["cards"] if c["owner_pet"] == nm and c["status"] in ("EQUIPPED_LIVE", "WATCH"))} for nm, sp in PET_PERSONA_REGISTRY.items()]
+        pets_out = [
+            {
+                "pet_name": nm, "style_title": sp.style_title, "allowed_families": sorted(sp.allowed_families),
+                "forbidden_factors": sorted(sp.forbidden_factors), "target_prior": sp.target_prior,
+                "preferred_slot": sp.preferred_slot, "max_equipped_cards": sp.max_equipped_cards,
+                "weekly_trial_cap": sp.weekly_trial_cap, "cumulative_trials": proj["cumulative_trials"].get(nm, 0),
+                "active_equipped_count": sum(1 for c in proj["cards"] if c["owner_pet"] == nm and c["status"] in ("EQUIPPED_LIVE", "WATCH")),
+            }
+            for nm, sp in PET_PERSONA_REGISTRY.items()
+        ]
         fpacks = _list_visible_fpacks(ctx, cube["cutoff_d8"], eff_ts14)
         pending = sum(1 for c in proj["cards"] if c["status"] == "AWAITING_HUMAN_APPROVAL")
         reg_cnts = {st: sum(1 for r in cube["regimes"] if r == st) for st in EMOTION_V2_REGIMES}
@@ -358,12 +366,10 @@ def register(ctx: Any) -> APIRouter:
             "universe_summary": {"total_candidates": len(cube["codes"]), "active_on_asof": int(np.sum(cube["universe_mask"][-1])), "mainline_on_asof": int(np.sum(cube["universe_mask"][-1] & cube["mainline_mask"][-1])), "eval_days": t_len, "min_mktcap_yi": 40},
             "current_regime": cube["regimes"][-1] if cube["regimes"] else "STATE_DIVERGE",
             "regimes": [{"id": st, "label": EMOTION_REGIME_LABELS[st], "days": reg_cnts[st]} for st in EMOTION_V2_REGIMES],
-            "stalls": list(_chef.MARKET_STALLS),
-            "gate_stall": dict(_gates.MARKET_GATE_STALL), "market_gates": tape["gates_meta"], "current_market": tape["current_summary"],
-            "peers_catalog": list(_arena.PEER_SPECS),
-            "style_ready": s_data["style_ready"],
-            "style_pools": s_data["summary_by_norm"]["size_neutral"],
-            "style_pools_by_norm": s_data["summary_by_norm"],
+            "stalls": list(_chef.MARKET_STALLS), "gate_stall": dict(_gates.MARKET_GATE_STALL),
+            "market_gates": tape["gates_meta"], "current_market": tape["current_summary"],
+            "peers_catalog": list(_arena.PEER_SPECS), "style_ready": s_data["style_ready"],
+            "style_pools": s_data["summary_by_norm"]["size_neutral"], "style_pools_by_norm": s_data["summary_by_norm"],
             "style_norms": [{"id": a, "label": b, "desc": c} for a, b, c in _styles.STYLE_NORM_SPECS],
             "style_unlock_guide": s_data["unlock_guide"],
             "user_strategies": _usr.list_user_strategies(ctx, asof=asof)["strategies"],
@@ -399,8 +405,22 @@ def register(ctx: Any) -> APIRouter:
                 factor_roles=req.factor_roles, selected_gates=req.selected_gates,
                 custom_signals_text=req.custom_signals_text, mainline_only=req.mainline_only,
                 style_slice=req.style_slice, style_norm=req.style_norm,
-                horizon_days=req.horizon_days, asof=req.asof,
+                horizon_days=req.horizon_days, tightness=req.tightness, asof=req.asof,
                 bump_trials_fn=_bump_trials, safe_pack_id_fn=_safe_pack_id,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @router.post("/deep_verify")
+    def post_deep_verify(req: DeepVerifyReq) -> Dict[str, Any]:
+        try:
+            return _deep.run_deep_verification(
+                ctx, base_strategy_id=req.base_strategy_id, factors=req.factors,
+                factor_roles=req.factor_roles, selected_gates=req.selected_gates,
+                enabled_regimes=req.enabled_regimes, custom_signals_text=req.custom_signals_text,
+                horizon_days=req.horizon_days, tightness=req.tightness, mainline_only=req.mainline_only,
+                style_slice=req.style_slice, style_norm=req.style_norm, asof=req.asof,
+                bump_trials_fn=_bump_trials,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -412,7 +432,8 @@ def register(ctx: Any) -> APIRouter:
                 ctx, strategy_source=req.strategy_source, factors=req.factors, factor_roles=req.factor_roles,
                 builtin_peer_id=req.builtin_peer_id, custom_signals_text=req.custom_signals_text,
                 peer_benchmark_id=req.peer_benchmark_id, horizon_days=req.horizon_days,
-                mainline_only=req.mainline_only, style_slice=req.style_slice, style_norm=req.style_norm, asof=req.asof,
+                mainline_only=req.mainline_only, style_slice=req.style_slice, style_norm=req.style_norm,
+                base_strategy_id=req.base_strategy_id, selected_gates=req.selected_gates, asof=req.asof,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -422,53 +443,17 @@ def register(ctx: Any) -> APIRouter:
         eff_d8, eff_ts14, in_rep = _store.resolve_effective_clock(ctx, asof)
         return {"ok": True, "asof": _store.d8_to_iso(eff_d8), "is_replay": in_rep, "items": _list_visible_fpacks(ctx, eff_d8, eff_ts14)}
 
+    @router.get("/fpacks/{pack_id}")
+    def get_fpack_detail(pack_id: str, asof: str = Query(default="")) -> Dict[str, Any]:
+        return _pack_routes.handle_get_fpack_detail(ctx, pack_id, asof=asof)
+
     @router.post("/fpacks")
     def post_create_fpack(req: EvalFastReq) -> Dict[str, Any]:
-        live_d8, now_ts14, in_rep = _store.resolve_effective_clock(ctx, "")
-        if in_rep or _store.resolve_effective_asof(ctx, req.asof)[1]:
-            raise HTTPException(status_code=403, detail="SimReadOnly: 回放态禁止签发持久化 .fpack 因子包")
-        if req.asof and norm_d8(req.asof) != live_d8:
-            raise HTTPException(status_code=400, detail="持久化 .fpack 因子包仅允许基于当前最新 PIT 截面签发，禁止回填历史截止日")
-        has_base_st = bool(req.base_strategy_id and req.base_strategy_id != "universe_default")
-        if has_base_st:
-            try:
-                rx = _react.run_strategy_factor_reaction(
-                    ctx, base_strategy_id=req.base_strategy_id, factors=req.factors, factor_roles=req.factor_roles,
-                    selected_gates=req.selected_gates, custom_signals_text=req.custom_signals_text,
-                    mainline_only=req.mainline_only, style_slice=req.style_slice, style_norm=req.style_norm,
-                    horizon_days=req.horizon_days, asof=req.asof, bump_trials_fn=_bump_trials, safe_pack_id_fn=_safe_pack_id,
-                )
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            if rx.get("reaction_mode") != "HISTORICAL_REACTION" or not rx["pack_preview"]["guard_passed"]:
-                raise HTTPException(status_code=400, detail="该策略×因子提纯组合未达过关标准（需为 ≥5 日历史信号流且盲测/提纯正增益通过校验）")
-            pv, cv, out_dir = rx["pack_preview"], rx["curves"], Path(ctx.data_dir) / "fpacks"
-            has_pet = req.owner_pet in PET_PERSONA_REGISTRY
-            slot_v = req.slot or (PET_PERSONA_REGISTRY[req.owner_pet].preferred_slot if has_pet else "pool_filter")
-            b_nav = np.asarray(cv["baseline_nav"] or [1.0], dtype=np.float64)
-            k_nav = np.asarray(cv["kept_nav"] or [1.0], dtype=np.float64)
-            d_nav = np.asarray(cv["dropped_nav"] or [1.0], dtype=np.float64)
-            q_navs = np.vstack([d_nav, 0.5 * (d_nav + b_nav), b_nav, 0.5 * (b_nav + k_nav), k_nav])
-            ex_nav = k_nav / np.maximum(b_nav, 1e-8)
-            zpath = _io.write_fpack(
-                out_dir, pv["pack_id"], rx["asof"], pv["horizon_days"], "ind_and_size", True,
-                pv["weights"], pv["metrics"], list(EMOTION_V2_REGIMES), [], q_navs, b_nav, ex_nav,
-                dates=cv["dates"], engine_tier="reaction_v18", owner_pet=req.owner_pet if has_pet else None,
-                slot=slot_v if has_pet else None, make_zip=True, created_ts14=now_ts14,
-                factor_roles=rx["factor_roles"], selected_gates=rx["selected_gates"],
-                style_slice=rx["style_slice"], style_norm=rx["style_norm"],
-                mainline_only=req.mainline_only, base_strategy=rx.get("base_strategy_rules") or rx["base_strategy"],
-            )
-            _io.validate_fpack_pit(out_dir / f"{pv['pack_id']}.fpack", require_pass_for_sim=False)
-            return {"ok": True, "pack_id": pv["pack_id"], "zip_name": zpath.name, "evaluation": rx}
-        ev = _run_evaluation(ctx, req)
-        resp, cube, bt, out_dir, has_pet = ev["response"], ev["cube"], ev["bt_res"], Path(ctx.data_dir) / "fpacks", (req.owner_pet in PET_PERSONA_REGISTRY)
-        if req.recipe_mode != "standard" and resp["status_gate"] != "PASS":
-            m = resp["metrics"]
-            raise HTTPException(status_code=400, detail=f"未达招牌过关门槛（有效样本 N={m['valid_days']}天, DSR={m['dsr']:.2f}），禁止收录为私房招牌配方")
-        zpath = _io.write_fpack(out_dir, resp["pack_id"], cube["cutoff_iso"], req.horizon_days, ev["neut_tag"], ev["uses_fund"], resp["weights"], resp["metrics"], ev["enabled_regs"], ev["muted_regs"], bt["q_navs"], bt["bench_nav"], bt["excess_nav"], signal_matrix=ev["comp_sig"], dates=[_store.d8_to_iso(d) for d in ev["dates_eval"]], owner_pet=req.owner_pet if has_pet else None, slot=ev["slot"] if has_pet else None, make_zip=True, created_ts14=now_ts14, factor_roles=ev["clean_roles"], selected_gates=ev["clean_gates"], style_slice=ev["style_slice"], style_norm=ev["style_norm"], mainline_only=req.mainline_only)
-        _io.validate_fpack_pit(out_dir / f"{resp['pack_id']}.fpack", require_pass_for_sim=False)
-        return {"ok": True, "pack_id": resp["pack_id"], "zip_name": zpath.name, "evaluation": resp}
+        return _pack_routes.handle_create_fpack(
+            ctx, req,
+            run_eval_fn=lambda r, **kw: _run_evaluation(ctx, r, **kw),
+            bump_trials_fn=_bump_trials, safe_pack_id_fn=_safe_pack_id,
+        )
 
     @router.get("/pet_cards")
     def get_pet_cards(asof: str = Query(default="")) -> Dict[str, Any]:
@@ -479,109 +464,15 @@ def register(ctx: Any) -> APIRouter:
 
     @router.post("/pet_cards/propose")
     def post_propose_pet_card(req: ProposePetCardReq) -> Dict[str, Any]:
-        live_d8, now_ts14, in_rep = _store.resolve_effective_clock(ctx, "")
-        if in_rep or _store.resolve_effective_asof(ctx, req.asof)[1]:
-            raise HTTPException(status_code=403, detail="SimReadOnly: 回放态禁止提交宠物实盘进化提案")
-        if req.asof and norm_d8(req.asof) != live_d8:
-            raise HTTPException(status_code=400, detail="宠物实盘进化提案仅允许基于当前最新 PIT 截面提交，禁止指定历史截止日")
-        now_dt, is_td, in_intra = _server_clock_state(ctx)
-        if req.trigger_source == "intraday" or in_intra:
-            raise HTTPException(status_code=403, detail="Intraday factor mining is strictly forbidden; wait for 21:00 review.")
-        fmap, f_list = _reg.get_factor_map(), list(dict.fromkeys(req.factors))
-        if len(f_list) > 3:
-            raise HTTPException(status_code=400, detail="每张宠物战术卡最多允许 3 个亲和因子（防过拟合上限）")
-        if any(f not in fmap for f in f_list):
-            raise HTTPException(status_code=400, detail="包含未注册的因子 ID")
-
-        ledger, card_meta = _bridge.load_pet_ledger(ctx)
-        iso_wk = f"{now_dt.isocalendar()[0]}-W{now_dt.isocalendar()[1]:02d}"
-        h8 = hashlib.sha256(f"{req.owner_pet}|{iso_wk}|{time.time_ns()}".encode("utf-8")).hexdigest()[:8]
-        card_id = "gene_" + "".join(chr(ord("a") + (int(c, 16) % 26)) for c in h8)
-        has_base_st = bool(req.base_strategy_id and req.base_strategy_id != "universe_default")
-        if has_base_st:
-            try:
-                rx = _react.run_strategy_factor_reaction(
-                    ctx, base_strategy_id=req.base_strategy_id, factors=req.factors, factor_roles=req.factor_roles,
-                    selected_gates=req.selected_gates, custom_signals_text=req.custom_signals_text,
-                    mainline_only=req.mainline_only, style_slice=req.style_slice, style_norm=req.style_norm,
-                    horizon_days=req.horizon_days, asof=req.asof,
-                    bump_trials_fn=lambda *_a, **_k: ledger.cumulative_trials.get(req.owner_pet, 0) + 1,
-                    safe_pack_id_fn=_safe_pack_id,
-                )
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            if rx.get("reaction_mode") != "HISTORICAL_REACTION":
-                raise HTTPException(status_code=400, detail="仅具备 ≥5 个历史信号日的策略×因子提纯组合可送入道场三战役盲测")
-            pv, cv = rx["pack_preview"], rx["curves"]
-            card_pack_id = f"{pv['pack_id']}_{card_id[-6:]}"
-            try:
-                card = ledger.submit_hypothesis(card_id, req.owner_pet, iso_wk, req.trigger_source, req.hypothesis, f_list, [fmap[f].family for f in f_list], list(EMOTION_V2_REGIMES), card_pack_id, slot=req.slot, now_dt=now_dt, is_trading_day=is_td)
-            except PermissionError as exc:
-                raise HTTPException(status_code=403, detail=str(exc)) from exc
-            except (KeyError, ValueError) as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            m = pv["metrics"]
-            card.trial_index = ledger.cumulative_trials.get(req.owner_pet, 1)
-            m_card = {**m, "dsr": round(float(m["dsr"]), 4), "n_trials": card.trial_index}
-            eff_gate = _io.evaluate_reaction_status_gate(m_card)
-            card.val_ic_mean, card.val_icir, card.val_ann_excess, card.val_dsr = float(m["ic_mean"]), float(m["icir_ann"]), float(m["ann_excess_return"]), float(m_card["dsr"])
-            if pv.get("dojo_ready") and eff_gate == "PASS":
-                card.status = "DOJO_CANDIDATE"
-            else:
-                corr_note = f", max_corr={float(m.get('max_zoo_corr', 0.0)):.2f}>=0.70" if float(m.get("max_zoo_corr", 0.0)) >= 0.70 else ""
-                card.status, card.reject_reason = "REJECTED_FAST", f"未过策略×因子提纯门禁(N={pv['sample_days']}天, DSR={m_card['dsr']:.2f}{corr_note}, 需N>=30、corr<0.70且DSR>=0.85)"
-            if card.status == "DOJO_CANDIDATE":
-                out_dir = Path(ctx.data_dir) / "fpacks"
-                b_nav, k_nav, d_nav = np.asarray(cv["baseline_nav"] or [1.0], dtype=np.float64), np.asarray(cv["kept_nav"] or [1.0], dtype=np.float64), np.asarray(cv["dropped_nav"] or [1.0], dtype=np.float64)
-                q_navs = np.vstack([d_nav, 0.5 * (d_nav + b_nav), b_nav, 0.5 * (b_nav + k_nav), k_nav])
-                _io.write_fpack(out_dir, card_pack_id, rx["asof"], pv["horizon_days"], "ind_and_size", True, pv["weights"], m_card, list(EMOTION_V2_REGIMES), [], q_navs, b_nav, k_nav / np.maximum(b_nav, 1e-8), dates=cv["dates"], engine_tier="reaction_v18", owner_pet=req.owner_pet, slot=card.slot, make_zip=True, created_ts14=now_ts14, factor_roles=rx["factor_roles"], selected_gates=rx["selected_gates"], style_slice=rx["style_slice"], style_norm=rx["style_norm"], mainline_only=req.mainline_only, base_strategy=rx.get("base_strategy_rules") or rx["base_strategy"])
-                try:
-                    _bridge.run_blind_dojo_graduation(ctx, ledger, card_id, out_dir / f"{card_pack_id}.fpack", effective_asof=live_d8)
-                except (PermissionError, ValueError) as exc:
-                    card.status, card.reject_reason = "REJECTED_FAST", str(exc)
-            _bridge.record_card_proposal_meta(card_meta, ledger.cards[card_id], cutoff_d8=live_d8, proposed_ts=now_ts14)
-            _bridge.save_pet_ledger(ctx, ledger, card_meta)
-            return {"ok": True, "card": {**asdict(ledger.cards[card_id]), **card_meta[card_id]}, "evaluation": rx}
-        ev = _run_evaluation(ctx, req, n_trials_override=ledger.cumulative_trials.get(req.owner_pet, 0) + 1)
-        resp, cube, bt = ev["response"], ev["cube"], ev["bt_res"]
-        card_pack_id = f"{resp['pack_id']}_{card_id[-6:]}"
-        try:
-            card = ledger.submit_hypothesis(card_id, req.owner_pet, iso_wk, req.trigger_source, req.hypothesis, f_list, [fmap[f].family for f in f_list], ev["enabled_regs"], card_pack_id, slot=req.slot, now_dt=now_dt, is_trading_day=is_td)
-        except PermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
-        except (KeyError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-        m = resp["metrics"]
-        ledger.evaluate_fast_gate(card_id, float(m["ic_mean"]), float(m["icir_ann"]), float(m["ann_excess_return"]), float(m["excess_sharpe"]), max(20, len(bt["excess_daily_returns"])), float(m["skewness"]), float(m["raw_kurtosis"]), float(m["max_zoo_corr"]), max_allowed_corr=0.70)
-        if resp["status_gate"] != "PASS" and card.status == "DOJO_CANDIDATE":
-            card.status = "REJECTED_FAST"
-            card.val_dsr = float(m["dsr"])
-            card.reject_reason = f"未过防过拟合或有效样本门槛(N={m['valid_days']}天, DSR={m['dsr']:.2f})"
-        if card.status == "DOJO_CANDIDATE":
-            out_dir = Path(ctx.data_dir) / "fpacks"
-            _io.write_fpack(out_dir, card_pack_id, cube["cutoff_iso"], req.horizon_days, ev["neut_tag"], ev["uses_fund"], resp["weights"], {**m, "dsr": card.val_dsr, "n_trials": card.trial_index}, ev["enabled_regs"], ev["muted_regs"], bt["q_navs"], bt["bench_nav"], bt["excess_nav"], signal_matrix=ev["comp_sig"], dates=[_store.d8_to_iso(d) for d in ev["dates_eval"]], owner_pet=req.owner_pet, slot=card.slot, make_zip=True, created_ts14=now_ts14, factor_roles=ev["clean_roles"], selected_gates=ev["clean_gates"], style_slice=ev["style_slice"], style_norm=ev["style_norm"], mainline_only=req.mainline_only)
-            _bridge.run_blind_dojo_graduation(ctx, ledger, card_id, out_dir / f"{card_pack_id}.fpack", effective_asof=cube["cutoff_d8"])
-        _bridge.record_card_proposal_meta(card_meta, ledger.cards[card_id], cutoff_d8=cube["cutoff_d8"], proposed_ts=now_ts14)
-        _bridge.save_pet_ledger(ctx, ledger, card_meta)
-        return {"ok": True, "card": {**asdict(ledger.cards[card_id]), **card_meta[card_id]}, "evaluation": resp}
+        return _pack_routes.handle_propose_pet_card(
+            ctx, req,
+            server_clock_fn=_server_clock_state,
+            run_eval_fn=lambda r, **kw: _run_evaluation(ctx, r, **kw),
+            safe_pack_id_fn=_safe_pack_id,
+        )
 
     @router.post("/pet_cards/{card_id}/approve")
     def post_approve_pet_card(card_id: str, req: ApprovePetCardReq) -> Dict[str, Any]:
-        _, now_ts14, in_rep = _store.resolve_effective_clock(ctx, "")
-        if in_rep:
-            raise HTTPException(status_code=403, detail="SimReadOnly: 回放态禁止审批实盘战术卡")
-        ledger, card_meta = _bridge.load_pet_ledger(ctx)
-        if card_id not in ledger.cards:
-            raise HTTPException(status_code=404, detail=f"未找到战术基因卡: {card_id}")
-        try:
-            card = ledger.approve_for_live(card_id, human_approved=req.approved)
-        except PermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        _bridge.record_card_approval_meta(card_meta, card, approved_ts=now_ts14)
-        _bridge.save_pet_ledger(ctx, ledger, card_meta)
-        return {"ok": True, "card": {**asdict(card), **card_meta[card_id]}}
+        return _pack_routes.handle_approve_pet_card(ctx, card_id, req.approved)
 
     return router

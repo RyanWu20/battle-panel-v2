@@ -167,8 +167,11 @@ def run_blind_dojo_graduation(ctx: Any, ledger: PetEvolutionLedger, card_id: str
     raw_bs_obj = rules.get("base_strategy") or manifest.get("universe", {}).get("base_strategy") or p_metrics.get("base_strategy")
     base_st = _io.normalize_base_strategy(raw_bs_obj)
     bs_pins = _io.extract_pinned_signals(raw_bs_obj if isinstance(raw_bs_obj, dict) else None)
+    f_neut_map = rules.get("factor_neutralize") if isinstance(rules.get("factor_neutralize"), dict) else {}
     neut = str(rules.get("neutralize_mode") or "ind_and_size")
+    saved_tight = str(rules.get("tightness") or p_metrics.get("tightness") or "standard")
     horizon = int(rules.get("horizon_days") or manifest.get("target", {}).get("horizon_days") or 5)
+    h_eff = horizon if horizon in (5, 10, 20) else 20
 
     eval_d = 680 if base_st is not None else _store.DEFAULT_EVAL_DAYS
     cube = _store.get_or_build_cube(ctx, asof=cutoff_d8 or eff_d8, eval_days=eval_d)
@@ -176,10 +179,16 @@ def run_blind_dojo_graduation(ctx: Any, ledger: PetEvolutionLedger, card_id: str
         style_data = _styles.get_or_build_style_pools(ctx, cube)
         eff_univ, s_slice, s_norm = _styles.resolve_effective_universe(cube, style_data, mainline_only=ml_only, style_slice=s_slice, style_norm=s_norm)
         ctag = f"{s_slice}:{s_norm}:{int(ml_only)}"
-        clean_mats = {fid: _store.get_clean_factor_matrix(cube, fid, neut, mainline_only=ml_only, custom_univ=eff_univ, cache_tag=ctag) for fid in weights if fid in cube["factor_idx"]}
+        clean_mats = {
+            fid: _store.get_clean_factor_matrix(cube, fid, str(f_neut_map.get(fid) or neut), mainline_only=ml_only, custom_univ=eff_univ, cache_tag=ctag)
+            for fid in weights if fid in cube["factor_idx"]
+        }
     else:
         eff_univ = cube["universe_mask"]
-        clean_mats = {fid: _store.get_clean_factor_matrix(cube, fid, neut) for fid in weights if fid in cube["factor_idx"]}
+        clean_mats = {
+            fid: _store.get_clean_factor_matrix(cube, fid, str(f_neut_map.get(fid) or neut))
+            for fid in weights if fid in cube["factor_idx"]
+        }
     if not clean_mats:
         raise ValueError("因子包内无当前张量可用因子，无法执行盲测道场考核")
 
@@ -190,18 +199,18 @@ def run_blind_dojo_graduation(ctx: Any, ledger: PetEvolutionLedger, card_id: str
     if base_st is not None:
         bs_res = _usr.resolve_user_strategy(ctx, cube, base_st["strategy_id"], pinned_signals=bs_pins)
         if bs_res["mode"] == "HISTORICAL_STREAM":
-            pre = _rm.precompute_trade_outcomes(cube, eff_univ)
-            base_buy = bs_res["signal_mask"] & pre["tradable_20"]
+            pre = _rm.precompute_trade_outcomes(cube)
+            base_buy = bs_res["signal_mask"] & pre["tradable_by_h"][h_eff]
             all_roles = {fid: saved_roles.get(fid, "score") for fid in clean_mats}
-            keep_c = _rm.build_factor_keep_mask(clean_mats, eff_univ, all_roles, mkt_gate_mask=mkt_mask)
+            keep_c = eff_univ & _rm.build_factor_keep_mask(clean_mats, eff_univ, all_roles, mkt_gate_mask=mkt_mask, tightness=saved_tight)
             kept_buy = base_buy & keep_c
             t_len = len(cube["dates"])
             campaigns_bs: List[DojoCampaignRecord] = []
-            for camp_id, sl in _select_three_blind_windows(cube["regimes"], horizon):
+            for camp_id, sl in _select_three_blind_windows(cube["regimes"], h_eff):
                 w_mask = np.zeros(t_len, dtype=bool)
                 w_mask[sl] = np.array([r in enabled_set for r in cube["regimes"][sl]], dtype=bool)
-                dd_eq, nav_eq = _rm.compute_1x_mtm_max_dd(kept_buy, w_mask, pre, t_len)
-                dd_bs, nav_bs = _rm.compute_1x_mtm_max_dd(base_buy, w_mask, pre, t_len)
+                dd_eq, nav_eq = _rm.compute_1x_mtm_max_dd(kept_buy, w_mask, pre, t_len, horizon_days=h_eff)
+                dd_bs, nav_bs = _rm.compute_1x_mtm_max_dd(base_buy, w_mask, pre, t_len, horizon_days=h_eff)
                 eq_s = np.diff(np.insert(nav_eq, 0, 1.0))[sl] / np.maximum(np.insert(nav_eq, 0, 1.0)[:-1][sl], 1e-8)
                 bs_s = np.diff(np.insert(nav_bs, 0, 1.0))[sl] / np.maximum(np.insert(nav_bs, 0, 1.0)[:-1][sl], 1e-8)
                 campaigns_bs.append(DojoCampaignRecord(
