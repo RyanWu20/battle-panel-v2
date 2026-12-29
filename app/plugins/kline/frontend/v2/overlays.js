@@ -2,7 +2,7 @@
 import { COLORS as LAB_COLORS, SHAPES as LAB_SHAPES, SHAPE_LABEL, DEFAULT_COLOR as LAB_DEF_COLOR, MAX_PER_CODE as LAB_MAX, TEXT_MAX as LAB_TEXT_MAX, readAll as readAllLabels, readCode as readLabels, readOn as readLabelsOn, writeOn as writeLabelsOn, addLabel, updateLabel, removeLabel, clearCode as clearCodeLabels } from '../labels.js?v=0.9.80';
 import { createCtxMenu, readAuxFlags } from './ctx_menu.js?v=0.9.80';
 import { applyAuxLock, isHelperLineLocked, postJsonApi, readAuxLock, setAllAuxLock, toggleSingleLineLock } from './helper_line_drag.js?v=0.9.80';
-import { clampPop, esc, fmt } from './theme.js?v=0.9.80';
+import { clampPop, esc, fmt, fmtDateWeek, isDailyPlusPeriod } from './theme.js?v=0.9.80';
 
 const POP_ID = 'klv2-popover', DLG_ID = 'klv2-dialog';
 const MMDD_RE = /^(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/;
@@ -260,7 +260,8 @@ export function createOverlayController(store, dataCache, callbacks) {
   }
   function showXdxrTip(ev, x, y) {
     if (!adjEl || !ev) return;
-    const ds = String(ev.date || '').replace(/\D/g, ''), ymd = ds.length >= 8 ? `${ds.slice(0, 4)}-${ds.slice(4, 6)}-${ds.slice(6, 8)}` : (ev.date || '—');
+    const s = stNow(), cp = (s.period === 't' || s.period === 't5' || s.period === 'intraday') ? (s.lastCandlePeriod || 'd') : (s.period || 'd');
+    const ds = String(ev.date || '').replace(/\D/g, ''), ymd = ds.length >= 8 ? (isDailyPlusPeriod(cp) ? fmtDateWeek(ds.slice(0, 8)) : `${ds.slice(0, 4)}-${ds.slice(4, 6)}-${ds.slice(6, 8)}`) : (ev.date || '—');
     const kv = (k, v) => `<div class="klv2-ri-k">${k}</div><div class="klv2-ri-v">${v}</div>`;
     const rows = [kv('日期', esc(ymd)), kv('类型', esc(ev.type || '除权除息')), ...(ev.fenhong ? [kv('每10股派息', fmt(ev.fenhong) + ' 元')] : []), ...(ev.songzhuangu ? [kv('每10股送转', fmt(ev.songzhuangu) + ' 股')] : []), ...(ev.peigu ? [kv('每10股配股', `${fmt(ev.peigu)} 股 @ ${fmt(ev.peigujia)}`)] : [])];
     adjEl.innerHTML = `<div class="klv2-ri-grid">${rows.join('')}</div>`; adjEl.style.display = 'block';

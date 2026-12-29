@@ -1,5 +1,5 @@
 /** K线 v2 持久化单例 LightweightCharts v5 蜡烛图引擎。 */
-import { d8Of, mkEl, rafRun, rafStop, readPalette } from './theme.js?v=0.9.80';
+import { d8Of, fmtDateWeek, isDailyPlusPeriod, mkEl, rafRun, rafStop, readPalette } from './theme.js?v=0.9.80';
 import { createGalaxyTicker, readKlineThemeCaps } from './galaxy_river.js?v=0.9.80';
 import { MINUTE_PERIODS } from './store.js?v=0.9.80';
 import { buildIntradayVolProfile, calcAmvPct, calcBOLL, calcBrick, calcDongnengK, calcKDJ, calcMA, calcMACD, calcRSI, calcSupertrend, calcVirtualVolume, classifyAmountSeries, lcTime, mergeIntradayVolProfiles, toKLineData, toTs } from './indicators_calc.js?v=0.9.80';
@@ -25,11 +25,11 @@ const fmtAmountAxis = (v) => { const n = Number(v); if (!Number.isFinite(n)) ret
 const normCanvasBg = (v) => ((v === 'dots' || v === 'none' || v === 'grid') ? v : 'horz'), normChartStyle = (v) => ((v === 'vol' || v === 'classic') ? v : 'glass');
 const gridOpts = (pal, LC, bg) => { const st = LC.LineStyle?.SparseDotted ?? LC.LineStyle?.Dotted ?? 4, m = normCanvasBg(bg); return { vertLines: m === 'grid' ? { visible: true, color: pal.grid, style: st } : { visible: false }, horzLines: (m === 'horz' || m === 'grid') ? { visible: true, color: pal.grid, style: st } : { visible: false } }; };
 const chartOpts = (pal, LC, w, h, canvasBg, timeFmt, tickFmt) => ({
-  width: w, height: h, localization: timeFmt ? { locale: 'zh-CN', timeFormatter: timeFmt } : { locale: 'zh-CN' },
+  width: w, height: h, localization: { locale: 'zh-CN', timeFormatter: timeFmt || undefined },
   layout: { background: { type: 'solid', color: 'transparent' }, textColor: pal.dim, attributionLogo: false, panes: { separatorColor: pal.grid, separatorHoverColor: pal.line, enableResize: true } },
   grid: gridOpts(pal, LC, canvasBg), rightPriceScale: { borderColor: pal.grid, scaleMargins: { top: 0.11, bottom: 0.08 } },
   timeScale: { borderColor: pal.grid, rightOffset: 4, barSpacing: 8, minBarSpacing: 0.5, timeVisible: false, secondsVisible: false, ...(tickFmt ? { tickMarkFormatter: tickFmt } : {}) },
-  crosshair: { mode: LC.CrosshairMode ? LC.CrosshairMode.Normal : 0, vertLine: { color: pal.dim, labelBackgroundColor: pal.tag, labelVisible: false }, horzLine: { color: pal.dim, labelBackgroundColor: pal.tag } },
+  crosshair: { mode: LC.CrosshairMode ? LC.CrosshairMode.Normal : 0, vertLine: { color: pal.dim, labelBackgroundColor: pal.tag, labelVisible: Boolean(timeFmt) }, horzLine: { color: pal.dim, labelBackgroundColor: pal.tag } },
 });
 const candleOpts = (pal, hollow, hide) => (hide ? { upColor: 'transparent', downColor: 'transparent', borderVisible: false, borderUpColor: 'transparent', borderDownColor: 'transparent', wickUpColor: 'transparent', wickDownColor: 'transparent', priceLineVisible: false, lastValueVisible: hollow } : { upColor: hollow ? 'transparent' : pal.up, downColor: pal.down, borderVisible: true, borderUpColor: pal.up, borderDownColor: pal.down, wickUpColor: pal.up, wickDownColor: pal.down, priceLineVisible: false, lastValueVisible: hollow });
 const lineOpts = (color, width, extra) => ({ color, lineWidth: width || 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, ...(extra || {}) }), mainLineOpts = (color, width) => lineOpts(color, width, { autoscaleInfoProvider: () => null });
@@ -47,8 +47,11 @@ export function createCandleChart(containerEl, store, dataCache, callbacks) {
   const customIndStore = getSharedCustomIndStore(), customPool = createCustomIndPool(); let syncingCustom = false;
   const bgStyleOf = () => normCanvasBg(settingsOf().tools?.canvasBg), chartStyleOf = () => normChartStyle(settingsOf().tools?.chartStyle), setLine = (s, col, arr, fancy, extra) => { s.applyOptions({ color: fancy ? 'transparent' : col, ...(extra || {}) }); s.setData(lineData(arr, kd)); };
   const maybeMoreLeft = (from, to) => { if (moreLeft && !loadingMore && typeof cb.onNeedMoreLeft === 'function' && kd.length && from < Math.max(120, Math.floor(Math.max(10, Number.isFinite(to) ? to - from : 60) * 2))) { const oldest = d8Of(kd[0].t8); if (oldest.length === 8) { loadingMore = true; cb.onNeedMoreLeft(oldest); } } };
+  const crossDateFmt = (t) => { const raw = barsByTime[t]?.t8 || ((t && typeof t === 'object' && t.year) ? t : lcTimeToDate8(t)); return raw ? fmtDateWeek(raw) : ''; };
+  const effTimeFmt = () => curTimeFmt || (isDailyPlusPeriod(curPeriod) ? crossDateFmt : null);
+  const syncCrossTimeOpts = () => { const tf = effTimeFmt(); safe(() => chart.applyOptions({ localization: { locale: 'zh-CN', timeFormatter: tf || undefined }, timeScale: { timeVisible: MINUTE_PERIODS.includes(curPeriod), secondsVisible: false, tickMarkFormatter: curTickFmt || undefined }, crosshair: { vertLine: { color: pal.dim, labelBackgroundColor: pal.tag, labelVisible: Boolean(tf) } } })); };
   const w0 = containerEl.clientWidth || 800, h0 = containerEl.clientHeight || 420; let lastW = w0, lastH = h0;
-  const chart = LC.createChart(containerEl, chartOpts(pal, LC, w0, h0, bgStyleOf(), curTimeFmt, curTickFmt));
+  const chart = LC.createChart(containerEl, chartOpts(pal, LC, w0, h0, bgStyleOf(), effTimeFmt(), curTickFmt));
   const applyCanvasBg = () => { const m = bgStyleOf(); safe(() => chart.applyOptions({ grid: gridOpts(pal, LC, m) })); if (containerEl.dataset) { containerEl.dataset.canvasBg = m; containerEl.dataset.chartStyle = chartStyleOf(); } };
   if (containerEl.dataset) { containerEl.dataset.canvasBg = bgStyleOf(); containerEl.dataset.chartStyle = chartStyleOf(); }
   const sCandle = chart.addSeries(LC.CandlestickSeries, candleOpts(pal, true, chartStyleOf() !== 'classic'), 0), sYellow = chart.addSeries(LC.LineSeries, mainLineOpts(pal.line1, 1), 0), sWhite = chart.addSeries(LC.LineSeries, mainLineOpts(pal.white, 1), 0);
@@ -212,7 +215,7 @@ export function createCandleChart(containerEl, store, dataCache, callbacks) {
   function renderAll(opts) {
     const o = opts || {}, cw = containerEl.clientWidth || 0, ch = containerEl.clientHeight || 0; if (cw > 0 && ch > 0 && (Math.abs(cw - lastW) > 1 || Math.abs(ch - lastH) > 1)) applySize(true);
     sCandle.setData(kd.map((b) => ({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close })));
-    safe(() => chart.timeScale().applyOptions({ timeVisible: MINUTE_PERIODS.includes(curPeriod), secondsVisible: false }));
+    syncCrossTimeOpts();
     lastInd = computeIndicators(); updateMainIndicators(lastInd); syncSubs(lastInd); refreshTradesPrim(); refreshXdxrPrim(); syncHelperPrim();
     if (!o.preserveRange && !o.soft) fitDefaultBars();
     lastChipsIdx = undefined; queueChipsRedraw(null); positionAnchor(); syncSubLeg(null); rafRun(() => { if (!destroyed) { syncSubLeg(); cb.onViewportChange?.(); } });
@@ -243,9 +246,9 @@ export function createCandleChart(containerEl, store, dataCache, callbacks) {
   const clearPreviewLine = () => { if (previewSpec) { previewSpec = null; syncHelperPrim(); } };
   const setPreviewLine = (price, side, label) => { const p = Number(price); if (!Number.isFinite(p) || p <= 0) return clearPreviewLine(); const s = side || 'preview', lb = label || p.toFixed(2); if (previewSpec?.price === p && previewSpec.side === s && previewSpec.label === lb) return; previewSpec = { price: p, side: s, label: lb }; syncHelperPrim(); };
   const setHideCostPill = (on) => { if (hideCostPill !== !!on) { hideCostPill = !!on; syncHelperPrim(); } }, setHelperHover = (id) => helperPrim.setHover(id || null);
-  const setTimeFormatter = (fn, tickFn) => { curTimeFmt = typeof fn === 'function' ? fn : null; curTickFmt = typeof tickFn === 'function' ? tickFn : null; safe(() => chart.applyOptions({ localization: { locale: 'zh-CN', timeFormatter: curTimeFmt || undefined }, timeScale: { tickMarkFormatter: curTickFmt || undefined } })); };
+  const setTimeFormatter = (fn, tickFn) => { curTimeFmt = typeof fn === 'function' ? fn : null; curTickFmt = typeof tickFn === 'function' ? tickFn : null; syncCrossTimeOpts(); };
   function applyTheme() {
-    pal = readPalette(doc); safe(() => chart.applyOptions(chartOpts(pal, LC, containerEl.clientWidth || w0, containerEl.clientHeight || h0, bgStyleOf(), curTimeFmt, curTickFmt)));
+    pal = readPalette(doc); safe(() => chart.applyOptions(chartOpts(pal, LC, containerEl.clientWidth || w0, containerEl.clientHeight || h0, bgStyleOf(), effTimeFmt(), curTickFmt)));
     applyCanvasBg(); safe(() => sCandle.applyOptions(candleOpts(pal, true, chartStyleOf() !== 'classic'))); ALL_PRIMS.forEach((pr) => pr.setPalette(pal)); trendPrim.update({ galaxyCaps: readKlineThemeCaps(doc) }); galaxyTicker.sync();
     if (kd.length && lastInd) { updateMainIndicators(lastInd); subPool.forEach((h) => h.update(lastInd)); syncCustom(); lastChipsIdx = undefined; redrawDailyChips(null, true); queueChipsRedraw(); syncSubLeg(); }
     syncHelperPrim();

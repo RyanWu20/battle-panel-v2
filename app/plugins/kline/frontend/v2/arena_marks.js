@@ -1,7 +1,7 @@
 /**
  * K线 v2 多宠同图买卖点像素旗帜、1R 止损虚线与白盒论据气泡挂件（K线 LC 图元 + 分时 2D Canvas 共用，纯 ESM，零裸色值，Node 可导入）。
  */
-import { d8Of, esc, fmt, lsGet, lsSet, num, readPalette, withCanvasAlpha } from './theme.js?v=0.9.80';
+import { d8Of, esc, fmt, fmtDateWeek, isDailyPlusPeriod, lsGet, lsSet, num, readPalette, withCanvasAlpha } from './theme.js?v=0.9.80';
 import { isTiIndex } from './store.js?v=0.9.80';
 
 const STYLE_ID = 'klv2-arena-marks-css', LS_KEY = 'v2.kline.arenaMarks';
@@ -505,7 +505,9 @@ export function createArenaMarksAddon(store, chrome, candleChart, opts) {
       const isBuy = String(it.side || '').toUpperCase() === 'BUY', slTxt = num(it.stop_loss_1r) > 0 ? ` · 1R止损 ${fmt(it.stop_loss_1r)}` : '';
       const amtVal = num(it.amount) > 0 ? num(it.amount) : (num(it.qty) > 0 && num(it.price) > 0 ? num(it.qty) * num(it.price) : 0);
       const amtTxt = amtVal > 0 ? ` · ${fmt(amtVal)}元` : '';
-      return `<div class="klv2-at-item"><div class="klv2-at-hd">${av}<span>${esc(it.name || it.agent_id || '')}</span><span class="klv2-at-side ${isBuy ? 'is-buy' : 'is-sell'}">${isBuy ? '▲ 买入' : '▼ 卖出'} @ ${fmt(it.price)}</span></div><div class="klv2-at-meta">${esc(fmtDate8(it.trade_date))} ${esc(it.time_hm || '')}${it.qty ? ` · ${esc(it.qty)}股` : ''}${esc(amtTxt)}${esc(slTxt)}</div>${it.thesis ? `<div class="klv2-at-th">“${esc(it.thesis)}”</div>` : ''}</div>`;
+      const s = store?.get?.() || {}, p = String(s.period || 'd'), cp = (p === 't' || p === 't5' || p === 'intraday') ? (s.lastCandlePeriod || 'd') : p;
+      const dtTxt = (paneKey === 'candle' && isDailyPlusPeriod(cp)) ? fmtDateWeek(it.trade_date) : fmtDate8(it.trade_date);
+      return `<div class="klv2-at-item"><div class="klv2-at-hd">${av}<span>${esc(it.name || it.agent_id || '')}</span><span class="klv2-at-side ${isBuy ? 'is-buy' : 'is-sell'}">${isBuy ? '▲ 买入' : '▼ 卖出'} @ ${fmt(it.price)}</span></div><div class="klv2-at-meta">${esc(dtTxt)} ${esc(it.time_hm || '')}${it.qty ? ` · ${esc(it.qty)}股` : ''}${esc(amtTxt)}${esc(slTxt)}</div>${it.thesis ? `<div class="klv2-at-th">“${esc(it.thesis)}”</div>` : ''}</div>`;
     }).join('');
     tipEl.hidden = false;
     let ox = 0, oy = 0;

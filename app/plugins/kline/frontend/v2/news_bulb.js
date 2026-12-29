@@ -1,7 +1,7 @@
 /**
  * K线 v2 消息灯泡按钮、右侧玻璃关联快讯抽屉与交易日灯泡事件 LC Primitive（纯 ESM，零裸色值，Node 可导入）。
  */
-import { d8Of, esc, readPalette, withCanvasAlpha } from './theme.js?v=0.9.80';
+import { d8Of, esc, fmtDateWeek, isDailyPlusPeriod, readPalette, withCanvasAlpha } from './theme.js?v=0.9.80';
 import { isTiIndex } from './store.js?v=0.9.80';
 
 const STYLE_ID = 'klv2-news-css';
@@ -172,7 +172,8 @@ export function createNewsBulb(store, chrome, candleChart, opts) {
     onCrosshairMove(x, y) {
       if (!tipEl) return;
       const hit = newsPrim.hitTest(x, y); if (!hit) { tipEl.hidden = true; return; }
-      tipEl.innerHTML = `<div class="klv2-nt-hd">💡 ${esc(fmtDate8(hit.date8))} · ${hit.count} 条重要消息</div>` + hit.items.slice(0, 3).map((it) => `<div class="klv2-nt-row">• ${esc(it.title_show || it.title || '')}</div>`).join('');
+      const s = store?.get?.() || {}, p = String(s.period || 'd'), cp = (p === 't' || p === 't5' || p === 'intraday') ? (s.lastCandlePeriod || 'd') : p;
+      tipEl.innerHTML = `<div class="klv2-nt-hd">💡 ${esc(isDailyPlusPeriod(cp) ? fmtDateWeek(hit.date8) : fmtDate8(hit.date8))} · ${hit.count} 条重要消息</div>` + hit.items.slice(0, 3).map((it) => `<div class="klv2-nt-row">• ${esc(it.title_show || it.title || '')}</div>`).join('');
       tipEl.hidden = false;
       tipEl.style.left = `${Math.min(Math.max(8, hit.x + 10), Math.max(8, (chrome.els.candlePane.clientWidth || 600) - 300))}px`;
       tipEl.style.top = `${Math.max(8, hit.y - 64)}px`;

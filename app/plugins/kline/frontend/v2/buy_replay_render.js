@@ -1,5 +1,5 @@
 /** K线 v2「历史买点复盘（B1/B2）」主图图元与悬停摘要卡（观察带 + B1·首/淡小点/B2/B1✗ + 零裸色主题合规）。 */
-import { d8Of, esc, fmt, fmtPct, mkEl, withCanvasAlpha } from './theme.js?v=0.9.80';
+import { d8Of, esc, fmt, fmtDateWeek, fmtPct, mkEl, withCanvasAlpha } from './theme.js?v=0.9.80';
 import { aCircle, aFill, aStroke, aText, barSpacing, clamp, makeBmPrimitive, roundRectPath, strokeLine, visibleBounds } from './candle_trend_render.js?v=0.9.80';
 import { formatBuyReplaySummary, HORIZONS } from './buy_replay_calc.js?v=0.9.80';
 
@@ -19,7 +19,12 @@ const TIP_CSS = `
 .klv2-br-v.is-up{color:var(--up);} .klv2-br-v.is-down{color:var(--down);} .klv2-br-foot{padding-top:4px;border-top:1px dashed var(--line-soft);font-size:11px;color:var(--dim);}
 `;
 
-const fmtDate8 = (v) => { const s = d8Of(v); return s.length === 8 ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}` : (s || '—'); };
+const fmtSpanDates = (a, b) => {
+  const sa = d8Of(a), sb = d8Of(b);
+  if (!sb || sb === sa) return fmtDateWeek(sa || a) || '—';
+  const sameYr = sa.length === 8 && sb.length === 8 && sa.slice(0, 4) === sb.slice(0, 4);
+  return `${fmtDateWeek(sa, sameYr)} → ${fmtDateWeek(sb, sameYr)}`;
+};
 const mainPaneH = (ch, fb) => { try { const h = ch?.panes?.()?.[0]?.getHeight?.(); if (h > 0) return h; } catch {} return fb; };
 
 function layoutMarkerPills(cands, minX, maxX, minY, maxY) {
@@ -177,7 +182,7 @@ export function buildBuyReplayTipHtml(hit, summary, isEtf = false) {
   const badgeCls = isB2 ? 'is-b2' : (isFail ? 'is-fail' : 'is-b1');
   const endD8 = isSb2 ? it.d8 : (it.b2D8 || it.failD8 || (it.endBandIdx > it.startIdx ? '' : it.startD8));
   const kindTxt = isSb2 ? '前置无 B1 观察带' : `${it.rawDays?.length > 1 ? `连 ${it.rawDays.length} 日 B1 归并` : '单日 B1'}（${it.hasY && it.hasW ? '黄线拐头+缩量' : (it.firstKind === 'Y' ? '黄线拐头' : '缩量低位')}）`;
-  const spanTxt = isSb2 ? fmtDate8(it.d8) : `${fmtDate8(it.startD8)}${endD8 && endD8 !== it.startD8 ? ` → ${fmtDate8(endD8)}` : ''}`;
+  const spanTxt = isSb2 ? (fmtDateWeek(it.d8) || '—') : fmtSpanDates(it.startD8, endD8);
   const invTxt = !isSb2 && Number.isFinite(it.invalidPrice) ? ` · 防守位 ${fmt(it.invalidPrice, dec)}` : '';
   const useB2Fwd = hit.kind === 'b2' && it.b2Forward, fwd = useB2Fwd ? it.b2Forward : (it.forward || {}), hex = useB2Fwd ? it.b2HaltedExcluded : (it.haltedExcluded || {}), blk = useB2Fwd ? it.b2LimitUpBlocked : it.limitUpBlocked;
   const cells = HORIZONS.map((h) => {

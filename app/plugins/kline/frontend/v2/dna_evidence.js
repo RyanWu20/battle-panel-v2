@@ -1,11 +1,10 @@
 /**
  * K线 v2 · 恶庄案发现场「破案证据卡」与三线归一 SVG 对比图（纯 ESM，零裸色值）。
  */
-import { d8Of, esc, fmt, fmtPct, num } from './theme.js?v=0.9.80';
+import { d8Of, esc, fmt, fmtDateWeek, fmtPct, num } from './theme.js?v=0.9.80';
 
 const STYLE_ID = 'klv2-dna-ev-css', isNum = (v) => num(v) != null;
 const fmtShort = (d8) => { const s = d8Of(d8); return s.length === 8 ? `${s.slice(4, 6)}-${s.slice(6, 8)}` : String(d8 || ''); };
-const fmtFull = (d8) => { const s = d8Of(d8); return s.length === 8 ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}` : String(d8 || ''); };
 const toneCls = (v) => { const n = num(v); return n == null ? '' : (n > 0 ? ' is-up' : (n < 0 ? ' is-down' : '')); };
 
 export const DNA_EVIDENCE_CSS = `
@@ -55,13 +54,13 @@ export function buildComparisonSvg(curve, kind) {
 
 export function renderEvidenceCardHtml(hit, opts) {
   const pinned = !!opts?.pinned, isFbrk = hit.t === 'fbrk', kindCls = isFbrk ? 'is-fbrk' : 'is-akill', title = hit.label || (isFbrk ? '20日假突破' : '独立A杀'), secName = String(hit.sector_name || '板块').trim() || '板块';
-  const sD8 = hit.sDate8 || hit.s_d || '', rangeText = sD8 ? `${fmtShort(sD8)} → ${fmtShort(hit.date8)}` : fmtFull(hit.date8), svgHtml = buildComparisonSvg(hit.curve, hit.t);
+  const sD8 = hit.sDate8 || hit.s_d || '', rangeText = sD8 ? `${fmtDateWeek(sD8, true)} → ${fmtDateWeek(hit.date8, true)}` : fmtDateWeek(hit.date8), svgHtml = buildComparisonSvg(hit.curve, hit.t);
   const hdHtml = `<div class="klv2-dt-hd ${kindCls}"><span class="klv2-dt-title">${isFbrk ? '◆' : '▼'} ${esc(title)}</span><span class="klv2-dt-meta"><span class="klv2-dt-date">${esc(rangeText)}</span>${pinned ? '<button type="button" class="klv2-dt-x" data-dna-close="1" title="关闭">×</button>' : '<span class="klv2-dt-hint">点击固定</span>'}</span></div>`;
   const chartHtml = svgHtml ? `<div class="klv2-dt-leg"><span class="klv2-dt-li"><i class="klv2-dt-sw"></i>个股</span>${hit.curve?.sector?.some(isNum) ? `<span class="klv2-dt-li"><i class="klv2-dt-sw is-sec"></i>${esc(secName)}</span>` : ''}${hit.curve?.market?.some(isNum) ? '<span class="klv2-dt-li"><i class="klv2-dt-sw is-mkt"></i>大盘</span>' : ''}</div><div class="klv2-dt-chart">${svgHtml}</div>` : '';
   const ex = num(hit.excess_r5) ?? (isNum(hit.r5) && isNum(hit.l2_r5) ? num(hit.r5) - num(hit.l2_r5) : null);
   const evLine = (k, valHtml) => `<div class="klv2-dt-line"><span class="klv2-dt-k">${k}</span>${valHtml}</div>`, valSpan = (txt, cls = '') => `<span class="klv2-dt-v${cls}">${esc(txt)}</span>`;
   const lines = (sD8 && (isNum(hit.ref_price) || isNum(hit.s_ret1))) ? [
-    evLine(isFbrk ? 'T0 突破' : 'T0 起爆', valSpan(isFbrk ? `${fmtShort(sD8)} 破20日前高 ${fmt(hit.ref_price)}（收 ${fmt(hit.s_close)}）` : `${fmtShort(sD8)} 拉升 ${fmtPct(hit.s_ret1, 1)}（开盘 ${fmt(hit.ref_price)}）`)),
+    evLine(isFbrk ? 'T0 突破' : 'T0 起爆', valSpan(isFbrk ? `${fmtDateWeek(sD8, true)} 破20日前高 ${fmt(hit.ref_price)}（收 ${fmt(hit.s_close)}）` : `${fmtDateWeek(sD8, true)} 拉升 ${fmtPct(hit.s_ret1, 1)}（开盘 ${fmt(hit.ref_price)}）`)),
     evLine('T+5 兑现', valSpan(isFbrk ? `5日 ${fmtPct(hit.r5, 1)} · 跌回前高下 ${fmtPct(hit.below_ref_pct, 1)}` : `5日 ${fmtPct(hit.r5, 1)} · 回吐 ${isNum(hit.giveback_pct) ? `${Math.round(num(hit.giveback_pct))}%` : '—'}${hit.breach_open ? '（穿开盘）' : ''}`, toneCls(hit.r5))),
     evLine('同期对照', valSpan(`${secName} ${fmtPct(hit.l2_r5, 1)}${isNum(hit.mkt_r5) ? ` · 大盘 ${fmtPct(hit.mkt_r5, 1)}` : ''}`)),
   ] : [evLine('5日涨幅', valSpan(fmtPct(hit.r5, 1), toneCls(hit.r5))), evLine(`${esc(secName)}5日`, valSpan(fmtPct(hit.l2_r5, 1), toneCls(hit.l2_r5)))];

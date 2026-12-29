@@ -3,7 +3,7 @@ import { DRAW_TOOLS } from './drawings.js?v=0.9.80';
 import { DRAW_ACT_SVGS } from './drawings_ui.js?v=0.9.80';
 import { formatTplCycleHint, isIntradayPeriod, isStockCode, MINUTE_PERIODS, TPL_GLYPHS } from './store.js?v=0.9.80';
 import { ratioText } from './data_cache.js?v=0.9.80';
-import { clampPop, esc, fmt as fmtPx, fmtPct, lsGet, num } from './theme.js?v=0.9.80';
+import { clampPop, esc, fmt as fmtPx, fmtDateWeek, fmtPct, isDailyPlusPeriod, lsGet, num } from './theme.js?v=0.9.80';
 
 const POP_ID = 'klv2-popover', SEARCH_ID = 'klv2-search', TOAST_ID = 'klv2-toast', LS_RECENT = 'shell_recent_v1';
 const MIN_LABELS = Object.freeze({ m60: '60分', m30: '30分', m15: '15分', m5: '5分', m1: '1分' });
@@ -176,7 +176,9 @@ export function createHostChrome(store, dataCache, handlers) {
   function renderCandleHud(bar, prevBar, indicators, settings) {
     if (!bar) { els.candleHudLine1.hidden = els.candleHudLine2.hidden = true; return; }
     const pre = num(prevBar?.close) > 0 ? Number(prevBar.close) : num(bar.open), pct = (pre > 0 && num(bar.close) != null) ? ((bar.close / pre - 1) * 100) : null;
-    const dtTxt = h.formatBarDate?.(bar) || (policy.blindMask ? '盲测' : (bar.t8 ? fmtDate8(bar.t8) : (bar.t || '')));
+    const st = stNow(), cPer = isIntradayPeriod(st.period) ? (st.lastCandlePeriod || 'd') : (st.period || 'd'), rawT = bar.t8 || bar.t || '';
+    const useWk = isDailyPlusPeriod(cPer) && String(rawT).replace(/\D/g, '').length === 8;
+    const dtTxt = h.formatBarDate?.(bar) || (policy.blindMask ? '盲测' : (useWk ? fmtDateWeek(rawT) : (bar.t8 ? fmtDate8(bar.t8) : (bar.t || ''))));
     els.candleHudLine1.innerHTML = `<span class="klv2-hud-k">${esc(dtTxt)}</span>${kv('开', fmtPx(bar.open))}${kv('高', fmtPx(bar.high))}${kv('低', fmtPx(bar.low))}${kv('收', fmtPx(bar.close) + (pct != null ? ` (${fmtPct(pct)})` : ''), toneCls(pct))}${num(bar.amount) > 0 ? kv('额', fmtHudAmt(bar.amount)) : ''}${num(bar.turnover) != null ? kv('换', `${Number(bar.turnover).toFixed(2)}%`) : ''}`;
     els.candleHudLine1.hidden = false;
     const main = settings?.main || {}, skOn = Boolean(main.skeleton?.enabled), items = [], dot = (tok, lb, val) => `<span class="klv2-ind-item"><i class="klv2-ind-dot" style="background:${tok}"></i><span>${esc(lb)}</span><span class="klv2-hud-v">${val}</span></span>`;

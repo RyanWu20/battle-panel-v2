@@ -77,6 +77,22 @@ export const num = (v) => (v == null || v === '' ? null : (Number.isFinite(Numbe
 export const fmt = (v, d = 2) => { const n = num(v); return n == null ? '—' : n.toFixed(d); };
 export const fmtPct = (v, d = 2) => { const n = num(v); return n == null ? '—' : `${n > 0 ? '+' : ''}${n.toFixed(d)}%`; };
 export const d8Of = (v) => String(v ?? '').replace(/\D/g, '').slice(0, 8);
+export const WEEKDAYS_CN = Object.freeze(['周日', '周一', '周二', '周三', '周四', '周五', '周六']);
+const ymd8Of = (v) => (v && typeof v === 'object' && Number.isFinite(+v.year) && Number.isFinite(+v.month) && Number.isFinite(+v.day))
+  ? `${String(+v.year).padStart(4, '0')}${String(+v.month).padStart(2, '0')}${String(+v.day).padStart(2, '0')}` : d8Of(v);
+export function weekdayCn(v) {
+  const s = ymd8Of(v); if (s.length !== 8) return '';
+  const y = +s.slice(0, 4), m = +s.slice(4, 6), d = +s.slice(6, 8);
+  if (!(y >= 1900 && y <= 2999 && m >= 1 && m <= 12 && d >= 1 && d <= 31)) return '';
+  const dt = new Date(y, m - 1, d);
+  return (dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d) ? (WEEKDAYS_CN[dt.getDay()] || '') : '';
+}
+export function fmtDateWeek(v, compact = false) {
+  const s = ymd8Of(v); if (s.length !== 8) return String(v ?? '');
+  const base = compact ? `${s.slice(4, 6)}-${s.slice(6, 8)}` : `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`, wk = weekdayCn(s);
+  return wk ? `${base} ${wk}` : base;
+}
+export const isDailyPlusPeriod = (p) => { const k = String(p ?? 'd').trim().toLowerCase(); return !k || (!/^(?:m\d+|\d+m(?:in)?)$/.test(k) && k !== 't' && k !== 't5' && k !== 'intraday'); };
 export const lsGet = (k) => { try { return typeof localStorage !== 'undefined' ? localStorage.getItem(k) : null; } catch { return null; } };
 export const lsSet = (k, v) => { try { if (typeof localStorage !== 'undefined') localStorage.setItem(k, String(v)); } catch {} };
 export const rafRun = (fn) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fn) : setTimeout(fn, 16));
