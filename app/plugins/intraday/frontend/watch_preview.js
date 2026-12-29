@@ -2,6 +2,7 @@
 import { esc, num, pct } from './format.js';
 import { KLINE_FETCH_LIMIT, KLINE_SHOW_N, buildKlineSvgPaths, prepareKlineBars } from './indexgrid_kline.js';
 import { WATCH_PRICE_H, WATCH_VIEW_W, WATCH_VOL_H, buildStockIntradayModel, fmtStockAmount } from './watch_calc.js';
+import { NOTE_ICON_SVG, syncPreviewNoteDom } from './watch_notes.js';
 
 export { KLINE_FETCH_LIMIT, KLINE_SHOW_N };
 
@@ -16,7 +17,8 @@ export function buildPreviewHtml() {
   return `<div class="itw-pv-hd">`
     + `<div class="itw-pv-id" data-ctx="stock" data-code="" data-name="">`
     + `<span class="itw-pv-nm">未选标的</span><span class="itw-pv-cd"></span>`
-    + `<span class="itw-pv-px">—</span><span class="itw-chg">—</span><span class="itw-pv-badges itw-badges"></span></div>`
+    + `<span class="itw-pv-px">—</span><span class="itw-chg">—</span><span class="itw-pv-badges itw-badges"></span>`
+    + `<button type="button" class="itw-pv-note" data-watch-note="" data-watch-name="" hidden>${NOTE_ICON_SVG}<span class="itw-pv-note-txt"></span></button></div>`
     + `<div class="itw-pv-tools">`
     + `<div class="itw-seg" role="group" aria-label="预览图模式">`
     + `<button type="button" class="itw-seg-btn" data-watch-cmode="intraday" aria-pressed="true">分时</button>`
@@ -62,7 +64,7 @@ export function bindPreviewDom(host) {
   const q = (s) => host.querySelector(s);
   return {
     idBox: q('.itw-pv-id'), nm: q('.itw-pv-nm'), cd: q('.itw-pv-cd'), px: q('.itw-pv-px'), chg: q('.itw-pv-id .itw-chg'),
-    badges: q('.itw-pv-badges'), kbtn: q('.itw-kbtn'), dualBtn: q('.itw-dual-btn'),
+    badges: q('.itw-pv-badges'), noteBtn: q('.itw-pv-note'), noteTxt: q('.itw-pv-note-txt'), kbtn: q('.itw-kbtn'), dualBtn: q('.itw-dual-btn'),
     modeBtns: Array.from(host.querySelectorAll('[data-watch-cmode]')),
     boxIntra: q('.itw-box-intra'), roIntra: q('.itw-ro-intra'), colIntra: q('.itw-col-intra'), curIntra: q('.itw-cur-intra'), empIntra: q('.itw-emp-intra'),
     area: q('.itw-area'), avgLn: q('.itw-avg-ln'), pxLn: q('.itw-px-ln'), vUp: q('.itw-box-intra .itw-vup'), vDn: q('.itw-box-intra .itw-vdn'),
@@ -119,7 +121,7 @@ export function paintPreviewHeader(st, row, visibleList) {
   if (!pv) return;
   if (!row) {
     pv.nm.textContent = '暂无选中标的'; pv.cd.textContent = ''; pv.px.textContent = '—';
-    pv.chg.className = 'itw-chg'; pv.chg.textContent = '—'; pv.badges.innerHTML = '';
+    pv.chg.className = 'itw-chg'; pv.chg.textContent = '—'; pv.badges.innerHTML = ''; syncPreviewNoteDom(pv, null);
     pv.idBox.setAttribute('data-code', ''); pv.idBox.setAttribute('data-name', '');
     pv.kbtn.setAttribute('data-open-kline', ''); pv.kbtn.setAttribute('data-open-name', '');
     pv.kbtn.disabled = true;
@@ -132,6 +134,7 @@ export function paintPreviewHeader(st, row, visibleList) {
   pv.chg.className = 'itw-chg' + (row.chgCls ? ' ' + row.chgCls : '');
   pv.chg.textContent = row.chgText;
   pv.badges.innerHTML = (row.pills || []).map((p) => `<span class="itw-bd ${esc(p.cls)}" title="${esc(p.tip || p.label)}">${esc(p.label)}</span>`).join('');
+  syncPreviewNoteDom(pv, row);
   pv.idBox.setAttribute('data-code', row.code);
   pv.idBox.setAttribute('data-name', row.name);
   pv.kbtn.setAttribute('data-open-kline', row.code);

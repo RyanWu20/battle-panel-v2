@@ -12,9 +12,11 @@ import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
+from fastapi import HTTPException
 import pytest
 
 from app.plugins.intraday import watch_metrics as WM
+from app.plugins.intraday import watch_notes as WN
 
 TESTS = Path(__file__).resolve().parent
 PLUGIN = TESTS.parent
@@ -181,9 +183,70 @@ def test_watch_splitter_drawer_col_reorder_abort_and_zero_jump(watch_out: dict) 
 
 def test_watch_recent_submodule_guards() -> None:
     import re
-    p = PLUGIN / "frontend" / "watch_recent.js"
-    assert p.is_file() and p.stat().st_size > 200
-    src = p.read_text(encoding="utf-8")
-    assert len(src.splitlines()) <= 600
-    assert not re.findall(r"#[0-9a-fA-F]{3,8}\b", src)
-    assert not re.search(r"(^|\s)(?:window|globalThis)\.[A-Za-z_$]+\s*=", src)
+    for fname in ("watch_recent.js", "watch_notes.js"):
+        p = PLUGIN / "frontend" / fname
+        assert p.is_file() and p.stat().st_size > 200
+        src = p.read_text(encoding="utf-8")
+        assert len(src.splitlines()) <= 600
+        assert not re.findall(r"#[0-9a-fA-F]{3,8}\b", src)
+        assert not re.search(r"(^|\s)(?:window|globalThis)\.[A-Za-z_$]+\s*=", src)
+
+
+def test_watch_notes_backend_persistence_and_guards() -> None:
+    storage: dict[str, dict] = {}
+    ctx = SimpleNamespace(
+        output_read=lambda pid, name, default=None: storage.get(f"{pid}:{name}", default),
+        output_write=lambda name, payload: storage.__setitem__(f"intraday:{name}", json.loads(json.dumps(payload))),
+    )
+    init = WN.read_watch_notes(ctx)
+    assert init == {"ok": True, "notes": {}, "updated_at": ""}
+
+    r1 = WN.upsert_watch_note(ctx, {"code": "600519", "note": "  突破前高\n分批跟踪  "}, sim_replay=False)
+    assert r1["ok"] is True and r1["code"] == "600519.SH" and r1["action"] == "saved"
+    assert r1["note"] == "突破前高 分批跟踪"
+    assert WN.read_watch_notes(ctx)["notes"] == {"600519.SH": "突破前高 分批跟踪"}
+
+    xss = "<img src=x onerror=alert(1)>低吸观察"
+    r2 = WN.upsert_watch_note(ctx, {"code": "000001", "note": xss}, sim_replay=False)
+    assert r2["code"] == "000001.SZ" and r2["notes"]["000001.SZ"] == xss
+
+    r_del = WN.upsert_watch_note(ctx, {"code": "600519.SH", "note": "   "}, sim_replay=False)
+    assert r_del["action"] == "deleted" and "600519.SH" not in r_del["notes"]
+    assert WN.read_watch_notes(ctx)["notes"] == {"000001.SZ": xss}
+
+    with pytest.raises(HTTPException) as exc_replay:
+        WN.upsert_watch_note(ctx, {"code": "000001.SZ", "note": "回放禁改"}, sim_replay=True)
+    assert exc_replay.value.status_code == 403
+    assert WN.read_watch_notes(ctx)["notes"] == {"000001.SZ": xss}
+
+    for bad_body in ({"code": "", "note": "x"}, {"code": "<script>", "note": "x"}, {"code": "600519.SH", "note": "字" * 121}):
+        with pytest.raises(HTTPException) as exc_bad:
+            WN.upsert_watch_note(ctx, bad_body, sim_replay=False)
+        assert exc_bad.value.status_code == 422
+
+
+def test_watch_notes_ui_quiet_hover_edit_xss_and_recent_sync(watch_out: dict) -> None:
+    nf = watch_out["notesFlow"]
+    assert nf["row1HasTag"] is True
+    assert nf["row2QuietNoPlaceholder"] is True, "无备注行不得塞文字占位符，仅保留悬停绝对定位图标入口"
+    assert nf["pvNoteInitial"] == {"hidden": False, "text": "突破前高确认，分批跟踪"}
+    assert nf["hoverTipShown"] is True and nf["hoverTipHidden"] is True
+    assert nf["popOpen1"] is True
+    assert nf["afterEscCancel"] == {"popHidden": True, "hasTag": False}
+    assert nf["draftPreservedAcrossPoll"] is True, "盘中 10s 轮询原地刷新绝不打断正在输入的备注浮层"
+    assert nf["afterXssSave"] == {
+        "popHidden": True,
+        "noKlineHijack": True,
+        "rowTagText": "<img src=x onerror=alert(1)>回踩五日线",
+        "pvNoteVisible": True,
+        "pvNoteText": "<img src=x onerror=alert(1)>回踩五日线",
+        "injectedImgCount": 0,
+        "searchByNoteCount": 1,
+    }
+    assert nf["afterClearDelete"] == {
+        "hasRowTag": False,
+        "hasHoverAddOnly": True,
+        "pvNoteHidden": True,
+        "toastCount": 2,
+    }
+    assert nf["recentSelNoteText"] == "选股池回踩观察"

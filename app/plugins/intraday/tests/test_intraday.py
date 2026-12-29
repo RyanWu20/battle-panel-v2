@@ -193,7 +193,7 @@ def test_manifest_read_only() -> None:
 def test_register_returns_router() -> None:
     router = backend.register(FakeCtx())
     assert isinstance(router, APIRouter)
-    assert sorted(r.path for r in router.routes) == ["/breadth-dist", "/global-indices", "/health", "/index-series", "/penetration", "/penetration-intraday", "/summary", "/watch-metrics"]
+    assert sorted(r.path for r in router.routes) == ["/breadth-dist", "/global-indices", "/health", "/index-series", "/penetration", "/penetration-intraday", "/summary", "/watch-metrics", "/watch-notes", "/watch-notes"]
 
 
 def test_health_shape() -> None:
@@ -340,7 +340,7 @@ def _js_all() -> str:
     for name in ("css.js", "panic.js", "sections.js",
                  "hero_calc.js", "hero.css.js", "hero.js",
                  "workbench.css.js", "workbench.js",
-                 "watch.css.js", "watch_calc.js", "watch_list.js", "watch_preview.js", "watch.js"):
+                 "watch.css.js", "watch_recent.js", "watch_notes.js", "watch_calc.js", "watch_list.js", "watch_preview.js", "watch.js"):
         p = PLUGIN_DIR / "frontend" / name
         if p.is_file():
             parts.append(p.read_text(encoding="utf-8"))
@@ -398,7 +398,7 @@ def test_frontend_submodules_exist() -> None:
                  "hero_calc.js", "hero.css.js", "hero.js",
                  "workbench.css.js", "workbench.js",
                  "indexgrid_calc.js", "indexgrid.css.js", "indexgrid.js",
-                 "watch.css.js", "watch_calc.js", "watch_list.js", "watch_preview.js", "watch.js"):
+                 "watch.css.js", "watch_recent.js", "watch_notes.js", "watch_calc.js", "watch_list.js", "watch_preview.js", "watch.js"):
         p = PLUGIN_DIR / "frontend" / name
         assert p.is_file(), "缺子模块 %s" % name
         assert p.stat().st_size > 200, "子模块 %s 内容为空壳" % name

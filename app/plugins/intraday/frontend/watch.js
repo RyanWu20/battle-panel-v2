@@ -6,6 +6,7 @@ import {
   finite, normDate8, prevTradingDayOf, reorderIds, stepIdOrder,
 } from './watch_calc.js';
 import { resolveSelFallback } from './watch_recent.js';
+import { bindNoteEvents, closeNoteEditor, handleNoteClick, normalizeNotesMap, queryNoteDom } from './watch_notes.js';
 import {
   buildLevelsLookup, buildWatchShellHtml, calendarDatesOf, fitPinnedGroupsDom, getClockState,
   paintTopStrip, queryWatchDom, rebuildRowsFromRaw, renderList as renderListDom,
@@ -61,7 +62,7 @@ export function createState(host, opts = {}) {
     chartMode: (rawCmode === 'kline' || rawCmode === 'dual') ? rawCmode : 'intraday', userChartMode: '',
     wideLayout: false, sort: { key: '', dir: 'desc' },
     rawPoolDoc: null, rawSelDoc: null, rawSelQuotesDoc: null, rawMetricsDoc: null, recentMeta: null, poolAt: 0,
-    levelsMap: Object.create(null), levelsAt: 0,
+    levelsMap: Object.create(null), levelsAt: 0, notesMap: Object.create(null), notesAt: 0, notesVer: 0, noteDom: null, noteEdit: null, noteSaving: false, noteTipAnchor: null, onNoteApplied: null,
     rows: [], rowMap: new Map(), orderedCodes: [], prevPrices: new Map(),
     selected: '', listLoading: false, listSeq: 0, listAc: null,
     previewAc: null, previewTimer: 0, previewSeq: 0,
@@ -96,11 +97,13 @@ export async function loadPool(st, opts = {}) {
   if (!livePatch && !st.rows.length) renderList(st);
 
   try {
-    const needLevels = !st.levelsAt || (Date.now() - st.levelsAt > LEVELS_TTL_MS);
+    const needLevels = !st.levelsAt || (Date.now() - st.levelsAt > LEVELS_TTL_MS), needNotes = !livePatch || !st.notesAt || (Date.now() - st.notesAt > LEVELS_TTL_MS), noteVerAtStart = st.notesVer || 0;
     const pLevels = needLevels ? st.api.get('/api/p/watchlist/levels', sig).catch(() => null) : Promise.resolve(null);
-    const [wlDoc, lvDoc] = await Promise.all([st.api.get('/api/p/watchlist/enriched?mode=live', sig), pLevels]);
+    const pNotes = needNotes ? st.api.get('/api/p/intraday/watch-notes', sig).catch(() => null) : Promise.resolve(null);
+    const [wlDoc, lvDoc, notesDoc] = await Promise.all([st.api.get('/api/p/watchlist/enriched?mode=live', sig), pLevels, pNotes]);
     if (!st.alive || ac?.signal.aborted || mySeq !== st.listSeq) return;
     if (lvDoc?.items) { st.levelsMap = buildLevelsLookup(lvDoc); st.levelsAt = Date.now(); }
+    if (notesDoc && typeof notesDoc === 'object' && (notesDoc.notes || notesDoc.ok) && noteVerAtStart === (st.notesVer || 0)) { st.notesMap = normalizeNotesMap(notesDoc); st.notesAt = Date.now(); }
 
     const { selDoc, selQDoc, selCodes } = await resolveSelFallback(st, wlDoc, livePatch, sig, ac);
     if (!st.alive || ac?.signal.aborted || mySeq !== st.listSeq) return;
@@ -295,7 +298,7 @@ export function activate(st, opts = {}) {
 export function deactivate(st) {
   if (!st) return;
   st.active = false;
-  st.drawerMode = '';
+  st.drawerMode = ''; closeNoteEditor(st);
   syncToolbarAndDrawerDom(st);
   if (st.pollTimer) { clearInterval(st.pollTimer); st.pollTimer = 0; }
   clearPreviewPending(st);
@@ -406,7 +409,7 @@ export function bind(st) {
   const sig = st.ac ? { signal: st.ac.signal } : undefined;
 
   st.host.innerHTML = buildWatchShellHtml(st);
-  st.dom = queryWatchDom(st.host);
+  st.dom = queryWatchDom(st.host); st.noteDom = queryNoteDom(st.host);
   st.pv = bindPreviewDom(st.dom.right);
   st.wideLayout = isWideNow(st.host);
   syncPreviewVisibility(st);
@@ -415,10 +418,12 @@ export function bind(st) {
   bindPreviewHover(st, sig);
   bindSplitterDrag(st, sig);
   bindDragReorder(st, sig);
+  bindNoteEvents(st, doc, sig, () => { rebuildRowsFromRaw(st); renderList(st, { livePatch: true }); });
 
   st.host.addEventListener('click', (ev) => {
     const t = ev.target;
     if (!t?.closest) return;
+    if (handleNoteClick(st, t, ev)) return;
     const drwBtn = t.closest('[data-watch-drawer]');
     if (drwBtn) {
       const mode = drwBtn.getAttribute('data-watch-drawer');
@@ -502,6 +507,7 @@ export function bind(st) {
   }, sig);
 
   st.dom.tbody?.addEventListener('dblclick', (ev) => {
+    if (ev.target?.closest?.('[data-watch-note]')) return;
     const tr = ev.target?.closest?.('tr.itw-tr');
     const row = tr ? st.rowMap.get(tr.getAttribute('data-code')) : null;
     if (row) dispatchOpenKline(tr, row, visibleRowsOf(st, true).map((r) => ({ code: r.code, name: r.name })));
@@ -524,6 +530,7 @@ export function bind(st) {
 
   doc.addEventListener('keydown', (ev) => {
     if (!st.alive || !st.active) return;
+    if (ev.key === 'Escape' && st.noteEdit) { ev.preventDefault(); ev.stopPropagation(); closeNoteEditor(st); return; }
     if (ev.key === 'Escape' && st.drawerMode) {
       ev.preventDefault(); ev.stopPropagation(); st.drawerMode = ''; syncToolbarAndDrawerDom(st); return;
     }
@@ -580,5 +587,5 @@ export function unbind(st) {
   st.alive = false;
   deactivate(st);
   unbindListeners(st);
-  st.dom = {}; st.pv = null;
+  st.dom = {}; st.noteDom = null; st.pv = null;
 }

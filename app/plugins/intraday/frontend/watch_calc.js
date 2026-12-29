@@ -5,6 +5,7 @@ import {
   RECENT_SEL_GROUP_ID, SNAP_BATCH_SIZE, extractMmddOfGroup, extractSelectionCodes,
   isMmddName, mmddSortScore, normDate8, normStockCode, resolveRecentSelection,
 } from './watch_recent.js';
+import { lookupWatchNote } from './watch_notes.js';
 
 export {
   RECENT_SEL_GROUP_ID, SNAP_BATCH_SIZE, extractMmddOfGroup, extractSelectionCodes,
@@ -319,10 +320,10 @@ export function normalizeWatchlistRows(doc, opt = {}) {
     const rs = (effChg != null && bench != null) ? (effChg - bench) : null;
     const lv = resolveLevelMeta(code, susp ? null : rawPx, opt.levelsMap, opt.holdingsMap);
     const isHold = igs.includes('stock_holdings') || Boolean(opt.holdingsMap && (opt.holdingsMap[code] || opt.holdingsMap[c6]));
-    const rawNm = String(it.name || '').trim();
+    const rawNm = String(it.name || '').trim(), note = lookupWatchNote(opt.notesMap, code);
 
     rows.push({
-      code, code6: c6, name: (!rawNm || rawNm.toUpperCase() === code) ? c6 : rawNm,
+      code, code6: c6, name: (!rawNm || rawNm.toUpperCase() === code) ? c6 : rawNm, note,
       groups: igs, dotCls: isHold ? 'is-hold' : '',
       price: susp ? null : rawPx, preClose: (pre != null && pre > 0) ? pre : null,
       priceText: susp ? '—' : num(rawPx, 2),
@@ -418,9 +419,9 @@ export function normalizeSelectionRows(doc, quotesDoc, opt = {}) {
     const rs = (chgPct != null && bench != null) ? (chgPct - bench) : null;
     const lv = resolveLevelMeta(code, susp ? null : fallbackPx, opt.levelsMap, opt.holdingsMap, r.defense);
     const isHold = Boolean(opt.holdingsMap && (opt.holdingsMap[code] || opt.holdingsMap[c6]));
-    const rawNm = String(r.name || '').trim();
+    const rawNm = String(r.name || '').trim(), note = lookupWatchNote(opt.notesMap, code);
     rows.push({
-      code, code6: c6, name: (!rawNm || rawNm.toUpperCase() === code) ? c6 : rawNm,
+      code, code6: c6, name: (!rawNm || rawNm.toUpperCase() === code) ? c6 : rawNm, note,
       groups: r._gkeys || [], dotCls: isHold ? 'is-hold' : '',
       price: susp ? null : fallbackPx, preClose: (lqPre != null && lqPre > 0) ? lqPre : null,
       priceText: susp ? '—' : num(fallbackPx, 2), chgPct, chgText, chgCls, crossText, crossXdxr,

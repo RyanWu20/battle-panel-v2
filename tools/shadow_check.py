@@ -65,7 +65,7 @@ DECLARED_NEW_ROUTES: dict[str, str] = {
     **_prefixed("/api/real_ledger", ("", "/parse", "/import", "/delete", "/batch_watchlist"), "只读真实账本查询/解析/导入/同步接口（core，2026-12-14）"),
     **_prefixed("/api/p/kline/", ("sparks", "dna/{ts_code}", "tianyan/{ts_code}", "overview/{ts_code}", "skeleton/{ts_code}", "spatial/{ts_code}", "custom_indicators", "custom_indicators/delete"), "K 线迷你线/Stock-DNA/主力持仓/概览/自适应操盘骨架/自定义声明式指标接口（kline）"),
     **_prefixed("/api/p/watchlist/", ("enriched", "state", "search", "add", "remove", "move", "reorder", "group/add", "group/rename", "group/remove", "group/reorder"), "自选池列表/检索/增删移排接口（watchlist）"),
-    **_prefixed("/api/p/intraday/", ("breadth-dist", "global-indices", "penetration", "penetration-intraday", "watch-metrics"), "涨跌分布、外盘分时、多指数龙队穿透率与盯盘涨速量比只读接口（intraday）"),
+    **_prefixed("/api/p/intraday/", ("breadth-dist", "global-indices", "penetration", "penetration-intraday", "watch-metrics", "watch-notes"), "涨跌分布、外盘分时、多指数龙队穿透率与盯盘涨速量比/个股备注接口（intraday）"),
     **_prefixed("/api/p/perfect_chart/", ("meta", "rows", "map", "badges", "detail"), "纯量价完美图产物与孪生详情只读接口（perfect_chart，2026-12-15）"),
     **_prefixed(
         "/api/p/sim/",

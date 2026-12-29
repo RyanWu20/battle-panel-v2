@@ -443,60 +443,111 @@ const emptyRecentFlow = {
 };
 watch.unbind(stSelFb);
 
+// 6. 个股备注端到端交互：紧凑标签、无备注零占位悬停入口、悬停全文气泡、Esc 取消、Enter 保存、防 XSS、轮询保草稿与在途旧包防覆盖、清空即删、最近选股回退联动
+localStorage.setItem('it_watch_grp_cur', ''); hasToday1229 = false; curNow = mkDt('2026-12-28T10:25:00');
+const noteStore = { '600001.SH': '突破前高确认，分批跟踪', '000001.SZ': '选股池回踩观察' }, toasts = [];
+let holdStaleNotesGet = null;
+document.addEventListener('panel:toast', (ev) => { toasts.push(ev.detail?.text || ''); });
+const noteApi = {
+  get: (url, opt) => url.startsWith('/api/p/intraday/watch-notes')
+    ? (holdStaleNotesGet ? new Promise((res) => { const snap = { ...noteStore }; holdStaleNotesGet = () => res({ ok: true, notes: snap }); }) : Promise.resolve({ ok: true, notes: { ...noteStore } }))
+    : api.get(url, opt),
+  post: (url, body) => {
+    if (!url.startsWith('/api/p/intraday/watch-notes')) return Promise.resolve({ ok: true });
+    const c = calc.normStockCode(body?.code || ''), t = String(body?.note || '').trim();
+    if (!t) delete noteStore[c]; else noteStore[c] = t;
+    return Promise.resolve({ ok: true, code: c, note: t, action: t ? 'saved' : 'deleted', notes: { ...noteStore } });
+  },
+};
+const stNote = watch.createState(host, { api: noteApi, now: () => curNow, debounceMs: 0, pollMs: 0 });
+watch.bind(stNote); watch.activate(stNote);
+await new Promise((r) => setTimeout(r, 35));
+
+const row1Tag = host.querySelector('tr.itw-tr[data-code="600001.SH"] .itw-note-tag');
+const row2TagBefore = host.querySelector('tr.itw-tr[data-code="600002.SH"] .itw-note-tag');
+const row2AddBtn = host.querySelector('tr.itw-tr[data-code="600002.SH"] .itw-note-add');
+const pvNoteInitial = { hidden: host.querySelector('.itw-pv-note').hidden, text: host.querySelector('.itw-pv-note-txt').textContent };
+
+row1Tag.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+const hoverTipShown = !host.querySelector('.itw-note-tip').hidden && host.querySelector('.itw-note-tip').textContent === '突破前高确认，分批跟踪';
+row1Tag.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, relatedTarget: host }));
+const hoverTipHidden = host.querySelector('.itw-note-tip').hidden;
+
+row2AddBtn.click();
+const popOpen1 = !host.querySelector('.itw-note-pop').hidden, inpEl = host.querySelector('.itw-np-inp');
+inpEl.value = '临时草稿不保存'; inpEl.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+inpEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+const afterEscCancel = { popHidden: host.querySelector('.itw-note-pop').hidden, hasTag: !!host.querySelector('tr.itw-tr[data-code="600002.SH"] .itw-note-tag') };
+
+let xssKlineTriggered = false;
+document.addEventListener('panel:open-kline', () => { xssKlineTriggered = true; }, { once: true });
+host.querySelector('tr.itw-tr[data-code="600002.SH"] .itw-note-add').click();
+const xssText = '<img src=x onerror=alert(1)>回踩五日线';
+inpEl.value = xssText; inpEl.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+livePriceC = 55.2; await watch.pollTick(stNote);
+const draftPreservedAcrossPoll = !host.querySelector('.itw-note-pop').hidden && inpEl.value === xssText;
+
+// 验证在途旧 GET /watch-notes 晚于 POST 返回时绝不覆盖新保存的备注
+holdStaleNotesGet = true;
+const inflightPool = watch.loadPool(stNote, { livePatch: false });
+await new Promise((r) => setTimeout(r, 10));
+inpEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+await new Promise((r) => setTimeout(r, 20));
+if (typeof holdStaleNotesGet === 'function') holdStaleNotesGet();
+holdStaleNotesGet = null;
+await inflightPool;
+
+watch.selectStock(stNote, '600002.SH', { immediate: true });
+stNote.dom.search.value = '五日线'; stNote.dom.search.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+const searchByNoteCount = host.querySelectorAll('tr.itw-tr').length;
+stNote.dom.search.value = ''; stNote.dom.search.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+const afterXssSave = {
+  popHidden: host.querySelector('.itw-note-pop').hidden, noKlineHijack: !xssKlineTriggered,
+  rowTagText: host.querySelector('tr.itw-tr[data-code="600002.SH"] .itw-note-tag-txt')?.textContent,
+  pvNoteVisible: !host.querySelector('.itw-pv-note').hidden, pvNoteText: host.querySelector('.itw-pv-note-txt')?.textContent,
+  injectedImgCount: host.querySelectorAll('img').length, searchByNoteCount,
+};
+
+host.querySelector('.itw-pv-note').click();
+inpEl.value = '   '; inpEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+await new Promise((r) => setTimeout(r, 25));
+const afterClearDelete = {
+  hasRowTag: !!host.querySelector('tr.itw-tr[data-code="600002.SH"] .itw-note-tag'),
+  hasHoverAddOnly: !!host.querySelector('tr.itw-tr[data-code="600002.SH"] .itw-note-add'),
+  pvNoteHidden: host.querySelector('.itw-pv-note').hidden, toastCount: toasts.length,
+};
+watch.unbind(stNote);
+
+localStorage.setItem('it_watch_grp_cur', calc.RECENT_SEL_GROUP_ID); emptyAllSelection = false;
+const stSelNote = watch.createState(host, {
+  api: { get: (u, o) => (u.startsWith('/api/p/intraday/watch-notes') ? Promise.resolve({ ok: true, notes: { ...noteStore } }) : selFallbackApi.get(u, o)), post: noteApi.post },
+  now: () => curNow, debounceMs: 0, pollMs: 0,
+});
+watch.bind(stSelNote); watch.activate(stSelNote);
+await new Promise((r) => setTimeout(r, 35));
+const recentSelNoteText = host.querySelector('tr.itw-tr[data-code="000001.SZ"] .itw-note-tag-txt')?.textContent || '';
+watch.unbind(stSelNote);
+
+const notesFlow = {
+  row1HasTag: !!row1Tag && row1Tag.textContent === '突破前高确认，分批跟踪',
+  row2QuietNoPlaceholder: !row2TagBefore && !!row2AddBtn && row2AddBtn.textContent === '',
+  pvNoteInitial, hoverTipShown, hoverTipHidden, popOpen1, afterEscCancel,
+  draftPreservedAcrossPoll, afterXssSave, afterClearDelete, recentSelNoteText,
+};
+
 console.log(JSON.stringify({
   clockCases,
-  xdxrPreClose: {
-    resolvedPre,
-    ok: intraModel.ok,
-    symmetric: Math.abs((intraModel.lo + intraModel.hi) - 2 * intraModel.preClose) < 1e-6,
-    halfPctFloor: intraModel.halfPct >= calc.MIN_STOCK_HALF_PCT,
-    cleanReason: emptyChatterModel.reason,
-  },
-  wlNorm: {
-    count: wlRows.length,
-    groupIds: grpNorm.order,
-    noSectorGroup: !grpNorm.order.includes('sector_default'),
-    tipClean: wlRows[0].pills[0]?.tip || '',
-    p5Text: wlRows[0].p5Text,
-    vrText: wlRows[0].vrText,
-    xdxrText: wlRows[1].chgText,
-    suspPrice: wlRows[2].priceText,
-    suspChg: wlRows[2].chgText,
-    nullQuoteChg: wlRows[3].chgText,
-  },
-  recentRules: {
-    recentHas1229,
-    recentFallback1228,
-    recentNewYear,
-    nextDayFollow,
-    selFallbackFlow,
-    emptyRecentFlow,
-  },
+  xdxrPreClose: { resolvedPre, ok: intraModel.ok, symmetric: Math.abs((intraModel.lo + intraModel.hi) - 2 * intraModel.preClose) < 1e-6, halfPctFloor: intraModel.halfPct >= calc.MIN_STOCK_HALF_PCT, cleanReason: emptyChatterModel.reason },
+  wlNorm: { count: wlRows.length, groupIds: grpNorm.order, noSectorGroup: !grpNorm.order.includes('sector_default'), tipClean: wlRows[0].pills[0]?.tip || '', p5Text: wlRows[0].p5Text, vrText: wlRows[0].vrText, xdxrText: wlRows[1].chgText, suspPrice: wlRows[2].priceText, suspChg: wlRows[2].chgText, nullQuoteChg: wlRows[3].chgText },
+  recentRules: { recentHas1229, recentFallback1228, recentNewYear, nextDayFollow, selFallbackFlow, emptyRecentFlow },
   domFlow: {
-    lazyBefore,
-    cleanLeftChecks,
-    splitAfterDrag,
-    hiddenPinsWhen1Cell,
-    splitAfterReset,
-    topRecentPinLabel,
-    drawerRecentLabel,
-    afterPickRecent1228,
-    grpDrawerOpened,
-    drawerGroupIdsBefore,
-    drawerGroupIdsAfterMove,
-    holdingsUnpinned,
-    afterPickObsGroup,
-    headersAfterColCustom,
-    firstMetricCellForC,
-    pollResLive,
+    lazyBefore, cleanLeftChecks, splitAfterDrag, hiddenPinsWhen1Cell, splitAfterReset,
+    topRecentPinLabel, drawerRecentLabel, afterPickRecent1228, grpDrawerOpened,
+    drawerGroupIdsBefore, drawerGroupIdsAfterMove, holdingsUnpinned, afterPickObsGroup,
+    headersAfterColCustom, firstMetricCellForC, pollResLive,
     zeroRowJump: JSON.stringify(orderBeforePoll) === JSON.stringify(orderAfterPoll),
-    row2TickUp,
-    row2UpdatedPrice,
-    raceOut,
-    openedKlineCode: openedKlineDetail?.code || '',
-    pollDuringLunch,
-    pollDuringReplay,
-    afterDeactivate,
-    hasDevChatter,
+    row2TickUp, row2UpdatedPrice, raceOut, openedKlineCode: openedKlineDetail?.code || '',
+    pollDuringLunch, pollDuringReplay, afterDeactivate, hasDevChatter,
   },
+  notesFlow,
 }));

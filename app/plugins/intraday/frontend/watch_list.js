@@ -6,6 +6,7 @@ import {
   normalizeWatchGroups, normalizeWatchlistRows, resolveRecentSelection,
 } from './watch_calc.js';
 import { buildPreviewHtml, paintPreviewHeader, paintPreviewIntraday, paintPreviewKline } from './watch_preview.js';
+import { buildNoteOverlaysHtml, renderRowNoteHtml } from './watch_notes.js';
 
 const COL_META = new Map(WATCH_COLUMNS.map((c) => [c.id, c]));
 
@@ -74,6 +75,7 @@ export function rebuildRowsFromRaw(st) {
     levelsMap: st.levelsMap,
     holdingsMap: holdingsLookup(shared),
     metricsMap: st.rawMetricsDoc?.metrics || {},
+    notesMap: st.notesMap || {},
     calendarDates: calendarDatesOf(shared),
     fallbackTradeDate8: normDate8(shared.intraday?.session?.date || st.nowFn().toISOString().slice(0, 10)),
   };
@@ -232,7 +234,7 @@ function sortRowsOnce(rows, sort) {
 
 export function visibleRowsOf(st, keepOrder) {
   const kw = String(st.query || '').trim().toLowerCase();
-  const filtered = kw ? st.rows.filter((r) => r.code.toLowerCase().includes(kw) || r.name.toLowerCase().includes(kw)) : st.rows;
+  const filtered = kw ? st.rows.filter((r) => r.code.toLowerCase().includes(kw) || r.name.toLowerCase().includes(kw) || (r.note && r.note.toLowerCase().includes(kw))) : st.rows;
   if (keepOrder && st.orderedCodes.length) {
     const rank = new Map(st.orderedCodes.map((c, i) => [c, i]));
     return filtered.slice().sort((a, b) => (rank.get(a.code) ?? 1e6) - (rank.get(b.code) ?? 1e6));
@@ -276,8 +278,9 @@ function colCellHtml(r, colId) {
 }
 
 function rowCellsHtml(r, cols) {
+  const tip = `${r.name} (${r.code})${r.note ? ` · 备注：${r.note}` : ''} · 右键或双击打开 K 线`;
   const head = `<td class="l is-sticky"><div class="itw-stk-cell"><i class="itw-gdot ${esc(r.dotCls)}" aria-hidden="true"></i>`
-    + `<span class="itw-nm" title="${esc(`${r.name} (${r.code}) · 右键或双击打开 K 线`)}">${esc(r.name)}</span></div></td>`;
+    + `<span class="itw-nm" title="${esc(tip)}">${esc(r.name)}</span>${renderRowNoteHtml(r)}</div></td>`;
   return head + cols.map((c) => colCellHtml(r, c.id)).join('');
 }
 
@@ -381,7 +384,7 @@ export function buildWatchShellHtml(st) {
     + `<div class="itw-tbl-wrap"><table class="itw-tbl"><colgroup></colgroup><thead><tr></tr></thead><tbody></tbody></table>`
     + `<div class="itw-empty">切换至个股盯盘后自动同步自选快照</div></div></div>`
     + `<div class="itw-splitter" role="separator" aria-orientation="vertical" aria-label="拖动调整左右面板比例" title="拖动调整左右宽度（双击恢复默认比例）"><i class="itw-splitter-grip" aria-hidden="true"></i></div>`
-    + `<div class="itw-right">${buildPreviewHtml()}</div></div></div>`;
+    + `<div class="itw-right">${buildPreviewHtml()}</div></div>${buildNoteOverlaysHtml()}</div>`;
 }
 
 export function queryWatchDom(host) {
@@ -394,6 +397,6 @@ export function queryWatchDom(host) {
     colTrigger: q('.itw-col-trigger'), search: q('.itw-tb-search'), compactBtn: q('.itw-compact-btn'),
     drawer: q('.itw-drawer'), drwTabGrp: q('[data-watch-dtab="groups"]'), drwTabCol: q('[data-watch-dtab="cols"]'),
     drwSearch: q('.itw-drw-search'), drwList: q('.itw-drw-list'),
-    colgroup: q('.itw-tbl colgroup'), theadTr: q('.itw-tbl thead tr'), tbody: q('.itw-tbl tbody'), empty: q('.itw-empty'),
+    colgroup: q('.itw-tbl colgroup'), theadTr: q('.itw-tbl thead tr'), tbody: q('.itw-tbl tbody'), tblWrap: q('.itw-tbl-wrap'), empty: q('.itw-empty'),
   };
 }
