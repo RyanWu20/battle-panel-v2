@@ -97,6 +97,43 @@ const wlRows = calc.normalizeWatchlistRows(wlSampleDoc, {
   metricsMap: { '600519.SH': { pct_5m: 1.62, vol_ratio: 2.35 } },
 });
 
+// 3b. 动态「最近选股」解析规则：今日有 1229 取 1229、1229 为空壳自动回退 1228、跨年 0104 > 1231
+const recentHas1229 = calc.resolveRecentSelection({
+  groups: [
+    { id: 'sel_1228', name: '1228', kind: 'stock', count: 1 },
+    { id: 'sel_1229', name: '1229', kind: 'stock', count: 2 },
+  ],
+  items: [
+    { kind: 'stock', code: '600001.SH', groups: ['sel_1228'] },
+    { kind: 'stock', code: '600002.SH', groups: ['sel_1229'] },
+    { kind: 'stock', code: '600003.SH', groups: ['sel_1229'] },
+  ],
+}, null, { now: mkDt('2026-12-29T10:00:00') });
+
+const recentFallback1228 = calc.resolveRecentSelection({
+  groups: [
+    { id: 'sel_1224', name: '1224', kind: 'stock', count: 1 },
+    { id: 'sel_1228', name: '1228', kind: 'stock', count: 2 },
+    { id: 'sel_1229', name: '1229', kind: 'stock', count: 0 },
+  ],
+  items: [
+    { kind: 'stock', code: '600001.SH', groups: ['sel_1224'] },
+    { kind: 'stock', code: '600002.SH', groups: ['sel_1228'] },
+    { kind: 'stock', code: '600003.SH', groups: ['sel_1228'] },
+  ],
+}, null, { now: mkDt('2026-12-29T10:00:00') });
+
+const recentNewYear = calc.resolveRecentSelection({
+  groups: [
+    { id: 'sel_1231', name: '1231', kind: 'stock', count: 1 },
+    { id: 'sel_0104', name: '0104', kind: 'stock', count: 1 },
+  ],
+  items: [
+    { kind: 'stock', code: '600001.SH', groups: ['sel_1231'] },
+    { kind: 'stock', code: '600002.SH', groups: ['sel_0104'] },
+  ],
+}, null, { now: mkDt('2027-01-04T10:00:00') });
+
 // 4. 真 DOM：拖拽分隔条、左表去代码/去K线按钮、分组向下抽屉、指标列重排、零跳行与 AbortController 竞态
 const host = document.getElementById('host');
 host.getBoundingClientRect = () => ({ width: 1440, height: 820, left: 0, top: 0 });
@@ -117,19 +154,21 @@ function mkBars(base, n = 60) {
   return { code: 'MOCK', bars };
 }
 
+let hasToday1229 = false;
 const mockWl = () => ({
-  quote_asof: '2026-12-28 10:15:00',
+  quote_asof: hasToday1229 ? '2026-12-29 09:40:00' : '2026-12-28 10:15:00',
   groups: [
     { id: 'stock_holdings', name: '持仓', kind: 'stock', count: 2 },
     { id: 'g_obs', name: '观察', kind: 'stock', count: 2 },
     { id: 'g_sel1228', name: '1228', kind: 'stock', count: 1 },
+    ...(hasToday1229 ? [{ id: 'sel_1229', name: '1229', kind: 'stock', count: 2 }] : []),
     { id: 'sector_default', name: '板块', kind: 'sector', count: 5 },
   ],
   items: [
-    { kind: 'stock', code: '600001.SH', name: '甲股龙头', groups: ['stock_holdings'], quote: { price: livePriceA, pre_close: 98.0, change_pct: Number(((livePriceA / 98 - 1) * 100).toFixed(2)), pct_5m: 0.35, amount: 1.2e9 }, spatial_badge: { active: true, label: '★通道底起爆', tone: 'up', tip: '通道底支撑' } },
+    { kind: 'stock', code: '600001.SH', name: '甲股龙头', groups: hasToday1229 ? ['stock_holdings', 'sel_1229'] : ['stock_holdings'], quote: { price: livePriceA, pre_close: 98.0, change_pct: Number(((livePriceA / 98 - 1) * 100).toFixed(2)), pct_5m: 0.35, amount: 1.2e9 }, spatial_badge: { active: true, label: '★通道底起爆', tone: 'up', tip: '通道底支撑' } },
     { kind: 'stock', code: '600002.SH', name: '乙股慢包', groups: ['stock_holdings'], quote: { price: 30.6, pre_close: 30.0, change_pct: 2.0, pct_5m: -0.2, amount: 8.5e8 } },
     { kind: 'stock', code: '600003.SH', name: '丙股脉冲', groups: ['g_obs', 'g_sel1228'], quote: { price: livePriceC, pre_close: 50.0, change_pct: Number(((livePriceC / 50 - 1) * 100).toFixed(2)), pct_5m: liveP5C, amount: 9.1e8 } },
-    { kind: 'stock', code: '600004.SH', name: '丁股终点', groups: ['g_obs'], quote: { price: 88.8, pre_close: 88.0, change_pct: 0.91, pct_5m: 0.12, amount: 6.4e8 } },
+    { kind: 'stock', code: '600004.SH', name: '丁股终点', groups: hasToday1229 ? ['g_obs', 'sel_1229'] : ['g_obs'], quote: { price: 88.8, pre_close: 88.0, change_pct: 0.91, pct_5m: 0.12, amount: 6.4e8 } },
   ],
 });
 
@@ -228,16 +267,27 @@ const hiddenPinsWhen1Cell = Array.from(host.querySelectorAll('.itw-grp-pins .itw
 splitterEl.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
 const splitAfterReset = { pct: st.splitPct, cssVar: stageEl.style.getPropertyValue('--itw-left-w') };
 
-// 验证：向下抽屉 —— 分组自由排序、置顶开关、点选分组
+// 验证：向下抽屉 —— 分组自由排序、置顶开关、点选分组与动态「最近选股 · MMDD」
+const topRecentPinLabel = host.querySelector(`.itw-grp-pins [data-watch-grp="${calc.RECENT_SEL_GROUP_ID}"]`)?.textContent.trim() || '';
 host.querySelector('.itw-grp-trigger').click();
 const grpDrawerOpened = !host.querySelector('.itw-drawer').hidden && st.drawerMode === 'groups';
 const drawerGroupIdsBefore = Array.from(host.querySelectorAll('.itw-drw-row[data-drw-kind="grp"]')).map((n) => n.getAttribute('data-drw-id'));
+const drawerRecentLabel = host.querySelector(`.itw-drawer [data-watch-grp="${calc.RECENT_SEL_GROUP_ID}"] .itw-drw-nm`)?.textContent.trim() || '';
 // 将 g_sel1228 上移一位，并取消 stock_holdings 顶栏置顶
 host.querySelector('[data-watch-gmv="g_sel1228"][data-dir="-1"]').click();
 host.querySelector('[data-watch-gpin="stock_holdings"]').click();
 const drawerGroupIdsAfterMove = Array.from(host.querySelectorAll('.itw-drw-row[data-drw-kind="grp"]')).map((n) => n.getAttribute('data-drw-id'));
 const holdingsUnpinned = !st.grpPins.includes('stock_holdings');
-// 在向下抽屉中点击切换到 g_obs（观察）分组，抽屉自动收起且只展示观察分组 2 只票
+// 点选动态分组「最近选股」，验证命中 1228（仅 600003.SH）并记住 localStorage
+host.querySelector(`.itw-drawer [data-watch-grp="${calc.RECENT_SEL_GROUP_ID}"]`).click();
+const afterPickRecent1228 = {
+  groupId: st.groupId,
+  lsGroup: localStorage.getItem('it_watch_grp_cur'),
+  triggerText: host.querySelector('.itw-grp-trigger .itw-drop-lbl')?.textContent.trim(),
+  visibleCodes: Array.from(host.querySelectorAll('tr.itw-tr')).map((tr) => tr.getAttribute('data-code')),
+};
+// 再次展开抽屉点击切换到 g_obs（观察）分组，抽屉自动收起且只展示观察分组 2 只票
+host.querySelector('.itw-grp-trigger').click();
 host.querySelector('.itw-drawer [data-watch-grp="g_obs"]').click();
 const afterPickObsGroup = {
   drawerHidden: host.querySelector('.itw-drawer').hidden,
@@ -307,6 +357,92 @@ const afterDeactivate = { active: st.active, timer: st.pollTimer };
 const hasDevChatter = /(?:eltdx|ADHOC_TTL|\/api\/|GO-\d|VETO-\d|minute_bars|live_quotes)/i.test(host.textContent || '');
 watch.unbind(st);
 
+// 5. 验证切日刷新自动跟随 1229 + 无自选 MMDD 时复用 GET /api/selection?track=1（含跨日除权/停牌不丢行）+ 全空干净空态
+localStorage.setItem('it_watch_grp_cur', calc.RECENT_SEL_GROUP_ID);
+hasToday1229 = true;
+curNow = mkDt('2026-12-29T09:40:00');
+const stNextDay = watch.createState(host, { api, now: () => curNow, debounceMs: 0, pollMs: 0 });
+watch.bind(stNextDay);
+watch.activate(stNextDay);
+await new Promise((r) => setTimeout(r, 35));
+const nextDayFollow = {
+  groupId: stNextDay.groupId,
+  triggerText: host.querySelector('.itw-grp-trigger .itw-drop-lbl')?.textContent.trim(),
+  visibleCodes: Array.from(host.querySelectorAll('tr.itw-tr')).map((tr) => tr.getAttribute('data-code')),
+};
+watch.unbind(stNextDay);
+
+// 5b. 无自选 MMDD 分组时自动复用 GET /api/selection?track=1（含跨日除权与停牌护栏）
+let emptyAllSelection = false;
+const selFallbackApi = {
+  get(url) {
+    if (url.startsWith('/api/p/watchlist/enriched')) {
+      return Promise.resolve({
+        quote_asof: '2026-12-29 10:00:00',
+        groups: [{ id: 'stock_default', name: '自选', kind: 'stock', count: 1 }],
+        items: [{ kind: 'stock', code: '600519.SH', name: '贵州茅台', groups: ['stock_default'], quote: { price: 1510, pre_close: 1500, change_pct: 0.67 } }],
+      });
+    }
+    if (url.startsWith('/api/selection?track=1')) {
+      if (emptyAllSelection) return Promise.resolve({ date: '', groups: [], meta: { periods: [] } });
+      return Promise.resolve({
+        date: '2026-12-28',
+        meta: { active_date: '2026-12-28', live_trade_date: '20261229', live_pct_applied: true },
+        groups: [{
+          key: 'top30',
+          rows: [
+            { code: '000001.SZ', name: '平安银行', entry_date: '2026-12-28', close: 10.30, curr_price: 10.50 },
+            { code: '600036.SH', name: '招商银行', entry_date: '2026-12-28', close: 40.00, curr_price: 20.10, xdxr: true },
+            { code: '601318.SH', name: '中国平安', entry_date: '2026-12-28', suspended: true, close: 52.00 },
+          ],
+        }],
+      });
+    }
+    if (url.startsWith('/api/selection_quotes')) {
+      return Promise.resolve({
+        trade_date: '20261229', asof: '2026-12-29 10:00:00',
+        quotes: {
+          '000001.SZ': { last: 10.50, pre: 10.30, pct: 1.94, vol: 2e6, amount: 2.1e8 },
+          '600036.SH': { last: 20.10, pre: null, xdxr: true, vol: 1e6, amount: 1.5e8 },
+          '601318.SH': { last: 0, pre: 52.00, suspended: true, vol: 0, amount: 0 },
+        },
+      });
+    }
+    if (url.startsWith('/api/p/intraday/watch-metrics')) {
+      return Promise.resolve({ ok: true, trade_date: '20261229', metrics: { '000001.SZ': { pct_5m: 0.58, vol_ratio: 1.95 } } });
+    }
+    if (url.startsWith('/api/p/kline/intraday/')) {
+      return Promise.resolve({ ok: true, date: '20261229', pre_close: 10.3, points: [{ t: '09:30', close: 10.4, avg: 10.35, amount: 1e7 }, { t: '09:31', close: 10.5, avg: 10.42, amount: 1e7 }] });
+    }
+    return Promise.resolve({ ok: true, items: [], bars: [] });
+  },
+};
+const stSelFb = watch.createState(host, { api: selFallbackApi, now: () => curNow, debounceMs: 0, pollMs: 0 });
+watch.bind(stSelFb);
+watch.activate(stSelFb);
+await new Promise((r) => setTimeout(r, 35));
+const selFallbackFlow = {
+  triggerText: host.querySelector('.itw-grp-trigger .itw-drop-lbl')?.textContent.trim(),
+  rowCount: stSelFb.rows.length,
+  normalChg: stSelFb.rowMap.get('000001.SZ')?.chgText,
+  normalP5: stSelFb.rowMap.get('000001.SZ')?.p5Text,
+  xdxrChg: stSelFb.rowMap.get('600036.SH')?.chgText,
+  suspPrice: stSelFb.rowMap.get('601318.SH')?.priceText,
+  suspChg: stSelFb.rowMap.get('601318.SH')?.chgText,
+};
+// 5c. 完全无选股数据时的干净空态
+emptyAllSelection = true;
+stSelFb.rawSelDoc = null; stSelFb.rawSelQuotesDoc = null;
+await watch.loadPool(stSelFb, { livePatch: false });
+const emptyRecentFlow = {
+  triggerText: host.querySelector('.itw-grp-trigger .itw-drop-lbl')?.textContent.trim(),
+  rowCount: host.querySelectorAll('tr.itw-tr').length,
+  emptyVisible: !host.querySelector('.itw-empty').hidden,
+  emptyText: host.querySelector('.itw-empty')?.textContent.trim(),
+  pvName: host.querySelector('.itw-pv-nm')?.textContent.trim(),
+};
+watch.unbind(stSelFb);
+
 console.log(JSON.stringify({
   clockCases,
   xdxrPreClose: {
@@ -328,12 +464,23 @@ console.log(JSON.stringify({
     suspChg: wlRows[2].chgText,
     nullQuoteChg: wlRows[3].chgText,
   },
+  recentRules: {
+    recentHas1229,
+    recentFallback1228,
+    recentNewYear,
+    nextDayFollow,
+    selFallbackFlow,
+    emptyRecentFlow,
+  },
   domFlow: {
     lazyBefore,
     cleanLeftChecks,
     splitAfterDrag,
     hiddenPinsWhen1Cell,
     splitAfterReset,
+    topRecentPinLabel,
+    drawerRecentLabel,
+    afterPickRecent1228,
     grpDrawerOpened,
     drawerGroupIdsBefore,
     drawerGroupIdsAfterMove,

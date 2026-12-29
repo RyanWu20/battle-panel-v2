@@ -2,9 +2,10 @@
 import { prepareKlineBars } from './indexgrid_kline.js';
 import { injectWatchCss } from './watch.css.js';
 import {
-  DEFAULT_COL_ORDER, SPLIT_MAX_PCT, SPLIT_MIN_PCT, finite, normDate8,
-  prevTradingDayOf, reorderIds, stepIdOrder,
+  DEFAULT_COL_ORDER, RECENT_SEL_GROUP_ID, SPLIT_MAX_PCT, SPLIT_MIN_PCT,
+  finite, normDate8, prevTradingDayOf, reorderIds, stepIdOrder,
 } from './watch_calc.js';
+import { resolveSelFallback } from './watch_recent.js';
 import {
   buildLevelsLookup, buildWatchShellHtml, calendarDatesOf, fitPinnedGroupsDom, getClockState,
   paintTopStrip, queryWatchDom, rebuildRowsFromRaw, renderList as renderListDom,
@@ -59,7 +60,8 @@ export function createState(host, opts = {}) {
     compact: readLs(LS_COMPACT, '0') === '1',
     chartMode: (rawCmode === 'kline' || rawCmode === 'dual') ? rawCmode : 'intraday', userChartMode: '',
     wideLayout: false, sort: { key: '', dir: 'desc' },
-    rawPoolDoc: null, rawMetricsDoc: null, levelsMap: Object.create(null), levelsAt: 0,
+    rawPoolDoc: null, rawSelDoc: null, rawSelQuotesDoc: null, rawMetricsDoc: null, recentMeta: null, poolAt: 0,
+    levelsMap: Object.create(null), levelsAt: 0,
     rows: [], rowMap: new Map(), orderedCodes: [], prevPrices: new Map(),
     selected: '', listLoading: false, listSeq: 0, listAc: null,
     previewAc: null, previewTimer: 0, previewSeq: 0,
@@ -100,13 +102,20 @@ export async function loadPool(st, opts = {}) {
     if (!st.alive || ac?.signal.aborted || mySeq !== st.listSeq) return;
     if (lvDoc?.items) { st.levelsMap = buildLevelsLookup(lvDoc); st.levelsAt = Date.now(); }
 
-    const codes = extractWatchStockCodes(wlDoc);
-    const mxDoc = codes.length
-      ? await st.api.get('/api/p/intraday/watch-metrics?codes=' + encodeURIComponent(codes.join(',')), sig).catch(() => null)
+    const { selDoc, selQDoc, selCodes } = await resolveSelFallback(st, wlDoc, livePatch, sig, ac);
+    if (!st.alive || ac?.signal.aborted || mySeq !== st.listSeq) return;
+
+    const wlCodes = extractWatchStockCodes(wlDoc);
+    const mxCodes = (st.groupId === RECENT_SEL_GROUP_ID && selCodes.length)
+      ? Array.from(new Set([...wlCodes, ...selCodes])).slice(0, 300)
+      : wlCodes;
+    const mxDoc = mxCodes.length
+      ? await st.api.get('/api/p/intraday/watch-metrics?codes=' + encodeURIComponent(mxCodes.join(',')), sig).catch(() => null)
       : null;
     if (!st.alive || ac?.signal.aborted || mySeq !== st.listSeq) return;
 
-    st.rawPoolDoc = wlDoc;
+    st.rawPoolDoc = wlDoc; st.rawSelDoc = selDoc; st.rawSelQuotesDoc = selQDoc || (selDoc ? st.rawSelQuotesDoc : null);
+    st.poolAt = Date.now();
     if (mxDoc && typeof mxDoc === 'object') st.rawMetricsDoc = mxDoc;
     rebuildRowsFromRaw(st);
     st.listLoading = false;
@@ -228,8 +237,12 @@ function saveGroupPrefsAndPaint(st, rebuild = false) {
   writeJsonLs(LS_GRP_ORDER, st.grpOrder);
   writeJsonLs(LS_GRP_PINS, st.grpPins);
   writeLs(LS_GRP_CUR, st.groupId);
-  if (rebuild) { st.orderedCodes = []; rebuildRowsFromRaw(st); renderList(st, { forcePreview: true }); }
-  else syncToolbarAndDrawerDom(st);
+  if (rebuild) {
+    st.orderedCodes = []; rebuildRowsFromRaw(st); renderList(st, { forcePreview: true });
+    if (st.active && st.groupId === RECENT_SEL_GROUP_ID && st.recentMeta?.source?.startsWith('selection') && !st.rawSelQuotesDoc) {
+      loadPool(st, { livePatch: false });
+    }
+  } else syncToolbarAndDrawerDom(st);
 }
 
 function saveColPrefsAndPaint(st) {
@@ -270,7 +283,8 @@ export function activate(st, opts = {}) {
   paintTopStrip(st);
   fitPinnedGroupsDom(st);
   syncPollTimer(st);
-  if (!st.mountedOnce || st.dirtyWl || st.simDirty || opts.force) {
+  const stale = Boolean(st.poolAt && (Date.now() - st.poolAt > 8000));
+  if (!st.mountedOnce || st.dirtyWl || st.simDirty || stale || opts.force) {
     st.mountedOnce = true; st.dirtyWl = false; st.simDirty = false;
     loadPool(st, { livePatch: false });
   } else if (getClockState(st).allowPoll) {
@@ -292,7 +306,7 @@ export function syncSimClock(st, ev = {}) {
   if (!st?.alive) return Promise.resolve();
   clearPreviewPending(st);
   abortCtrl(st, 'listAc');
-  st.intraCache = Object.create(null);
+  st.intraCache = Object.create(null); st.rawSelDoc = null; st.rawSelQuotesDoc = null;
   if (ev.dateChanged || ev.revealChanged) st.kCache = Object.create(null);
   if (!st.active) {
     if (st.mountedOnce) st.simDirty = true;
@@ -527,6 +541,7 @@ export function bind(st) {
 
   const onWlSync = () => {
     if (!st.alive) return;
+    st.rawSelDoc = null; st.rawSelQuotesDoc = null;
     if (st.active) loadPool(st, { livePatch: false });
     else if (st.mountedOnce) st.dirtyWl = true;
   };

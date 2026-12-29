@@ -1,10 +1,11 @@
 // 盘中第 4 Tab「个股盯盘」(watch) 顶带 + 左表与向下抽屉渲染层（去代码/去行内K线钮、分组自由勾选排序抽屉、指标列动态排序、零跳行 patch）
 import { esc, fmtAmount, num, pct } from './format.js';
 import {
-  WATCH_ANCHORS, WATCH_COLUMNS, buildAnchorMiniPath, classifyWatchClock,
-  finite, fmtClockStamp, normalizeColumnPrefs, normalizeWatchGroups, normalizeWatchlistRows,
+  RECENT_SEL_GROUP_ID, WATCH_ANCHORS, WATCH_COLUMNS, buildAnchorMiniPath, classifyWatchClock,
+  finite, fmtClockStamp, normDate8, normalizeColumnPrefs, normalizeSelectionRows,
+  normalizeWatchGroups, normalizeWatchlistRows, resolveRecentSelection,
 } from './watch_calc.js';
-import { buildPreviewHtml, paintPreviewHeader } from './watch_preview.js';
+import { buildPreviewHtml, paintPreviewHeader, paintPreviewIntraday, paintPreviewKline } from './watch_preview.js';
 
 const COL_META = new Map(WATCH_COLUMNS.map((c) => [c.id, c]));
 
@@ -55,8 +56,9 @@ export function syncPrefsState(st) {
   st.colOrder = colPref.order;
   st.colHidden = colPref.hidden;
   st.activeCols = colPref.activeCols;
-  const grpPref = normalizeWatchGroups(st.rawPoolDoc, st.grpOrder, st.grpPins);
-  if (st.rawPoolDoc) {
+  st.recentMeta = resolveRecentSelection(st.rawPoolDoc, st.rawSelDoc, { now: st.nowFn() });
+  const grpPref = normalizeWatchGroups(st.rawPoolDoc, st.grpOrder, st.grpPins, st.recentMeta);
+  if (st.rawPoolDoc || st.rawSelDoc) {
     st.grpOrder = grpPref.order;
     st.grpPins = grpPref.pins;
     if (st.groupId && !grpPref.groups.some((g) => g.id === st.groupId)) st.groupId = '';
@@ -67,13 +69,26 @@ export function syncPrefsState(st) {
 export function rebuildRowsFromRaw(st) {
   syncPrefsState(st);
   const shared = st.getShared() || {};
-  st.rows = normalizeWatchlistRows(st.rawPoolDoc, {
-    groupId: st.groupId,
+  const common = {
     benchPct: benchPctOf(shared),
     levelsMap: st.levelsMap,
     holdingsMap: holdingsLookup(shared),
     metricsMap: st.rawMetricsDoc?.metrics || {},
-  });
+    calendarDates: calendarDatesOf(shared),
+    fallbackTradeDate8: normDate8(shared.intraday?.session?.date || st.nowFn().toISOString().slice(0, 10)),
+  };
+  if (st.groupId === RECENT_SEL_GROUP_ID) {
+    const rm = st.recentMeta || { source: 'none' };
+    if (rm.source === 'watchlist' && rm.targetGroupId) {
+      st.rows = normalizeWatchlistRows(st.rawPoolDoc, { ...common, groupId: rm.targetGroupId });
+    } else if (rm.source === 'selection_pool' || rm.source === 'selection_snap') {
+      st.rows = normalizeSelectionRows(st.rawSelDoc, st.rawSelQuotesDoc, { ...common, usePoolItems: rm.source === 'selection_pool' });
+    } else {
+      st.rows = [];
+    }
+  } else {
+    st.rows = normalizeWatchlistRows(st.rawPoolDoc, { ...common, groupId: st.groupId });
+  }
   st.rowMap = new Map(st.rows.map((r) => [r.code, r]));
 }
 
@@ -157,7 +172,7 @@ export function syncToolbarAndDrawerDom(st) {
 
   if (st.dom.grpPins) {
     const pinnedRest = st.groupOptions.filter((g) => g.pinned && g.id !== st.groupId);
-    const pinHtml = pinnedRest.map((g) => `<button type="button" class="itw-pin-pill" data-watch-grp="${esc(g.id)}" aria-pressed="false" title="切换至 ${esc(g.name)}">${esc(g.rawName)}</button>`).join('');
+    const pinHtml = pinnedRest.map((g) => `<button type="button" class="itw-pin-pill${g.dynamic ? ' is-dyn' : ''}" data-watch-grp="${esc(g.id)}" aria-pressed="false" title="切换至 ${esc(g.name)}">${esc(g.rawName)}</button>`).join('');
     if (st.pinsSig !== pinHtml) { st.pinsSig = pinHtml; st.dom.grpPins.innerHTML = pinHtml; }
     fitPinnedGroupsDom(st);
   }
@@ -309,8 +324,15 @@ export function renderList(st, opts = {}, onNeedPreview = null) {
     st.dom.tbody.innerHTML = '';
     st.bodyColsSig = colsSig;
     st.dom.empty.hidden = false;
-    st.dom.empty.textContent = st.listLoading ? '正在同步自选行情快照…' : (st.query ? '当前筛选无匹配标的' : '当前自选分组暂无股票标的');
-    paintPreviewHeader(st, null, []);
+    st.dom.empty.textContent = st.listLoading
+      ? '正在同步盯盘行情快照…'
+      : (st.query ? '当前筛选无匹配标的' : (st.groupId === RECENT_SEL_GROUP_ID ? '暂无最近选股数据，选股入池后自动同步最新日期' : '当前自选分组暂无股票标的'));
+    if (!st.listLoading) {
+      st.selected = '';
+      paintPreviewHeader(st, null, []);
+      paintPreviewIntraday(st, null, null, '当前分组暂无可预览标的');
+      paintPreviewKline(st, null, '当前分组暂无可预览标的');
+    }
     return;
   }
   st.dom.empty.hidden = true;

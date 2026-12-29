@@ -2,8 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  MIN_ETF_HALF_PCT, MIN_STOCK_HALF_PCT,
+  MIN_ETF_HALF_PCT, MIN_STOCK_HALF_PCT, RECENT_SEL_GROUP_ID,
   buildStockIntradayModel, detectCrossDayXdxr, isEtfOrIndexCode, normalizeSelectionRows,
+  normalizeWatchGroups, resolveRecentSelection,
 } from '../../frontend/watch_calc.js';
 
 test('detectCrossDayXdxr never treats entryPrice vs preClose gap as xdxr', () => {
@@ -54,4 +55,24 @@ test('isEtfOrIndexCode and intraday halfPct distinguish 000xxx.SZ stock from ETF
   assert.equal(mk('000001.SZ').halfPct, MIN_STOCK_HALF_PCT);
   assert.equal(mk('510300.SH').halfPct, MIN_ETF_HALF_PCT);
   assert.equal(mk('000001.SH').halfPct, MIN_ETF_HALF_PCT);
+});
+
+test('resolveRecentSelection and normalizeWatchGroups prefer latest non-empty MMDD and expose hit date label', () => {
+  const doc = {
+    groups: [
+      { id: 'sel_1228', name: '1228', kind: 'stock', count: 1 },
+      { id: 'sel_1229', name: '1229', kind: 'stock', count: 0 },
+    ],
+    items: [
+      { kind: 'stock', code: '600519.SH', name: '贵州茅台', groups: ['sel_1228'] },
+    ],
+  };
+  const r = resolveRecentSelection(doc, null, { now: new Date('2026-12-29T10:00:00') });
+  assert.equal(r.mmdd, '1228');
+  assert.equal(r.targetGroupId, 'sel_1228');
+  const g = normalizeWatchGroups(doc, [], null, r);
+  const rec = g.groups.find((x) => x.id === RECENT_SEL_GROUP_ID);
+  assert.equal(rec?.rawName, '最近选股 · 1228');
+  assert.equal(rec?.name, '最近选股 · 1228 (1)');
+  assert.equal(rec?.pinned, true);
 });

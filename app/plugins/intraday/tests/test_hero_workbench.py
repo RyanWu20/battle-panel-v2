@@ -296,6 +296,7 @@ def test_file_line_counts_and_zero_bak() -> None:
         fe_dir / "sections.js",
         fe_dir / "css.js",
         fe_dir / "watch.css.js",
+        fe_dir / "watch_recent.js",
         fe_dir / "watch_calc.js",
         fe_dir / "watch_list.js",
         fe_dir / "watch_preview.js",

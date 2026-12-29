@@ -84,7 +84,8 @@ export const WATCH_CSS = `
 .it-card .itw-seg-btn[aria-pressed="true"]{background:var(--accent-bg);color:var(--accent-ink);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 44%,transparent)}
 
 .it-card .itw-drop-pill,.it-card .itw-pin-pill,.it-card .itw-pill-btn{display:inline-flex;align-items:center;gap:4px;height:25px;padding:0 8px;border-radius:var(--radius-pill);border:1px solid var(--line-soft);background:var(--card2);color:var(--fg);font-family:inherit;font-size:0.7rem;font-weight:500;cursor:pointer;white-space:nowrap;flex:0 0 auto;transition:${T_BG},${T_BC},${T_CO},${T_TR}}
-.it-card .itw-grp-trigger{max-width:146px;min-width:0;flex:0 1 auto;font-weight:600}
+.it-card .itw-grp-trigger{max-width:176px;min-width:0;flex:0 1 auto;font-weight:600}
+.it-card .itw-pin-pill.is-dyn{border-color:color-mix(in srgb,var(--accent) 32%,var(--line-soft))}
 .it-card .itw-grp-trigger .itw-drop-lbl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .it-card .itw-drop-pill:hover,.it-card .itw-pin-pill:hover,.it-card .itw-pill-btn:hover,.it-card .itw-drop-pill[aria-expanded="true"]{border-color:color-mix(in srgb,var(--accent) 50%,var(--line));color:var(--fg-strong);background:var(--card3)}
 .it-card .itw-pill-btn[aria-pressed="true"],.it-card .itw-pin-pill[aria-pressed="true"],.it-card .itw-drop-pill.is-filtered{background:var(--accent-bg);border-color:color-mix(in srgb,var(--accent) 46%,var(--line));color:var(--accent-ink);font-weight:600}

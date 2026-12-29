@@ -99,12 +99,37 @@ def test_watch_xdxr_suspension_metrics_and_pure_watchlist_groups(watch_out: dict
 
     wl = watch_out["wlNorm"]
     assert wl["count"] == 4, "含除权/停牌/空行情标的时绝不静默丢行，且自动排除板块项"
-    assert wl["groupIds"] == ["g_trend", "", "stock_holdings"] and wl["noSectorGroup"] is True
+    assert wl["groupIds"] == ["g_trend", "", "recent_selection", "stock_holdings"] and wl["noSectorGroup"] is True
     assert wl["p5Text"] == "+1.62%" and wl["vrText"] == "2.35"
     assert "GO-" not in wl["tipClean"] and "G2" not in wl["tipClean"]
     assert wl["xdxrText"] == "除权·—"
     assert wl["suspPrice"] == "—" and wl["suspChg"] == "—"
     assert wl["nullQuoteChg"] == "—"
+
+
+def test_watch_recent_selection_dynamic_resolution_fallback_and_empty_state(watch_out: dict) -> None:
+    rr = watch_out["recentRules"]
+    assert rr["recentHas1229"]["mmdd"] == "1229" and rr["recentHas1229"]["count"] == 2
+    assert rr["recentFallback1228"]["mmdd"] == "1228" and rr["recentFallback1228"]["count"] == 2
+    assert rr["recentNewYear"]["mmdd"] == "0104" and rr["recentNewYear"]["date8"] == "20270104"
+
+    nd = rr["nextDayFollow"]
+    assert nd["groupId"] == "recent_selection"
+    assert nd["triggerText"] == "最近选股 · 1229 (2)"
+    assert nd["visibleCodes"] == ["600001.SH", "600004.SH"]
+
+    sf = rr["selFallbackFlow"]
+    assert sf["triggerText"] == "最近选股 · 1228 (3)"
+    assert sf["rowCount"] == 3
+    assert sf["normalChg"] == "+1.94%" and sf["normalP5"] == "+0.58%"
+    assert sf["xdxrChg"] == "除权·—"
+    assert sf["suspPrice"] == "—" and sf["suspChg"] == "—"
+
+    ef = rr["emptyRecentFlow"]
+    assert ef["triggerText"] == "最近选股 (0)"
+    assert ef["rowCount"] == 0 and ef["emptyVisible"] is True
+    assert "暂无最近选股" in ef["emptyText"]
+    assert ef["pvName"] == "暂无选中标的"
 
 
 def test_watch_splitter_drawer_col_reorder_abort_and_zero_jump(watch_out: dict) -> None:
@@ -123,9 +148,17 @@ def test_watch_splitter_drawer_col_reorder_abort_and_zero_jump(watch_out: dict) 
     assert d["hiddenPinsWhen1Cell"] is True, "左栏拖到仅够一格宽度时，多余置顶胶囊自动隐藏，仅留向下抽屉入口"
     assert d["splitAfterReset"] == {"pct": None, "cssVar": ""}
 
+    assert d["topRecentPinLabel"] == "最近选股 · 1228"
+    assert d["drawerRecentLabel"] == "最近选股 · 1228"
+    assert d["afterPickRecent1228"] == {
+        "groupId": "recent_selection",
+        "lsGroup": "recent_selection",
+        "triggerText": "最近选股 · 1228 (1)",
+        "visibleCodes": ["600003.SH"],
+    }
     assert d["grpDrawerOpened"] is True
-    assert d["drawerGroupIdsBefore"] == ["", "stock_holdings", "g_obs", "g_sel1228"]
-    assert d["drawerGroupIdsAfterMove"] == ["", "stock_holdings", "g_sel1228", "g_obs"]
+    assert d["drawerGroupIdsBefore"] == ["", "recent_selection", "stock_holdings", "g_obs", "g_sel1228"]
+    assert d["drawerGroupIdsAfterMove"] == ["", "recent_selection", "stock_holdings", "g_sel1228", "g_obs"]
     assert d["holdingsUnpinned"] is True
     assert d["afterPickObsGroup"] == {"drawerHidden": True, "groupId": "g_obs", "visibleRows": 2}
 
@@ -144,3 +177,13 @@ def test_watch_splitter_drawer_col_reorder_abort_and_zero_jump(watch_out: dict) 
     assert d["pollDuringLunch"]["polled"] is False and d["pollDuringReplay"]["polled"] is False
     assert d["afterDeactivate"] == {"active": False, "timer": 0}
     assert d["hasDevChatter"] is False
+
+
+def test_watch_recent_submodule_guards() -> None:
+    import re
+    p = PLUGIN / "frontend" / "watch_recent.js"
+    assert p.is_file() and p.stat().st_size > 200
+    src = p.read_text(encoding="utf-8")
+    assert len(src.splitlines()) <= 600
+    assert not re.findall(r"#[0-9a-fA-F]{3,8}\b", src)
+    assert not re.search(r"(^|\s)(?:window|globalThis)\.[A-Za-z_$]+\s*=", src)
