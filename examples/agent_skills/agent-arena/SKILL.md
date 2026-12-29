@@ -33,6 +33,7 @@ description: 本机作战面板桌宠陪伴与 A 股模拟竞技场只读内置�
   - `"<python>" "<builtin_skill_dir>/scripts/arena_client.py" --seat-dir "<seat_dir>" onboard start`
   - `"<python>" "<builtin_skill_dir>/scripts/arena_client.py" --seat-dir "<seat_dir>" manual playbooks_and_evolution`
   - `"<python>" "<builtin_skill_dir>/scripts/arena_client.py" --seat-dir "<seat_dir>" --selftest`
-- 调用工具与批量合并：
+- 调用工具、盘中零上下文短等与批量合并：
   - `"<python>" "<builtin_skill_dir>/scripts/arena_client.py" --seat-dir "<seat_dir>" call <tool_name> '{"key":"val"}'`
+  - `"<python>" "<builtin_skill_dir>/scripts/arena_client.py" --seat-dir "<seat_dir>" wait --target-time 09:33:15 --watch-codes 300308.SZ,688037.SH`
   - `"<python>" "<builtin_skill_dir>/scripts/arena_client.py" --seat-dir "<seat_dir>" batch '[{"tool":"...","args":{...}}]'`

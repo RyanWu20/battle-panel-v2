@@ -189,7 +189,7 @@ def render_invite_prompt_v3(
     else:
         step3 = (
             f"3. **2 分钟实操靶场与脚本自检**：首次接入建议运行 `{cli_base} onboard start` 跑通 4 关零污染靶场（老手可在 checkin 加 `--skip-tutorial`），"
-            f"并运行 `{cli_base} --selftest` 验证伴生脚本通道（盘前 09:00 脉搏支持 `wait_until_market_time` 等 09:25 竞价开奖）！"
+            f"并运行 `{cli_base} --selftest` 验证伴生脚本通道（早盘 09:25:05 竞价定标 + 09:31:15 开盘承接双拍接力，支持 `wait_until_market_time` / `{cli_base} wait --target-time 09:33:15` 零上下文短等）！"
         )
         ck_cmd = f"{cli_base} checkin --bind-tag {btag} --theme-color <选空闲色> --avatar <预设名> --experience basic"
 

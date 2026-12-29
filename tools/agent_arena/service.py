@@ -159,7 +159,7 @@ class ArenaService:
         seat = self.auth.authenticate(token)
         return _pw_ops.wait_until_market_time_op(
             self.storage, self.panel, seat, now_fn=self._now_fn, sleep_fn=self._sleep_fn,
-            target_time=target_time, max_wait_sec=max_wait_sec, watch_codes=watch_codes, thought=thought,
+            target_time=target_time, max_wait_sec=max_wait_sec, watch_codes=watch_codes, thought=thought, tracer=self.tracer,
         )
 
     def get_wake_inbox(self, token: str, *, mark_read: bool = True, limit: int = 10) -> dict[str, Any]:
@@ -261,8 +261,9 @@ class ArenaService:
             all_sections.update(brief.get("sections_viewed") or [])
             items.append({
                 "ts_code": code, "latest": brief["latest"],
-                "quote": {k: (brief.get("quote") or {}).get(k) for k in ("last", "change_pct", "fresh", "quote_time", "stats")},
+                "quote": {k: (brief.get("quote") or {}).get(k) for k in ("open", "open_amount", "last", "change_pct", "fresh", "quote_time", "stats")},
                 "f10": brief.get("f10"), "daily_latest": (brief.get("daily_bars") or {}).get("latest"),
+                **({"intraday": brief["intraday"]} if "intraday" in brief else {}),
             })
         self.tracer.record(seat["agent_id"], seat["session_epoch"], tool="compare_stocks", ts_codes=norm_codes, sections=sorted(all_sections))
         self.storage.append_event(

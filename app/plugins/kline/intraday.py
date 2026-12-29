@@ -12,7 +12,146 @@ _C, _GB = (load_sibling_module(__file__, __package__ or "", "kline", n) for n in
 _disk_read, _disk_write, INTRADAY_MULTI_MAX_DAYS = _C._disk_read, _C._disk_write, _C.INTRADAY_MULTI_MAX_DAYS
 _AUCTION_MEMO: Dict[Tuple[int, str, str], Tuple[float, float, Any, List[Dict[str, Any]]]] = {}
 _AUCTION_MEMO_LOCK, _AUCTION_MEMO_MAX, _AUCTION_TTL_LIVE_S, _AUCTION_TTL_IMMUTABLE_S = threading.Lock(), 256, 3.0, 43200.0
+_OM_MEMO: Dict[Tuple[int, str, str], Tuple[float, float, Any, Optional[Dict[str, Any]]]] = {}
+_OM_MEMO_LOCK, _OM_MEMO_MAX = threading.Lock(), 512
 _PLUGIN_NOTICE = "分时价未复权；时间轴固定 241 位（13:00 无根）；09:30 首根为开盘价、成交计 0"
+
+
+def _unsettled_open_meta() -> Dict[str, Any]:
+    return {"is_settled": False, "status": "UNSETTLED", "price": None, "volume_lots": None, "amount": None, "order_count": None, "time": None, "source": None}
+
+
+def _fmt_depth_hms(raw: Any) -> str:
+    try:
+        v = int(raw)
+    except (TypeError, ValueError):
+        return ""
+    hh, rem = divmod(v, 10000)
+    mm, ss = divmod(rem, 100)
+    return f"{hh:02d}:{mm:02d}:{ss:02d}" if (v > 0 and 0 <= hh <= 23 and 0 <= mm <= 59 and 0 <= ss <= 59) else ""
+
+
+def _parse_om_item(item: Any, d8: str) -> Optional[Dict[str, Any]]:
+    if item is None:
+        return None
+    if isinstance(item, dict):
+        if str(item.get("event_kind") or "opening_match") != "opening_match":
+            return None
+        px, vol = _C._f(item.get("price")), _C._f(item.get("volume_lots") if item.get("volume_lots") is not None else item.get("volume"))
+        if px and px > 0 and vol and vol > 0:
+            amt = _C._f(item.get("amount"))
+            return {
+                "is_settled": True, "status": "SETTLED_BY_AUCTION", "price": round(px, 3),
+                "volume_lots": round(vol, 2), "amount": round(amt, 2) if (amt and amt > 0) else round(px * vol * 100.0, 2),
+                "order_count": item.get("order_count"), "time": str(item.get("time") or "09:25:00"), "source": "eltdx:opening_match",
+            }
+        return None
+    if str(getattr(item, "event_kind", "") or "") != "opening_match":
+        return None
+    px, vol = _C._f(getattr(item, "price", None)), _C._f(getattr(item, "volume", None))
+    if px and px > 0 and vol and vol > 0:
+        tl = str(getattr(item, "time_label", "") or "09:25").strip()
+        oc = getattr(item, "order_count", None)
+        return {
+            "is_settled": True, "status": "SETTLED_BY_AUCTION", "price": round(px, 3),
+            "volume_lots": round(vol, 2), "amount": round(px * vol * 100.0, 2),
+            "order_count": int(oc) if oc is not None else None,
+            "time": tl[:8] if len(tl) >= 8 else f"{tl[:5] or '09:25'}:00", "source": "eltdx:opening_match",
+        }
+    return None
+
+
+def _prewarm_batch_om(q: Any, batch_codes: str, target_d8: str, eff_hms: str, *, is_replay: bool, refresh: bool = False) -> None:
+    if not batch_codes or len(target_d8) != 8 or eff_hms < "09:25:00":
+        return
+    glbs = list(dict.fromkeys(g for raw in str(batch_codes).split(",") if (g := q.normalize(raw.strip())) and not g.startswith(("sh000", "sz399", "sh880", "sh881"))))
+    if len(glbs) <= 1:
+        return
+    if is_replay:
+        missing = [g for g in glbs if refresh or _C._ttl_get(_OM_MEMO, _OM_MEMO_LOCK, (id(q), g, target_d8), None, q, deepcopy=False) is None]
+        if missing and callable(getattr(q, "hist_call", None)):
+            raw_h = _C._safe_call(q, "hist_call", "trades.opening_match_history", missing, _C._d8_dash(target_d8))
+            if isinstance(raw_h, dict):
+                for g in missing:
+                    _C._ttl_put(_OM_MEMO, _OM_MEMO_LOCK, _OM_MEMO_MAX, (id(q), g, target_d8), None, q, _parse_om_item(raw_h.get(g), target_d8) or _unsettled_open_meta(), _AUCTION_TTL_IMMUTABLE_S, deepcopy=True)
+    elif callable(getattr(q, "opening_match", None)):
+        _C._safe_call(q, "opening_match", glbs, date=target_d8, refresh=refresh)
+
+
+def _resolve_settled_open(
+    ctx: Any, q: Any, glb: str, target_d8: str, eff_hms: str,
+    bars_on_day: Any, *, is_replay: bool, is_today_live: bool = False, refresh: bool = False,
+) -> Dict[str, Any]:
+    if len(target_d8) != 8 or eff_hms < "09:25:00":
+        return _unsettled_open_meta()
+    om_hit: Optional[Dict[str, Any]] = None
+    if is_replay:
+        mkey = (id(q), glb, target_d8)
+        if not refresh and (cached_om := _C._ttl_get(_OM_MEMO, _OM_MEMO_LOCK, mkey, None, q, deepcopy=True)) is not None:
+            om_hit = cached_om if cached_om.get("is_settled") else None
+        elif callable(getattr(q, "hist_call", None)):
+            raw_h = _C._safe_call(q, "hist_call", "trades.opening_match_history", [glb], _C._d8_dash(target_d8))
+            item = raw_h.get(glb) if isinstance(raw_h, dict) else raw_h
+            om_hit = _parse_om_item(item, target_d8)
+            if raw_h is not None:
+                _C._ttl_put(_OM_MEMO, _OM_MEMO_LOCK, _OM_MEMO_MAX, mkey, None, q, om_hit or _unsettled_open_meta(), _AUCTION_TTL_IMMUTABLE_S, deepcopy=True)
+    elif callable(getattr(q, "opening_match", None)):
+        raw_om = _C._safe_call(q, "opening_match", [glb], date=target_d8, refresh=refresh)
+        if isinstance(raw_om, dict):
+            om_hit = _parse_om_item(raw_om.get(glb), target_d8)
+
+    rec = None
+    if is_today_live and callable(getattr(q, "depth", None)):
+        try:
+            rec = q.depth(glb, refresh=True) if refresh else q.depth(glb)
+        except TypeError:
+            rec = _C._safe_call(q, "depth", glb)
+        except Exception:  # noqa: BLE001
+            rec = None
+
+    if om_hit is not None:
+        if rec is not None and (oa := _C._f(getattr(rec, "open_amount_yuan", None))) and oa > 0:
+            if (rop := _C._f(getattr(rec, "open_price", None))) and abs(rop - float(om_hit["price"])) <= 0.02:
+                om_hit = {**om_hit, "amount": round(oa, 2)}
+        return om_hit
+
+    if is_today_live and rec is not None:
+        qt = _fmt_depth_hms(getattr(rec, "update_time_raw", None)) or eff_hms
+        rop = _C._f(getattr(rec, "open_price", None))
+        oa = _C._f(getattr(rec, "open_amount_yuan", None))
+        tot_h = _C._f(getattr(rec, "total_hand", None))
+        if qt >= "09:25:00" and rop and rop > 0 and tot_h and tot_h > 0:
+            by_auc = (eff_hms < "09:30:00") or bool(oa and oa > 0)
+            lots = round(tot_h, 2) if eff_hms < "09:30:00" else (round(oa / (rop * 100.0), 2) if (oa and oa > 0) else None)
+            amt = round(oa, 2) if (oa and oa > 0) else (round(rop * tot_h * 100.0, 2) if eff_hms < "09:30:00" else None)
+            return {
+                "is_settled": True,
+                "status": "SETTLED_BY_AUCTION" if by_auc else "SETTLED_FIRST_CONTINUOUS_TRADE",
+                "price": round(rop, 3), "volume_lots": lots, "amount": amt,
+                "order_count": None, "time": "09:25:00" if by_auc else qt, "source": "eltdx:depth",
+            }
+
+    if eff_hms >= "09:30:00" or (not is_today_live and not is_replay):
+        for b in (bars_on_day or ()):
+            if isinstance(b, dict):
+                bv = _C._f(b.get("v") if b.get("v") is not None else b.get("volume"))
+                bo = _C._f(b.get("o") if b.get("o") is not None else b.get("open"))
+                bt = str(b.get("t") or "")[-5:]
+                if bv and bv > 0 and bo and bo > 0:
+                    return {"is_settled": True, "status": "SETTLED_FROM_BAR", "price": round(bo, 3), "volume_lots": None, "amount": None, "order_count": None, "time": f"{bt}:00" if len(bt) == 5 else "09:30:00", "source": "bar_1m"}
+            else:
+                bv = _C._f(getattr(b, "volume_lots", None))
+                bo = _C._f(getattr(b, "open", None))
+                if bv and bv > 0 and bo and bo > 0:
+                    return {"is_settled": True, "status": "SETTLED_FROM_BAR", "price": round(bo, 3), "volume_lots": None, "amount": None, "order_count": None, "time": _bar_t(b, "%H:%M:%S") or "09:30:00", "source": "bar_1m"}
+        if not is_replay and callable(getattr(q, "daily_bars", None)):
+            for db in reversed(_C._safe_call(q, "daily_bars", glb, 5) or ()):
+                if _bar_t(db, "%Y%m%d") == target_d8:
+                    dv, do = _C._f(getattr(db, "volume_lots", None)), _C._f(getattr(db, "open", None))
+                    if dv and dv > 0 and do and do > 0:
+                        return {"is_settled": True, "status": "SETTLED_FROM_BAR", "price": round(do, 3), "volume_lots": None, "amount": None, "order_count": None, "time": "09:30:00", "source": "bar_day"}
+                    break
+    return _unsettled_open_meta()
 
 def _session(slots: List[str]) -> Dict[str, Any]:
     return _C._session_obj(slots, fixed=True)
@@ -184,7 +323,7 @@ def _auction(ctx: Any, glb: str, date8: str, *, refresh: bool = False) -> List[D
         _C._ttl_put(_AUCTION_MEMO, _AUCTION_MEMO_LOCK, _AUCTION_MEMO_MAX, key, None, q, [dict(x) for x in out], _AUCTION_TTL_LIVE_S if is_live else _AUCTION_TTL_IMMUTABLE_S, deepcopy=False)
     return out
 
-def build_intraday_plugin(ctx: Any, ts_code: str, cache_ver: int = 2) -> Dict[str, Any]:
+def build_intraday_plugin(ctx: Any, ts_code: str, cache_ver: int = 4, *, refresh: bool = False, batch_codes: str = "") -> Dict[str, Any]:
     slots = _C._slots()
     session = _session(slots)
     if str(ts_code or "").strip().lower() in ("", "null", "undefined", "none"):
@@ -196,26 +335,48 @@ def build_intraday_plugin(ctx: Any, ts_code: str, cache_ver: int = 2) -> Dict[st
         raise HTTPException(status_code=400, detail="非法 ts_code: %r" % (ts_code,))
     postclose, cache_d8 = _C._is_postclose(ctx), _C._cache_date8(ctx)
     cache_name = f"intraday_{glb}_{cache_d8}" if postclose else ""
-    if (cached := _disk_read(ctx, cache_name, cache_ver, cache_d8)) and cached.get("ok") and cached.get("date") == cache_d8:
+    if not refresh and (cached := _disk_read(ctx, cache_name, cache_ver, cache_d8)) and cached.get("ok") and cached.get("date") == cache_d8 and "settled_open" in cached:
         return cached
     if _C._is_sim_replay(ctx):
         sim_bars, sim_pc, sim_d8, sim_auc = _sim_intraday_pack(ctx, _C._to_ts(ctx, ts_code) or ts_code)
         sim_now = _C._sim_now(ctx)
-        sim_hm = _parse_hhmm(sim_now)
+        sim_hm, sim_hms = _parse_hhmm(sim_now), sim_now.strftime("%H:%M:%S")
+        eff_sim_d8 = sim_d8 or sim_now.strftime("%Y%m%d")
         if sim_bars or sim_auc or sim_hm < 930:
             pc, pts_root = _intraday_points(sim_bars, slots, sim_pc)
             pts_pl = [{k: p[k] for k in ("t", "close", "avg", "volume", "amount", "cum_volume")} for p in pts_root]
-            last = pts_pl[-1]["close"] if pts_pl else (_C._f(sim_auc[-1].get("price")) if sim_auc else None)
-            pre_wait = bool(not pts_pl and not sim_auc and sim_hm < 930 and pc and pc > 0)
+            _prewarm_batch_om(q, batch_codes, eff_sim_d8, sim_hms, is_replay=True, refresh=refresh)
+            settled = _resolve_settled_open(ctx, q, glb, eff_sim_d8, sim_hms, sim_bars, is_replay=True, refresh=refresh)
+            last = pts_pl[-1]["close"] if pts_pl else (settled["price"] if settled["is_settled"] else (_C._f(sim_auc[-1].get("price")) if (sim_auc and sim_hms < "09:25:00") else None))
+            pre_wait = bool(not pts_pl and not sim_auc and not settled["is_settled"] and sim_hm < 930 and pc and pc > 0)
             eff_last = last if last is not None else (_C._r(pc, 3) if pre_wait else None)
             eff_pct = round((last / pc - 1) * 100, 4) if (last is not None and pc) else (0.0 if pre_wait else None)
-            return {"code": ts_code, "ok": True, "date": sim_d8 or sim_now.strftime("%Y%m%d"), "adj": "raw", "vol_unit": "股", "session": session, "auction": sim_auc, "points": pts_pl, "count": len(pts_pl), "pre_close": _C._r(pc, 3), "last": eff_last, "pct": eff_pct, "pre_open_pending": pre_wait, "source": "sim:intraday", "notice": _PLUGIN_NOTICE}
+            return {"code": ts_code, "ok": True, "date": eff_sim_d8, "adj": "raw", "vol_unit": "股", "session": session, "auction": sim_auc, "settled_open": settled, "points": pts_pl, "count": len(pts_pl), "pre_close": _C._r(pc, 3), "last": eff_last, "pct": eff_pct, "pre_open_pending": pre_wait, "source": "sim:intraday", "notice": _PLUGIN_NOTICE}
+    now_live = _C._sim_now(ctx)
+    today_live8, now_hms = now_live.strftime("%Y%m%d"), now_live.strftime("%H:%M:%S")
+    is_live_session = (not postclose) and now_live.weekday() < 5 and ("09:15:00" <= now_hms <= "15:05:00")
     if not (bars := q.minute_bars(glb, 241)):
-        return {"code": ts_code, "ok": False, "reason": "eltdx 分钟线不可用", "session": session, "points": [], "count": 0, "source": "eltdx:1m"}
-    points = _raw_bars_to_points(bars, slots)
+        live_d8 = today_live8 if is_live_session else (cache_d8 or today_live8)
+        eff_empty_hms = now_hms if is_live_session else "15:00:00"
+        _prewarm_batch_om(q, batch_codes, live_d8, eff_empty_hms, is_replay=False, refresh=refresh)
+        auc_empty = _auction(ctx, glb, live_d8, refresh=refresh) if is_live_session else []
+        settled_empty = _resolve_settled_open(ctx, q, glb, live_d8, eff_empty_hms, (), is_replay=False, is_today_live=is_live_session, refresh=refresh)
+        return {"code": ts_code, "ok": False, "reason": "eltdx 分钟线不可用", "date": live_d8 if (auc_empty or settled_empty["is_settled"]) else None, "pre_close": _intraday_prev_close(ctx, glb, bar_day8=live_d8, ts_code=ts_code) if (auc_empty or settled_empty["is_settled"]) else None, "auction": auc_empty, "settled_open": settled_empty, "session": session, "points": [], "count": 0, "source": "eltdx:1m"}
     bar_day8 = _bar_t(bars[-1], "%Y%m%d") or ""
+    is_equity = not glb.startswith(("sh000", "sz399", "sh880", "sh881"))
+    has_vol = (not is_equity) or any((_C._f(getattr(b, "volume_lots", None)) or 0.0) > 0 for b in bars)
+    points = _raw_bars_to_points(bars, slots) if has_vol else []
     pre_close, last = _intraday_prev_close(ctx, glb, bar_day8=bar_day8, ts_code=ts_code), (points[-1]["close"] if points else None)
-    payload = {"code": ts_code, "ok": True, "date": bar_day8 or None, "adj": "raw", "vol_unit": "股", "session": session, "points": points, "count": len(points), "pre_close": pre_close, "last": last, "pct": round((last / pre_close - 1) * 100, 4) if (last is not None and pre_close) else None, "source": "eltdx:1m", "notice": _PLUGIN_NOTICE}
+    target_d8 = today_live8 if (is_live_session and bar_day8 < today_live8) else (bar_day8 or today_live8)
+    bars_for_target = bars if (bar_day8 == target_d8 and has_vol) else ()
+    eff_hms = now_hms if target_d8 == today_live8 else "15:00:00"
+    _prewarm_batch_om(q, batch_codes, target_d8, eff_hms, is_replay=False, refresh=refresh)
+    live_auc = _auction(ctx, glb, target_d8, refresh=refresh)
+    settled = _resolve_settled_open(ctx, q, glb, target_d8, eff_hms, bars_for_target, is_replay=False, is_today_live=(target_d8 == today_live8), refresh=refresh)
+    payload: Dict[str, Any] = {"code": ts_code, "ok": True, "date": bar_day8 or None, "adj": "raw", "vol_unit": "股", "session": session, "auction": live_auc, "settled_open": settled, "points": points, "count": len(points), "pre_close": pre_close, "last": last, "pct": round((last / pre_close - 1) * 100, 4) if (last is not None and pre_close) else None, "source": "eltdx:1m", "notice": _PLUGIN_NOTICE}
+    if target_d8 != bar_day8:
+        payload["today_date"] = target_d8
+        payload["today_pre_close"] = _intraday_prev_close(ctx, glb, bar_day8=target_d8, ts_code=ts_code)
     if postclose and points and payload.get("date") == cache_d8:
         _disk_write(ctx, cache_name, cache_ver, cache_d8, payload)
     return payload

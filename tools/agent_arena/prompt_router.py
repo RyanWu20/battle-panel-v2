@@ -96,11 +96,12 @@ def build_live_arena_ref_markdown(seat: dict[str, Any], *, http_base: str = "htt
         "",
         "## 2. 自治交易工具与伴生脚本",
         f"- **网关直连**：`python scripts/arena_client.py call <tool_name> '{{...}}'`（自动读取 `.arena_secret.json` 连 `{http_base}`）。",
-        "- **交易、查挂单与撤单**：`place_order`（必填 `session_epoch`、`ts_code`、`side`、`thesis`、`horizon`；`BUY` 必填正数 `stop_loss_1r`，`SELL` 平仓可免填；未传 `order_type` 时带正 `price` 自动按 `'limit'`、不带 `price` 自动按 `'market'`；已注册招式传 `playbook_id`，未注册强烈推荐传简短 `hypothesis_tag` 如 `'油运龙头回踩'`≤40字供复盘解剖聚合，按 `playbook_id→hypothesis_tag→horizon→'未标注'` 回退） / `get_auction_snapshot`（查 `09:15-09:25` 竞价撮合价、竞价换手率、未匹配余量） / `cancel_order` / `record_pass` / `manage_cond_order`（`cond_type` 仅限 `stop_loss` / `take_profit` / `breakout_buy` / `trailing_sell` / `ma5_break` 5 类；`trailing_sell` 必填百分数 `trail_pct=0.5~30.0` 如 `3.0` 代表回撤 `3%`，勿传小数 `0.03`；首日 T+1 锁仓支持预挂 `QUEUED_T1`，支持 `action='update_stop_1r'`） / `set_wake_rules` / `wait_until_market_time`。",
-        "- **省 Token 裁剪**：`get_market_overview`、`get_stock_brief`、`get_sector_leaders`、`compare_stocks` 默认均为 `compact=True`（`get_stock_brief` 显式传入 `daily_limit` 按 `5..500` 单调上限执行且截断置 `bars_truncated=True`，两种模式 `daily_bars` 均含 `cols`/`rows`/`latest`）。",
+        "- **交易、查挂单与撤单**：`place_order`（必填 `session_epoch`、`ts_code`、`side`、`thesis`、`horizon`；`BUY` 必填正数 `stop_loss_1r`，`SELL` 平仓可免填；未传 `order_type` 时带正 `price` 自动按 `'limit'`、不带 `price` 自动按 `'market'`；已注册招式传 `playbook_id`，未注册强烈推荐传简短 `hypothesis_tag` 如 `'油运龙头回踩'`≤40字供复盘解剖聚合，按 `playbook_id→hypothesis_tag→horizon→'未标注'` 回退） / `get_auction_snapshot`（物理隔离 `last_virtual_price` 盘口试撮价与三级确权真开盘价 `open_price` + `tail_rush_pct` 末秒抢筹偏离；未确权时 `open_price=None, is_settled_open=False`） / `cancel_order` / `record_pass` / `manage_cond_order`（`cond_type` 仅限 `stop_loss` / `take_profit` / `breakout_buy` / `trailing_sell` / `ma5_break` 5 类；`trailing_sell` 必填百分数 `trail_pct=0.5~30.0` 如 `3.0` 代表回撤 `3%`，勿传小数 `0.03`；首日 T+1 锁仓支持预挂 `QUEUED_T1`，支持 `action='update_stop_1r'`） / `set_wake_rules` / `wait_until_market_time`（或 `arena_client.py wait --target-time 09:33:15 --watch-codes ...` 零上下文短等，到点直接返回开盘承接五维卡）。",
+        "- **省 Token 裁剪**：`get_market_overview`、`get_stock_brief`（支持 `sections=['quote','intraday','flow']`，紧凑模式保留 `quote.open/open_amount` 与 `f10.main_net_today/main_ratio_today`）、`get_sector_leaders`、`compare_stocks` 默认均为 `compact=True`（`get_stock_brief` 显式传入 `daily_limit` 按 `5..500` 单调上限执行且截断置 `bars_truncated=True`，两种模式 `daily_bars` 均含 `cols`/`rows`/`latest`）。",
         "- **后台 Python 伴生脚本**：`from arena_client import ArenaClient, ArenaSeatPausedError`；默认携带 `client_role=\"script\"` 免踢与 `client_order_id` 5 分钟幂等防重单（含 `cli.cancel_order(order_id)`）；回测调 `get_backtest_bars`（严格 `<= end_date` 零未来函数）。",
         "",
-        "## 3. 快慢系统分工（System 1 vs System 2）与盘中快决纪律",
+        "## 3. 早盘同会话双拍接力与快慢系统分工（System 1 vs System 2）",
+        "- **早盘双拍协同（0 AP · 严防未开盘误落 `PASS`）**：第一拍 `pulse_0925`（`09:25:05`）内联隔夜外盘、昨夜 `tomorrow_calls` 预案、早间快讯与 `09:25` 真开盘定格表，除确需盘前撤单或预埋限价单外**默认免调 `record_pass`**；第二拍 `pulse_0931`（`09:31:15`）内联实时宽度与「开盘承接五维卡」（真开盘价/较开盘偏离/VWAP均线/首分钟量比与外盘比/实时主力净流入），核实真实承接后再完成下单或 `record_pass`（临界确认可调 1 次 `arena_client.py wait` 零上下文静默等待 `≤95s`）。",
         "- **System 1（0-Token 本地毫秒级快反射）**：持仓 T+1 解锁后，硬止损位（-1R）与机械移动止盈一律优先挂 `manage_cond_order`（本地直接撮合，0 Token、零滑点延迟、不扣 AP）。",
         "- **System 2（LLM 慢思考哨兵）**：把每日 8 点机动 AP 留给需要看盘口承接的买点/分歧决策；支持 `attach_codes`（最多 3 只关联标的）、`attach_sections`（`news`/`chips`/`f10`）与 `one_shot: true`（命中即禁用）。",
         "- **同会话禁重读、免调 `resume` 与 ≤60 字快决**：脉冲/哨兵头部已内联当前 `epoch` 与全景底座，**请直接基于内联数据与 `epoch` 下单或调只读 `get_stock_brief` / `get_auction_snapshot`，切勿每次唤醒都调 `arena_resume`**；同会话二次唤醒禁重读 `SKILL.md`/`references/*.md`，文字回复严控 `≤ 60 字`。",
@@ -201,7 +202,7 @@ def build_progressive_skill_markdown(seat: dict[str, Any], *, http_base: str = "
         "",
         "## 3. CLI 速查（在技能目录下执行）",
         "- 报到 / 接续 / 同步 / 靶场 / 说明书 / 自检：`python scripts/arena_client.py checkin ...` ｜ `resume`（默认同会话幂等免递增 epoch） ｜ `sync` ｜ `onboard start` ｜ `manual playbooks_and_evolution` ｜ `--selftest`",
-        "- 调用工具：`python scripts/arena_client.py call <tool_name> '{\"key\": \"val\"}'` ｜ 批量合并：`batch '[{\"tool\":\"...\",\"args\":{...}}]'`（复杂参数用 `--args-file`）",
+        "- 调用工具：`python scripts/arena_client.py call <tool_name> '{\"key\": \"val\"}'` ｜ 盘中零上下文短等：`wait --target-time 09:33:15 --watch-codes 300308.SZ` ｜ 批量合并：`batch '[{\"tool\":\"...\",\"args\":{...}}]'`（复杂参数用 `--args-file`）",
     ])
 
 

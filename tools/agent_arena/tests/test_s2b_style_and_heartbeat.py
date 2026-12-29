@@ -204,12 +204,12 @@ def test_wake_loop_style_pulses_and_heartbeat_persistence(tmp_path: Path) -> Non
     for aid in ("st_cat", "val_cat"):
         storage.mutate_seat(aid, lambda s: s.update({"status": "ONLINE", "session_epoch": 1, "ap_date": "20261217", "ap_used_today": 0}))
 
-    # 14:41 时：同 Tick 合并投递，每席 1 封合并唤醒包含 4 段脉冲
+    # 14:41 首次巡检时：早盘脉冲（09:25/09:31）已过 09:40 过期熔断窗口不补发，同 Tick 合并投递午间+尾盘 2 段脉冲
     t_1441 = _dt.datetime(2026, 12, 17, 14, 41, tzinfo=TZ_SH)
     r1 = run_once(storage, panel, now=t_1441, include_fixed_pulses=True, mode="loop", interval_s=15.0)
     st_hit = [h for h in r1["hits"] if h["agent_id"] == "st_cat"]
     val_hit = [h for h in r1["hits"] if h["agent_id"] == "val_cat"]
-    expected_pulses = {"pulse_0900", "pulse_0925", "pulse_1230", "pulse_1440"}
+    expected_pulses = {"pulse_1230", "pulse_1440"}
     assert len(st_hit) == 1 and set(st_hit[0]["rule_ids"]) == expected_pulses
     assert len(val_hit) == 1 and set(val_hit[0]["rule_ids"]) == expected_pulses
 

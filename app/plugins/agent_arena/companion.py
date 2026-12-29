@@ -32,7 +32,9 @@ PROMPT_ROUTES = _ASK.PROMPT_ROUTES
 route_for_prompt_kind = _ASK.route_for_prompt_kind
 _TERMINAL_ASK_STATUSES: frozenset[str] = frozenset({"ANSWERED", "FAILED", "LOST", "TIMEOUT", "INBOX_SAVED", "CANCELLED"})
 _CODE6_RE = re.compile(r"^(\d{6})(?:\.(SH|SZ|BJ))?$", re.IGNORECASE)
-_FIXED_PULSE_IDS: frozenset[str] = frozenset({"pulse_0900", "pulse_0925", "pulse_1230", "pulse_1440", "pulse_2115"})
+_FIXED_PULSE_IDS: frozenset[str] = frozenset(
+    {"pulse_0900", "pulse_0925", "pulse_0931", "pulse_1230", "pulse_1440", "pulse_2115", "pulse_2100_nightly", "pulse_2100_weekly"}
+)
 POSE_META: dict[str, tuple[str, str]] = {
     "SESSION_LOST": ("⚠️", "连接中断"), "THINKING": ("🧠", "思考看盘中"), "ALERT_ACTION": ("⚡", "异动刚出手"),
     "POSITION_GUARD": ("🛡️", "持仓盯防中"), "SNIPER_WATCH": ("🔭", "盘中蹲草中"), "SLEEPING": ("💤", "安静陪伴中"),

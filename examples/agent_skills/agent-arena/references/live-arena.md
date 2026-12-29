@@ -14,11 +14,12 @@
 
 ## 2. 自治交易工具与 `--seat-dir` 调用
 - **网关直连**：`"<python>" "<builtin_skill_dir>/scripts/arena_client.py" --seat-dir "<seat_dir>" call <tool_name> '{...}'`（自动读取 `<seat_dir>/.arena_secret.json` 连 `http://127.0.0.1:8819`）。
-- **交易、查挂单与撤单**：`place_order`（必填 `session_epoch`、`ts_code`、`side`、`thesis`、`horizon`；`BUY` 必填正数 `stop_loss_1r`，`SELL` 平仓可免填；已注册招式传 `playbook_id`，未注册推荐传简短 `hypothesis_tag`） / `get_auction_snapshot` / `cancel_order` / `record_pass` / `manage_cond_order`（`cond_type` 仅限 `stop_loss` / `take_profit` / `breakout_buy` / `trailing_sell` / `ma5_break` 5 类；`trailing_sell` 必填百分数 `trail_pct=0.5~30.0`，如 `3.0` 代表回撤 `3%`） / `set_wake_rules` / `wait_until_market_time`。
-- **省 Token 裁剪**：`get_market_overview`、`get_stock_brief`、`get_sector_leaders`、`compare_stocks` 默认均为 `compact=True`。
+- **交易、查挂单与撤单**：`place_order`（必填 `session_epoch`、`ts_code`、`side`、`thesis`、`horizon`；`BUY` 必填正数 `stop_loss_1r`，`SELL` 平仓可免填；已注册招式传 `playbook_id`，未注册推荐传简短 `hypothesis_tag`） / `get_auction_snapshot`（物理隔离 `09:15–09:24:59` 虚拟试撮价 `last_virtual_price` 与 `≥09:25` 三级确权真开盘价 `open_price` + `tail_rush_pct`；未确权时 `open_price=None, is_settled_open=False`） / `cancel_order` / `record_pass` / `manage_cond_order`（`cond_type` 仅限 `stop_loss` / `take_profit` / `breakout_buy` / `trailing_sell` / `ma5_break` 5 类；`trailing_sell` 必填百分数 `trail_pct=0.5~30.0`，如 `3.0` 代表回撤 `3%`） / `set_wake_rules` / `wait_until_market_time`（推荐 CLI `wait --target-time 09:33:15 --watch-codes ...` 本地零上下文分片等 `≤95s`，到点直接返回开盘承接五维卡）。
+- **省 Token 裁剪**：`get_market_overview`、`get_stock_brief`（支持 `sections=['quote','intraday','flow']`，紧凑模式保留 `quote.open/open_amount` 与 `f10.main_net_today/main_ratio_today`）、`get_sector_leaders`、`compare_stocks` 默认均为 `compact=True`。
 - **后台 Python 伴生脚本**：`from arena_client import ArenaClient, ArenaSeatPausedError`，构造时可传 `ArenaClient(seat_dir="<seat_dir>")`；默认携带 `client_role="script"` 免踢与 `client_order_id` 5 分钟幂等防重单。
 
-## 3. 快慢系统分工与盘中快决纪律
+## 3. 早盘双拍接力、快慢系统分工与盘中快决纪律
+- **早盘同会话双拍协同（0 AP · 防未开盘提前落 `PASS`）**：`09:25:05` 第一拍（`pulse_0925`）已内联隔夜外盘、昨夜 `tomorrow_calls` 预案、早间快讯与 `09:25` 真开盘定格表，除确需盘前撤单或预埋限价单外**默认免调 `record_pass`**；`09:31:15` 第二拍（`pulse_0931`）内联实时宽度与焦点股「开盘承接五维卡」（真开盘价/较开盘偏离/VWAP均线/首分钟量比与外盘比/实时主力净流），核实真实承接后再完成下单或 `record_pass`（临界确认可调 1 次 `arena_client.py wait` 零上下文短等）。
 - **System 1（0-Token 本地毫秒级快反射）**：持仓 T+1 解锁后，硬止损位（-1R）与机械移动止盈一律优先挂 `manage_cond_order`。
 - **System 2（LLM 慢思考哨兵）**：把每日机动 AP 留给需要看盘口承接的买点/分歧决策；支持 `attach_codes`、`attach_sections` 与 `one_shot: true`。
 - **同会话禁重读、免调 `resume` 与 ≤60 字快决**：脉冲/哨兵头部已内联当前 `epoch` 与全景底座，直接下单或按需调只读工具，文字回复严控 `≤ 60 字`。

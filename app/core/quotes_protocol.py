@@ -30,7 +30,10 @@ def resolve_provider(hook_name: str, fallback: Any) -> Any:
 class QuotesProvider(Protocol):
     def call(self, fn_name: str, *args: Any, **kwargs: Any) -> Any: ...
     def hist_call(self, fn_name: str, *args: Any, **kwargs: Any) -> Any: ...
-    def depth(self, glb: str) -> Any: ...
+    def depth(self, glb: str, *, refresh: bool = False) -> Any: ...
+    def opening_match(self, codes: Any, date: str | None = None, *, refresh: bool = False) -> dict[str, dict[str, Any] | None]: ...
+    def opening_match_today(self, codes: Any, *, refresh: bool = False) -> dict[str, dict[str, Any] | None]: ...
+    def opening_match_history(self, codes: Any, date: str, *, refresh: bool = False) -> dict[str, dict[str, Any] | None]: ...
     def today_ticks(self, glb: str, pages: int = 6, page_size: int = 1800) -> list[Any]: ...
     def minute_bars(self, glb: str, count: int = 241) -> list[Any]: ...
     def daily_bars(self, glb: str, count: int = 8, adjust: str | None = None) -> list[Any]: ...
@@ -63,7 +66,10 @@ class NullQuotesProvider:
 
     def call(self, fn_name: str, *args: Any, **kwargs: Any) -> Any: return None
     def hist_call(self, fn_name: str, *args: Any, **kwargs: Any) -> Any: return None
-    def depth(self, glb: str) -> Any: return None
+    def depth(self, glb: str, *, refresh: bool = False) -> Any: return None
+    def opening_match(self, codes: Any, date: str | None = None, *, refresh: bool = False) -> dict[str, dict[str, Any] | None]: return {}
+    def opening_match_today(self, codes: Any, *, refresh: bool = False) -> dict[str, dict[str, Any] | None]: return {}
+    def opening_match_history(self, codes: Any, date: str, *, refresh: bool = False) -> dict[str, dict[str, Any] | None]: return {}
     def today_ticks(self, glb: str, pages: int = 6, page_size: int = 1800) -> list[Any]: return []
     def minute_bars(self, glb: str, count: int = 241) -> list[Any]: return []
     def daily_bars(self, glb: str, count: int = 8, adjust: str | None = None) -> list[Any]: return []
@@ -87,29 +93,20 @@ class NullQuotesProvider:
     def http_get_text(self, url: str, **kwargs: Any) -> tuple[int, str]: return 503, ""
     def reset(self) -> None: return None
 
-    def build_quote5_payload(
-        self, ts_code: str, rec: Any, ticks: Any = None,
-        aux: dict[str, Any] | None = None, asof: str | None = None,
-    ) -> dict[str, Any]:
+    def build_quote5_payload(self, ts_code: str, rec: Any, ticks: Any = None, aux: dict[str, Any] | None = None, asof: str | None = None) -> dict[str, Any]:
         return {
-            "code": str(ts_code or ""), "last": None, "pre_close": None, "change": None, "change_pct": None,
-            "high": None, "low": None, "limit_up": None, "limit_down": None, "quote_time": None,
-            "asks": [], "bids": [],
+            "code": str(ts_code or ""), "last": None, "pre_close": None, "open": None, "open_amount": None,
+            "change": None, "change_pct": None, "high": None, "low": None, "limit_up": None, "limit_down": None,
+            "quote_time": None, "asks": [], "bids": [],
             "stats": {"now_vol": None, "total_vol": None, "outer": None, "inner": None, "turnover": None, "vol_ratio": None},
             "ticks": list(ticks or []), "asof": asof or "", "source": "null",
         }
 
     def global_ex_kline(self, code: str, **kwargs: Any) -> dict[str, Any]:
-        return {
-            "ok": False, "code": str(code or "").strip(), "ex_code": "", "name": "",
-            "period": str(kwargs.get("period", "d") or "d"), "bars": [], "float_shares": None,
-        }
+        return {"ok": False, "code": str(code or "").strip(), "ex_code": "", "name": "", "period": str(kwargs.get("period", "d") or "d"), "bars": [], "float_shares": None}
 
     def global_ex_intraday(self, code: str, **kwargs: Any) -> dict[str, Any]:
-        return {
-            "ok": False, "code": str(code or "").strip(), "ex_code": "", "name": "",
-            "date": "", "prev_close": None, "last_price": None, "slots": [], "points": [],
-        }
+        return {"ok": False, "code": str(code or "").strip(), "ex_code": "", "name": "", "date": "", "prev_close": None, "last_price": None, "slots": [], "points": []}
 
 
 @runtime_checkable

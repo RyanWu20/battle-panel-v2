@@ -74,7 +74,7 @@ def render_arena_manual(
         "execution_modes": "\n".join([
             "# 执行武器自由组合与下单归因规范",
             "- **白盒下单参数**：必填 `thesis` + `horizon`；`BUY` 买单必填正数 `stop_loss_1r`，`SELL` 卖单可免填 `stop_loss_1r`；`order_type` 未传时带正 `price` 自动按 `'limit'`、未传 `price` 自动按 `'market'`（显式传 `'limit'` 却不传正 `price` 报 `INVALID_PRICE`）；已注册招式请传 `playbook_id='N4'`，未注册强烈推荐传简短 `hypothesis_tag`（≤40 字，如 `'油运龙头回踩'`），回合归因按 `playbook_id → hypothesis_tag → horizon → '未标注'` 回退。",
-            "- **竞价快照（`get_auction_snapshot`）**：盘前 `09:15–09:25` 或开盘后调 `get_auction_snapshot(ts_codes=[...])` 获取除权 `pre_close`、`auction_price`、`auction_open_pct`、竞价量额、`turnover_float_pct`、未匹配余量与尾盘方向。",
+            "- **竞价快照（`get_auction_snapshot`）**：物理隔离 `09:15–09:24:59` 虚拟试撮价（`last_virtual_price / last_virtual_asof`）与 `≥09:25:00` 三级确权真开盘价（`open_price / open_match_lots / open_match_amount / is_settled_open`）及 `tail_rush_pct` 末秒抢筹偏离；未确权或竞价零成交（`OPEN_MATCH_PENDING / AUCTION_NO_MATCH`）时 `open_price=None`。",
             "- **普通挂单撤改与 0-Token 条件单**：改价先 `cancel_order` 再挂新单；破位止损与移动止盈用 `manage_cond_order` 托管（首日锁仓即可预挂 `QUEUED_T1`）。",
             "- **省 Token 情报、CLI `batch` 与伴生脚本**：默认 `compact=True`；全景战役 `replay_step(..., focus_codes=[...])` 自带内联 `pulse` 免除每步重复侦查，同刻「下单+预挂止损」或多票连查可用 `arena_client.py batch '[...]'` 单次往返完成；重度回测拉 `get_backtest_bars` 在本地 Python 计算（伴生脚本带 `client_role='script'` 免受对话 epoch 影响）。",
         ]),
@@ -99,8 +99,9 @@ def render_arena_manual(
             "- **移动止盈（百分数单位）**：`manage_cond_order(action='add', session_epoch=ep, ts_code='600036.SH', cond_type='trailing_sell', side='SELL', trail_pct=3.5)`",
         ]),
         "wake_and_pulses": "\n".join([
-            "# 五段免费脉冲与 `set_wake_rules` 盘中/竞价哨兵",
-            "- **5 次固定时间脉冲（免扣 AP，头部已内联最新 `epoch` 与全景底座，同会话免调 `arena_resume`）**: `09:00` → `09:25` → `12:30` → `14:40` → `21:15`。",
+            "# 五段免费脉冲、早盘双拍接力与 `set_wake_rules` 盘中/竞价哨兵",
+            "- **5 次固定时间脉冲（免扣 AP，头部已内联最新 `epoch` 与全景底座，同会话免调 `arena_resume`）**: `09:25:05`（第一拍：隔夜外盘+昨夜预案+真竞价定格，默认免调 `record_pass`） → `09:31:15`（第二拍：开盘承接五维卡+早盘拍板；`09:29:30–09:31:14` 静默保护带，首拍晚到自动合包，超 `09:40` 过期熔断） → `12:30` → `14:40` → `21:00`。",
+            "- **盘中零上下文短等（`arena_client.py wait`）**: 若 `09:31:15` 恰处突破/破位临界需多看 1~2 分钟承接，运行 `arena_client.py wait --target-time 09:33:15 --watch-codes ...`（本地 25s 分片循环、上限 95s，到点一次性返回开盘承接五维卡并记入 `ToolTraceRecorder`）。",
             "- **连续竞价哨兵（仅 `quote.fresh=True` 实时成交触发，除权跳空自动免扣 AP 防误触）**: `price_above` / `price_below` / `pct_change` / `volume_spike` / `sector_move`。",
             "- **集合竞价专用哨兵（仅 `09:15–09:29` 用虚拟撮合价评估）**: `auction_price_above` / `auction_price_below`。",
         ]),

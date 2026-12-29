@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import suppress
+from datetime import datetime, timedelta
 import logging, threading, time
 from typing import Any
 
@@ -30,6 +31,9 @@ _depth_cache, _ticks_cache, _bars_cache = _Cache(keep=128), _Cache(), _Cache(kee
 _aux_cache, _xdxr_cache = _Cache(keep=128), _Cache(keep=64)
 _B1_FLOW_CACHE, _B1_FIN_CACHE = _Cache(keep=256), _Cache(keep=256)
 _order_metrics_cache, _ff_cache = _Cache(keep=512), _Cache(keep=1024)
+_opening_match_cache = _Cache(keep=512)
+_depth_phase_meta: dict[str, str] = {}
+_om_phase_meta: dict[str, str] = {}
 
 
 def set_context(ctx: Any) -> None:
@@ -105,8 +109,101 @@ def call(fn_name: str, *args: Any, **kwargs: Any) -> Any:
     with _LOCK:
         return _call_with_retry(_client, lambda _: _drop_client(), fn_name, None, args, kwargs)
 
-def depth(glb: str) -> Any:
-    return _depth_cache.get_or_load(glb, DEFAULT_TTL, lambda: (recs := getattr(call("quotes.get_depth", [glb]), "records", None) or ()) and recs[0] or None)
+def _now_d8_hms() -> tuple[str, str]:
+    now = datetime.now()
+    d8 = (now - timedelta(days=1) if now.hour < 8 else now).strftime("%Y%m%d")
+    return d8, now.strftime("%H:%M:%S")
+
+
+def depth(glb: str, *, refresh: bool = False) -> Any:
+    d8, hms = _now_d8_hms()
+    phase = f"{d8}:{'post' if hms >= '09:25:00' else 'pre'}"
+    if not refresh and _depth_phase_meta.get(glb) == phase:
+        if (hit := _depth_cache.get(glb, DEFAULT_TTL)) is not None:
+            return hit
+    recs = getattr(call("quotes.get_depth", [glb]), "records", None) or ()
+    rec = recs[0] if recs else None
+    if rec is not None:
+        _depth_cache.put(glb, rec)
+        _depth_phase_meta[glb] = phase
+    return rec
+
+
+def _norm_glb_batch(codes: Any) -> list[str]:
+    seq = [codes] if isinstance(codes, str) else list(codes or ())
+    return list(dict.fromkeys(g for c in seq if (g := normalize(str(c or ""))) and not _is_index(to_ts_code(g) or "")))
+
+
+def _parse_opening_match_tick(tk: Any, d8: str) -> dict[str, Any] | None:
+    if tk is None or str(getattr(tk, "event_kind", "") or "") != "opening_match":
+        return None
+    with suppress(TypeError, ValueError):
+        px, vol = float(getattr(tk, "price", 0) or 0), int(getattr(tk, "volume", 0) or 0)
+        if px > 0 and vol > 0:
+            oc = getattr(tk, "order_count", None)
+            tl = str(getattr(tk, "time_label", "") or "09:25").strip()
+            hms = tl[:8] if len(tl) >= 8 else f"{tl[:5] or '09:25'}:00"
+            return {
+                "date": d8, "time": hms, "price": round(px, 3), "volume_lots": vol,
+                "amount": round(px * vol * 100.0, 2), "order_count": int(oc) if oc is not None else None,
+                "event_kind": "opening_match",
+            }
+    return None
+
+
+def _query_opening_match_batch(glbs: list[str], d8: str, *, is_today: bool, hms: str, refresh: bool = False) -> dict[str, dict[str, Any] | None]:
+    if not glbs or len(d8) != 8:
+        return {}
+    if is_today and hms < "09:25:00":
+        return {g: None for g in glbs}
+    phase = f"{d8}:post" if is_today else f"{d8}:hist"
+    out: dict[str, dict[str, Any] | None] = {}
+    missing: list[str] = []
+    for g in glbs:
+        ckey = f"{g}:{d8}"
+        if not refresh and _om_phase_meta.get(ckey) == phase:
+            hit = _opening_match_cache.get(ckey, 43200.0)
+            if hit is not None:
+                out[g] = None if hit == "__NONE__" else dict(hit)
+                continue
+        missing.append(g)
+    if not missing:
+        return out
+    iso = f"{d8[:4]}-{d8[4:6]}-{d8[6:8]}"
+    raw = call("trades.opening_match_today", missing) if is_today else hist_call("trades.opening_match_history", missing, iso)
+    if is_today and not isinstance(raw, dict) and raw is None and hms >= "15:05:00":
+        raw = hist_call("trades.opening_match_history", missing, iso)
+    rmap = raw if isinstance(raw, dict) else ({missing[0]: raw} if (len(missing) == 1 and raw is not None) else {})
+    allow_none_cache = (not is_today) or (hms >= "09:25:30")
+    for g in missing:
+        parsed = _parse_opening_match_tick(rmap.get(g), d8)
+        out[g] = parsed
+        ckey = f"{g}:{d8}"
+        if parsed is not None:
+            _opening_match_cache.put(ckey, dict(parsed))
+            _om_phase_meta[ckey] = phase
+        elif allow_none_cache and isinstance(raw, dict):
+            _opening_match_cache.put(ckey, "__NONE__")
+            _om_phase_meta[ckey] = phase
+    return out
+
+
+def opening_match_today(codes: Any, *, refresh: bool = False) -> dict[str, dict[str, Any] | None]:
+    d8, hms = _now_d8_hms()
+    return _query_opening_match_batch(_norm_glb_batch(codes), d8, is_today=True, hms=hms, refresh=refresh)
+
+
+def opening_match_history(codes: Any, date: str, *, refresh: bool = False) -> dict[str, dict[str, Any] | None]:
+    d8 = "".join(ch for ch in str(date or "") if ch.isdigit())[:8]
+    if len(d8) != 8:
+        return {}
+    today8, hms = _now_d8_hms()
+    return _query_opening_match_batch(_norm_glb_batch(codes), d8, is_today=(d8 == today8), hms=hms if d8 == today8 else "15:00:00", refresh=refresh)
+
+
+def opening_match(codes: Any, date: str | None = None, *, refresh: bool = False) -> dict[str, dict[str, Any] | None]:
+    d8 = "".join(ch for ch in str(date or "") if ch.isdigit())[:8]
+    return opening_match_history(codes, d8, refresh=refresh) if len(d8) == 8 else opening_match_today(codes, refresh=refresh)
 
 def today_ticks(glb: str, pages: int = 6, page_size: int = 1800) -> list[Any]:
     def _load() -> list[Any] | None:
@@ -278,8 +375,10 @@ def free_float(glb: str) -> float | None:
 
 def reset_client_caches() -> None:
     global _FF_FAIL_UNTIL
-    for cache in (_depth_cache, _ticks_cache, _bars_cache, _aux_cache, _order_metrics_cache, _xdxr_cache, _ff_cache, _B1_FLOW_CACHE, _B1_FIN_CACHE):
+    for cache in (_depth_cache, _ticks_cache, _bars_cache, _aux_cache, _order_metrics_cache, _xdxr_cache, _ff_cache, _B1_FLOW_CACHE, _B1_FIN_CACHE, _opening_match_cache):
         cache.clear()
+    _depth_phase_meta.clear()
+    _om_phase_meta.clear()
     _FF_FAIL_UNTIL = 0.0
     with _LOCK:
         _drop_client()

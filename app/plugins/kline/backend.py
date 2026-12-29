@@ -12,12 +12,12 @@ _sparks_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 AMV_DB, MAX_LIMIT, REGIME_LIB, NOTICE = _C.AMV_DB, _D.MAX_PLUGIN_LIMIT, _C.REGIME_LIB, _D.PLUGIN_NOTICE
 _yellow_white, _avg_price, _intraday_slots = _C._yellow_white, _I._avg_price, _C._slots
 _recent_ticks, _fmt_hhmmss, _elapsed_minutes = _Q._recent_ticks, _Q._fmt_hhmmss, _Q._elapsed_minutes
-_INTRADAY_CACHE_VER = 3
+_INTRADAY_CACHE_VER = 4
 build_bars, build_bg, build_intraday_multi = _D.build_bars, _D.build_bg, _I.build_intraday_multi_plugin
 build_dna, build_tianyan, build_overview, build_skeleton, build_spatial_badge, register_root = _DNA.build_dna, _TY.build_tianyan, _OV.build_overview, _SK.build_skeleton, _SB.build_spatial_badge, _root_routes.register_root
 
-build_intraday = lambda ctx, ts_code: _I.build_intraday_plugin(ctx, ts_code, cache_ver=_INTRADAY_CACHE_VER)
-build_quote5 = lambda ctx, ts_code: _Q.build_quote5(ctx, ts_code, include_ok=True)
+build_intraday = lambda ctx, ts_code, refresh=False, batch_codes="": _I.build_intraday_plugin(ctx, ts_code, cache_ver=_INTRADAY_CACHE_VER, refresh=bool(refresh), batch_codes=str(batch_codes or ""))
+build_quote5 = lambda ctx, ts_code, refresh=False: _Q.build_quote5(ctx, ts_code, include_ok=True, refresh=bool(refresh))
 build_volume_profile = lambda ctx, ts_code, until=None: _Q.build_volume_profile(ctx, ts_code, until=until, plugin_mode=True)
 build_volume_ticks = lambda ctx, ts_code: _Q.build_volume_ticks(ctx, ts_code, plugin_mode=True)
 build_kline_sparks = lambda ctx, codes, tail=45, limit=160, ohlcv=False: _SP.build_kline_sparks(ctx, codes, tail=tail, limit=limit, ohlcv=ohlcv, owner=sys.modules[__name__])
@@ -56,14 +56,14 @@ def register(ctx: Any) -> APIRouter:
     def bg(ts_code: str, limit: int = Query(default=120)) -> Dict[str, Any]:
         return build_bg(ctx, ts_code, limit)
     @router.get("/intraday/{ts_code}")
-    def intraday(ts_code: str) -> Dict[str, Any]:
-        return build_intraday(ctx, ts_code)
+    def intraday(ts_code: str, refresh: int = Query(default=0), batch_codes: str = Query(default="")) -> Dict[str, Any]:
+        return build_intraday(ctx, ts_code, refresh=bool(refresh), batch_codes=batch_codes)
     @router.get("/intraday_multi/{ts_code}")
     def intraday_multi(ts_code: str, days: int = Query(default=5)) -> Dict[str, Any]:
         return build_intraday_multi(ctx, ts_code, days)
     @router.get("/quote5/{ts_code}")
-    def quote5(ts_code: str) -> Dict[str, Any]:
-        return build_quote5(ctx, ts_code)
+    def quote5(ts_code: str, refresh: int = Query(default=0)) -> Dict[str, Any]:
+        return build_quote5(ctx, ts_code, refresh=bool(refresh))
     @router.get("/volume_profile/{ts_code}")
     def volume_profile(ts_code: str, until: Optional[str] = Query(default=None)) -> Dict[str, Any]:
         return build_volume_profile(ctx, ts_code, until)

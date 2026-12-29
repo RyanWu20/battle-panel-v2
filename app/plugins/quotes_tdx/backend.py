@@ -9,7 +9,7 @@ from app.core.contract import PluginContext
 from app.plugins.quotes_tdx import client as _cli, ex_catalog as _ex_cat, ex_client as _ex_cli, f10 as _f10, live_hub as _hub, order as _order
 
 _ROUTES: dict[str, tuple[Any, str]] = {
-    **{k: (_cli, k) for k in ("call", "hist_call", "depth", "today_ticks", "minute_bars", "daily_bars", "index_daily_bars", "stock_aux", "minute_bars_history", "minute_bars_days", "xdxr", "free_float")},
+    **{k: (_cli, k) for k in ("call", "hist_call", "depth", "opening_match", "opening_match_today", "opening_match_history", "today_ticks", "minute_bars", "daily_bars", "index_daily_bars", "stock_aux", "minute_bars_history", "minute_bars_days", "xdxr", "free_float")},
     **{k: (_order, k) for k in ("order_metrics", "order_quote", "build_quote5_payload")},
     **{k: (_ex_cat, k) for k in ("resolve_global_index", "warm_global_catalog", "search_global_symbols")},
     **{k: (_ex_cli, k) for k in ("global_ex_ticks", "global_ex_kline", "global_ex_intraday", "global_ex_quote", "reset_ex_cache")},

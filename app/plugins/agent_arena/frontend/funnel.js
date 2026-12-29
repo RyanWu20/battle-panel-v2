@@ -17,8 +17,9 @@ const WAKE_ID_META = {
   lifeline_clue_drop: { head: '🧧 师父锦囊', label: '观察线索投喂' },
   campaign_exam_assign: { head: '🕰️ 战役待命', label: '历史沙箱开考指令' },
   derby_exam_assign: { head: '🦗 擂台待命', label: '多宠同题开考指令' },
-  pulse_0900: { head: '🌅 盘前晨读', label: '盘前晨读备战（09:00 · 免扣AP）' },
-  pulse_0925: { head: '⚡ 竞价快决', label: '竞价开奖快决（09:25 · 免扣AP）' },
+  pulse_0900: { head: '🌅 历史脉冲', label: '盘前晨读（已合并至 09:25 · 免扣AP）' },
+  pulse_0925: { head: '⚡ 竞价定标', label: '盘前预案与竞价定格（09:25 · 免扣AP）' },
+  pulse_0931: { head: '📈 开盘承接', label: '开盘承接确认拍板（09:31 · 免扣AP）' },
   pulse_1230: { head: '🍱 午间整理', label: '午间休市整理（12:30 · 免扣AP）' },
   pulse_1440: { head: '🌇 尾盘先手', label: '尾盘先手终审（14:40 · 免扣AP）' },
   pulse_2100_nightly: { head: '🌙 晚间复盘', label: '晚间复盘与次日计划（21:00 · 免扣AP）' },
@@ -35,7 +36,9 @@ const TOOL_LABELS = {
   get_stock_news: '公告快讯排查',
   get_intraday_tape: '盘口分时追踪',
   get_account_state: '持仓核查',
-  wait_until_market_time: '卡点等待竞价',
+  get_auction_snapshot: '竞价定格快照',
+  compare_stocks: '多股横向比对',
+  wait_until_market_time: '卡点等待承接',
 };
 
 const VERDICT_LABELS = {

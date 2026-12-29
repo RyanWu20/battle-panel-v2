@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_BASE_URL = "http://127.0.0.1:8819"
+MAX_CLIENT_WAIT_TOTAL_S = 95.0
+CLIENT_WAIT_SLICE_S = 25.0
 _SYNC_FAIL_COOLDOWN_S = 300.0
 _SYNC_FAIL_AT: dict[str, float] = {}
 _CLOCK_ADVANCE_TOOLS: tuple[str, ...] = ("replay_step", "replay_jump_anomaly", "replay_reveal", "replay_next_day", "dojo_step", "dojo_reveal")
@@ -209,6 +211,38 @@ class ArenaClient:
     def get_auction_snapshot(self, ts_codes: list[str], date: str = "") -> dict[str, Any]:
         return self.call("get_auction_snapshot", ts_codes=ts_codes, date=date)
 
+    def wait_until_market_time(
+        self, target_time: str = "09:31:15", *, watch_codes: list[str] | None = None,
+        max_total_wait_s: float = MAX_CLIENT_WAIT_TOTAL_S, slice_sec: float = CLIENT_WAIT_SLICE_S, thought: str = "",
+    ) -> dict[str, Any]:
+        cap_total = max(0.0, min(MAX_CLIENT_WAIT_TOTAL_S, float(max_total_wait_s if max_total_wait_s is not None else MAX_CLIENT_WAIT_TOTAL_S)))
+        slice_cap = max(1.0, min(45.0, float(slice_sec if slice_sec is not None else CLIENT_WAIT_SLICE_S)))
+        started = time.monotonic()
+        slices, total_waited, last_out = 0, 0.0, {}
+        while True:
+            rem_budget = max(0.0, round(cap_total - (time.monotonic() - started), 2)) if cap_total > 0 else 0.0
+            cur_slice = min(slice_cap, rem_budget) if cap_total > 0 else 0.0
+            out = self.call(
+                "wait_until_market_time", target_time=target_time, max_wait_sec=cur_slice,
+                watch_codes=watch_codes, thought=(thought if slices == 0 and thought else None),
+            )
+            slices += 1
+            last_out = out if isinstance(out, dict) else {"ok": True, "result": out}
+            w_s = float(last_out.get("waited_sec") or 0.0)
+            total_waited += w_s
+            if last_out.get("reached") or last_out.get("mode") == "replay_campaign" or cap_total <= 0:
+                break
+            rem_target = float(last_out.get("remaining_sec") or 0.0)
+            if rem_target <= 0.05 or (time.monotonic() - started) + 0.2 >= cap_total:
+                break
+            if w_s <= 0.01 and cur_slice > 0.05 and slices >= 2 and total_waited >= cap_total - 0.1:
+                break
+            if total_waited >= cap_total - 0.05:
+                break
+        last_out["client_wait_slices"] = slices
+        last_out["client_total_waited_sec"] = round(total_waited, 2)
+        return last_out
+
     def place_order(
         self, *, ts_code: str, side: str, thesis: str, stop_loss_1r: float | None = None,
         horizon: str = "1-3d", playbook_id: str = "", hypothesis_tag: str = "", qty: int | None = None,
@@ -302,6 +336,10 @@ def _cli_main(argv: list[str] | None = None) -> int:
     _add_wake_args(rs)
 
     ww = sub.add_parser("wait-wake", parents=[common_sub]); ww.add_argument("--timeout", type=float, default=240.0)
+    wt = sub.add_parser("wait", parents=[common_sub])
+    wt.add_argument("pos_target_time", nargs="?", default=""); wt.add_argument("--target-time", default="")
+    wt.add_argument("--watch-codes", default=""); wt.add_argument("--max-wait", type=float, default=MAX_CLIENT_WAIT_TOTAL_S)
+    wt.add_argument("--slice-sec", type=float, default=CLIENT_WAIT_SLICE_S); wt.add_argument("--thought", default="")
     aw = sub.add_parser("ack-wake", parents=[common_sub]); aw.add_argument("--req-id", default=""); aw.add_argument("--reply", default="")
     sub.add_parser("sync", parents=[common_sub])
     ob = sub.add_parser("onboard", parents=[common_sub]); ob.add_argument("action", nargs="?", default="start")
@@ -326,6 +364,10 @@ def _cli_main(argv: list[str] | None = None) -> int:
                 except Exception: cur_ep = None
             res = cli.call("arena_resume", client_type="skill-cli", current_epoch=cur_ep, bind_tag=args.bind_tag or None, caller_cwd=os.getcwd(), force_rebind=bool(args.force_rebind), strict_bind=bool(args.strict_bind), wake_contract=wc, session_id=args.session_id or None, caller_env=_collect_caller_env())
         elif args.cmd == "wait-wake": res = cli.wait_wake(timeout_s=args.timeout)
+        elif args.cmd == "wait":
+            tgt = (args.target_time or args.pos_target_time or "09:31:15").strip()
+            wcodes = [c.strip() for c in str(args.watch_codes or "").split(",") if c.strip()] or None
+            res = cli.wait_until_market_time(tgt, watch_codes=wcodes, max_total_wait_s=args.max_wait, slice_sec=args.slice_sec, thought=args.thought)
         elif args.cmd == "ack-wake": res = cli.ack_wake(req_id=args.req_id, reply_text=args.reply)
         elif args.cmd == "sync": res = cli.sync_skill()
         elif args.cmd == "onboard": res = cli.call("arena_onboard", action=args.action)
@@ -338,7 +380,17 @@ def _cli_main(argv: list[str] | None = None) -> int:
             return 0 if res.get("ok", False) else 1
         else:
             raw = Path(args.args_file).read_text(encoding="utf-8") if args.args_file else args.json_args
-            res = cli.call(args.tool_name, **(json.loads(raw) if raw.strip() else {}))
+            kw_call = json.loads(raw) if raw.strip() else {}
+            if args.tool_name == "wait_until_market_time" and isinstance(kw_call, dict) and not kw_call.pop("single_slice", False):
+                req_mw = kw_call.get("max_wait_sec")
+                tot_w = min(MAX_CLIENT_WAIT_TOTAL_S, float(req_mw)) if (req_mw is not None and float(req_mw) > 45.0) else float(kw_call.get("max_total_wait_s", MAX_CLIENT_WAIT_TOTAL_S))
+                sl_w = min(CLIENT_WAIT_SLICE_S, float(req_mw)) if (req_mw is not None and 0 < float(req_mw) <= 45.0) else CLIENT_WAIT_SLICE_S
+                res = cli.wait_until_market_time(
+                    str(kw_call.get("target_time") or "09:25"),
+                    watch_codes=kw_call.get("watch_codes"), max_total_wait_s=tot_w, slice_sec=sl_w, thought=str(kw_call.get("thought") or ""),
+                )
+            else:
+                res = cli.call(args.tool_name, **kw_call)
         print(json.dumps(res, ensure_ascii=False, indent=2) if args.pretty else json.dumps(res, ensure_ascii=False, separators=(",", ":")))
         return 0
     except ArenaSeatPausedError as exc:

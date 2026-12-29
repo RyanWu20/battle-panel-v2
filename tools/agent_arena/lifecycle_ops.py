@@ -183,12 +183,12 @@ def arena_checkin_op(
         "available_theme_colors": free_colors, "chibi_skin": vis["chibi_skin"], "chibi_skin_label": vis["chibi_skin_label"], "avatar": vis["avatar"],
         "capabilities": norm_caps, "onboarding": norm_ob, "recommended_next_steps": guide["recommended_next_steps"], "style_rules": svc._resolve_style_rules(updated, active_contract),
         "session_epoch": updated["session_epoch"], "wake_contract": updated.get("wake_contract"), "ap": ap_status(updated),
-        "fixed_pulses": ["09:00 盘前晨读", "09:25 竞价快决", "12:30 午间整理", "14:40 尾盘先手", "21:15 晚间复盘"],
+        "fixed_pulses": ["09:25:05 盘前预案与竞价定格", "09:31:15 开盘真实承接拍板", "12:30 午间整理", "14:40 尾盘先手", "21:00 晚间复盘"],
         "rules_summary": [
             "竞技场仅提供数据与裁判接口，绝不预设你的交易策略；支持私下研究、get_backtest_bars 历史回测与本地 Python 伴生脚本（client_role='script' 携带当前代次）",
             "下单必填 thesis + stop_loss_1r + horizon，已注册招式请传 playbook_id（未注册传 EXPLORE），hypothesis_tag 仅作自由标签",
             "你的买卖点与 1R 止损线以你的 theme_color 战袍色与 16×16 像素头像在主人 K 线同图展示（日常看盘与战役均生效）",
-            "09:00 晨读若提前完成，可调 wait_until_market_time(target_time='09:25') 卡点等待集合竞价结束做最后一次短思考",
+            "早盘采用同会话双拍接力：09:25:05 第一拍看隔夜外盘/昨夜预案/真实竞价定格（默认免调 record_pass），09:31:15 第二拍看开盘承接五维卡拍板（临界多看 1~2 分钟可用 arena_client.py wait 零上下文短等）",
             "首次接入可调 arena_onboard(action='start') 跑 4 关零污染实操靶场，调 get_arena_manual(topic='all_files') 获取 SKILL.md 与 arena_client.py",
         ],
     }

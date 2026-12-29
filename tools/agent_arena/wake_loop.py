@@ -2,15 +2,17 @@
 """tools/agent_arena/wake_loop.py · 盘中哨兵调度器（统一经 WakeDispatcher 单飞派发与留言槽位合并）。"""
 from __future__ import annotations
 
-import argparse, copy, datetime as _dt, json, logging, sys, time
+import argparse, copy, datetime as _dt, json, logging, os, sys, time
 from typing import Any
 
 from tools.agent_arena import hana_wake as _hw
 from tools.agent_arena.auction_ops import evaluate_sector_move_rule, evaluate_stock_wake_rule
 from tools.agent_arena.auth import ArenaError, TokenRedactingFilter
+from tools.agent_arena.morning_pack_ops import build_morning_wake_context
 from tools.agent_arena.nightly_review import is_evening_pulse_window, run_evening_reviews, update_wake_state_atomic
 from tools.agent_arena.panel_client import DEFAULT_PANEL_URL, PanelClient, normalize_ts_code
 from tools.agent_arena.pending_note_ops import ack_pending_note, claim_pending_note, collect_wake_focus_codes, extract_wake_attach_extras, has_active_replay_campaign
+from tools.agent_arena.seat_paths import build_arena_cli_cmd
 from tools.agent_arena.skill_sync import prepare_seat_skill_before_wake
 from tools.agent_arena.storage import ArenaStorage, TZ_SH, now_sh, read_json_safe, redact_tokens
 from tools.agent_arena.style_profiles import MIN_GLOBAL_COOLDOWN_MIN
@@ -20,26 +22,46 @@ from tools.agent_arena.wake_dispatcher import append_inbox_with_pulse_coalesce, 
 from tools.agent_arena.wake_heartbeat import mark_wake_stopped, record_wake_heartbeat
 
 LOGGER = logging.getLogger("agent_arena.wake_loop")
-FIXED_PULSES: tuple[tuple[str, str, str], ...] = (
-    ("pulse_0900", "09:00", "盘前晨读备战（读隔夜美股/昨晚复盘/早间消息，快模型可调 wait_until_market_time 卡点等 09:25 竞价）"),
-    ("pulse_0925", "09:25", "竞价开奖快决（09:25 集合竞价定格，开盘前最后一次短思考拍板）"),
-    ("pulse_1230", "12:30", "午间休市整理（复盘上午盘主线结构与午间公告，微调下午哨兵）"),
-    ("pulse_1440", "14:40", "尾盘先手终审（T+1 尾盘先手与隔夜仓位风控核查）"),
-    ("pulse_2115", "21:15", "晚间深度复盘（结合 21 点后复盘信息/龙虎榜/盘后消息面做全天自省）"),
+MORNING_GUARD_START_HMS = "09:29:30"
+MORNING_GUARD_END_HMS = "09:31:14"
+MORNING_EXPIRE_HMS = "09:40:00"
+FIXED_PULSES_V2: tuple[tuple[str, str, str, str], ...] = (
+    ("pulse_0925", "09:25:05", "09:29:29", "盘前晨读、昨夜预案对齐与集合竞价真开盘定格预审（本拍免调 record_pass）"),
+    ("pulse_0931", "09:31:15", "09:40:00", "开盘真实量价/均线/主力资金承接确认与早盘拍板"),
+    ("pulse_1230", "12:30", "", "午间休市整理（复盘上午盘主线结构与午间公告，微调下午哨兵）"),
+    ("pulse_1440", "14:40", "", "尾盘先手终审（T+1 尾盘先手与隔夜仓位风控核查）"),
+    ("pulse_2115", "21:15", "", "晚间深度复盘（已合并至 21:00 日度/周度复盘）"),
 )
-FIXED_PULSE_ID_SET: frozenset[str] = frozenset(pid for pid, _, _ in FIXED_PULSES)
+FIXED_PULSES_LEGACY: tuple[tuple[str, str, str, str], ...] = (
+    ("pulse_0900", "09:00", "", "盘前晨读备战（读隔夜美股/昨晚复盘/早间消息，快模型可调 wait_until_market_time 卡点等 09:25 竞价）"),
+    ("pulse_0925", "09:25", "", "竞价开奖快决（09:25 集合竞价定格，开盘前最后一次短思考拍板）"),
+    ("pulse_1230", "12:30", "", "午间休市整理（复盘上午盘主线结构与午间公告，微调下午哨兵）"),
+    ("pulse_1440", "14:40", "", "尾盘先手终审（T+1 尾盘先手与隔夜仓位风控核查）"),
+    ("pulse_2115", "21:15", "", "晚间深度复盘（结合 21 点后复盘信息/龙虎榜/盘后消息面做全天自省）"),
+)
+FIXED_PULSES: tuple[tuple[str, str, str], ...] = tuple((pid, at, lbl) for pid, at, _, lbl in FIXED_PULSES_V2)
+FIXED_PULSE_ID_SET: frozenset[str] = frozenset(
+    {"pulse_0900", "pulse_0925", "pulse_0931", "pulse_1230", "pulse_1440", "pulse_2115", "pulse_2100_nightly", "pulse_2100_weekly"}
+)
+
+
+def get_morning_pulse_mode() -> str:
+    return "legacy" if str(os.environ.get("ARENA_MORNING_PULSE_MODE", "v2") or "").strip().lower() == "legacy" else "v2"
+
+
+def _norm_sched_hms(raw: Any, *, is_until: bool = False) -> str:
+    s = str(raw or "").strip()
+    if len(s) == 5 and s[2] == ":": return f"{s}:{'59' if is_until else '00'}"
+    return s[:8] if (len(s) >= 8 and s[2] == ":" and s[5] == ":") else ""
 
 
 def _now_dt(now: _dt.datetime | None = None) -> _dt.datetime:
-    if now is None: return now_sh()
-    return now.astimezone(TZ_SH) if now.tzinfo is not None else now.replace(tzinfo=TZ_SH)
+    return now_sh() if now is None else (now.astimezone(TZ_SH) if now.tzinfo is not None else now.replace(tzinfo=TZ_SH))
 
 
 def is_trading_window(now: _dt.datetime | None = None) -> bool:
     dt = _now_dt(now)
-    if not _is_trading_day(dt.date()): return False
-    hhmm = dt.strftime("%H:%M")
-    return ("09:15" <= hhmm <= "11:32") or ("12:58" <= hhmm <= "15:10")
+    return _is_trading_day(dt.date()) and (("09:15" <= (hm := dt.strftime("%H:%M")) <= "11:32") or ("12:58" <= hm <= "15:10"))
 
 
 def is_pulse_window(now: _dt.datetime | None = None) -> bool:
@@ -100,7 +122,10 @@ def evaluate_rule(
     rtype, rid, note = str(rule.get("type") or "").strip().lower(), str(rule.get("rule_id") or ""), str(rule.get("note") or "").strip()
     if rtype == "schedule_time":
         at = str(rule.get("at") or "").strip()
-        return (True, f"定时脉冲 {at} 到达（{note or rid or rtype}）", {"schedule_at": at, "now": now_dt.strftime("%H:%M:%S")}) if (at and now_dt.strftime("%H:%M") >= at) else (False, "", {})
+        at_hms, until_hms = _norm_sched_hms(at, is_until=False), _norm_sched_hms(rule.get("until"), is_until=True)
+        now_hms = now_dt.strftime("%H:%M:%S")
+        ok = bool(at_hms and now_hms >= at_hms and (not until_hms or now_hms <= until_hms))
+        return (True, f"定时脉冲 {at} 到达（{note or rid or rtype}）", {"schedule_at": at, "now": now_hms}) if ok else (False, "", {})
     try: thr = float(rule.get("threshold"))
     except (TypeError, ValueError): return False, "", {}
     if rtype == "sector_move": return evaluate_sector_move_rule(rule, thr, sector_doc)
@@ -168,10 +193,18 @@ def run_once(
         if persist_heartbeat: record_wake_heartbeat(storage, now_dt=now_dt, result=res, mode=mode, interval_s=interval_s, trading_window=in_window or in_pulse_win)
         return res
 
+    if callable(clr := getattr(panel, "clear_cache", None)):
+        clr()
+    pulse_mode = get_morning_pulse_mode()
+    active_pulses = FIXED_PULSES_LEGACY if pulse_mode == "legacy" else FIXED_PULSES_V2
+    now_hms = now_dt.strftime("%H:%M:%S")
     market_cache: dict[str, Any] | None = None
     sector_cache: dict[str, Any] | None = None
     stock_cache: dict[str, dict[str, Any]] = {}
     prev_raw_cache: dict[str, float | None] = {}
+    morning_shared_cache: dict[str, Any] = {
+        "all_focus_codes": list(dict.fromkeys(c for s in active_seats for c in collect_wake_focus_codes(storage, str(s.get("agent_id") or ""), [])))[:20]
+    }
     hits, t1_muted, ap_exhausted = [], [], []
 
     def _get_prev_raw(ts: str) -> float | None:
@@ -215,15 +248,22 @@ def run_once(
             if not include_fixed_pulses or fixed_pulses_cost_ap: continue
 
         positions = acct_detail.get("positions_list") if isinstance(acct_detail, dict) and isinstance(acct_detail.get("positions_list"), list) else []
-        rules = list(storage.load_wake_rules(aid).get("rules") or [])
+        custom_rules = list(storage.load_wake_rules(aid).get("rules") or [])
+        custom_by_id = {str(r.get("rule_id") or ""): r for r in custom_rules if isinstance(r, dict)}
+        rules = list(custom_rules)
         if include_fixed_pulses and (in_window or in_pulse_win or force):
-            existing_ids = {str(r.get("rule_id") or "") for r in rules}
-            rules.extend({"rule_id": pid, "type": "schedule_time", "at": at, "note": lbl, "enabled": True} for pid, at, lbl in FIXED_PULSES if pid not in existing_ids and pid != "pulse_2115")
+            rules.extend(
+                {"rule_id": pid, "type": "schedule_time", "at": at, **({"until": ut} if ut else {}), "note": lbl, "enabled": True}
+                for pid, at, ut, lbl in active_pulses if pid not in custom_by_id and pid != "pulse_2115"
+            )
 
         wstate = _load_wake_state(storage, aid, trade_date)
         matched_items: list[tuple[dict[str, Any], str, dict[str, Any], dict[str, Any] | None, bool, bool]] = []
         for rule in rules:
             rid, rtype = str(rule.get("rule_id") or ""), str(rule.get("type") or "").strip().lower()
+            if (pulse_mode == "v2" and rid == "pulse_0900") or (pulse_mode == "legacy" and rid == "pulse_0931"): continue
+            if pulse_mode == "v2" and ((rid == "pulse_0925" and MORNING_GUARD_START_HMS <= now_hms <= MORNING_GUARD_END_HMS) or (rid in ("pulse_0925", "pulse_0931") and now_hms > MORNING_EXPIRE_HMS)):
+                continue
             is_fixed, costs_ap = rid in FIXED_PULSE_ID_SET, (rid not in FIXED_PULSE_ID_SET) or bool(fixed_pulses_cost_ap)
             if rtype != "schedule_time" and not (in_window or force): continue
             if costs_ap and int(seat.get("ap_used_today") or 0) >= int(seat.get("ap_daily_budget") or 8):
@@ -247,6 +287,11 @@ def run_once(
                     costs_ap = False
                 matched_items.append((rule, summary, snap, brief, is_fixed, costs_ap))
 
+        if pulse_mode == "v2" and any(str(x[0].get("rule_id") or "") == "pulse_0931" for x in matched_items):
+            p925_disabled = isinstance(custom_by_id.get("pulse_0925"), dict) and not custom_by_id["pulse_0925"].get("enabled", True)
+            if include_fixed_pulses and not p925_disabled and "pulse_0925" not in (wstate.get("fired") or {}) and not any(str(x[0].get("rule_id") or "") == "pulse_0925" for x in matched_items):
+                c_rule = {"rule_id": "pulse_0925", "type": "schedule_time", "at": "09:25:05", "until": "09:29:29", "note": "盘前预案与真竞价定格（晚到自动合包）", "enabled": True}
+                matched_items.insert(0, (c_rule, "定时脉冲 09:25:05 晚到合包", {"schedule_at": "09:25:05", "coalesced_into": "pulse_0931", "now": now_hms}, None, True, bool(fixed_pulses_cost_ap)))
         if not matched_items: continue
         any_fixed, tick_costs_ap = any(x[4] for x in matched_items), any(x[5] for x in matched_items)
         m_rules, m_sums, m_snaps = [x[0] for x in matched_items], [x[1] for x in matched_items], [x[2] for x in matched_items]
@@ -265,13 +310,6 @@ def run_once(
                 try: ext_b = panel.get_stock_brief(ts_r, daily_limit=5, include_news=("news" in a_secs), compact=True, sections=sorted(a_secs | {"quote"}))
                 except (ArenaError, TypeError): ext_b = stock_briefs_map.get(ts_r) or {}
                 if ex_d := extract_wake_attach_extras(ext_b, a_secs): attach_extras[ts_r] = ex_d
-        focus_quotes = []
-        if any_fixed:
-            for fc in collect_wake_focus_codes(storage, aid, positions):
-                fq = (_get_stock(fc).get("quote") or {}) if isinstance(_get_stock(fc).get("quote"), dict) else {}
-                if fq.get("last") not in (None, ""):
-                    cp = fq.get("change_pct"); focus_quotes.append(f"{fc}:{fq.get('last')}({f'{float(cp):+.2f}%' if isinstance(cp, (int, float)) else '-'})")
-
         bs_sid = str((seat.get("bound_session") or {}).get("session_id") or "").strip() if isinstance(seat.get("bound_session"), dict) else ""
         r_tag = "EVENING_DEBRIEF" if "pulse_2115" in m_rids else "LIVE_ARENA"
         skill_note, skill_reloaded = prepare_seat_skill_before_wake(storage, seat, trade_date=trade_date)
@@ -279,16 +317,29 @@ def run_once(
         preview_seat = copy.deepcopy(seat)
         if tick_costs_ap: preview_seat["ap_used_today"] = int(preview_seat.get("ap_used_today") or 0) + 1
         mkt_ov, sec_ov = _get_market(), (_get_sector() if any_fixed else None)
-        wake_id = f"wk_{int(now_dt.timestamp() * 1000)}_{m_rids[0] or 'hit'}"
+        primary_rid = "pulse_0931" if "pulse_0931" in m_rids else (m_rids[0] or "hit")
+        wake_id = f"wk_{int(now_dt.timestamp() * 1000)}_{primary_rid}"
         claimed_note = None if has_active_replay_campaign(storage, seat) else claim_pending_note(storage, aid, wake_id, now_dt)
+        morning_ctx = build_morning_wake_context(
+            storage, panel, seat=preview_seat, rule_ids=m_rids, positions=positions,
+            now_dt=now_dt, cli_base=build_arena_cli_cmd(preview_seat), shared_cache=morning_shared_cache,
+        ) if (pulse_mode == "v2" and any_fixed) else None
+        focus_quotes = []
+        if any_fixed and not (morning_ctx and morning_ctx.get("suppress_focus_quotes")):
+            for fc in collect_wake_focus_codes(storage, aid, positions):
+                fq = (_get_stock(fc).get("quote") or {}) if isinstance(_get_stock(fc).get("quote"), dict) else {}
+                if fq.get("last") not in (None, ""):
+                    cp = fq.get("change_pct"); focus_quotes.append(f"{fc}:{fq.get('last')}({f'{float(cp):+.2f}%' if isinstance(cp, (int, float)) else '-'})")
         packet = build_tiered_wake_packet(
             seat=preview_seat, rules=m_rules, summaries=m_sums, target_snapshots=m_snaps,
             market_overview=mkt_ov, sector_doc=sec_ov, acct_detail=acct_detail, now_dt=now_dt,
             stock_briefs=stock_briefs_map, focus_quotes=focus_quotes, attach_quotes=list(dict.fromkeys(attach_quotes)),
             attach_extras=attach_extras, prev_market_snap=wstate.get("last_market_snap") or {},
             route_already_loaded=route_loaded, is_tier_a=any_fixed, max_tokens=WAKE_TOKEN_BUDGET,
-            skill_sync_note=skill_note, wake_id=wake_id, pending_note=claimed_note,
+            skill_sync_note=skill_note, wake_id=wake_id, pending_note=claimed_note, morning_context=morning_ctx,
         )
+        if primary_rid == "pulse_0931" and packet.get("rule_id") != "pulse_0931":
+            packet["rule_id"] = "pulse_0931"
         packet["ap_exempt"] = not tick_costs_ap
         delivery = deliver_wake(seat, packet, storage=storage, allow_cli_transport=allow_cli_transport, http_post=http_post, bound_deliver_fn=bound_deliver_fn)
         if delivery.get("busy"): continue
@@ -301,33 +352,37 @@ def run_once(
             storage.mutate_seat(aid, _mark_lost)
             hits.append({"agent_id": aid, "wake_id": packet["id"], "rule_id": packet["rule_id"], "rule_ids": m_rids, "ap_exempt": True, "summary": packet["summary"], "delivery": delivery})
             continue
+        delivered_ok = bool(delivery.get("delivered"))
+        if delivery.get("transport") != "inbox_only":
+            rec = redact_tokens({"ts": now_dt.strftime("%Y-%m-%d %H:%M:%S"), "rule_id": m_rids[0], "transport": delivery.get("transport"), "delivered": delivered_ok, "session_id": delivery.get("session_id") or "", "reason": delivery.get("reason") or ""})
+            storage.mutate_seat(aid, lambda s, r=rec: s.__setitem__("last_wake_delivery", r))
+        if delivered_ok or delivery.get("transport") == "inbox_only" or bool(delivery.get("degraded")):
+            append_inbox_with_pulse_coalesce(storage, aid, packet, coalesce_slot=(delivery.get("transport") == "inbox_only"), slot_ids=FIXED_PULSE_ID_SET)
+        if not delivered_ok:
+            hits.append({"agent_id": aid, "wake_id": packet["id"], "rule_id": packet["rule_id"], "rule_ids": m_rids, "coalesced_count": len(m_rids), "ap_exempt": not tick_costs_ap, "summary": packet["summary"], "delivery": delivery})
+            continue
         if tick_costs_ap: seat = _consume_ap(storage, aid, trade_date)
-        append_inbox_with_pulse_coalesce(storage, aid, packet, coalesce_slot=(delivery.get("transport") == "inbox_only"), slot_ids=FIXED_PULSE_ID_SET)
         storage.append_event(
             agent_id=aid, sim_uid=seat["sim_uid"], mode="live_paper", session_epoch=int(seat.get("session_epoch") or 0),
             event_type="WAKE_HIT", trade_date=trade_date, sim_time=now_dt.strftime("%H:%M:%S"),
             payload={"wake_id": packet["id"], "rule_id": packet["rule_id"], "rule_ids": m_rids, "coalesced_count": len(m_rids), "rule_type": packet["rule_type"], "ts_code": packet["ts_code"], "sector_code": packet["sector_code"], "summary": packet["summary"], "token_estimate": packet["token_estimate"], "ap_remaining": packet["ap"]["remaining"], "ap_exempt": not tick_costs_ap},
         )
-        if delivery.get("transport") != "inbox_only":
-            rec = redact_tokens({"ts": now_dt.strftime("%Y-%m-%d %H:%M:%S"), "rule_id": m_rids[0], "transport": delivery.get("transport"), "delivered": bool(delivery.get("delivered")), "session_id": delivery.get("session_id") or "", "reason": delivery.get("reason") or ""})
-            storage.mutate_seat(aid, lambda s, r=rec: s.__setitem__("last_wake_delivery", r))
         fired_now = {(f"corp_{r.get('rule_id')}" if sn.get("corporate_action_suspected") else str(r.get("rule_id") or "")): now_dt.isoformat() for r, _, sn, *_ in matched_items}
         if any(sn.get("corporate_action_suspected") for _, _, sn, *_ in matched_items): packet["corporate_action_suspected"] = True
         in_push, ml_now = dict(packet.get("inline_pushed") or {}), ((mkt_ov or {}).get("latest") if isinstance(mkt_ov, dict) else {})
-        mkt_snap, delivered_ok = {"emotion_score": ml_now.get("emotion_score"), "breadth": ml_now.get("breadth") or {}}, bool(delivery.get("delivered"))
-        if delivered_ok and isinstance(claimed_note, dict) and claimed_note.get("note_id"):
+        mkt_snap = {"emotion_score": ml_now.get("emotion_score"), "breadth": ml_now.get("breadth") or {}}
+        if isinstance(claimed_note, dict) and claimed_note.get("note_id"):
             ack_pending_note(storage, aid, note_id=str(claimed_note["note_id"]), wake_id=packet["id"], now_dt=now_dt)
         eff_sid = str(delivery.get("session_id") or bs_sid)
-        def _upd_ws(st: dict[str, Any], fp=fired_now, ip=in_push, sid=eff_sid, rt=r_tag, ms=mkt_snap, ok=delivered_ok) -> None:
+        def _upd_ws(st: dict[str, Any], fp=fired_now, ip=in_push, sid=eff_sid, rt=r_tag, ms=mkt_snap) -> None:
             st["fired"].update(fp)
             cur_ip = st.setdefault("inline_pushed", {})
             for kc, secs in ip.items(): cur_ip[kc] = sorted(set(cur_ip.get(kc, []) + list(secs)))
             st["last_market_snap"] = ms
-            if ok:
-                if sid:
-                    cur_lr = st.setdefault("loaded_routes_for_session", {})
-                    cur_lr[sid] = sorted(set(cur_lr.get(sid, []) + [rt]))
-                st["skill_synced_notice"] = ""
+            if sid:
+                cur_lr = st.setdefault("loaded_routes_for_session", {})
+                cur_lr[sid] = sorted(set(cur_lr.get(sid, []) + [rt]))
+            st["skill_synced_notice"] = ""
         update_wake_state_atomic(storage, aid, trade_date, _upd_ws)
         if one_shot_ids := {str(r.get("rule_id") or "") for r in m_rules if r.get("one_shot") and str(r.get("rule_id") or "") not in FIXED_PULSE_ID_SET}:
             saved_rules = list(storage.load_wake_rules(aid).get("rules") or [])
