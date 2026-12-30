@@ -220,9 +220,9 @@ test('skeleton_calc v2: continuous dual-rail TREND_MA (>=2.2x period ratio, 4-qu
   if (skSpiked.regime === 'BOX_RANGE') assert.ok(skSpiked.envelope.startIdx > spikedBox.length - 14 || skSpiked.envelope.upperPrice >= 18.20);
 
   const boll = calcSkeleton(makeBollBandSeries(110), { code: '600036.SH' });
-  assert.equal(boll.regime, 'BOLL_BAND');
-  assert.equal(boll.envelope?.kind, 'boll');
-  assertCleanEnvelope(boll, false);
+  assert.equal(boll.regime, 'NOISY', 'retired BOLL_BAND catch-all must fall back honestly to NOISY');
+  assert.equal(boll.envelope, null);
+  assert.ok(boll.candidates.every((c) => c.key !== 'boll20' && c.regime !== 'BOLL_BAND'));
 
   const upCh = calcSkeleton(makeLogChannelSeries(130, 0.0038), { code: '600519.SH' });
   assert.equal(upCh.regime, 'SLOPE_CHANNEL');
@@ -519,7 +519,7 @@ test('store, ind_panel, skeleton_render (callout collision + 3-way dodge + minim
   assert.equal(dc.hasCandle('000001.SH', 'd', { limit: 320, includeMf: false, includeChipsMeta: false }), true, 'market index neighbor prefetch hits main 320 non-chips key');
 });
 
-test('skeleton_calc v2: last-bar envelope matches dynamicLine and hardBrk bypasses SLOPE_CHANNEL/BOLL_BAND in 1 bar', () => {
+test('skeleton_calc v2: last-bar envelope matches dynamicLine, hardBrk bypasses SLOPE_CHANNEL in 1 bar, and BOLL_BAND is evicted', () => {
   const box = calcSkeleton(makeBoxSeries(120), { code: '601398.SH' });
   assert.equal(box.regime, 'BOX_RANGE');
   assert.equal(box.envelope.midPrice, box.dynamicLine[box.dynamicLine.length - 1]);
@@ -533,13 +533,15 @@ test('skeleton_calc v2: last-bar envelope matches dynamicLine and hardBrk bypass
   const chAfter = calcSkeleton(chBars, { code: '002594.SZ' });
   assert.notEqual(chAfter.regime, 'SLOPE_CHANNEL');
 
-  const blBars = makeBollBandSeries(110);
-  const blBase = calcSkeleton(blBars, { code: '600036.SH' });
-  assert.equal(blBase.regime, 'BOLL_BAND');
-  const blBrk = blBase.envelope.upperPrice * 1.25;
-  blBars.push(mkBar(blBars.length, blBrk * 0.99, blBrk * 1.01, blBrk * 0.98, blBrk));
-  const blAfter = calcSkeleton(blBars, { code: '600036.SH' });
-  assert.notEqual(blAfter.regime, 'BOLL_BAND');
+  const brokenBox = makeBoxSeries(90);
+  for (let k = 0; k < 25; k += 1) {
+    const idx = brokenBox.length, c = 12.2 + ((k % 2 === 0 ? 1 : -1) * (0.45 + (k % 4) * 0.22));
+    brokenBox.push(mkBar(idx, c - 0.1, c + 0.55, c - 0.55, c));
+  }
+  const skBroken = calcSkeleton(brokenBox, { code: '000002.SZ' });
+  assert.equal(skBroken.regime, 'NOISY');
+  assert.equal(skBroken.envelope, null);
+  assert.ok(skBroken.candidates.every((c) => c.key !== 'boll20' && c.regime !== 'BOLL_BAND'));
 });
 
 test('Package S2: NECK isolated-wick damping (zero lookahead on k>t-2, double-needle kept), 1-day false-breakout exemption, 2-day true break & dual-zone buffer', () => {

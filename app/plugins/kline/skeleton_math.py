@@ -33,7 +33,6 @@ FAST_COLINEAR_PAIRS: Tuple[Tuple[str, str, float], ...] = ()
 
 REGIME_CN: Dict[str, str] = {
     "TREND_MA": "趋势双轨",
-    "BOLL_BAND": "布林包络",
     "SLOPE_CHANNEL": "斜率通道",
     "BOX_RANGE": "水平箱体",
     "NOISY": "股性散乱",
@@ -52,7 +51,6 @@ PAIR_STATE_CN: Dict[str, str] = {
 
 FAMILY_CN: Dict[str, str] = {
     "MA": "经典均线",
-    "BOLL": "布林波动",
     "CHANNEL": "平行通道",
     "BOX": "箱体震荡",
     "NONE": "无显著骨架",
@@ -500,8 +498,6 @@ def format_skeleton_verdict(
         return f"识别为水平箱体骨性（契合 {f_sc_int}/100，箱宽 {fmt_px(envelope['widthPct'], 1)}%）：箱底 {fmt_px(envelope['lowerPrice'], dec)} 看承接低吸、箱顶 {fmt_px(envelope['upperPrice'], dec)} 防受阻，失守 {fmt_px(levels['defensePrice'], dec)} 防破箱。"
     if cur_reg == "SLOPE_CHANNEL" and envelope is not None:
         return f"沿{cur_lbl}平行往返（契合 {f_sc_int}/100，R²={fmt_px(envelope['r2'], 2)}）：上轨 {fmt_px(envelope['upperPrice'], dec)} 防回落，下轨 {fmt_px(envelope['lowerPrice'], dec)} 看承接。"
-    if cur_reg == "BOLL_BAND" and envelope is not None:
-        return f"受布林波动带主导（契合 {f_sc_int}/100，带宽 {fmt_px(envelope['widthPct'], 1)}%）：中轨 {fmt_px(envelope['midPrice'], dec)} 定强弱，上下轨（{fmt_px(envelope['upperPrice'], dec)}/{fmt_px(envelope['lowerPrice'], dec)}）高抛低吸。"
     if fast_line is not None and slow_line is not None:
         fl, fp_s = fast_line["label"], fmt_px(fast_line["price"], dec)
         sl, sp_s = slow_line["label"], fmt_px(slow_line["price"], dec)

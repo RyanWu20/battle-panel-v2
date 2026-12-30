@@ -86,14 +86,6 @@ def analyze_skeleton_bars(
         "ma30": _calc_ma(cs, 30), "ma60": _calc_ma(cs, 60), "ma120": _calc_ma(cs, 120), "ma250": _calc_ma(cs, 250),
     }
 
-    m20 = smap["ma20"]
-    boll_up: List[Optional[float]] = [None] * n
-    boll_dn: List[Optional[float]] = [None] * n
-    for i in range(19, n):
-        mu = float(m20[i])  # type: ignore[arg-type]
-        sd = math.sqrt(sum((cs[j] - mu) ** 2 for j in range(i - 19, i + 1)) / 20.0)
-        boll_up[i], boll_dn[i] = mu + 2.0 * sd, mu - 2.0 * sd
-
     K = CONFIRM_BARS
     ma_events: Dict[str, List[Tuple[int, int, str, float, float, float]]] = {}
     cross_pref: Dict[str, List[int]] = {}
@@ -136,23 +128,6 @@ def analyze_skeleton_bars(
                     evs.append((u, oc, "res", hs[u], lu_v, dr / au))
                     last_u = u
         ma_events[key] = evs
-
-    boll_evs: List[Tuple[int, int, str, float, float]] = []
-    l_bu = -99
-    for u in range(22, n - K):
-        if locked[u]:
-            continue
-        au = atr[u]
-        if u - l_bu >= TOUCH_COOLDOWN and boll_up[u] is not None and boll_up[u + K] is not None:
-            bu_v, bd_v = float(boll_up[u]), float(boll_dn[u])  # type: ignore[arg-type]
-            if ls[u] <= bd_v + 0.35 * au:
-                rb, bk = max(hs[j] - ls[u] for j in range(u + 1, u + K + 1)), min(cs[j] - float(boll_dn[j]) for j in range(u + 1, u + K + 1))  # type: ignore[arg-type]
-                boll_evs.append((u, 1 if (rb >= 0.85 * au and bk >= -0.65 * au) else (-1 if bk < -0.75 * au else 0), "sup", ls[u], bd_v))
-                l_bu = u
-            elif hs[u] >= bu_v - 0.35 * au:
-                dp_v, bk = max(hs[u] - ls[j] for j in range(u + 1, u + K + 1)), max(cs[j] - float(boll_up[j]) for j in range(u + 1, u + K + 1))  # type: ignore[arg-type]
-                boll_evs.append((u, 1 if (dp_v >= 0.85 * au and bk <= 0.65 * au) else (-1 if bk > 0.75 * au else 0), "res", hs[u], bu_v))
-                l_bu = u
 
     t = last_i = n - 1
     last_c, last_atr = cs[t], atr[t]
@@ -241,18 +216,6 @@ def analyze_skeleton_bars(
         if chan_fit is not None:
             mp, ch_sc, cwins, ctot = chan_fit["bMid"], chan_fit["rawScore"], chan_fit["winCnt"], chan_fit["tests"]
             env_rows.append({"key": "channel", "label": "上升通道" if chan_fit["slope"] >= 0 else "下降通道", "family": "CHANNEL", "familyCn": FAMILY_CN["CHANNEL"], "effPeriod": chan_fit["span"], "regime": "SLOPE_CHANNEL", "role": "rail", "score": _round_n(ch_sc, 1), "rawScore": ch_sc, "wins": cwins, "tests": ctot, "winRatePct": _round_n((cwins / ctot) * 100.0, 1) if ctot else 0.0, "whipRatePct": _round_n((chan_fit["mflips"] / max(1, chan_fit["span"])) * 100.0, 1), "price": _round_n(mp, dec), "distPct": _round_n(((cs[t] - mp) / mp) * 100.0, 2)})
-
-        if boll_up[t] is not None and m20[t] is not None:
-            boll_brk = t >= 1 and boll_up[t - 1] is not None and boll_dn[t - 1] is not None and (cs[t] > float(boll_up[t - 1]) + 1.15 * atr[t - 1] or cs[t] < float(boll_dn[t - 1]) - 1.15 * atr[t - 1])  # type: ignore[arg-type]
-            b_lo_idx = max(19, w0)
-            blevs = [e for e in boll_evs if b_lo_idx <= e[0] <= t - K]
-            bltot, blwins, blfails = len(blevs), sum(1 for e in blevs if e[1] == 1), sum(1 for e in blevs if e[1] == -1)
-            bsup, bres = sum(1 for e in blevs if e[1] == 1 and e[2] == "sup"), sum(1 for e in blevs if e[1] == 1 and e[2] == "res")
-            m20_whip = (cross_pref["ma20"][t + 1] - cross_pref["ma20"][w0 + 1]) / max(1, W)
-            bl_sc = max(0.0, min(97.0, ((blwins + 1.6 * 0.35) / (bltot + 1.6)) * 50.0 + min(1.0, blwins / 3.2) * 18.0 + min(8.0, m20_whip * 45.0) - blfails * 5.0)) if (not boll_brk and bltot >= 3 and bsup >= 1 and bres >= 1 and er30 <= 0.34) else 0.0
-            if bl_sc > 0:
-                mv = float(m20[t])  # type: ignore[arg-type]
-                env_rows.append({"key": "boll20", "label": "BOLL布林带", "family": "BOLL", "familyCn": FAMILY_CN["BOLL"], "effPeriod": 20, "regime": "BOLL_BAND", "role": "rail", "score": _round_n(bl_sc, 1), "rawScore": bl_sc, "wins": blwins, "tests": bltot, "winRatePct": _round_n((blwins / bltot) * 100.0, 1), "whipRatePct": _round_n(m20_whip * 100.0, 1), "price": _round_n(mv, dec), "distPct": _round_n(((cs[t] - mv) / mv) * 100.0, 2)})
 
     env_rows.sort(key=lambda r: -r["rawScore"])
 
@@ -358,18 +321,6 @@ def analyze_skeleton_bars(
         uw_px = uw_c if (chan_fit["upWickOff"] >= 0.35 * last_atr and (uw_c - up_px_c) >= 0.35 * last_atr - 1e-9) else None
         lw_px = lw_c if (chan_fit["dnWickOff"] >= 0.35 * last_atr and (dn_px_c - lw_c) >= 0.35 * last_atr - 1e-9) else None
         envelope = {"kind": "channel", "startIdx": bars[c0]["raw_idx"], "endIdx": bars[last_i]["raw_idx"], "upper": map_raw(up_a), "mid": md_m, "lower": map_raw(dn_a), "upperPrice": up_a[last_i], "midPrice": md_a[last_i], "lowerPrice": dn_a[last_i], "upperWickPrice": uw_px, "lowerWickPrice": lw_px, "widthPct": _round_n(chan_fit["widthPct"] * 100.0, 2), "slopePctPerBar": _round_n(chan_fit["slopePct"] * 100.0, 3), "r2": _round_n(chan_fit["r2"], 3)}
-    elif cur_reg == "BOLL_BAND" and boll_up[last_i] is not None and m20[last_i] is not None:
-        pair_state = "RANGE_OSC"
-        b0 = max(19, last_i - lb)
-        bu_l, md_l, bd_l = float(boll_up[last_i]), float(m20[last_i]), float(boll_dn[last_i])  # type: ignore[arg-type]
-        pv3 = m20[max(0, last_i - 3)]
-        direction = "bull" if (last_c >= md_l and (pv3 is None or md_l >= float(pv3) * 0.998)) else ("bear" if last_c < md_l else "neutral")
-        up_m = map_raw([_round_n(float(boll_up[k]), dec) if (k >= b0 and boll_up[k] is not None) else None for k in range(n)])
-        md_m = map_raw([_round_n(float(m20[k]), dec) if (k >= b0 and m20[k] is not None) else None for k in range(n)])
-        dn_m = map_raw([_round_n(float(boll_dn[k]), dec) if (k >= b0 and boll_dn[k] is not None) else None for k in range(n)])
-        dyn_raw = list(md_m)
-        bias_pct = ((last_c - md_l) / md_l) * 100.0 if md_l > 0 else 0.0
-        envelope = {"kind": "boll", "startIdx": bars[b0]["raw_idx"], "endIdx": bars[last_i]["raw_idx"], "upper": up_m, "mid": md_m, "lower": dn_m, "upperPrice": _round_n(bu_l, dec), "midPrice": _round_n(md_l, dec), "lowerPrice": _round_n(bd_l, dec), "upperWickPrice": None, "lowerWickPrice": None, "widthPct": _round_n(((bu_l - bd_l) / max(1e-6, md_l)) * 100.0, 2), "slopePctPerBar": 0.0, "r2": 0.0}
 
     win_lo, win_hi = max(0, last_i - lb), last_i - K
     raw_anc: List[Tuple[int, str, float, float, str, str]] = []
@@ -392,19 +343,14 @@ def analyze_skeleton_bars(
         e_wins = chan_fit["wins"]
         win_total = len(e_wins)
         raw_anc = [(e[0], e[2], e[3], e[4], "rail", cur_key) for e in _SM.select_balanced_rail_wins(e_wins, 5)]
-    elif cur_reg == "BOLL_BAND":
-        b_lo_idx = max(19, last_i - lb)
-        e_wins = [e for e in boll_evs if b_lo_idx <= e[0] <= win_hi and e[1] == 1]
-        win_total = len(e_wins)
-        raw_anc = [(e[0], e[2], e[3], e[4], "rail", cur_key) for e in _SM.select_balanced_rail_wins(e_wins, 5)]
 
     anchors = _SM.build_anchors(raw_anc, bars, hs, ls, last_i, cur_reg, dec)
     levels: Optional[Dict[str, Any]] = None
-    if cur_reg in ("BOX_RANGE", "SLOPE_CHANNEL", "BOLL_BAND") and envelope is not None:
+    if cur_reg in ("BOX_RANGE", "SLOPE_CHANNEL") and envelope is not None:
         up_p, md_p, dn_p = envelope["upperPrice"], envelope["midPrice"], envelope["lowerPrice"]
         def_p = _round_n((dn_p - 0.55 * last_atr) if direction != "bear" else (up_p + 0.55 * last_atr), dec)
-        tu = "箱顶" if cur_reg == "BOX_RANGE" else ("通道上轨" if cur_reg == "SLOPE_CHANNEL" else "布林上轨")
-        td = "箱底" if cur_reg == "BOX_RANGE" else ("通道下轨" if cur_reg == "SLOPE_CHANNEL" else "布林下轨")
+        tu = "箱顶" if cur_reg == "BOX_RANGE" else "通道上轨"
+        td = "箱底" if cur_reg == "BOX_RANGE" else "通道下轨"
         levels = {"primaryPrice": md_p, "primaryLabel": cur_lbl, "distPct": _round_n(((last_c - md_p) / md_p) * 100.0, 2) if md_p else 0.0, "fastPrice": None, "fastLabel": "", "slowPrice": None, "slowLabel": "", "upperPrice": up_p, "upperLabel": tu, "lowerPrice": dn_p, "lowerLabel": td, "defensePrice": def_p, "defenseLabel": "破轨防守" if direction != "bear" else "反抽止损"}
     elif cur_reg == "TREND_MA" and fast_line_obj is not None and slow_line_obj is not None:
         fp_v, sp_v = fast_line_obj["price"], slow_line_obj["price"]

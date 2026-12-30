@@ -267,8 +267,12 @@ def test_python_and_js_golden_vector_exact_parity() -> None:
     assert wb_doc["regime"] == "BOX_RANGE"
     assert wb_doc["envelope"]["upperWickPrice"] is not None and wb_doc["envelope"]["upperWickPrice"] > wb_doc["envelope"]["upperPrice"]
     assert wb_doc["envelope"]["lowerWickPrice"] is not None and wb_doc["envelope"]["lowerWickPrice"] < wb_doc["envelope"]["lowerPrice"]
+    assert py_out["boll_600036"]["regime"] == "NOISY", "retired BOLL_BAND catch-all must fall back honestly to NOISY"
+    assert py_out["boll_600036"]["envelope"] is None
 
     for name, doc in py_out.items():
+        assert doc["regime"] in {"TREND_MA", "BOX_RANGE", "SLOPE_CHANNEL", "NOISY", "INSUFFICIENT"}
+        assert all(c["key"] != "boll20" and c["regime"] != "BOLL_BAND" for c in doc["candidates"])
         if doc["regime"] == "TREND_MA":
             fl, sl = doc["fastLine"], doc["slowLine"]
             assert fl is not None and sl is not None, f"{name} TREND_MA must output both fastLine and slowLine"
@@ -278,7 +282,7 @@ def test_python_and_js_golden_vector_exact_parity() -> None:
             assert {fl["key"], sl["key"]} != {"ma20", "ma30"}, f"{name} tangled MA20+MA30"
             assert doc["dynamicLine"] == sl["values"], f"{name} dynamicLine must continuously equal slowLine.values"
             assert len(doc["anchors"]) <= 5
-        elif doc["regime"] in {"BOX_RANGE", "SLOPE_CHANNEL", "BOLL_BAND"}:
+        elif doc["regime"] in {"BOX_RANGE", "SLOPE_CHANNEL"}:
             env = doc["envelope"]
             assert env is not None, f"{name} {doc['regime']} must output envelope"
             for ac in doc["anchors"]:
@@ -286,9 +290,8 @@ def test_python_and_js_golden_vector_exact_parity() -> None:
                 assert env["startIdx"] <= ai <= env["endIdx"] - 3, f"{name} anchor {ac} fell outside drawn envelope span"
                 rail_px = env["upper"][ai] if ac["kind"] == "res" else env["lower"][ai]
                 assert ac["linePrice"] == rail_px, f"{name} floating anchor {ac['linePrice']} != drawn rail {rail_px}"
-            if doc["regime"] in {"BOX_RANGE", "SLOPE_CHANNEL"}:
-                assert doc["stats"]["winCount"] >= 4, f"{name} box/channel requires >=4 (2+2) swing wins"
-                assert {a["kind"] for a in doc["anchors"]} == {"sup", "res"}, f"{name} box/channel anchors must cover both rails"
+            assert doc["stats"]["winCount"] >= 4, f"{name} box/channel requires >=4 (2+2) swing wins"
+            assert {a["kind"] for a in doc["anchors"]} == {"sup", "res"}, f"{name} box/channel anchors must cover both rails"
 
     # Single blow-off spike inside box must NOT be quantile-clipped into a fake lower-ceiling BOX_RANGE
     spiked_box = [dict(b) for b in next(c["bars"] for c in cases if c["name"] == "box_601398")]
@@ -371,6 +374,8 @@ process.stdout.write(JSON.stringify(out));
         nm = c["name"]
         doc = py_out[nm]
         assert doc == js_out[nm], f"真股 {nm} Python/JS 输出不一致"
+        assert doc["regime"] in {"TREND_MA", "BOX_RANGE", "SLOPE_CHANNEL", "NOISY", "INSUFFICIENT"}
+        assert all(cand["key"] != "boll20" and cand["regime"] != "BOLL_BAND" for cand in doc["candidates"])
         if doc["regime"] == "TREND_MA":
             trend_cnt += 1
             fl, sl = doc["fastLine"], doc["slowLine"]
@@ -383,7 +388,7 @@ process.stdout.write(JSON.stringify(out));
             assert {fl["key"], sl["key"]} != {"ma20", "ma30"}, f"{nm} 出现 MA20+MA30 粘连"
             assert "segments" not in doc, f"{nm} 不应残留分段跳崖 segments 字段"
             assert len(doc["anchors"]) <= 5
-        elif doc["regime"] in {"BOX_RANGE", "SLOPE_CHANNEL", "BOLL_BAND"}:
+        elif doc["regime"] in {"BOX_RANGE", "SLOPE_CHANNEL"}:
             env = doc["envelope"]
             assert env is not None, f"{nm} {doc['regime']} 缺少 envelope"
             for ac in doc["anchors"]:
@@ -391,18 +396,17 @@ process.stdout.write(JSON.stringify(out));
                 assert env["startIdx"] <= ai <= env["endIdx"] - 3, f"{nm} 触点锚点越出当前绘制区间: {ac['t']} ({ai} not in [{env['startIdx']}, {env['endIdx'] - 3}])"
                 rail_px = env["upper"][ai] if ac["kind"] == "res" else env["lower"][ai]
                 assert ac["linePrice"] == rail_px, f"{nm} 出现悬空触点圆环: linePrice={ac['linePrice']} != rail={rail_px}"
-            if doc["regime"] in {"BOX_RANGE", "SLOPE_CHANNEL"}:
-                assert doc["stats"]["winCount"] >= 4, f"{nm} {doc['regime']} 必须满足 >=4 次 (2顶+2底) 实证波段触点"
-                assert {a["kind"] for a in doc["anchors"]} == {"sup", "res"}, f"{nm} {doc['regime']} 锚点必须同时覆盖上下双轨"
-                atr_px = c["bars"][env["endIdx"]]["close"] * (doc["stats"]["atrPct"] / 100.0)
-                consec_hi = consec_lo = 0
-                for k in range(env["startIdx"], env["endIdx"]):
-                    bk = c["bars"][k]
-                    assert bk["close"] <= env["upper"][k] + max(1.25 * atr_px, env["upper"][k] * 0.048), f"{nm} K线收盘削顶越界 k={k}"
-                    assert bk["close"] >= env["lower"][k] - max(1.25 * atr_px, env["lower"][k] * 0.048), f"{nm} K线收盘砍底越界 k={k}"
-                    consec_hi = (consec_hi + 1) if bk["close"] > env["upper"][k] + 0.30 * atr_px else 0
-                    consec_lo = (consec_lo + 1) if bk["close"] < env["lower"][k] - 0.30 * atr_px else 0
-                    assert consec_hi < 2 and consec_lo < 2, f"{nm} 连续2日收盘真破位未失效 k={k}"
+            assert doc["stats"]["winCount"] >= 4, f"{nm} {doc['regime']} 必须满足 >=4 次 (2顶+2底) 实证波段触点"
+            assert {a["kind"] for a in doc["anchors"]} == {"sup", "res"}, f"{nm} {doc['regime']} 锚点必须同时覆盖上下双轨"
+            atr_px = c["bars"][env["endIdx"]]["close"] * (doc["stats"]["atrPct"] / 100.0)
+            consec_hi = consec_lo = 0
+            for k in range(env["startIdx"], env["endIdx"]):
+                bk = c["bars"][k]
+                assert bk["close"] <= env["upper"][k] + max(1.25 * atr_px, env["upper"][k] * 0.048), f"{nm} K线收盘削顶越界 k={k}"
+                assert bk["close"] >= env["lower"][k] - max(1.25 * atr_px, env["lower"][k] * 0.048), f"{nm} K线收盘砍底越界 k={k}"
+                consec_hi = (consec_hi + 1) if bk["close"] > env["upper"][k] + 0.30 * atr_px else 0
+                consec_lo = (consec_lo + 1) if bk["close"] < env["lower"][k] - 0.30 * atr_px else 0
+                assert consec_hi < 2 and consec_lo < 2, f"{nm} 连续2日收盘真破位未失效 k={k}"
     assert trend_cnt >= 30
     assert "ma10" in fast_seen and "ma250" in slow_seen, f"220只真股中应覆盖 MA10 与 MA250 胜出样本: fast={fast_seen}, slow={slow_seen}"
 
@@ -523,7 +527,7 @@ def test_skeleton_last_bar_envelope_consistency_and_hard_brk_bypass() -> None:
         assert doc["envelope"] is not None
         assert doc["envelope"]["midPrice"] == doc["dynamicLine"][-1], f"{name} last-bar envelope/dynamicLine drift"
 
-    # 2. hard_brk 1-bar bypass fires on sharp breakout from SLOPE_CHANNEL and BOLL_BAND
+    # 2. hard_brk 1-bar bypass fires on sharp breakout from SLOPE_CHANNEL, and BOLL_BAND is completely evicted
     chan_bars = list(ds["bear_chan_002594"]["bars"])
     ch_base = K_SK.analyze_skeleton_bars(chan_bars, code="002594.SZ")
     assert ch_base["regime"] == "SLOPE_CHANNEL"
@@ -534,8 +538,6 @@ def test_skeleton_last_bar_envelope_consistency_and_hard_brk_bypass() -> None:
 
     boll_bars = list(ds["boll_600036"]["bars"])
     bl_base = K_SK.analyze_skeleton_bars(boll_bars, code="600036.SH")
-    assert bl_base["regime"] == "BOLL_BAND"
-    bl_brk = bl_base["envelope"]["upperPrice"] * 1.25
-    boll_bars.append(_mk_bar(len(boll_bars), bl_brk * 0.99, bl_brk * 1.01, bl_brk * 0.98, bl_brk))
-    bl_after = K_SK.analyze_skeleton_bars(boll_bars, code="600036.SH")
-    assert bl_after["regime"] != "BOLL_BAND", f"BOLL_BAND failed 1-bar hard_brk bypass: {bl_after['regime']}"
+    assert bl_base["regime"] == "NOISY"
+    assert bl_base["envelope"] is None
+    assert "BOLL_BAND" not in K_SK.REGIME_CN and "BOLL" not in K_SK.FAMILY_CN

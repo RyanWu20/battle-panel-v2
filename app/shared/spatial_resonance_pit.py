@@ -376,7 +376,7 @@ def classify_spatial_resonance(
     if direction == "bear" or p_state in ("BEAR_SUPPRESS", "BEAR_REBOUND") or ma_bear:
         g4_reason = "bear_suppress"
     else:
-        if reg in ("BOX_RANGE", "SLOPE_CHANNEL", "BOLL_BAND") and env is not None:
+        if reg in ("BOX_RANGE", "SLOPE_CHANNEL") and env is not None:
             lo_n, up_n = float(env["lowerPrice"]), float(env["upperPrice"])
             lo_out = float(env["lowerWickPrice"]) if env.get("lowerWickPrice") is not None else (lo_n - 0.25 * atr_t)
             up_out = float(env["upperWickPrice"]) if env.get("upperWickPrice") is not None else (up_n + 0.25 * atr_t)
@@ -421,13 +421,12 @@ def classify_spatial_resonance(
         (reg == "TREND_MA" and p_state in ("BULL_RESONANCE", "BULL_PULLBACK") and fl is not None and sl is not None)
         or (reg == "BOX_RANGE" and env is not None)
         or (reg == "SLOPE_CHANNEL" and env is not None and float(env.get("slopePctPerBar") or 0.0) >= 0.0)
-        or (reg == "BOLL_BAND" and env is not None and direction != "bear")
     )
 
-    hit_box_lower = hit_chan_lower = hit_boll_lower = hit_ma_fast = hit_ma_slow = False
+    hit_box_lower = hit_chan_lower = hit_ma_fast = hit_ma_slow = False
     lower_rail = lower_outer = None
 
-    if valid_skel and reg in ("BOX_RANGE", "SLOPE_CHANNEL", "BOLL_BAND") and env is not None:
+    if valid_skel and reg in ("BOX_RANGE", "SLOPE_CHANNEL") and env is not None:
         lo_n = float(env["lowerPrice"])
         lo_out = float(env["lowerWickPrice"]) if env.get("lowerWickPrice") is not None else (lo_n - 0.25 * atr_t)
         hi_sup = lo_n + 0.55 * atr_t
@@ -436,10 +435,8 @@ def classify_spatial_resonance(
         )
         if reg == "BOX_RANGE":
             hit_box_lower = in_band
-        elif reg == "SLOPE_CHANNEL":
-            hit_chan_lower = in_band
         else:
-            hit_boll_lower = in_band
+            hit_chan_lower = in_band
         lower_rail, lower_outer = lo_n, lo_out
     elif valid_skel and reg == "TREND_MA" and fl is not None and sl is not None:
         f_px, s_px = float(fl["price"]), float(sl["price"])
@@ -462,12 +459,12 @@ def classify_spatial_resonance(
     if hit_chip and lower_rail is None and chip_peak is not None:
         lower_rail, lower_outer = chip_peak, _SM.round_n(chip_peak - 0.60 * atr_t, dec)
 
-    hit_skel_static = hit_box_lower or hit_chan_lower or hit_boll_lower or hit_ma_fast or hit_ma_slow
+    hit_skel_static = hit_box_lower or hit_chan_lower or hit_ma_fast or hit_ma_slow
     hit_chip_pure = bool(hit_chip and not hit_skel_static)
     grp = "G3" if (hit_skel_static and hit_chip) else ("G1_SINGLE" if (hit_skel_static or hit_chip) else "G2")
     return {
         "group": grp, "regime": reg, "pair_state": p_state, "direction": direction,
-        "hit_box_lower": hit_box_lower, "hit_chan_lower": hit_chan_lower, "hit_boll_lower": hit_boll_lower,
+        "hit_box_lower": hit_box_lower, "hit_chan_lower": hit_chan_lower, "hit_boll_lower": False,
         "hit_ma_fast": hit_ma_fast, "hit_ma_slow": hit_ma_slow, "hit_chip": hit_chip,
         "hit_chip_pure": hit_chip_pure, "hit_skel_static": hit_skel_static, "g4_reason": "",
         "chip_peak": chip_peak, "atr14": round(atr_t, 4), "close_t": c_t,

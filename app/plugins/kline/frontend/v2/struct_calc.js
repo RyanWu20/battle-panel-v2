@@ -257,7 +257,7 @@ export function fuseSkeletonStruct(barsLike, sk, opts) {
   if (lastValid < 12) return empty;
   const isEtf = !!o.isEtf, dec = isEtf ? 3 : 2, tick = isEtf ? 0.001 : 0.01, fmtP = (v) => (Number.isFinite(v) ? Number(v).toFixed(dec) : '');
   const atr = calcCausalAtr(bars, 14), neck = calcBarsNeckline(bars, atr), lastC = bars[lastValid].c, lastAtr = Math.max(tick * 2, atr[lastValid] || 0);
-  const tol = Math.max(tick * 2, Math.min(0.48 * lastAtr, 0.012 * lastC)), isEnv = sk.regime === 'BOX_RANGE' || sk.regime === 'SLOPE_CHANNEL' || sk.regime === 'BOLL_BAND';
+  const tol = Math.max(tick * 2, Math.min(0.48 * lastAtr, 0.012 * lastC)), isEnv = sk.regime === 'BOX_RANGE' || sk.regime === 'SLOPE_CHANNEL';
   const allowStruct = o.showStruct !== false, allowLines = allowStruct && o.showLines !== false, allowLevels = allowStruct && o.showLevels !== false;
   const rawGaps = o.showGaps === false ? [] : detectUnfilledGaps(bars, atr, { isEtf, maxGapsPerSide: 2 }).filter((g) => Math.abs(g.mid - lastC) / lastC <= 0.32);
   const rawLevels = allowLevels ? detectKeyLevels(bars, { isEtf, minBreak: 20 }) : [];
