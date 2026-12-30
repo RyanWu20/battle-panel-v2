@@ -87,7 +87,9 @@ def _load_v3_enrichment(ctx: Any, asof_hint: str, target_codes: Iterable[str], f
                         for c_code, pv in (ser.get(t_last) or {}).items():
                             peer_map[c_code] = pv
             return _crowding.build_board_v3_map(ctx, conn, ds, codes, amv_peer_map=peer_map)
-    except HTTPException:
+    except HTTPException as exc:
+        if exc.status_code == 503:
+            return {}
         raise
     except Exception:  # noqa: BLE001
         return {}

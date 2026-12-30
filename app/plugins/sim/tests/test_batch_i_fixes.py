@@ -130,6 +130,7 @@ def test_mainline_premarket_state_in_replay(monkeypatch) -> None:
     monkeypatch.setattr(ml._store, "_db_conn", lambda ctx, db: _FakeConn())
     monkeypatch.setattr(ml._store, "_sim_now", lambda ctx: dt.datetime(2026, 11, 25, 9, 15, 0))
     monkeypatch.setattr(ml._store, "_resolve_date_latest", lambda conn, d: ("20261124", None))
+    monkeypatch.setattr(ml._migration, "_resolve_pit_date_latest", lambda ctx, conn, d, owner=None: ("20261124", None))
     monkeypatch.setattr(ml._store, "_meta_map", lambda conn, lv: {})
     monkeypatch.setattr(
         ml._store,
@@ -137,6 +138,8 @@ def test_mainline_premarket_state_in_replay(monkeypatch) -> None:
         lambda conn, sql, params: [{"code": "880100.SH", "name": "AI算力", "amv": 1.2, "share": 5.0, "rank": 1}],
     )
     monkeypatch.setattr(ml._store, "_top_of_sector", lambda conn, ds, code, n: [])
+    monkeypatch.setattr(ml._store, "_window_dates", lambda conn, ds, n: [])
+    monkeypatch.setattr(ml._crowding, "build_board_v3_map", lambda *a, **kw: {})
     monkeypatch.setattr(ml._live_pct, "get_board_live_pct", lambda ctx, ds, extra_codes=None: ({}, None, {}))
 
     rows = ml._build_replay_fallback_mainline(SimpleNamespace(), level="L2")
