@@ -61,6 +61,7 @@ def _seed_isolated_ws(tmp_path: Path, monkeypatch) -> tuple[Path, Path, Path]:
         ),
         encoding="utf-8",
     )
+    real_ledger.init_clean_ledger(backup_existing_mirror=False)
     return ws, data, out
 
 

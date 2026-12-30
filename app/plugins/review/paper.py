@@ -14,7 +14,7 @@ from app.shared.plugin_kit import load_sibling_module
 
 RENDERED_DIR = core_paths.OUT_DIR / "review" / "rendered"
 
-REPORT_CSS_PATH = os.path.join(os.path.expanduser("~"), ".hanako", "skills", "report-builder", "report.css")
+REPORT_CSS_PATH = os.path.join(str(core_paths.PANEL_V2_DIR), "tools", "report_builder", "report.css")
 _DEFAULT_REPORT_CSS_PATH = REPORT_CSS_PATH
 _LOCAL_REPORT_CSS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "report.css")
 

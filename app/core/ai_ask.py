@@ -89,12 +89,10 @@ def get_holding_code6s() -> list[str]:
                 out.add(c6)
     try:
         ledger = real_ledger.get_ledger()
-        for pos in (ledger.get("positions") or ()) if isinstance(ledger, dict) else ():
+        for pos in (ledger.get("positions") or ()) if (isinstance(ledger, dict) and ledger.get("ok") and ledger.get("status") == "CONFIRMED") else ():
             if isinstance(pos, dict) and float(pos.get("qty") or 0) > 0:
-                if (c6 := _code6(pos.get("code6") or pos.get("code"))) and not stock_extract.is_repo_code(c6):
-                    out.add(c6)
-    except Exception:  # noqa: BLE001
-        pass
+                if (c6 := _code6(pos.get("code6") or pos.get("code"))) and not stock_extract.is_repo_code(c6): out.add(c6)
+    except Exception: pass  # noqa: BLE001
     return sorted(out)
 
 
@@ -275,7 +273,7 @@ def build_stock_context(code: str, name: str = "") -> dict[str, Any]:
         "score_risk": {"score": sc.get("score") or sc.get("total"), "grade": sc.get("grade"), "dna_r3_tox": sc.get("dna_r3_tox") if sc.get("dna_r3_tox") is not None else dna_summary.get("r3_tox"), "stealth_dist": False, "dna": dna_summary},
         "sector_mainline": {"sector": sec_name, "v3_grade": v3_grade},
         "market": {"date": amv.get("date") or amv.get("trade_date") or deck_doc.get("asof") or "", "amv_state": amv_st, "position_cap": cap_v},
-        "user_position": {"is_holding": is_hold, "watchlist_group": wl_info.get("group") if (not in_rep and wl_info) else None, "qty": pos.get("qty") if (not in_rep and isinstance(pos, dict)) else None, "cost_price": cost_p},
+        "user_position": {"is_holding": is_hold, "ledger_status": ledger_info.get("status", "CONFIRMED") if isinstance(ledger_info, dict) else "CONFIRMED", "watchlist_group": wl_info.get("group") if (not in_rep and wl_info) else None, "qty": pos.get("qty") if (not in_rep and isinstance(pos, dict)) else None, "cost_price": cost_p},
         "recent_news": news_list,
     }
     return _pack_ctx("stock", f"{stk_name} · {ts_code}" if stk_name != ts_code else ts_code, facts, [{"code": ts_code, "code6": c6, "name": stk_name}] if c6 else [], degraded, cards=cards, in_replay=in_rep, asof=str(deck_doc.get("asof") or rep_d8))
@@ -391,7 +389,7 @@ def ai_ask_prompts() -> dict[str, Any]:
     return {
         "ok": True,
         "prompts": [{"id": p["id"], "scope": p["scope"], "title": p["title"], "default": bool(p.get("default")), "requires_holding": bool(p.get("requires_holding"))} for p in BUILTIN_PROMPTS],
-        "holding_codes": get_holding_code6s(), "active_host_id": h.get("active_host_id"), "active_host": h.get("active_host"),
+        "holding_codes": get_holding_code6s(), "ledger_status": real_ledger.get_ledger().get("status"), "active_host_id": h.get("active_host_id"), "active_host": h.get("active_host"),
         "preferred_host": h.get("preferred_host"), "recommended_host": h.get("recommended_host"), "hosts": h.get("hosts") or [], "mcp": ai_mcp.mcp_status(),
     }
 

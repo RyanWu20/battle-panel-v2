@@ -18,7 +18,7 @@ from app.plugins.review import backend  # noqa: E402
 from app.plugins.review import paper as review_paper  # noqa: E402
 from app.plugins.review import source as review_source  # noqa: E402
 
-REPORT_CSS = Path.home() / ".hanako" / "skills" / "report-builder" / "report.css"
+REPORT_CSS = ROOT / "tools" / "report_builder" / "report.css"
 EXPECTED_KEYS = {"date", "file", "title", "html", "mtime_ns", "charts", "degraded", "error", "cache", "theme"}
 EXPECTED_PAPER_KEYS = EXPECTED_KEYS | {"paper", "masthead", "css", "footer"}
 

@@ -15,7 +15,7 @@ from app.plugins.review import backend, paper as review_paper, review_ledger, so
 
 ROOT = Path(__file__).resolve().parents[4]
 JSDOM_API = ROOT.parent.parent / "node_modules" / "jsdom" / "lib" / "api.js"
-REPORT_CSS = Path.home() / ".hanako" / "skills" / "report-builder" / "report.css"
+REPORT_CSS = ROOT / "tools" / "report_builder" / "report.css"
 EXPECTED_KEYS = set(backend.REVIEW_MD_KEYS)
 EXPECTED_PAPER_KEYS = EXPECTED_KEYS | set(backend.REVIEW_MD_PAPER_KEYS)
 
