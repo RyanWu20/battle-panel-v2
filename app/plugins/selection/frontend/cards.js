@@ -1,7 +1,7 @@
 // 选股卡 · 玻璃 Bento 卡片网格渲染、窗口化分页与 K 线多股并列池透传
 import {
   esc, isNum, num, numCell, dsTip, scoreInfo, scoreBarScale, priceOf, turnoverOf, valuationOf, code6Of, liveMetaOf,
-  hitBadges, roleBadge, zgTags, gapWarnBadge, sectorCell, hintCell, hintTip, stratKeyOfGroup, normalizeStockCode, cleanSpatialText,
+  hitBadges, roleBadge, zgTags, sectorCell, hintCell, hintTip, stratKeyOfGroup, normalizeStockCode, cleanSpatialText,
 } from './cells.js';
 import { pcStampHtml, isPcTrap } from './perfect_chart.js';
 import { cardTrackBarHtml } from './history.js';
@@ -54,7 +54,7 @@ export function stockCardHtml(r, S, isTradingNow) {
   return `<article class="sel-bcard pv-card${vetoList.length ? ' veto' : ''}${trap ? ' is-trap' : ''}${sc.grade ? ` is-g${esc(sc.grade)}` : ''}" data-ctx="stock" data-code="${esc(r.code)}" data-name="${esc(r.name || r.code)}" data-open-kline="${esc(r.code)}" data-open-name="${esc(r.name || r.code)}" data-no-hover-card="1"${cardTip ? ` title="${esc(cardTip)}"` : ''}>`
     + `<div class="sel-bc-top"><div class="sel-bc-head"><div class="sel-bc-id"><span class="sel-bc-name">${esc(r.name || r.code)}</span><span class="sel-bc-code">${esc(fullCode)}</span>${roleBadge(r)}</div>`
     + `<div class="sel-bc-right">${gradeHtml}${pctBox(pctVal, pctTip)}<button type="button" class="sel-star${inPool ? ' on' : ''}" data-pool="${esc(r.code)}" title="${inPool ? '移出选股池' : '加入选股池'}">${inPool ? '★' : '☆'}</button></div></div>`
-    + `<div class="sel-bc-subrow"><div class="sel-bc-badges">${hitBadges(r)}${zgTags(r)}${pcStampHtml(r, S)}</div><div class="sel-bc-badges">${gapWarnBadge(r, pctVal)}${p5Html(p5Val, S.liveAt)}</div></div>`
+    + `<div class="sel-bc-subrow"><div class="sel-bc-badges">${hitBadges(r)}${zgTags(r)}${pcStampHtml(r, S)}</div><div class="sel-bc-badges">${p5Html(p5Val, S.liveAt)}</div></div>`
     + `${cardTrackBarHtml(r, S)}</div>`
     + `<div class="sel-bc-mid"><div class="sel-bc-sec">${sectorCell(r.sector, r.mainline, r.concept, r.true_cluster)}</div>`
     + `<div class="sel-bc-score" title="${tipDs}"><span class="sel-score-lbl">${esc(scLabel)}</span><div class="sel-score-track"><div class="sel-score-fill${sc.grade ? ` g-${esc(sc.grade)}` : ''}" data-score-pct="${barW}" style="transform:scaleX(${barScale})"></div></div><span class="sel-score-num">${sc.score != null ? sc.score.toFixed(1) : '—'}</span></div>`

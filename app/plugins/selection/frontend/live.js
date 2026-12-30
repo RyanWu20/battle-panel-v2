@@ -1,6 +1,6 @@
 // 选股卡盘中现算（分离式按钮 + 锚定范围浮层 + 脚本轮询）、盘中实时涨幅/量比覆盖与累计涨幅同步
 import { LIVE_GROUPS, LS_LIVE, LIVE_POLL_MS, LIVE_TIMEOUT_MS } from './css.js';
-import { esc, errText, now, numCell, gapWarnBadge, dispatchToast, mountAnchoredMenu } from './cells.js';
+import { esc, errText, now, numCell, dispatchToast, mountAnchoredMenu } from './cells.js';
 import { isHistoricalPeriod, trackingOfRow, sincePctHtml } from './history.js';
 
 export const LIVE_QUOTE_MS = 10000, LIVE_IDLE_MS = 120000;
@@ -206,7 +206,7 @@ export function createLiveController({ S, api, div, showToast, setStatus, prefsP
         }
         if (domAlive) {
           const cell = node.querySelector('[data-k="pct"]'), pxEl = node.querySelector('[data-k="price"]'), vc = node.querySelector('[data-k="vr"]'), amtEl = S.mode === 'etf' && node.querySelector('.c-amt'), spEl = S.mode !== 'etf' && node.querySelector('[data-k="since_pct"]');
-          if (cell) { cell.innerHTML = numCell(pct, 2, true) + (S.viewMode === 'card' ? '' : gapWarnBadge(rowObj, pct)); cell.title = `${trading ? '实时 ' : '收盘 '}${last.toFixed(2)}（昨收 ${pre.toFixed(2)}）· ${asof}`; }
+          if (cell) { cell.innerHTML = numCell(pct, 2, true); cell.title = `${trading ? '实时 ' : '收盘 '}${last.toFixed(2)}（昨收 ${pre.toFixed(2)}）· ${asof}`; }
           if (pxEl && last > 0) pxEl.innerHTML = numCell(last, S.mode === 'etf' && last < 10 ? 3 : 2, false);
           if (vc && vr != null) { vc.innerHTML = numCell(vr, 2, false); vc.title = `${trading ? '盘中实时量比' : '全日量比'}（累计 ${vol.toFixed(0)} 手 / 前20日均量）· ${asof}`; }
           if (amtEl && isFinite(amt) && amt > 0) amtEl.innerHTML = numCell(amt / 1e8, 2, false);

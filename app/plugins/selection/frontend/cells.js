@@ -208,12 +208,6 @@ export function zgTags(r) {
       : (r.zg_tier === 2 ? '<span class="sel-zg t2" title="第二档防空池补位：已剔除死鱼/大银行/高位蜈蚣出货/蜈蚣做T/反向重炮/60日翻倍/下跌废砖（含未达精纯或跑输U40均值降级）">补位</span>' : ''));
   return tierTag + (r.zg && r.zg.wb ? '<span class="sel-zg wb" title="周线多头参考标签（仅展示，不作硬门槛）">周多</span>' : '');
 }
-export function gapWarnBadge(r, pctVal) {
-  if (!r || pctVal == null || pctVal === '' || !isFinite(Number(pctVal))) return '';
-  const g = r.group || '', prim = (Array.isArray(r.zg_strats) && r.zg_strats[0]) || '';
-  return ((['B2', 'B3', '砖形图', '单针', 'BRICK', 'NEEDLE'].includes(g) || (g === '精选Top30' && prim && prim !== 'B1')) && Math.abs(Number(pctVal)) > 4.0)
-    ? '<span class="sel-zg gap" title="开盘/实时涨跌超±4%：历史实测平均亏-7%~-9%，按纪律放弃不追">超4%弃</span>' : '';
-}
 export function conceptTip(con) {
   if (!con || !con.n) return '';
   const meta = [con.g && `${con.g}级`, con.m != null && `${con.m}只`, con.d5 != null && isFinite(Number(con.d5)) && `5日${Number(con.d5) >= 0 ? '+' : ''}${Number(con.d5).toFixed(2)}pp`].filter(Boolean);
