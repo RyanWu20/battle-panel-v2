@@ -88,7 +88,7 @@ DECLARED_NEW_ROUTES: dict[str, str] = {
         "Agent Arena 单宠观战插件（agent_arena，2026-12-17）",
     ),
     **_prefixed("/api/p/ths_sync/", ("status", "auth/browser", "auth/login", "auth/logout", "config", "sync", "confirm", "local_push"), "同花顺双向同步独立扩展插件（ths_sync，2026-12-16）"),
-    **_prefixed("/api/p/factor/", ("arena", "catalog", "cook", "eval_fast", "fpacks", "pet_cards", "pet_cards/propose", "pet_cards/{card_id}/approve", "react", "user_strategies"), "量化因子工作台 V1–V1.6 插件接口（factor，2026-12-27）"),
+    **_prefixed("/api/p/factor/", ("arena", "catalog", "cook", "deep_verify", "eval_fast", "fpacks", "fpacks/{pack_id}", "pet_cards", "pet_cards/propose", "pet_cards/{card_id}/approve", "react", "user_strategies"), "量化因子工作台 V1–V1.10 插件接口（factor，2026-12-30）"),
 }
 
 DECLARED_RETIRED_ROUTES: dict[str, str] = {

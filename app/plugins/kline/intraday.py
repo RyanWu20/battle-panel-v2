@@ -305,8 +305,11 @@ def _auction(ctx: Any, glb: str, date8: str, *, refresh: bool = False) -> List[D
     key = (id(q), glb, date8)
     if not refresh and (hit := _C._ttl_get(_AUCTION_MEMO, _AUCTION_MEMO_LOCK, key, None, q, deepcopy=False)) is not None:
         return [dict(x) for x in hit]
+    call_fn = getattr(q, "call", None)
+    if not callable(call_fn):
+        return []
     out: List[Dict[str, Any]] = []
-    for pt in (getattr(q.call("auctions.series", glb, _C._d8_dash(date8)), "points", None) or ()):
+    for pt in (getattr(call_fn("auctions.series", glb, _C._d8_dash(date8)), "points", None) or ()):
         tl = str(getattr(pt, "time_label", "") or "")
         hhmm, price = (tl[:5] if len(tl) >= 5 else ""), float(getattr(pt, "price", 0) or 0)
         if not (_C.AUCTION_START <= hhmm <= _C.AUCTION_END) or price <= 0:

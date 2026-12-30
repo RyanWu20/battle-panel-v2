@@ -190,8 +190,11 @@ def _check_no_write_code(rows: list[dict]) -> None:
         "agent_arena/random_dungeon.py": frozenset({".mkdir("}),
         # factor/*：仅写入 factor 自身 ctx.data_dir 下的缓存/fpack/试验计数/账本（回放态跳过写入）。
         "factor/backend.py": frozenset({".mkdir(", ".write_text("}),
+        "factor/exit_rules.py": frozenset({".mkdir(", "os.replace("}),
         "factor/fpack_io.py": frozenset({".mkdir(", ".write_text("}),
         "factor/pet_bridge.py": frozenset({".mkdir("}),
+        "factor/reaction_lab.py": frozenset({".mkdir(", "os.replace("}),
+        "factor/selection_playbooks.py": frozenset({".mkdir("}),
         "factor/strategy_arena.py": frozenset({".mkdir("}),
         "factor/style_pools.py": frozenset({".mkdir("}),
         "factor/tensor_store.py": frozenset({".mkdir("}),
