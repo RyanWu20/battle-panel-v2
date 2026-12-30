@@ -3,6 +3,7 @@ import { DRAW_TOOLS } from './drawings.js?v=0.9.80';
 import { DRAW_ACT_SVGS } from './drawings_ui.js?v=0.9.80';
 import { formatTplCycleHint, isIntradayPeriod, isStockCode, MINUTE_PERIODS, TPL_GLYPHS } from './store.js?v=0.9.80';
 import { ratioText } from './data_cache.js?v=0.9.80';
+import { getStoreOverhangAt } from './intraday_anchors.js?v=0.9.80';
 import { clampPop, esc, fmt as fmtPx, fmtDateWeek, fmtPct, isDailyPlusPeriod, lsGet, num } from './theme.js?v=0.9.80';
 
 const POP_ID = 'klv2-popover', SEARCH_ID = 'klv2-search', TOAST_ID = 'klv2-toast', LS_RECENT = 'shell_recent_v1';
@@ -71,7 +72,7 @@ export function createHostChrome(store, dataCache, handlers) {
     + `<section class="klv2-stage" data-el="stage" data-mode="single">`
     + `<div${embedded ? '' : ' id="klv2CandlePane"'} class="klv2-pane klv2-candle-pane"><div class="klv2-hud" data-el="candleHud"><div class="klv2-hud-row is-top"><div class="klv2-hud-ohlc" data-el="candleHudLine1" hidden></div><div class="klv2-hud-ind" data-el="candleHudLine2" hidden></div></div><div class="klv2-hud-row is-meta"><button type="button" class="klv2-hud-score" data-el="candleHudScore" hidden></button><div class="klv2-hud-boards" data-el="candleBoards" hidden></div></div></div><button type="button" class="klv2-chips-fab" data-act="toggle-chips" aria-pressed="false" title="筹码分布（点击开关）" hidden><i class="klv2-chips-dot"></i><span>筹码</span></button></div>`
     + `<div class="klv2-split-resizer" data-el="resizer" hidden></div><div class="klv2-split-right" data-el="splitRight" hidden><div class="klv2-split-info" data-el="splitInfo" hidden></div><div class="klv2-split-vresizer" data-el="vResizer" hidden></div>`
-    + `<div${embedded ? '' : ' id="klv2IntradayPane"'} class="klv2-pane klv2-intraday-pane" hidden><div class="klv2-split-intra-hd" data-el="splitIntraHd" hidden><span class="klv2-si-title" data-el="splitIntraTitle">今日分时</span><span class="klv2-si-acts"><button type="button" class="klv2-mini-btn" data-act="split-intra-ind" title="分时指标设置">分时指标 ▾</button><button type="button" class="klv2-mini-btn" data-act="split-today" hidden>回今日</button><button type="button" class="klv2-mini-btn" data-act="split-lock" title="锁定复盘日期：切股保留同一日分时">🔓 锁日期</button></span></div><div class="klv2-hud" data-el="intraHud"><div class="klv2-hud-ohlc" data-el="intraHudLine1" hidden></div><div class="klv2-hud-boards" data-el="intraBoards" hidden></div><button type="button" class="klv2-hud-score" data-el="intraHudScore" hidden></button></div></div></div>`
+    + `<div${embedded ? '' : ' id="klv2IntradayPane"'} class="klv2-pane klv2-intraday-pane" hidden><div class="klv2-split-intra-hd" data-el="splitIntraHd" hidden><span class="klv2-si-title" data-el="splitIntraTitle">今日分时</span><span class="klv2-si-acts"><button type="button" class="klv2-mini-btn" data-act="split-intra-ind" title="分时指标设置">分时指标 ▾</button><button type="button" class="klv2-mini-btn" data-act="split-today" hidden>回今日</button><button type="button" class="klv2-mini-btn" data-act="split-lock" title="锁定复盘日期：切股保留同一日分时">🔓 锁日期</button></span></div><div class="klv2-hud" data-el="intraHud"><div class="klv2-hud-ohlc" data-el="intraHudLine1" hidden></div><div class="klv2-hud-boards" data-el="intraBoards" hidden></div><button type="button" class="klv2-hud-score" data-el="intraHudScore" hidden></button></div><button type="button" class="klv2-chips-fab" data-act="toggle-intra-chips" aria-pressed="false" title="分时筹码峰（点击开关）" hidden><i class="klv2-chips-dot"></i><span>筹码</span></button></div></div>`
     + `<div${embedded ? '' : ' id="klv2ComparePane"'} class="klv2-pane klv2-compare-pane" hidden></div><div class="klv2-foot-note" data-el="footNote" hidden></div><div class="klv2-notice" data-el="notice" hidden></div><button type="button" class="klv2-focus-exit" data-act="exit-focus">退出专注 (F / Esc)</button></section>`
     + `<aside class="klv2-right-drawer" data-el="rightDrawer" aria-label="右侧检查器"><div class="klv2-rtabs" role="tablist">${rtabsHtml}</div>${rpanelsHtml}<div class="klv2-custom-drawer-body" data-el="customDrawerBody"${customD ? '' : ' hidden'}></div></aside></div>`;
 
@@ -82,7 +83,7 @@ export function createHostChrome(store, dataCache, handlers) {
     indBtn: q('[data-act="ind"]'), layersBtn: q('[data-act="layers"]'), aiBtn: q('[data-act="ai-diag"]'), watchBtn: q('[data-act="watch"]'), refreshBtn: q('[data-act="refresh"]'),
     listBtn: q('[data-act="toggle-list"]'), rightBtn: q('[data-act="toggle-right"]'), focusBtn: q('[data-act="toggle-focus"]'), focusExitBtn: q('[data-act="exit-focus"]'),
     listSortBtn: q('[data-list-act="sort"]'), intradayPane: q('.klv2-intraday-pane'), candlePane: q('.klv2-candle-pane'), comparePane: q('.klv2-compare-pane'),
-    splitTodayBtn: q('[data-act="split-today"]'), splitLockBtn: q('[data-act="split-lock"]'), chipsFab: q('[data-act="toggle-chips"]'),
+    splitTodayBtn: q('[data-act="split-today"]'), splitLockBtn: q('[data-act="split-lock"]'), chipsFab: q('[data-act="toggle-chips"]'), intraChipsFab: q('[data-act="toggle-intra-chips"]'),
     panels: Object.fromEntries(RIGHT_TABS.map(([k]) => [k, q(`[data-rpanel="${k}"]`)])),
   };
   root.querySelectorAll('[data-el]').forEach((el) => { els[el.dataset.el] = el; }); els.hudScore = els.candleHudScore;
@@ -169,8 +170,10 @@ export function createHostChrome(store, dataCache, handlers) {
       els.splitTodayBtn.hidden = !st.intradayDate; els.splitLockBtn.classList.toggle('is-on', locked); els.splitLockBtn.textContent = locked ? '🔒 已锁日期' : '🔓 锁日期';
     }
     const cPer = isIntra ? (st.lastCandlePeriod || 'd') : st.period, canChips = !inCmp && (inSplit || !isIntra) && (cPer === 'd' || cPer === 'w') && !st.isTi && !st.isIndex && !st.isMarketIndex, chipsOn = !!st.settings?.tools?.chips;
+    const canIntraChips = !inCmp && isIntra && !inSplit && (h.getIntraDayCount?.() || 1) === 1 && !st.isTi && !st.isIndex && !st.isMarketIndex && !st.isGlobal, intraChipsOn = !!st.settings?.tools?.intradayChips;
     if (els.chipsFab) { els.chipsFab.hidden = !canChips; els.chipsFab.classList.toggle('is-on', chipsOn); els.chipsFab.setAttribute('aria-pressed', String(chipsOn)); }
-    els.footNote.classList.toggle('has-chips-fab', canChips && !inSplit); if (inCmp) els.footNote.hidden = els.notice.hidden = true;
+    if (els.intraChipsFab) { els.intraChipsFab.hidden = !canIntraChips; els.intraChipsFab.classList.toggle('is-on', intraChipsOn); els.intraChipsFab.setAttribute('aria-pressed', String(intraChipsOn)); }
+    els.footNote.classList.toggle('has-chips-fab', (canChips && !inSplit) || canIntraChips); if (inCmp) els.footNote.hidden = els.notice.hidden = true;
     syncListCount();
   }
   function renderCandleHud(bar, prevBar, indicators, settings) {
@@ -221,11 +224,21 @@ export function createHostChrome(store, dataCache, handlers) {
       const dl = (td != null && bs != null) ? (td - bs) : volDiff?.lastDiff, rt = ratioText(td, bs); let pill = '';
       if (!info.isMultiDay && volDiff?.valid && rt !== '—') { const up = dl != null && dl >= 0, baseLbl = s.volDiffBase === 'ma5' ? '较5日' : (up ? '放量' : '缩量'), dTxt = fmtSignedAmt(dl, volDiff.unit); pill = `<button type="button" class="klv2-voldiff-pill ${up ? 'is-up' : 'is-down'}${s.volDiffOn ? '' : ' is-off'}" title="左键开关成交量对比背景 · 右键切较昨日/较5日均">${baseLbl} ${rt}${dTxt ? ` ${dTxt}` : ''}</button>`; }
       const d8 = String(info.date || s.intradayDate || '').replace(/\D/g, ''), md = (!policy.blindMask && (info.isMultiDay || s.intradayDate || s.period === 't5') && d8.length >= 8) ? `${d8.slice(4, 6)}-${d8.slice(6, 8)} ` : '';
-      els.intraHudLine1.innerHTML = `<span class="klv2-hud-k">${esc(md + (info.time || '最新'))}</span>${kv('价', fmtPx(info.price) + (info.pct != null ? ` (${fmtPct(info.pct)})` : ''), tc)}${num(info.avg) != null ? kv('均', fmtPx(info.avg)) : ''}${num(info.cumAmt) > 0 ? kv('累额', fmtHudAmt(info.cumAmt)) : ''}${pill}`;
+      const biasPct = (num(info.price) > 0 && num(info.avg) > 0) ? ((Number(info.price) / Number(info.avg) - 1) * 100) : null;
+      const ovRaw = !info.isMultiDay && !s.isTi && !s.isIndex && !s.isMarketIndex && !s.isGlobal ? (num(info.overhangPct) ?? getStoreOverhangAt(store, info.slotIdx)) : null;
+      const ovHtml = ovRaw != null ? kv('浮套', ovRaw <= 0.05 ? '0%' : `${ovRaw.toFixed(1)}%`, ovRaw <= 0.05 ? 'is-up' : (ovRaw >= 35 ? 'is-down' : '')) : '';
+      els.intraHudLine1.innerHTML = `<span class="klv2-hud-k">${esc(md + (info.time || '最新'))}</span>${kv('价', fmtPx(info.price) + (info.pct != null ? ` (${fmtPct(info.pct)})` : ''), tc)}${num(info.avg) != null ? kv('均', fmtPx(info.avg)) : ''}${biasPct != null ? kv('偏均', fmtPct(biasPct), toneCls(biasPct)) : ''}${ovHtml}${num(info.cumAmt) > 0 ? kv('累额', fmtHudAmt(info.cumAmt)) : ''}${pill}`;
     }
     els.intraHudLine1.hidden = false;
   }
-  const setFootNote = (txt) => { els.footNote.textContent = txt || ''; els.footNote.hidden = !txt; };
+  const setFootNote = (txt) => {
+    els.footNote.textContent = txt || ''; els.footNote.hidden = !txt;
+    const st = stNow(), isIntra = isIntradayPeriod(st.period), inSplit = st.viewMode === 'split', inCmp = st.viewMode === 'compare';
+    if (isIntra && !inSplit && !inCmp && els.intraChipsFab) {
+      const can = (h.getIntraDayCount?.() || 1) === 1 && !st.isTi && !st.isIndex && !st.isMarketIndex && !st.isGlobal;
+      els.intraChipsFab.hidden = !can; els.footNote.classList.toggle('has-chips-fab', can);
+    }
+  };
   function setNotice(title, body, actLabel, onAct, act2Label, onAct2) {
     if (!title && !body) { els.notice.hidden = true; els.notice.innerHTML = ''; return; }
     const acts = (actLabel ? `<button type="button" class="klv2-hbtn is-on" data-notice-act="1">${esc(actLabel)}</button>` : '') + (act2Label ? `<button type="button" class="klv2-hbtn" data-notice-act="2">${esc(act2Label)}</button>` : '');
@@ -334,6 +347,7 @@ export function createHostChrome(store, dataCache, handlers) {
   on(els.intraHudLine1, 'click', (ev) => { if (ev.target?.closest?.('.klv2-voldiff-pill')) { ev.stopPropagation(); h.onToggleVolDiff?.(); } });
   on(els.intraHudLine1, 'contextmenu', (ev) => { if (ev.target?.closest?.('.klv2-voldiff-pill')) { ev.preventDefault(); ev.stopPropagation(); h.onToggleVolDiffBase?.(); } });
   on(els.chipsFab, 'click', (ev) => { ev.stopPropagation(); store?.applySettings?.({ tools: { chips: !stNow().settings?.tools?.chips } }); });
+  on(els.intraChipsFab, 'click', (ev) => { ev.stopPropagation(); store?.applySettings?.({ tools: { intradayChips: !stNow().settings?.tools?.intradayChips } }); });
   on(els.focusExitBtn, 'click', () => h.onToggleFocus?.(false));
   on(doc, 'pointerdown', (ev) => { const t = ev.target; if (isSearchOpen() && t && !searchEl.contains(t) && !t.closest?.('[data-act="search"]')) closeSearch(); if (isMinutePopOpen()) { const pop = doc.getElementById(POP_ID); if (pop && t && !pop.contains(t) && !popAnchor?.contains(t)) closePopovers(); } }, true);
 

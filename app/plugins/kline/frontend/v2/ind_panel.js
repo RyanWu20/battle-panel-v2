@@ -17,7 +17,7 @@ const seg = (act, items, curV) => `<div class="klv2-seg">${items.map(([v, lb]) =
 const ck = (act, label, on, extra = '') => `<label class="klv2-pop-row"><span>${esc(label)}</span><input type="checkbox" data-act="${act}"${extra}${on ? ' checked' : ''}></label>`;
 const popRow = (label, body) => `<div class="klv2-pop-row"><span>${label}</span>${body}</div>`;
 const dragRow = (grp, i, act, k, on, label, tail = '') => `<div class="klv2-pop-row" draggable="true" data-drag-grp="${grp}" data-drag-idx="${i}"><span class="klv2-drag-handle" title="拖拽排序">⠿</span><label style="flex:1;min-width:0;display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" data-act="${act}" data-k="${k}"${on ? ' checked' : ''}><span>${esc(label)}</span></label>${tail}</div>`;
-const volDiffHtml = (s, t) => `<div class="klv2-pop-row"><label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" data-act="voldiff"${s.volDiffOn ? ' checked' : ''}><span>同刻量比背景</span></label>${seg('volbase', [['prev', '较昨日'], ['ma5', '较5日均']], s.volDiffBase)}</div>${ck('tool', '分时筹码峰', !!t.intradayChips, ' data-tk="intradayChips"')}`;
+const volDiffHtml = (s, t) => popRow('量能标尺', seg('ivmode', [['steady', '稳态量比'], ['raw', '原始量']], t.intraVolMode === 'raw' ? 'raw' : 'steady')) + `<div class="klv2-pop-row"><label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" data-act="voldiff"${s.volDiffOn ? ' checked' : ''}><span>同刻量比背景</span></label>${seg('volbase', [['prev', '较昨日'], ['ma5', '较5日均']], s.volDiffBase)}</div>${ck('tool', '共识锚线（早盘颈线 · 尾盘时钟带）', t.intraAnchors !== false, ' data-tk="intraAnchors"')}${ck('tool', '分时筹码峰', !!t.intradayChips, ' data-tk="intradayChips"')}`;
 
 function resolveHex(val, fallback) {
   const s = String(val || '').trim(); if (s.charCodeAt(0) === 35 && s.length === 7) return s;
@@ -26,7 +26,7 @@ function resolveHex(val, fallback) {
   return fallback || readPalette().accent;
 }
 const moveOrder = (arr, from, to) => { const out = arr.slice(); if (from >= 0 && from < out.length && to >= 0 && to < out.length && from !== to) out.splice(to, 0, out.splice(from, 1)[0]); return out; };
-const TOOL_BTNS = { cstyle: (v) => ({ chartStyle: normalizeChartStyle(v) }), cbg: (v) => ({ canvasBg: v || 'horz' }), density: (v) => ({ infoDensity: v || 'standard' }), tpslop: (v) => ({ tpslOp: Number(v) || 0.35 }), chipbasis: (v) => ({ chipBasis: v === 'total' ? 'total' : 'free' }), chipdecay: (v) => ({ chipDecay: Number(v) || 1 }), chipdist: (v) => ({ chipDist: v === 'triangle' ? 'triangle' : 'hybrid' }) };
+const TOOL_BTNS = { ivmode: (v) => ({ intraVolMode: v === 'raw' ? 'raw' : 'steady' }), cstyle: (v) => ({ chartStyle: normalizeChartStyle(v) }), cbg: (v) => ({ canvasBg: v || 'horz' }), density: (v) => ({ infoDensity: v || 'standard' }), tpslop: (v) => ({ tpslOp: Number(v) || 0.35 }), chipbasis: (v) => ({ chipBasis: v === 'total' ? 'total' : 'free' }), chipdecay: (v) => ({ chipDecay: Number(v) || 1 }), chipdist: (v) => ({ chipDist: v === 'triangle' ? 'triangle' : 'hybrid' }) };
 const PARAM_SETTERS = {
   vis: (c, t, i) => { if (c.lines?.[i]) c.lines[i].visible = t.checked; }, col: (c, t, i) => { if (c.lines?.[i]) c.lines[i].color = t.value; },
   per: (c, t, i) => { if (c.lines?.[i]) { const n = clampInt(t.value, 1, 250, 5); c.lines[i].period = n; c.lines[i].label = 'MA' + n; } },

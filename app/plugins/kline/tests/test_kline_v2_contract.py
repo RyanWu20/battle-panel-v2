@@ -52,6 +52,7 @@ EXPECTED_V2_FILES = {
     "ind_panel.js",
     "index.js",
     "indicators_calc.js",
+    "intraday_anchors.js",
     "overlay_drag.js",
     "overlay_lines.js",
     "overlays.js",
@@ -361,3 +362,21 @@ console.log('V2_HOST_RUNTIME_SMOKE_OK');
     )
     assert proc.returncode == 0, (proc.stdout or "") + (proc.stderr or "")
     assert "V2_HOST_RUNTIME_SMOKE_OK" in (proc.stdout or "")
+
+
+def test_v2_all_kline_node_mjs_suites() -> None:
+    node = _node_bin()
+    if not node:
+        pytest.skip("未找到 node，跳过 kline js 单测套件")
+    suites = sorted(str(p.relative_to(ROOT)) for p in (HERE / "js").glob("*.test.mjs"))
+    assert len(suites) >= 18
+    proc = subprocess.run(
+        [node, "--test", *suites],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=90,
+    )
+    assert proc.returncode == 0, (proc.stdout or "") + "\n" + (proc.stderr or "")

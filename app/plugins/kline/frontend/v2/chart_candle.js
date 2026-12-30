@@ -168,10 +168,10 @@ export function createCandleChart(containerEl, store, dataCache, callbacks) {
         kPr.update({ enabled: fancy, style: cs, palette: pal, bars: kd, kdj: d.kdj }); markersApi?.setMarkers(d.kdj.signals.map((sg) => ({ time: sg.time, position: 'belowBar', color: fancy ? pal.up : pal.cyan, shape: 'square', size: 0, text: sg.label })));
       };
     } else if (key === 'brick') {
-      const bs = addSub(LC.CandlestickSeries, candleOpts(pal, false, chartStyleOf() !== 'classic'), pi), bPr = attachP(bs, createBrickCraftPrimitive({ palette: pal, doc }), prims); markersApi = mkMarkers(bs); series.push(bs);
+      const bs = addSub(LC.CandlestickSeries, candleOpts(pal, false, true), pi), bPr = attachP(bs, createBrickCraftPrimitive({ palette: pal, doc }), prims); markersApi = mkMarkers(bs); series.push(bs);
       update = (d) => {
-        const cs = chartStyleOf(), fancy = cs !== 'classic'; bs.applyOptions(candleOpts(pal, false, fancy)); bs.setData(d.brick.candles); bPr.update({ enabled: fancy, style: cs, palette: pal, bars: kd, candles: d.brick.candles });
-        markersApi?.setMarkers([...d.brick.reversals.map((r) => ({ time: r.time, position: 'aboveBar', color: pal.warn, shape: 'square', size: 0, text: r.label })), ...d.brick.streaks.map((s) => ({ time: s.time, position: 'aboveBar', color: s.dir === 1 ? pal.up : pal.down, shape: 'square', size: 0, text: s.label }))].sort((a, b) => a.time - b.time));
+        const cs = chartStyleOf(); bs.applyOptions(candleOpts(pal, false, true)); bs.setData(d.brick.candles); bPr.update({ enabled: true, style: cs, palette: pal, bars: kd, candles: d.brick.candles, revStates: d.brick.revStates });
+        markersApi?.setMarkers([...d.brick.reversals.map((r) => ({ time: r.time, position: 'aboveBar', color: r.weak ? pal.dim : (r.resonant ? pal.up : pal.warn), shape: 'square', size: 0, text: r.label })), ...d.brick.streaks.map((s) => ({ time: s.time, position: 'aboveBar', color: s.dir === 1 ? pal.up : pal.down, shape: 'square', size: 0, text: s.label }))].sort((a, b) => a.time - b.time));
       };
     } else if (key === 'macd') {
       const hs = addSub(LC.HistogramSeries, { base: 0, ...off }, pi), sDif = addSub(LC.LineSeries, lineOpts(pal.accent, 1, rOpt), pi), sDea = addSub(LC.LineSeries, lineOpts(pal.warn, 1, rOpt), pi), pr = attachP(hs, createMacdHistPrimitive({ palette: pal, doc }), prims); markersApi = mkMarkers(hs); series.push(hs, sDif, sDea);

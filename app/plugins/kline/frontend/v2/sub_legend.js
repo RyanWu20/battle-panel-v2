@@ -64,7 +64,9 @@ export function buildSubLegendRows(snap) {
       if (s.chartStyle === 'classic') { add('J', fmt(ind.kdj?.j?.[i], 1), 'var(--signal-main)'); add('短', fmt(sh, 1), 'var(--cyan-300)'); add('长', fmt(lg, 1), 'var(--warn)'); }
       else { add('K', fmt(ind.kdj?.k?.[i], 1), 'var(--fg)'); add('D', fmt(ind.kdj?.d?.[i], 1), 'var(--warn)'); add('J', fmt(ind.kdj?.j?.[i], 1), 'var(--signal-main)'); add('长', fmt(lg, 1), 'var(--warn)'); add('短', fmt(sh, 1), 'var(--cyan-300)'); if (isNeedleSignal(sh, lg)) add('单针B', '', 'var(--up)'); }
     } else if (key === 'brick') {
-      const bc = ind.brick?.candles?.[i]; add('砖形图', fmt(ind.brick?.values?.[i], 2), (!bc || bc.close >= bc.open) ? 'var(--up)' : 'var(--down)');
+      const bc = ind.brick?.candles?.[i], rs = ind.brick?.revStates?.[i];
+      add('砖形图', fmt(ind.brick?.values?.[i], 2), (!bc || bc.close >= bc.open) ? 'var(--up)' : 'var(--down)');
+      if (rs === 'resonant') add('谷底共振', '', 'var(--up)'); else if (rs === 'weak') add('动量未拐', '', 'var(--dim)');
     } else if (key === 'macd') {
       const hv = num(ind.macd?.hist?.[i]), isClassic = s.chartStyle === 'classic';
       add('MACD', '', 'var(--dim)'); add('DIF', fmt(ind.macd?.dif?.[i], 2), isClassic ? 'var(--fg)' : 'var(--accent)'); add('DEA', fmt(ind.macd?.dea?.[i], 2), 'var(--warn)'); add('柱', fmt(hv, 2), (hv != null && hv < 0) ? 'var(--down)' : 'var(--up)');

@@ -82,7 +82,7 @@ export function createDefaultSettings() {
   applyStructPreset(saved[2]);
   return {
     ts: 0, tpl: { active: 0, saved }, main: saved[0].main, sub: saved[0].sub,
-    tools: { chips: false, intradayChips: false, chipDecay: 1, chipBasis: 'free', chipDist: 'hybrid', adjust: true, paneRatios: { d: [], w: [], t: [], m: [] }, bs: true, cost: false, tpsl: false, tpslOp: 0.35, dn: false, dna: false, tianyanFloor: false, infoDensity: 'standard', canvasBg: 'horz', chartStyle: 'glass', intradaySub: ['vol'], intradaySubOrder: ['vol', 'macd', 'kdj'], splitDateLock: false },
+    tools: { chips: false, intradayChips: false, intraVolMode: 'steady', intraAnchors: true, chipDecay: 1, chipBasis: 'free', chipDist: 'hybrid', adjust: true, paneRatios: { d: [], w: [], t: [], m: [] }, bs: true, cost: false, tpsl: false, tpslOp: 0.35, dn: false, dna: false, tianyanFloor: false, infoDensity: 'standard', canvasBg: 'horz', chartStyle: 'glass', intradaySub: ['vol'], intradaySubOrder: ['vol', 'macd', 'kdj'], splitDateLock: false },
   };
 }
 
@@ -115,9 +115,8 @@ export function mergeSettingsInto(target, raw) {
   const t = target.tools; if (raw.tools && typeof raw.tools === 'object') deepAssign(t, raw.tools);
   t.paneRatios = migratePaneRatios(t.paneRatios); t.intradaySubOrder = reconcileOrder(t.intradaySubOrder, INTRA_SUB_KEYS);
   t.intradaySub = Array.isArray(t.intradaySub) ? t.intradaySub.filter((k) => INTRA_SUB_KEYS.includes(k)) : ['vol'];
-  if (!['minimal', 'standard', 'rich'].includes(t.infoDensity)) t.infoDensity = 'standard';
-  if (!['horz', 'dots', 'none', 'grid'].includes(t.canvasBg)) t.canvasBg = 'horz';
-  t.chartStyle = normalizeChartStyle(t.chartStyle);
+  if (!['minimal', 'standard', 'rich'].includes(t.infoDensity)) t.infoDensity = 'standard'; if (!['horz', 'dots', 'none', 'grid'].includes(t.canvasBg)) t.canvasBg = 'horz';
+  t.chartStyle = normalizeChartStyle(t.chartStyle); t.intraVolMode = t.intraVolMode === 'raw' ? 'raw' : 'steady'; t.intraAnchors = t.intraAnchors !== false;
   if (t.chipBasis !== 'total') t.chipBasis = 'free';
   if (!['hybrid', 'triangle', 'uniform'].includes(t.chipDist)) t.chipDist = 'hybrid';
   const cd = Number(t.chipDecay); t.chipDecay = (Number.isFinite(cd) && cd >= 0.5 && cd <= 2) ? cd : 1;

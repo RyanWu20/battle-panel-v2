@@ -152,8 +152,9 @@ export function drawIntradayChipsOverlay(ctx, layout, chips, curPrice, hoverSlot
     if (yPoc >= pr.y && yPoc <= pr.y + pr.h) { strokeSegA(ctx, rightX, yPoc, Math.max(pr.x, pocPt.x - 24), yPoc, pal.warn, 0.56, [2.5, 2.5]); safeOrb(ctx, pocPt.x, yPoc, 2.2, pal.warn, pal); }
   }
   if (!layout.compact && pr.h >= 120 && maxW >= 72) {
-    const txt = (okNum(winner) ? ('获利 ' + Math.round(winner * 100) + '% · ') : '') + '峰 ' + fmtP(pocPrice);
-    ctx.save(); ctx.font = '9.5px sans-serif'; const tw = (ctx.measureText ? ctx.measureText(txt).width : txt.length * 6) + 12, ph = 16;
+    const winPct = okNum(winner) ? Math.round(clamp(winner, 0, 1) * 100) : null, ovPct = winPct != null ? Math.max(0, 100 - winPct) : null;
+    const txt = (winPct != null ? (`获利 ${winPct}% · 浮套 ${ovPct}% · `) : '') + '峰 ' + fmtP(pocPrice);
+    ctx.save(); ctx.font = '11px sans-serif'; const tw = (ctx.measureText ? ctx.measureText(txt).width : txt.length * 6.5) + 14, ph = 18;
     drawBoxFrame(ctx, plotRightX - tw - 2, pr.y + pr.h - ph - 4, tw, ph, 8, pal, isClassic, isClassic ? 0.84 : (pal.isDark ? 0.76 : 0.84), isClassic ? 0.85 : 0.62);
     ctx.fillStyle = pal.dim; ctx.textAlign = 'right'; ctx.textBaseline = 'middle'; ctx.fillText(txt, plotRightX - 8, pr.y + pr.h - ph * 0.5 - 3.5); ctx.restore();
   }
