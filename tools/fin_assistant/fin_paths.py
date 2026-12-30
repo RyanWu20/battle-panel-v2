@@ -2,7 +2,7 @@
 """金融助手中立路径与现役旧目录单一注册表（SSOT）。
 
 所有新建模块与技能一律通过本文件解析路径，禁止在业务模块新增旧目录硬编码；
-二期搬离旧目录时仅需调整 `legacy_activity_dir()` 一处即可平滑切换。
+搬离旧目录时仅需调整 `legacy_activity_dir()` 一处即可平滑切换。
 """
 from __future__ import annotations
 
@@ -58,6 +58,30 @@ def report_css() -> Path:
     return report_builder_dir() / "report.css"
 
 
+def fupan_v3_dir() -> Path:
+    return PANEL_V2_DIR / "tools" / "fupan_v3"
+
+
+def fupan_prep_cli_py() -> Path:
+    return fupan_v3_dir() / "prep_cli.py"
+
+
+def fupan_postclose_cli_py() -> Path:
+    return fupan_v3_dir() / "postclose_cli.py"
+
+
+def fupan_rules_cli_py() -> Path:
+    return fupan_v3_dir() / "rules.py"
+
+
+def concept_cli_py() -> Path:
+    return PANEL_V2_DIR / "tools" / "concept" / "concept_cli.py"
+
+
+def review_six_build_py() -> Path:
+    return PANEL_V2_DIR / "tools" / "review" / "review_six_build.py"
+
+
 def alma_fin_cli_py() -> Path:
     return FIN_ASSISTANT_DIR / "alma_fin_cli.py"
 
@@ -94,6 +118,62 @@ def watchlist_path() -> Path:
     return data_dir() / "panel" / "watchlist.json"
 
 
+def story_ledger_path() -> Path:
+    return data_dir() / "panel" / "story_ledger.json"
+
+
+def hyp_ledger_path() -> Path:
+    return data_dir() / "panel" / "hyp_ledger.json"
+
+
+def mainline_v3_latest_path() -> Path:
+    return data_dir() / "panel" / "amv_mainline_v3_latest.json"
+
+
+def score_latest_path() -> Path:
+    return out_dir() / "score" / "latest.json"
+
+
+def daxiao_latest_path() -> Path:
+    return out_dir() / "daxiao" / "daxiao_latest.json"
+
+
+def review_rendered_dir() -> Path:
+    return out_dir() / "review" / "rendered"
+
+
+def review_alert_drafts_path() -> Path:
+    return out_dir() / "review" / "alert_drafts_latest.json"
+
+
+def news_db_path() -> Path:
+    return data_dir() / "news" / "news.db"
+
+
+def track_pool_db_path() -> Path:
+    return data_dir() / "track_pool.db"
+
+
+def ths_index_db_path() -> Path:
+    return data_dir() / "ths_index.db"
+
+
+def ths_board_db_path() -> Path:
+    return data_dir() / "ths_board.db"
+
+
+def amv_board_db_path() -> Path:
+    return data_dir() / "amv_board.db"
+
+
+def stock_names_path() -> Path:
+    return data_dir() / "stock_names.json"
+
+
+def l2_mf_cache_dir() -> Path:
+    return _env_path("OH_L2_MF_CACHE_DIR", data_dir() / "cache" / "l2_mf_cache")
+
+
 def arena_registry_path() -> Path:
     return out_dir() / "agent_arena" / "registry.json"
 
@@ -123,36 +203,57 @@ def panel_api_base() -> str:
 
 
 # ---------------- 旧目录现役资产唯一收口区（Phase 2 迁移仅改此处） ----------------
-def legacy_activity_dir() -> Path:
+def legacy_activity_dir(ws: Path | None = None) -> Path:
+    if ws is not None:
+        return Path(ws) / "夏天-activity"
     return _env_path("FIN_LEGACY_ACTIVITY_DIR", ws_dir() / "夏天-activity")
 
 
-def legacy_daily_review_dir() -> Path:
-    return legacy_activity_dir() / "每日复盘"
+def legacy_daily_review_dir(ws: Path | None = None) -> Path:
+    return legacy_activity_dir(ws) / "每日复盘"
 
 
-def legacy_concept_dir() -> Path:
-    return legacy_activity_dir() / "概念追踪"
+def legacy_concept_dir(ws: Path | None = None) -> Path:
+    return legacy_activity_dir(ws) / "概念追踪"
 
 
-def legacy_wechat_dir() -> Path:
-    return legacy_activity_dir() / "公众号"
+def legacy_event_ledger_dir(ws: Path | None = None) -> Path:
+    return legacy_activity_dir(ws) / "事件台账"
 
 
-def legacy_tools_dir() -> Path:
-    return legacy_activity_dir() / "工具"
+def legacy_wechat_dir(ws: Path | None = None) -> Path:
+    return legacy_activity_dir(ws) / "公众号"
 
 
-def legacy_cards_dir() -> Path:
-    return legacy_activity_dir() / "参考卡片"
+def legacy_tools_dir(ws: Path | None = None) -> Path:
+    return legacy_activity_dir(ws) / "工具"
+
+
+def legacy_cards_dir(ws: Path | None = None) -> Path:
+    return legacy_activity_dir(ws) / "参考卡片"
+
+
+def neutral_scripts_map() -> dict[str, Path]:
+    return {
+        "alma_fin_cli": alma_fin_cli_py(),
+        "fin_bot_bind": fin_bot_bind_py(),
+        "md2html": md2html_py(),
+        "concept_cli": concept_cli_py(),
+        "fupan_prep": fupan_prep_cli_py(),
+        "fupan_postclose": fupan_postclose_cli_py(),
+        "fupan_rules": fupan_rules_cli_py(),
+        "review_six_build": review_six_build_py(),
+    }
 
 
 def legacy_scripts_map() -> dict[str, Path]:
     t_dir = legacy_tools_dir()
     return {
         "wechat_publish": legacy_wechat_dir() / "publish.py",
+        "wechat_lint": legacy_wechat_dir() / "lint.py",
         "fupan_postclose": t_dir / "fupan_postclose.py",
         "fupan_prep": t_dir / "fupan_prep.py",
+        "fupan_rules": t_dir / "fupan_rules.py",
         "stock_analysis": t_dir / "stock_analysis.py",
         "position_cap_amv": t_dir / "position_cap_amv.py",
         "amv_breadth": t_dir / "amv_breadth.py",
@@ -174,14 +275,24 @@ def snapshot_dict() -> dict[str, Any]:
         "report_builder_dir": to_posix(report_builder_dir()),
         "md2html_py": to_posix(md2html_py()),
         "report_css": to_posix(report_css()),
+        "fupan_v3_dir": to_posix(fupan_v3_dir()),
+        "concept_cli_py": to_posix(concept_cli_py()),
         "alma_fin_cli_py": to_posix(alma_fin_cli_py()),
         "fin_bot_bind_py": to_posix(fin_bot_bind_py()),
         "fin_skill_ssot_dir": to_posix(fin_skill_ssot_dir()),
         "real_ledger_ssot_path": to_posix(real_ledger_ssot_path()),
         "real_account_mirror_path": to_posix(real_account_mirror_path()),
+        "watchlist_path": to_posix(watchlist_path()),
+        "story_ledger_path": to_posix(story_ledger_path()),
+        "hyp_ledger_path": to_posix(hyp_ledger_path()),
+        "news_db_path": to_posix(news_db_path()),
+        "score_latest_path": to_posix(score_latest_path()),
+        "review_rendered_dir": to_posix(review_rendered_dir()),
         "arena_registry_path": to_posix(arena_registry_path()),
+        "neutral_scripts": {k: to_posix(v) for k, v in neutral_scripts_map().items()},
         "legacy_activity_dir": to_posix(legacy_activity_dir()),
         "legacy_daily_review_dir": to_posix(legacy_daily_review_dir()),
         "legacy_concept_dir": to_posix(legacy_concept_dir()),
+        "legacy_event_ledger_dir": to_posix(legacy_event_ledger_dir()),
         "legacy_scripts": {k: to_posix(v) for k, v in legacy_scripts_map().items()},
     }

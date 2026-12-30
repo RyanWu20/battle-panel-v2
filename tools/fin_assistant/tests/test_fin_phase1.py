@@ -411,7 +411,12 @@ def test_new_modules_budget_and_no_legacy_hardcoding() -> None:
     thin_md = fin_bot_bind._build_bot_thin_skill_md("a/SKILL.md", "b/alma_fin_cli.py", "c/python.exe", "summer")
     assert len(thin_md.splitlines()) <= 450 and legacy_tok not in thin_md
     new_files = [
-        *(p2 / "tools" / "fin_assistant" / n for n in ("__init__.py", "fin_paths.py", "alma_fin_cli.py", "fin_bot_bind.py", "tests/test_fin_phase1.py")),
+        *(p2 / "tools" / "fin_assistant" / n for n in (
+            "__init__.py", "fin_paths.py", "fin_brick_cyq.py", "fin_ledger_wl.py",
+            "fin_diag.py", "fin_market_intel.py", "fin_review_brief.py",
+            "alma_fin_cli.py", "fin_bot_bind.py", "tests/test_fin_phase1.py", "tests/test_fin_phase2.py",
+        )),
+        *(p2 / "tools" / "fupan_v3").glob("*.py"),
         *(p2 / "tools" / "report_builder" / n for n in ("__init__.py", "md2html.py", "md_blocks.py", "md_wechat.py", "report.css")),
         p2 / "examples" / "agent_skills" / "fin-assistant" / "SKILL.md",
     ]

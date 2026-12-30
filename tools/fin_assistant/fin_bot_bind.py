@@ -16,7 +16,6 @@ import os
 import sys
 import tempfile
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -144,15 +143,16 @@ def _build_bot_thin_skill_md(ssot_md_posix: str, cli_posix: str, py_posix: str, 
     return "\n".join([
         "---",
         "name: fin-assistant",
-        f"description: @{bot_slug} 专属金融助手路由门牌（双仓隔离、实盘 SSOT 状态、竞技场战绩只读查看）。",
+        f"description: @{bot_slug} 专属金融助手路由门牌（个股/持仓八维排雷、大盘气象、快讯穿透、概念追踪、日复盘证伪台账、实盘 SSOT 与双仓隔离）。",
         "---",
         "",
         f"<!-- {THIN_SKILL_MARKER} -->",
-        f"# @{bot_slug} 专属金融助手薄门牌",
+        f"# @{bot_slug} 专属金融助手薄门牌（Phase 2）",
         "",
         f"1. 唯一权威正本：`{ssot_md_posix}`（零全局污染，仅挂载于本 Bot 私有目录）。",
-        f"2. 统一薄入口 CLI：`\"{py_posix}\" \"{cli_posix}\" <ledger status | arena-peek | paths>`。",
-        "3. 看盘房专属线程已物理门禁（Exit 2）并锁定 `skillIds: []`。",
+        f"2. 统一薄入口 CLI：`\"{py_posix}\" \"{cli_posix}\" <stock-diag | portfolio-diag | market-pulse | news | concept | review-brief | ledger | watchlist | arena-peek | paths>`。",
+        "3. 读写铁律：日常默认只读，仅在主人明确给出交割单或建仓/平仓口述时调用写子命令；未查到的数据诚实标缺失。",
+        "4. 看盘房专属线程已物理门禁（Exit 2）并锁定 `skillIds: []`。",
     ]) + "\n"
 
 
@@ -164,11 +164,12 @@ def _build_soul_bind_section(watchroom_threads: list[str]) -> str:
     wr_str = "、".join(f"`{t}`" for t in watchroom_threads) if watchroom_threads else "`my7lft272aa85ocwpyu`"
     return "\n".join([
         BIND_START_MARKER,
-        "## 专职金融助手专属挂载与双仓隔离契约（同灵魂记忆互通）",
+        "## 专职金融助手专属挂载与双仓隔离契约（同灵魂记忆互通 · Phase 2）",
         "",
-        f"- **专属薄技能正本**：日常金融会话（非看盘房）按需直读 `{ssot_md}`，统一经 `\"{py_exe}\" \"{cli_py}\"` 调用（`ledger status` / `arena-peek` / `paths`）；排版渲染走内迁正本 `{rb_py}`，现役脚本路径统一由 `fin_paths.py` 收口。",
+        f"- **专属薄技能正本与统一 CLI**：日常金融会话（非看盘房）按需直读 `{ssot_md}`，统一经 `\"{py_exe}\" \"{cli_py}\"` 秒调（只读诊断：`stock-diag` / `portfolio-diag` / `market-pulse` / `news` / `concept` / `review-brief` / `ledger status` / `watchlist list` / `arena-peek` / `paths`）；排版渲染走中立正本 `{rb_py}`，日复盘 `fupan_v3` 与现役脚本路径统一由 `fin_paths.py` 收口。未查到的数据诚实标注缺失，严禁静默脑补。",
+        "- **只读默认与受控写纪律**：日常默认只读，仅在主人明确给出交割单或建仓/平仓口述时调用写子命令（`ledger import` / `ledger delete` / `watchlist add`）。",
         "- **双仓严格隔离（绝不混账、不切跨会话记忆）**：",
-        "  1. **主人的实盘仓 (`real`)**：仅在日常会话通过 `alma_fin_cli.py ledger status` 或 BattlePanel 实盘只读账本接口查看（底层唯一写入 SSOT 自动原子派生兼容镜像；缺失或结构损坏显式报 `MISSING`/`CORRUPT`，严禁静默当空仓），仅凭主人口述或交割单更新。",
+        "  1. **主人的实盘仓 (`real`)**：日常会话通过 `alma_fin_cli.py ledger status` / `portfolio-diag` 查看（底层唯一写入 SSOT 自动原子派生兼容镜像；缺失或结构损坏显式报 `MISSING`/`CORRUPT`，严禁静默当空仓），仅凭主人口述或交割单经 `ledger import/delete` 受控更新。",
         "  2. **我的竞技场训练仓 (`arena_sim`)**：我在 `:8819` 掌管的模拟训练席位账本（`xiatian`）；日常会话查看我的训练战绩仅调只读 `alma_fin_cli.py arena-peek --agent xiatian`，严禁与主人的实盘仓 `real` 混算或互相校验。",
         "- **历史盲测防串味前缀**：凡涉及历史回放、双盲道场或战役闯关的复盘、经验总结与记忆落盘，一律强制冠以 **`【历史闯关训练】`** 前缀，严禁把历史盲测切片当作当日实盘事实。",
         f"- **看盘房专属线程禁令**：看盘房线程（{wr_str}）已锁定 `skillIds: []` 防自动挂技能透题，并受 `$ALMA_THREAD_ID` CLI 门禁（Exit 2）拦截；看盘房内严禁调用 `alma_fin_cli.py`，亦严禁用 `Read`/Shell 直接读取任何实盘账本文件或本地复盘目录。",
@@ -255,7 +256,7 @@ def bind_financial_bot(bot_query: str, *, extra_watchrooms: list[str] | None = N
             wr_states.append({"thread_id": tid, "skillIds": sids, "locked": sids == []})
         mounted = (bot_skill_dir / "SKILL.md").is_file()
         soul_sec = soul_now.split(BIND_START_MARKER, 1)[1] if BIND_START_MARKER in soul_now else ""
-        s_bound = bool(soul_sec and BIND_END_MARKER in soul_sec and "【历史闯关训练】" in soul_sec and "ledger.json" not in soul_sec)
+        s_bound = bool(soul_sec and BIND_END_MARKER in soul_sec and "【历史闯关训练】" in soul_sec and "日常默认只读" in soul_sec and "ledger.json" not in soul_sec)
         wr_ok = bool(wr_states) and all(x["locked"] for x in wr_states)
         all_ok = bool(mounted and s_bound and wr_ok and all(bool(v) for v in clean_check.values()))
         return {
@@ -299,7 +300,7 @@ def bind_financial_bot(bot_query: str, *, extra_watchrooms: list[str] | None = N
             pass
 
     binding_doc = {
-        "schema_version": "1.0.0",
+        "schema_version": "2.0.0",
         "bound_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "bot_id": bot_id,
         "bot_slug": bot_slug,
