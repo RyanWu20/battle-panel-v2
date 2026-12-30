@@ -149,12 +149,20 @@ export const WATCH_CSS = `
 .it-card .itw-tbl tbody tr.itw-tr:hover,.it-card .itw-tbl tbody tr.itw-tr:hover td.is-sticky{background:var(--row-hover)}
 .it-card .itw-tbl tbody tr.itw-tr.is-sel,.it-card .itw-tbl tbody tr.itw-tr.is-sel td.is-sticky{background:var(--row-active)}
 .it-card .itw-tbl tbody tr.itw-tr.is-sel td.is-sticky{box-shadow:inset 3px 0 0 var(--accent)}
+.it-card .itw-tbl tbody tr.itw-tr.is-row-dragging{opacity:.52}
+.it-card .itw-tbl tbody tr.itw-tr.is-row-drop-before td{box-shadow:inset 0 2px 0 var(--accent)}
+.it-card .itw-tbl tbody tr.itw-tr.is-row-drop-after td{box-shadow:inset 0 -2px 0 var(--accent)}
+.it-card .itw-tbl tbody tr.itw-tr.is-sel.is-row-drop-before td.is-sticky{box-shadow:inset 3px 0 0 var(--accent),inset 0 2px 0 var(--accent)}
+.it-card .itw-tbl tbody tr.itw-tr.is-sel.is-row-drop-after td.is-sticky{box-shadow:inset 3px 0 0 var(--accent),inset 0 -2px 0 var(--accent)}
 @keyframes itwTickUp{0%{background:color-mix(in srgb,var(--up) 11%,transparent)}100%{background:transparent}}
 @keyframes itwTickDn{0%{background:color-mix(in srgb,var(--down) 11%,transparent)}100%{background:transparent}}
 .it-card .itw-tbl tbody tr.itw-tr.is-tick-up td{animation:itwTickUp var(--fx-slow) var(--ease-out)}
 .it-card .itw-tbl tbody tr.itw-tr.is-tick-dn td{animation:itwTickDn var(--fx-slow) var(--ease-out)}
 
-.it-card .itw-stk-cell{position:relative;display:flex;align-items:center;gap:4px;height:22px;min-width:0;max-width:142px}
+.it-card .itw-stk-cell{position:relative;display:flex;align-items:center;gap:4px;height:22px;min-width:0;max-width:152px}
+.it-card .itw-row-grip{width:9px;flex:0 0 9px;color:var(--dim);font-size:0.68rem;line-height:1;letter-spacing:-1px;text-align:center;cursor:grab;user-select:none;opacity:.22;transition:${T_OP},${T_CO}}
+.it-card .itw-tbl tbody tr.itw-tr:hover .itw-row-grip,.it-card .itw-tbl tbody tr.itw-tr.is-sel .itw-row-grip{opacity:.75;color:var(--accent-ink)}
+.it-card .itw-row-grip:active{cursor:grabbing}
 .it-card .itw-gdot{width:6px;height:6px;border-radius:50%;background:var(--dim);flex:0 0 auto;opacity:.72}
 .it-card .itw-gdot.is-hold{background:var(--accent-solid);opacity:1}
 .it-card .itw-nm{font-weight:600;color:var(--fg-strong);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:2.8em;flex:0 1 auto}
@@ -272,8 +280,8 @@ export const WATCH_CSS = `
 .it-card .itw-plot-empty[hidden]{display:none}
 
 @container (max-width:920px){.it-card .itw-top-strip{max-height:none;flex-wrap:wrap}.it-card .itw-anchors{grid-template-columns:repeat(2,minmax(0,1fr));width:100%}.it-card .itw-stage{grid-template-columns:minmax(0,1fr);height:auto;gap:8px}.it-card .itw-splitter{display:none}.it-card .itw-left{max-height:420px}.it-card .itw-right{min-height:380px}}
-html[data-userfx="off"] .it-card :is(.itw-anchor,.itw-seg-btn,.itw-drop-pill,.itw-pin-pill,.itw-drop-caret,.itw-pill-btn,.itw-search,.itw-splitter-grip,.itw-drw-tab,.itw-drw-act,.itw-drw-row,.itw-drw-pin,.itw-drw-mv,.itw-tbl thead th,.itw-tr,.itw-tr td,.itw-kbtn,.itw-note-tag,.itw-note-add,.itw-pv-note,.itw-np-btn,.itw-np-inp){transition:none !important;animation:none !important;transform:none !important}
-@media (prefers-reduced-motion:reduce){.it-card :is(.itw-anchor,.itw-seg-btn,.itw-drop-pill,.itw-pin-pill,.itw-drop-caret,.itw-pill-btn,.itw-search,.itw-splitter-grip,.itw-drw-tab,.itw-drw-act,.itw-drw-row,.itw-drw-pin,.itw-drw-mv,.itw-tbl thead th,.itw-tr,.itw-tr td,.itw-kbtn,.itw-note-tag,.itw-note-add,.itw-pv-note,.itw-np-btn,.itw-np-inp){transition:none !important;animation:none !important;transform:none !important}}
+html[data-userfx="off"] .it-card :is(.itw-anchor,.itw-seg-btn,.itw-drop-pill,.itw-pin-pill,.itw-drop-caret,.itw-pill-btn,.itw-search,.itw-splitter-grip,.itw-drw-tab,.itw-drw-act,.itw-drw-row,.itw-drw-pin,.itw-drw-mv,.itw-tbl thead th,.itw-tr,.itw-tr td,.itw-row-grip,.itw-kbtn,.itw-note-tag,.itw-note-add,.itw-pv-note,.itw-np-btn,.itw-np-inp){transition:none !important;animation:none !important;transform:none !important}
+@media (prefers-reduced-motion:reduce){.it-card :is(.itw-anchor,.itw-seg-btn,.itw-drop-pill,.itw-pin-pill,.itw-drop-caret,.itw-pill-btn,.itw-search,.itw-splitter-grip,.itw-drw-tab,.itw-drw-act,.itw-drw-row,.itw-drw-pin,.itw-drw-mv,.itw-tbl thead th,.itw-tr,.itw-tr td,.itw-row-grip,.itw-kbtn,.itw-note-tag,.itw-note-add,.itw-pv-note,.itw-np-btn,.itw-np-inp){transition:none !important;animation:none !important;transform:none !important}}
 `;
 
 export const injectWatchCss = (doc) => injectCss(WATCH_STYLE_ID, WATCH_CSS, doc);

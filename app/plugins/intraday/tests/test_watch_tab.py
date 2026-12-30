@@ -250,3 +250,31 @@ def test_watch_notes_ui_quiet_hover_edit_xss_and_recent_sync(watch_out: dict) ->
         "toastCount": 2,
     }
     assert nf["recentSelNoteText"] == "选股池回踩观察"
+
+
+def test_watch_capsule_name_only_and_row_drag_reorder(watch_out: dict) -> None:
+    dr = watch_out["dragReorderFlow"]
+    assert dr["rowsAreDraggable"] is True
+    assert dr["capsuleBlockedOnPrice"] is True, "非名称区 pointer 拖拽绝不得触发桌宠胶囊"
+    assert dr["html5BlockedOnPrice"] is True, "非名称区 HTML5 dragstart 绝不得触发桌宠投喂态"
+    assert dr["rowDragIgnoredOnName"] is True, "名称区拖拽必须留给桌宠胶囊，不触发行排序"
+    assert dr["capsuleAllowedOnName"] is True and dr["draggableRestoredAfterPet"] is True
+    assert dr["sortActiveBeforeRowDrag"] is True and dr["sortClearedAfterDrag"] is True
+    assert dr["rowDraggingClassSet"] is True and dr["dropAfterClassSet"] is True
+    assert dr["rowAfterDrag"] == list(reversed(dr["rowBeforeDrag"]))
+    assert dr["savedLocalOrder"] == dr["rowAfterDrag"]
+    assert dr["reorderPostCount"] == 1
+    assert dr["reorderPostLast"] == {"codes": dr["rowAfterDrag"], "group": "g_obs"}
+    assert dr["rowOrderAfterReload"] == dr["rowAfterDrag"]
+
+
+def test_modified_watch_drag_files_within_line_budget() -> None:
+    for rel in (
+        "app/plugins/agent_arena/frontend/companion_feed_drag.js",
+        "app/plugins/intraday/frontend/watch.css.js",
+        "app/plugins/intraday/frontend/watch_list.js",
+        "app/plugins/intraday/frontend/watch.js",
+    ):
+        p = PANEL / rel
+        assert p.is_file()
+        assert len(p.read_text(encoding="utf-8").splitlines()) <= 600, f"{rel} exceeded 600 lines"

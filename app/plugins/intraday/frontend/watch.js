@@ -8,9 +8,9 @@ import {
 import { resolveSelFallback } from './watch_recent.js';
 import { bindNoteEvents, closeNoteEditor, handleNoteClick, normalizeNotesMap, queryNoteDom } from './watch_notes.js';
 import {
-  buildLevelsLookup, buildWatchShellHtml, calendarDatesOf, fitPinnedGroupsDom, getClockState,
-  paintTopStrip, queryWatchDom, rebuildRowsFromRaw, renderList as renderListDom,
-  syncToolbarAndDrawerDom, visibleRowsOf,
+  LS_ROW_ORDER, buildLevelsLookup, buildWatchShellHtml, calendarDatesOf, clearRowDragMarks, commitRowReorder,
+  fitPinnedGroupsDom, getClockState, paintTopStrip, queryWatchDom, rebuildRowsFromRaw,
+  renderList as renderListDom, syncToolbarAndDrawerDom, visibleRowsOf,
 } from './watch_list.js';
 import {
   KLINE_FETCH_LIMIT, KLINE_SHOW_N, bindPreviewDom, bindPreviewHover,
@@ -56,6 +56,7 @@ export function createState(host, opts = {}) {
     alive: true, active: false, mountedOnce: false, dirtyWl: false, simDirty: false,
     groupId: String(readLs(LS_GRP_CUR, '') || ''),
     groupOptions: [], grpOrder: readJsonLs(LS_GRP_ORDER, []), grpPins: readJsonLs(LS_GRP_PINS, null),
+    rowOrderByGrp: readJsonLs(LS_ROW_ORDER, {}) || {},
     colOrder: readJsonLs(LS_COL_ORDER, DEFAULT_COL_ORDER), colHidden: readJsonLs(LS_COL_HIDE, []), activeCols: null,
     drawerMode: '', dragCtx: null, splitPct: savedSplit, query: '',
     compact: readLs(LS_COMPACT, '0') === '1',
@@ -346,56 +347,52 @@ function bindSplitterDrag(st, sig) {
 }
 
 function bindDragReorder(st, sig) {
+  const clearOver = () => clearRowDragMarks(st.host);
   st.host.addEventListener('dragstart', (ev) => {
     const th = ev.target?.closest?.('th[data-watch-col]');
-    if (th) {
-      st.dragCtx = { kind: 'col', id: th.getAttribute('data-watch-col') };
-      try { ev.dataTransfer?.setData('text/plain', st.dragCtx.id); } catch (e) {}
-      return;
-    }
-    const row = ev.target?.closest?.('.itw-drw-row[data-drw-kind]');
-    if (row) {
-      st.dragCtx = { kind: row.getAttribute('data-drw-kind'), id: row.getAttribute('data-drw-id') };
-      try { ev.dataTransfer?.setData('text/plain', st.dragCtx.id); } catch (e) {}
+    if (th) { st.dragCtx = { kind: 'col', id: th.getAttribute('data-watch-col') }; try { ev.dataTransfer?.setData('text/plain', st.dragCtx.id); } catch (e) {} return; }
+    const drw = ev.target?.closest?.('.itw-drw-row[data-drw-kind]');
+    if (drw) { st.dragCtx = { kind: drw.getAttribute('data-drw-kind'), id: drw.getAttribute('data-drw-id') }; try { ev.dataTransfer?.setData('text/plain', st.dragCtx.id); } catch (e) {} return; }
+    const tr = ev.target?.closest?.('tr.itw-tr[data-code]');
+    if (tr && !ev.target?.closest?.('.itw-nm,.itw-cd,[data-watch-note]')) {
+      st.dragCtx = { kind: 'row', id: tr.getAttribute('data-code') || '', after: false };
+      tr.classList.add('is-row-dragging');
+      try { ev.dataTransfer?.setData('text/plain', st.dragCtx.id); if (ev.dataTransfer) ev.dataTransfer.effectAllowed = 'move'; } catch (e) {}
     }
   }, sig);
-
   st.host.addEventListener('dragover', (ev) => {
     if (!st.dragCtx) return;
+    if (st.dragCtx.kind === 'row') {
+      const tr = ev.target?.closest?.('tr.itw-tr[data-code]');
+      if (!tr) return;
+      ev.preventDefault();
+      const rc = tr.getBoundingClientRect?.() || { top: 0, height: 0 };
+      const after = rc.height > 0 ? ((Number(ev.clientY) - rc.top) > rc.height / 2) : false;
+      st.dragCtx.after = after;
+      st.host.querySelectorAll('.is-row-drop-before,.is-row-drop-after').forEach((n) => n.classList.remove('is-row-drop-before', 'is-row-drop-after'));
+      if (tr.getAttribute('data-code') !== st.dragCtx.id) tr.classList.add(after ? 'is-row-drop-after' : 'is-row-drop-before');
+      return;
+    }
     const th = st.dragCtx.kind === 'col' ? ev.target?.closest?.('th[data-watch-col]') : null;
     const row = ev.target?.closest?.(`.itw-drw-row[data-drw-kind="${st.dragCtx.kind}"]`);
-    if (th || row) {
-      ev.preventDefault();
-      st.host.querySelectorAll('.is-col-over,.is-drag-over').forEach((n) => n.classList.remove('is-col-over', 'is-drag-over'));
-      if (th) th.classList.add('is-col-over');
-      if (row) row.classList.add('is-drag-over');
-    }
+    if (th || row) { ev.preventDefault(); clearOver(); if (th) th.classList.add('is-col-over'); if (row) row.classList.add('is-drag-over'); }
   }, sig);
-
-  const clearOver = () => st.host.querySelectorAll('.is-col-over,.is-drag-over').forEach((n) => n.classList.remove('is-col-over', 'is-drag-over'));
   st.host.addEventListener('dragend', () => { st.dragCtx = null; clearOver(); }, sig);
   st.host.addEventListener('drop', (ev) => {
     if (!st.dragCtx) return;
     const ctx = st.dragCtx;
     st.dragCtx = null;
     clearOver();
-    if (ctx.kind === 'col') {
-      const th = ev.target?.closest?.('th[data-watch-col]');
-      const row = ev.target?.closest?.('.itw-drw-row[data-drw-kind="col"]');
-      const toId = th ? th.getAttribute('data-watch-col') : (row ? row.getAttribute('data-drw-id') : null);
-      if (toId != null && toId !== ctx.id) {
-        ev.preventDefault();
-        st.colOrder = reorderIds(st.colOrder, ctx.id, toId);
-        saveColPrefsAndPaint(st);
-      }
+    if (ctx.kind === 'row') {
+      const tr = ev.target?.closest?.('tr.itw-tr[data-code]');
+      const toId = tr?.getAttribute('data-code') || '';
+      if (toId && toId !== ctx.id) { ev.preventDefault(); commitRowReorder(st, ctx.id, toId, !!ctx.after, renderList); }
+    } else if (ctx.kind === 'col') {
+      const toId = ev.target?.closest?.('th[data-watch-col]')?.getAttribute('data-watch-col') ?? ev.target?.closest?.('.itw-drw-row[data-drw-kind="col"]')?.getAttribute('data-drw-id') ?? null;
+      if (toId != null && toId !== ctx.id) { ev.preventDefault(); st.colOrder = reorderIds(st.colOrder, ctx.id, toId); saveColPrefsAndPaint(st); }
     } else if (ctx.kind === 'grp') {
-      const row = ev.target?.closest?.('.itw-drw-row[data-drw-kind="grp"]');
-      const toId = row ? row.getAttribute('data-drw-id') : null;
-      if (toId != null && toId !== ctx.id) {
-        ev.preventDefault();
-        st.grpOrder = reorderIds(st.grpOrder, ctx.id, toId);
-        saveGroupPrefsAndPaint(st, false);
-      }
+      const toId = ev.target?.closest?.('.itw-drw-row[data-drw-kind="grp"]')?.getAttribute('data-drw-id') ?? null;
+      if (toId != null && toId !== ctx.id) { ev.preventDefault(); st.grpOrder = reorderIds(st.grpOrder, ctx.id, toId); saveGroupPrefsAndPaint(st, false); }
     }
   }, sig);
 }

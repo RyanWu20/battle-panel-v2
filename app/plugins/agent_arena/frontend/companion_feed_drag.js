@@ -8,7 +8,7 @@ export const FEED_GHOST_ID = 'aa-feed-ghost';
 
 const FORBIDDEN_START_SEL = 'canvas, input, textarea, select, [contenteditable="true"], .aa-cp-layer, [data-un], #rail, #drawer, #ctx-menu, .ctx-menu, #klv2-ctxmenu, .klv2-ctxmenu, .ai-ask-drawer, .toast, .news-dw-text, .nb-m-bd';
 const CARRY_CODE_SEL = '[data-open-kline], [data-aa-kline], [data-ctx], [data-code], [data-open-amv]';
-const FEED_NAME_IN_DRAGGABLE_SEL = '[data-open-kline], [data-open-amv], [data-aa-kline], [data-role="kline"], [data-role="sector"], .wl-nm, .wl-cd, .wl-sec-link, .ig-name, .kcmp-name, .klv2-cmp-nm';
+const FEED_NAME_IN_DRAGGABLE_SEL = '[data-open-kline], [data-open-amv], [data-aa-kline], [data-role="kline"], [data-role="sector"], .wl-nm, .wl-cd, .wl-sec-link, .ig-name, .kcmp-name, .klv2-cmp-nm, .itw-nm, .itw-cd';
 const SECTOR_CODE_RE = /(?:\.TI$|^BK\d+|^88\d{4}(?!\.(?:SH|SZ|BJ)$))/i;
 const CSI_INDEX_RE = /^(\d{6})\.CSI$/i;
 
@@ -367,6 +367,11 @@ export function createCompanionFeedDragController(cfg) {
 
   function onHtml5DragStart(ev) {
     if (destroyed || !isEnabled?.()) return;
+    const dragHost = ev?.target?.closest?.('[draggable="true"]');
+    if (dragHost?.classList?.contains?.('itw-tr')) {
+      const nameHandle = ev?.target?.closest?.(FEED_NAME_IN_DRAGGABLE_SEL);
+      if (!nameHandle || (typeof dragHost.contains === 'function' && !dragHost.contains(nameHandle))) return;
+    }
     const payload = resolveFeedTargetFromNode(ev?.target, doc, win);
     if (!payload || isBlocked?.()) return;
     html5State = { payload, hoveredId: '' };

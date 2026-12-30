@@ -9,6 +9,74 @@ import { buildPreviewHtml, paintPreviewHeader, paintPreviewIntraday, paintPrevie
 import { buildNoteOverlaysHtml, renderRowNoteHtml } from './watch_notes.js';
 
 const COL_META = new Map(WATCH_COLUMNS.map((c) => [c.id, c]));
+export const LS_ROW_ORDER = 'it_watch_row_order';
+
+export function effectiveRowOrderKey(st) {
+  if (st.groupId === RECENT_SEL_GROUP_ID) {
+    const rm = st.recentMeta || {};
+    return (rm.source === 'watchlist' && rm.targetGroupId) ? String(rm.targetGroupId) : RECENT_SEL_GROUP_ID;
+  }
+  return String(st.groupId || '');
+}
+
+export function savedRowOrderFor(st, key) {
+  if (key && key !== RECENT_SEL_GROUP_ID) {
+    const grp = (Array.isArray(st.rawPoolDoc?.groups) ? st.rawPoolDoc.groups : []).find((g) => g && g.id === key);
+    if (Array.isArray(grp?.item_order) && grp.item_order.length) return grp.item_order;
+  }
+  const local = st.rowOrderByGrp && Array.isArray(st.rowOrderByGrp[key]) ? st.rowOrderByGrp[key] : null;
+  return local && local.length ? local : null;
+}
+
+function applyRowOrder(rows, orderCodes) {
+  if (!Array.isArray(orderCodes) || !orderCodes.length) return rows.slice();
+  const rank = new Map(orderCodes.map((c, i) => [String(c).trim().toUpperCase(), i]));
+  return rows.slice().sort((a, b) => {
+    const ra = rank.get(a.code) ?? 1e6;
+    const rb = rank.get(b.code) ?? 1e6;
+    return ra - rb;
+  });
+}
+
+export function clearRowDragMarks(host) {
+  host?.querySelectorAll?.('.is-col-over,.is-drag-over,.is-row-dragging,.is-row-drop-before,.is-row-drop-after')
+    .forEach((n) => n.classList.remove('is-col-over', 'is-drag-over', 'is-row-dragging', 'is-row-drop-before', 'is-row-drop-after'));
+}
+
+export function commitRowReorder(st, fromCode, toCode, placeAfter, renderFn) {
+  if (!st || !fromCode || !toCode || fromCode === toCode) return false;
+  const key = effectiveRowOrderKey(st);
+  const baseOrder = applyRowOrder(st.rows, savedRowOrderFor(st, key)).map((r) => r.code);
+  const fi = baseOrder.indexOf(fromCode), ti = baseOrder.indexOf(toCode);
+  if (fi < 0 || ti < 0 || fi === ti) return false;
+  const nextOrder = baseOrder.slice();
+  const [picked] = nextOrder.splice(fi, 1);
+  let ins = nextOrder.indexOf(toCode);
+  if (ins < 0) return false;
+  if (placeAfter) ins += 1;
+  nextOrder.splice(ins, 0, picked);
+
+  if (st.sort?.key) st.sort = { key: '', dir: 'desc' };
+  st.orderedCodes = nextOrder.slice();
+  if (!st.rowOrderByGrp || typeof st.rowOrderByGrp !== 'object') st.rowOrderByGrp = {};
+  st.rowOrderByGrp[key] = nextOrder.slice();
+  try { localStorage.setItem(LS_ROW_ORDER, JSON.stringify(st.rowOrderByGrp)); } catch (e) {}
+
+  if (st.rawPoolDoc && key !== RECENT_SEL_GROUP_ID) {
+    if (key) {
+      const grp = (Array.isArray(st.rawPoolDoc.groups) ? st.rawPoolDoc.groups : []).find((g) => g && g.id === key);
+      if (grp) grp.item_order = nextOrder.slice();
+    } else if (Array.isArray(st.rawPoolDoc.items)) {
+      const rk = new Map(nextOrder.map((c, i) => [c, i]));
+      st.rawPoolDoc.items.forEach((it) => { if (it?.kind === 'stock' && rk.has(String(it.code || '').trim().toUpperCase())) it.order = rk.get(String(it.code).trim().toUpperCase()); });
+    }
+  }
+  if (typeof renderFn === 'function') renderFn(st);
+  if (key !== RECENT_SEL_GROUP_ID && st.api?.post && !st.isReplay?.()) {
+    Promise.resolve(st.api.post('/api/p/watchlist/reorder', { codes: nextOrder, group: key })).catch(() => {});
+  }
+  return true;
+}
 
 export function buildLevelsLookup(doc) {
   const out = Object.create(null);
@@ -239,7 +307,9 @@ export function visibleRowsOf(st, keepOrder) {
     const rank = new Map(st.orderedCodes.map((c, i) => [c, i]));
     return filtered.slice().sort((a, b) => (rank.get(a.code) ?? 1e6) - (rank.get(b.code) ?? 1e6));
   }
-  const ordered = sortRowsOnce(filtered, st.sort);
+  const ordered = st.sort?.key
+    ? sortRowsOnce(filtered, st.sort)
+    : applyRowOrder(filtered, savedRowOrderFor(st, effectiveRowOrderKey(st)));
   st.orderedCodes = ordered.map((r) => r.code);
   return ordered;
 }
@@ -278,8 +348,8 @@ function colCellHtml(r, colId) {
 }
 
 function rowCellsHtml(r, cols) {
-  const tip = `${r.name} (${r.code})${r.note ? ` · 备注：${r.note}` : ''} · 右键或双击打开 K 线`;
-  const head = `<td class="l is-sticky"><div class="itw-stk-cell"><i class="itw-gdot ${esc(r.dotCls)}" aria-hidden="true"></i>`
+  const tip = `${r.name} (${r.code})${r.note ? ` · 备注：${r.note}` : ''} · 拖拽名称投喂桌宠 · 右键或双击打开 K 线`;
+  const head = `<td class="l is-sticky"><div class="itw-stk-cell"><span class="itw-row-grip" title="拖拽调整顺序" aria-hidden="true">⋮⋮</span><i class="itw-gdot ${esc(r.dotCls)}" aria-hidden="true"></i>`
     + `<span class="itw-nm" title="${esc(tip)}">${esc(r.name)}</span>${renderRowNoteHtml(r)}</div></td>`;
   return head + cols.map((c) => colCellHtml(r, c.id)).join('');
 }
@@ -344,7 +414,7 @@ export function renderList(st, opts = {}, onNeedPreview = null) {
   const selChanged = st.selected !== prevSel;
 
   if (!opts.livePatch || !patchRowsInPlace(st, vis, cols, colsSig)) {
-    st.dom.tbody.innerHTML = vis.map((r) => `<tr class="itw-tr${r.code === st.selected ? ' is-sel' : ''}" data-ctx="stock" data-code="${esc(r.code)}" data-name="${esc(r.name)}" tabindex="-1">${rowCellsHtml(r, cols)}</tr>`).join('');
+    st.dom.tbody.innerHTML = vis.map((r) => `<tr class="itw-tr${r.code === st.selected ? ' is-sel' : ''}" draggable="true" data-ctx="stock" data-code="${esc(r.code)}" data-name="${esc(r.name)}" tabindex="-1">${rowCellsHtml(r, cols)}</tr>`).join('');
     st.bodyColsSig = colsSig;
     vis.forEach((r) => { if (r.price != null) st.prevPrices.set(r.code, r.price); });
     syncKlineListsOnDom(st, vis);

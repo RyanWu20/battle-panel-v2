@@ -528,6 +528,101 @@ await new Promise((r) => setTimeout(r, 35));
 const recentSelNoteText = host.querySelector('tr.itw-tr[data-code="000001.SZ"] .itw-note-tag-txt')?.textContent || '';
 watch.unbind(stSelNote);
 
+// 5. 桌宠胶囊拖拽门禁 + 行拖拽排序（非名称区拖拽排序、仅名称区触发桌宠胶囊、自动退出数值排序并持久化）
+localStorage.removeItem('it_watch_row_order');
+localStorage.setItem('it_watch_grp_cur', 'g_obs');
+const reorderPosts = [];
+const dragApi = {
+  get: api.get,
+  post(url, body) {
+    if (url === '/api/p/watchlist/reorder') { reorderPosts.push(body); return Promise.resolve({ ok: true }); }
+    return Promise.resolve({ ok: true });
+  },
+};
+const stDrag = watch.createState(host, { api: dragApi, now: () => curNow, debounceMs: 0, pollMs: 0 });
+watch.bind(stDrag); watch.activate(stDrag);
+await new Promise((r) => setTimeout(r, 35));
+
+const feedMod = await import('../../agent_arena/frontend/companion_feed_drag.js');
+let feedDragActive = 0;
+const feedCtrl = feedMod.createCompanionFeedDragController({
+  win: dom.window, doc: dom.window.document, isEnabled: () => true, isBlocked: () => false,
+  getPets: () => [], onDragActiveChange: (on) => { if (on) feedDragActive += 1; },
+});
+const makeDragEv = (type, init = {}) => {
+  const { target, ...rest } = init;
+  const ev = new dom.window.Event(type, { bubbles: true, cancelable: true });
+  Object.assign(ev, rest);
+  if (target !== undefined) Object.defineProperty(ev, 'target', { value: target, configurable: true });
+  return ev;
+};
+const rowC = host.querySelector('tr.itw-tr[data-code="600003.SH"]');
+const rowD = host.querySelector('tr.itw-tr[data-code="600004.SH"]');
+const rowCName = rowC.querySelector('.itw-nm');
+const rowCPrice = rowC.querySelector('.itw-px');
+const rowCGrip = rowC.querySelector('.itw-row-grip');
+const rowsAreDraggable = rowC.getAttribute('draggable') === 'true' && !!rowCGrip;
+
+// 5a. 从价格单元格/手柄启动拖拽 -> 绝不触发桌宠胶囊，仅触发行排序
+rowCPrice.dispatchEvent(makeDragEv('pointerdown', { pointerId: 1, button: 0, clientX: 20, clientY: 20 }));
+rowCPrice.dispatchEvent(makeDragEv('pointermove', { pointerId: 1, buttons: 1, clientX: 60, clientY: 20 }));
+const capsuleBlockedOnPrice = feedDragActive === 0 && !document.getElementById(feedMod.FEED_GHOST_ID);
+rowCPrice.dispatchEvent(makeDragEv('pointerup', { pointerId: 1, clientX: 60, clientY: 20 }));
+
+// HTML5 dragstart on non-name cell -> 桌宠 HTML5 通道同样忽略
+rowCPrice.dispatchEvent(makeDragEv('dragstart', { dataTransfer: { setData() {}, effectAllowed: '' } }));
+const html5BlockedOnPrice = feedDragActive === 0 && !feedCtrl.isActive();
+rowCPrice.dispatchEvent(makeDragEv('dragend', {}));
+
+// 5b. 从名称 .itw-nm 启动拖拽 -> 必须触发桌宠胶囊，且行排序忽略
+rowCName.dispatchEvent(makeDragEv('dragstart', {}));
+const rowDragIgnoredOnName = stDrag.dragCtx === null;
+rowCName.dispatchEvent(makeDragEv('dragend', {}));
+feedDragActive = 0;
+rowCName.dispatchEvent(makeDragEv('pointerdown', { pointerId: 2, button: 0, clientX: 20, clientY: 20 }));
+rowCName.dispatchEvent(makeDragEv('pointermove', { pointerId: 2, buttons: 1, clientX: 60, clientY: 20 }));
+const capsuleAllowedOnName = feedDragActive === 1 && !!document.getElementById(feedMod.FEED_GHOST_ID) && rowC.getAttribute('draggable') === 'false';
+rowCName.dispatchEvent(makeDragEv('pointerup', { pointerId: 2, clientX: 60, clientY: 20 }));
+const draggableRestoredAfterPet = rowC.getAttribute('draggable') === 'true';
+feedCtrl.destroy();
+
+// 5c. 先点列排序，再从手柄拖拽行调整顺序 -> 自动退出数值排序、显示新顺序、写入 localStorage + /api/p/watchlist/reorder
+host.querySelector('th[data-watch-sort="chg"]').click();
+const sortActiveBeforeRowDrag = stDrag.sort.key === 'chg';
+const rowBeforeDrag = [...host.querySelectorAll('tr.itw-tr')].map((n) => n.getAttribute('data-code'));
+const rSrc = host.querySelector('tr.itw-tr[data-code="' + rowBeforeDrag[0] + '"]');
+const rTgt = host.querySelector('tr.itw-tr[data-code="' + rowBeforeDrag[1] + '"]');
+rTgt.getBoundingClientRect = () => ({ top: 100, height: 34, left: 0, width: 200 });
+rSrc.querySelector('.itw-row-grip').dispatchEvent(makeDragEv('dragstart', { dataTransfer: { setData() {}, effectAllowed: '' } }));
+const rowDraggingClassSet = rSrc.classList.contains('is-row-dragging');
+rTgt.dispatchEvent(makeDragEv('dragover', { clientY: 130 })); //下半区 -> drop-after
+const dropAfterClassSet = rTgt.classList.contains('is-row-drop-after');
+rTgt.dispatchEvent(makeDragEv('drop', { clientY: 130 }));
+const rowAfterDrag = [...host.querySelectorAll('tr.itw-tr')].map((n) => n.getAttribute('data-code'));
+const sortClearedAfterDrag = stDrag.sort.key === '';
+const savedLocalOrder = JSON.parse(localStorage.getItem('it_watch_row_order') || '{}');
+watch.unbind(stDrag);
+
+// 5d. 重新 mount（模拟刷新页面） -> 保留手动顺序
+const stDragReload = watch.createState(host, { api: dragApi, now: () => curNow, debounceMs: 0, pollMs: 0 });
+watch.bind(stDragReload); watch.activate(stDragReload);
+await new Promise((r) => setTimeout(r, 35));
+const rowOrderAfterReload = [...host.querySelectorAll('tr.itw-tr')].map((n) => n.getAttribute('data-code'));
+watch.unbind(stDragReload);
+localStorage.removeItem('it_watch_row_order');
+localStorage.removeItem('it_watch_grp_cur');
+
+const dragReorderFlow = {
+  rowsAreDraggable, capsuleBlockedOnPrice, html5BlockedOnPrice,
+  rowDragIgnoredOnName, capsuleAllowedOnName, draggableRestoredAfterPet,
+  sortActiveBeforeRowDrag, rowDraggingClassSet, dropAfterClassSet,
+  rowBeforeDrag, rowAfterDrag, sortClearedAfterDrag,
+  savedLocalOrder: savedLocalOrder.g_obs || [],
+  reorderPostCount: reorderPosts.length,
+  reorderPostLast: reorderPosts[reorderPosts.length - 1] || null,
+  rowOrderAfterReload,
+};
+
 const notesFlow = {
   row1HasTag: !!row1Tag && row1Tag.textContent === '突破前高确认，分批跟踪',
   row2QuietNoPlaceholder: !row2TagBefore && !!row2AddBtn && row2AddBtn.textContent === '',
@@ -550,4 +645,5 @@ console.log(JSON.stringify({
     pollDuringLunch, pollDuringReplay, afterDeactivate, hasDevChatter,
   },
   notesFlow,
+  dragReorderFlow,
 }));
