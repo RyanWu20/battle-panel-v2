@@ -274,7 +274,18 @@ def test_modified_watch_drag_files_within_line_budget() -> None:
         "app/plugins/intraday/frontend/watch.css.js",
         "app/plugins/intraday/frontend/watch_list.js",
         "app/plugins/intraday/frontend/watch.js",
+        "app/plugins/intraday/frontend/watch_preview.js",
     ):
         p = PANEL / rel
         assert p.is_file()
         assert len(p.read_text(encoding="utf-8").splitlines()) <= 600, f"{rel} exceeded 600 lines"
+
+
+def test_watch_xy_crosshair_lines(watch_out: dict) -> None:
+    cf = watch_out["crosshairFlow"]
+    assert cf["crossOnPrice"]["vHidden"] is False
+    assert cf["crossOnPrice"]["hHidden"] is False
+    assert cf["crossOnPrice"]["hTop"] in ("40%", "40.00%")
+    assert cf["crossOnPrice"]["vLeftSet"] is True
+    assert cf["crossInVol"] == {"vHidden": False, "hHidden": True}
+    assert cf["crossAfterLeave"] == {"vHidden": True, "hHidden": True}

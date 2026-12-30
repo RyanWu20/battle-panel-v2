@@ -608,6 +608,21 @@ const stDragReload = watch.createState(host, { api: dragApi, now: () => curNow, 
 watch.bind(stDragReload); watch.activate(stDragReload);
 await new Promise((r) => setTimeout(r, 35));
 const rowOrderAfterReload = [...host.querySelectorAll('tr.itw-tr')].map((n) => n.getAttribute('data-code'));
+
+// 6. 横竖十字准星线（X+Y）：价格区内同时显隐，进入副图区自动隐藏横线，leave 双清
+const colIntra = host.querySelector('.itw-col-intra');
+const priceSvgIntra = colIntra.querySelector('.itw-svg-price');
+colIntra.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 200 });
+priceSvgIntra.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 160 });
+colIntra.dispatchEvent(makeDragEv('pointermove', { clientX: 100, clientY: 80 }));
+const curV = host.querySelector('.itw-cur-intra'), curH = host.querySelector('.itw-cur-h-intra');
+const crossOnPrice = { vHidden: curV.hidden, hHidden: curH.hidden, hTop: curH.style.top, vLeftSet: curV.style.left !== '' };
+colIntra.dispatchEvent(makeDragEv('pointermove', { clientX: 100, clientY: 185 }));
+const crossInVol = { vHidden: curV.hidden, hHidden: curH.hidden };
+colIntra.dispatchEvent(makeDragEv('pointerleave', {}));
+const crossAfterLeave = { vHidden: curV.hidden, hHidden: curH.hidden };
+const crosshairFlow = { crossOnPrice, crossInVol, crossAfterLeave };
+
 watch.unbind(stDragReload);
 localStorage.removeItem('it_watch_row_order');
 localStorage.removeItem('it_watch_grp_cur');
@@ -646,4 +661,5 @@ console.log(JSON.stringify({
   },
   notesFlow,
   dragReorderFlow,
+  crosshairFlow,
 }));

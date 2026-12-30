@@ -274,8 +274,9 @@ export const WATCH_CSS = `
 .it-card .itw-kb-dn{fill:var(--down)}
 .it-card .itw-k-white{fill:none;stroke:var(--chart-1);stroke-width:1.35;vector-effect:non-scaling-stroke}
 .it-card .itw-k-yellow{fill:none;stroke:var(--chart-2);stroke-width:1.45;vector-effect:non-scaling-stroke}
-.it-card .itw-cur{position:absolute;top:0;bottom:0;width:1px;background:var(--accent);opacity:.72;pointer-events:none}
-.it-card .itw-cur[hidden]{display:none}
+.it-card .itw-cur{position:absolute;top:0;bottom:0;width:0;border-left:1px dashed var(--dim);opacity:.75;pointer-events:none}
+.it-card .itw-cur-h{position:absolute;left:0;right:0;height:0;border-top:1px dashed var(--dim);opacity:.75;pointer-events:none}
+.it-card .itw-cur[hidden],.it-card .itw-cur-h[hidden]{display:none}
 .it-card .itw-plot-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--dim);font-size:0.74rem;pointer-events:none}
 .it-card .itw-plot-empty[hidden]{display:none}
 

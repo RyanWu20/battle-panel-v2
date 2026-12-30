@@ -38,7 +38,7 @@ export function buildPreviewHtml() {
     + `<path class="itw-area" d=""></path><path class="itw-avg-ln" d=""></path><path class="itw-px-ln" d=""></path></svg>`
     + `<svg class="itw-svg-vol" viewBox="0 0 ${WATCH_VIEW_W} ${WATCH_VOL_H}" preserveAspectRatio="none" aria-hidden="true">`
     + `<path class="itw-vup" d=""></path><path class="itw-vdn" d=""></path></svg>`
-    + `<span class="itw-cur itw-cur-intra" hidden></span><div class="itw-plot-empty itw-emp-intra">选择左侧标的查看分时走势</div></div>`
+    + `<span class="itw-cur itw-cur-intra" hidden></span><span class="itw-cur-h itw-cur-h-intra" hidden></span><div class="itw-plot-empty itw-emp-intra">选择左侧标的查看分时走势</div></div>`
     + `<div class="itw-yax itw-yax-intra"><span class="is-up">—</span><span class="is-mid">—</span><span class="is-dn">—</span></div></div>`
     + `<div class="itw-xax"><span>09:30</span><span>10:30</span><span>11:30·13:00</span><span>14:00</span><span>15:00</span></div>`
     + `</div>`
@@ -54,7 +54,7 @@ export function buildPreviewHtml() {
     + `<path class="itw-k-white" d=""></path><path class="itw-k-yellow" d=""></path></svg>`
     + `<svg class="itw-svg-vol" viewBox="0 0 ${WATCH_VIEW_W} ${WATCH_VOL_H}" preserveAspectRatio="none" aria-hidden="true">`
     + `<path class="itw-kv-up itw-vup" d=""></path><path class="itw-kv-dn itw-vdn" d=""></path></svg>`
-    + `<span class="itw-cur itw-cur-kline" hidden></span><div class="itw-plot-empty itw-emp-kline">加载近 55 根日 K…</div></div>`
+    + `<span class="itw-cur itw-cur-kline" hidden></span><span class="itw-cur-h itw-cur-h-kline" hidden></span><div class="itw-plot-empty itw-emp-kline">加载近 55 根日 K…</div></div>`
     + `<div class="itw-yax itw-yax-kline"><span>—</span><span class="is-mid">—</span><span>—</span></div></div>`
     + `<div class="itw-xax itw-xax-kline"><span>—</span><span>—</span><span>—</span></div>`
     + `</div></div>`;
@@ -66,10 +66,10 @@ export function bindPreviewDom(host) {
     idBox: q('.itw-pv-id'), nm: q('.itw-pv-nm'), cd: q('.itw-pv-cd'), px: q('.itw-pv-px'), chg: q('.itw-pv-id .itw-chg'),
     badges: q('.itw-pv-badges'), noteBtn: q('.itw-pv-note'), noteTxt: q('.itw-pv-note-txt'), kbtn: q('.itw-kbtn'), dualBtn: q('.itw-dual-btn'),
     modeBtns: Array.from(host.querySelectorAll('[data-watch-cmode]')),
-    boxIntra: q('.itw-box-intra'), roIntra: q('.itw-ro-intra'), colIntra: q('.itw-col-intra'), curIntra: q('.itw-cur-intra'), empIntra: q('.itw-emp-intra'),
+    boxIntra: q('.itw-box-intra'), roIntra: q('.itw-ro-intra'), colIntra: q('.itw-col-intra'), curIntra: q('.itw-cur-intra'), curIntraH: q('.itw-cur-h-intra'), empIntra: q('.itw-emp-intra'),
     area: q('.itw-area'), avgLn: q('.itw-avg-ln'), pxLn: q('.itw-px-ln'), vUp: q('.itw-box-intra .itw-vup'), vDn: q('.itw-box-intra .itw-vdn'),
     yIntra: Array.from(host.querySelectorAll('.itw-yax-intra span')),
-    boxKline: q('.itw-box-kline'), roKline: q('.itw-ro-kline'), colKline: q('.itw-col-kline'), curKline: q('.itw-cur-kline'), empKline: q('.itw-emp-kline'),
+    boxKline: q('.itw-box-kline'), roKline: q('.itw-ro-kline'), colKline: q('.itw-col-kline'), curKline: q('.itw-cur-kline'), curKlineH: q('.itw-cur-h-kline'), empKline: q('.itw-emp-kline'),
     kwUp: q('.itw-kw-up'), kwDn: q('.itw-kw-dn'), kbUp: q('.itw-kb-up'), kbDn: q('.itw-kb-dn'),
     kWhite: q('.itw-k-white'), kYellow: q('.itw-k-yellow'), kvUp: q('.itw-kv-up'), kvDn: q('.itw-kv-dn'),
     yKline: Array.from(host.querySelectorAll('.itw-yax-kline span')),
@@ -151,6 +151,7 @@ export function paintPreviewIntraday(st, payload, row, loadingText = '') {
     pv.empIntra.textContent = loadingText; pv.empIntra.hidden = false;
     pv.roIntra.textContent = loadingText;
     pv.yIntra.forEach((el) => { el.textContent = '—'; });
+    if (pv.curIntra) pv.curIntra.hidden = true; if (pv.curIntraH) pv.curIntraH.hidden = true;
     st.intraModel = null;
     return;
   }
@@ -162,6 +163,7 @@ export function paintPreviewIntraday(st, payload, row, loadingText = '') {
     pv.empIntra.textContent = model.reason || '暂无分时数据'; pv.empIntra.hidden = false;
     pv.roIntra.textContent = model.reason || '暂无分时数据';
     pv.yIntra.forEach((el) => { el.textContent = '—'; });
+    if (pv.curIntra) pv.curIntra.hidden = true; if (pv.curIntraH) pv.curIntraH.hidden = true;
     return;
   }
   pv.empIntra.hidden = true;
@@ -184,6 +186,7 @@ export function paintPreviewKline(st, barsPayload, loadingText = '') {
     ['kwUp', 'kwDn', 'kbUp', 'kbDn', 'kWhite', 'kYellow', 'kvUp', 'kvDn'].forEach((k) => pv[k]?.setAttribute('d', ''));
     pv.empKline.textContent = loadingText; pv.empKline.hidden = false;
     pv.roKline.textContent = loadingText;
+    if (pv.curKline) pv.curKline.hidden = true; if (pv.curKlineH) pv.curKlineH.hidden = true;
     st.kPrep = null;
     return;
   }
@@ -197,6 +200,7 @@ export function paintPreviewKline(st, barsPayload, loadingText = '') {
     pv.roKline.textContent = '暂无日 K 数据';
     pv.yKline.forEach((el) => { el.textContent = '—'; });
     pv.xKline.forEach((el) => { el.textContent = '—'; });
+    if (pv.curKline) pv.curKline.hidden = true; if (pv.curKlineH) pv.curKlineH.hidden = true;
     return;
   }
   pv.empKline.hidden = true;
@@ -211,6 +215,26 @@ export function paintPreviewKline(st, barsPayload, loadingText = '') {
   pv.roKline.innerHTML = klineReadoutHtml(prep, st.kHoverIdx);
 }
 
+function syncHorzCrosshair(colEl, hEl, clientY, colRect) {
+  if (!hEl) return;
+  const priceSvg = colEl?.querySelector?.('.itw-svg-price');
+  const pRect = priceSvg?.getBoundingClientRect?.();
+  if (pRect && pRect.height > 0 && colRect?.height > 0) {
+    const py = clientY - pRect.top;
+    if (py < 0 || py > pRect.height) { hEl.hidden = true; return; }
+    hEl.style.top = (((clientY - colRect.top) / colRect.height) * 100).toFixed(2) + '%';
+    hEl.hidden = false;
+    return;
+  }
+  if (colRect?.height > 0) {
+    const yf = Math.max(0, Math.min(1, (clientY - colRect.top) / colRect.height));
+    hEl.style.top = (yf * 100).toFixed(2) + '%';
+    hEl.hidden = false;
+  } else {
+    hEl.hidden = true;
+  }
+}
+
 export function bindPreviewHover(st, signalOpt) {
   const pv = st.pv;
   if (!pv) return;
@@ -223,10 +247,12 @@ export function bindPreviewHover(st, signalOpt) {
       st.intraHoverIdx = idx;
       pv.curIntra.style.left = (((idx / Math.max(1, m.slotPoints.length - 1)) * 100)).toFixed(2) + '%';
       pv.curIntra.hidden = false;
+      syncHorzCrosshair(pv.colIntra, pv.curIntraH, ev.clientY, rect);
       pv.roIntra.innerHTML = intraReadoutHtml(m, idx);
     }, signalOpt);
     pv.colIntra.addEventListener('pointerleave', () => {
       st.intraHoverIdx = null; pv.curIntra.hidden = true;
+      if (pv.curIntraH) pv.curIntraH.hidden = true;
       if (st.intraModel?.ok) pv.roIntra.innerHTML = intraReadoutHtml(st.intraModel, null);
     }, signalOpt);
   }
@@ -239,10 +265,12 @@ export function bindPreviewHover(st, signalOpt) {
       st.kHoverIdx = idx;
       pv.curKline.style.left = (((idx + 0.5) / prep.bars.length) * 100).toFixed(2) + '%';
       pv.curKline.hidden = false;
+      syncHorzCrosshair(pv.colKline, pv.curKlineH, ev.clientY, rect);
       pv.roKline.innerHTML = klineReadoutHtml(prep, idx);
     }, signalOpt);
     pv.colKline.addEventListener('pointerleave', () => {
       st.kHoverIdx = null; pv.curKline.hidden = true;
+      if (pv.curKlineH) pv.curKlineH.hidden = true;
       if (st.kPrep?.ok) pv.roKline.innerHTML = klineReadoutHtml(st.kPrep, null);
     }, signalOpt);
   }
