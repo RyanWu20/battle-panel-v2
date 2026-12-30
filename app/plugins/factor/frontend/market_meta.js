@@ -89,6 +89,46 @@ export const DEFAULT_MARKET_GATES = [
   { gate_id: 'gate_idx_macd_water', name: '大盘MACD处于水上', note: '全A基准指数 MACD 的 DIF>0，处于中期多头水区', category: 'index' },
 ];
 
+export const DEFAULT_EXIT_GROUPS = [
+  { id: 'shield', title: '止损护盾', cap_hint: '最多选 1 项', desc: '截断破位深套，守住单笔本金底线' },
+  { id: 'protect', title: '止盈避险', cap_hint: '最多选 1 项', desc: '主升顺势护航、高位放量兑现与大盘转空撤退' },
+];
+
+export const DEFAULT_EXIT_RULES = [
+  { exit_id: 'stop_atr2', group: 'shield', name: '2倍ATR硬止损', short_name: '2倍ATR止损', note: '买入后收盘跌破开仓价 2 倍真实波幅，次日开盘止损' },
+  { exit_id: 'stop_struct35', group: 'shield', name: '破35日结构底', short_name: '破35日结构底', note: '收盘跌穿前 35 个交易日最低下影支撑位，结构走坏离场' },
+  { exit_id: 'trail_atr3', group: 'shield', name: '3倍ATR移动吊灯', short_name: '3倍ATR吊灯', note: '保护线随持仓收盘新高上移，回撤达 3 倍真实波幅落袋' },
+  { exit_id: 'trend_st2', group: 'protect', name: '双日破快线护航', short_name: '双日破快线', note: '持仓满 2 天后连续两日收盘跌破双线快线，趋势走弱离场' },
+  { exit_id: 'tp_climax', group: 'protect', name: '高位巨量见顶', short_name: '高位巨量见顶', note: '冲高段爆 1.8 倍量长上影、大阴反包或炸板回落，次日兑现' },
+  { exit_id: 'circuit_amv_bear', group: 'protect', name: 'AMV转空避险', short_name: 'AMV转空避险', note: '非空头日进场后遇全市场活跃市值掉入空头区，次日撤退避险' },
+];
+
+export function normalizeExitSelection(selectedExits = [], rulesCatalog = DEFAULT_EXIT_RULES) {
+  const rmap = new Map((rulesCatalog || DEFAULT_EXIT_RULES).map((r) => [r.exit_id, r]));
+  const byGrp = {};
+  for (const raw of (selectedExits || [])) {
+    const sp = rmap.get(String(raw || '').trim());
+    if (sp) byGrp[sp.group] = sp.exit_id;
+  }
+  return ['shield', 'protect'].map((g) => byGrp[g]).filter(Boolean);
+}
+
+export function toggleExitSelection(selectedExits, targetId, action = 'left', rulesCatalog = DEFAULT_EXIT_RULES) {
+  const rules = Array.isArray(rulesCatalog) && rulesCatalog.length ? rulesCatalog : DEFAULT_EXIT_RULES;
+  const rmap = new Map(rules.map((r) => [r.exit_id, r]));
+  const cur = normalizeExitSelection(selectedExits, rules);
+  const spec = rmap.get(targetId);
+  if (!spec) return { next: cur, replacedName: '' };
+  if (action === 'right') {
+    if (cur.length === 1 && cur[0] === targetId) return { next: [], replacedName: '' };
+    return { next: [targetId], replacedName: '' };
+  }
+  if (cur.includes(targetId)) return { next: cur.filter((x) => x !== targetId), replacedName: '' };
+  const prevSameGrp = cur.find((x) => rmap.get(x)?.group === spec.group);
+  const next = normalizeExitSelection([...cur.filter((x) => x !== prevSameGrp), targetId], rules);
+  return { next, replacedName: prevSameGrp ? (rmap.get(prevSameGrp)?.short_name || rmap.get(prevSameGrp)?.name || '') : '' };
+}
+
 export const DEFAULT_PEERS = [
   { id: 'peer_b2', name: 'B2 放量突破', home_zone: '多', desc: '均线多头+放量阳线突破，顺风增量资金标杆' },
   { id: 'peer_needle', name: '单针急洗', home_zone: '多', desc: '长周期强势+短周期急杀洗盘，强势股分歧标杆' },
@@ -217,11 +257,12 @@ export function resolveIngredient(f) {
   };
 }
 
-export function analyzeBasketClient(selectedIds, factorsCatalog, selectedGates = [], factorRoles = [], baseStrategyId = '') {
+export function analyzeBasketClient(selectedIds, factorsCatalog, selectedGates = [], factorRoles = [], baseStrategyId = '', selectedExits = [], styleSlice = 'all') {
   const hasBase = Boolean(baseStrategyId && baseStrategyId !== 'universe_default');
   const fmap = new Map((factorsCatalog || []).map((raw) => { const it = resolveIngredient(raw); return [it.factor_id, it]; }));
   const picked = (selectedIds || []).map((id) => fmap.get(id)).filter(Boolean);
   const gSet = new Set(selectedGates || []);
+  const exSet = new Set(hasBase ? normalizeExitSelection(selectedExits) : []);
   const notes = [];
   if (gSet.has('gate_amv_bull') && gSet.has('gate_amv_non_bear')) {
     notes.push({ level: 'warn', text: '大盘开关重叠：【全A·AMV处于多头区】已包含在【非空头区】之内，保留一道即可。' });
@@ -229,14 +270,23 @@ export function analyzeBasketClient(selectedIds, factorsCatalog, selectedGates =
   if (gSet.has('gate_panic_turn') && (gSet.has('gate_amv_bull') || gSet.has('gate_up_gt3000') || gSet.has('gate_idx_ma5_20'))) {
     notes.push({ level: 'warn', text: '大盘开关互斥：【恐慌杀透右侧回拐】多出现在急跌冰点，与多头普涨开关同时勾选会导致全年几乎不开仓。' });
   }
+  if (hasBase && exSet.has('trend_st2') && (baseStrategyId === 'sel:b1' || styleSlice === 'dividend')) {
+    notes.push({ level: 'warn', text: '离场配伍提示：【双日破快线护航】适合右侧突破主升票；配回踩低吸或红利慢牛易在洗盘段提前下车，建议改配【2倍ATR硬止损】或【AMV转空避险】。' });
+  }
   if (gSet.size >= 3) {
     notes.push({ level: 'tip', text: `已叠 ${gSet.size} 道大盘总闸门：开关叠太多会让开仓天数偏少，留意合成后的样本天数。` });
   }
   if (!picked.length) {
+    if (hasBase && exSet.size > 0) {
+      return [...notes, {
+        level: notes.length ? 'tip' : 'ok',
+        text: '已挂载离场与风控规则：可直接点「测试战法提纯反应」查看五步瀑布与离场风控体检，或再挑 1～3 项选股条件联合提纯。',
+      }];
+    }
     return [...notes, {
       level: 'tip',
       text: hasBase
-        ? '已选好底盘战法：可直接点「测试战法提纯反应」扫描全货架最佳拍档，或先从左侧挑 1～3 项门槛/排雷条件一起提纯。'
+        ? '已选好底盘战法：可直接点「测试战法提纯反应」扫描全货架最佳拍档，或从左侧挑 1～3 项选股条件 / 离场风控规则一起测试。'
         : '从左侧挑 1～3 项顺眼的选股条件，点下方「开始合成 3 套方案」即可检验扣费超额。',
     }];
   }

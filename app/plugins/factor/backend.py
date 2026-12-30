@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""panel-v2 Quantitative Factor Workbench V1.9 — Thin FastAPI Router (`backend.py`, <= 400 lines)."""
+"""panel-v2 Quantitative Factor Workbench V1.10 — Thin FastAPI Router (`backend.py`, <= 600 lines)."""
 from __future__ import annotations
 
 import contextlib
@@ -27,12 +27,13 @@ _styles = _load_sibling(__file__, __package__ or "", "factor", "style_pools")
 _usr = _load_sibling(__file__, __package__ or "", "factor", "user_strategies")
 _react = _load_sibling(__file__, __package__ or "", "factor", "reaction_lab")
 _deep = _load_sibling(__file__, __package__ or "", "factor", "deep_verify")
+_exits = _load_sibling(__file__, __package__ or "", "factor", "exit_rules")
 _schemas = _load_sibling(__file__, __package__ or "", "factor", "schemas")
 _pack_routes = _load_sibling(__file__, __package__ or "", "factor", "pack_routes")
 
 FACTOR_ZOO_CATALOG, EMOTION_V2_REGIMES = _reg.FACTOR_ZOO_CATALOG, _reg.EMOTION_V2_REGIMES
 EMOTION_REGIME_LABELS, PET_PERSONA_REGISTRY = _reg.EMOTION_REGIME_LABELS, _gate.PET_PERSONA_REGISTRY
-EvalFastReq, ReactReq, DeepVerifyReq = _schemas.EvalFastReq, _schemas.ReactReq, _schemas.DeepVerifyReq
+EvalFastReq, CreateFpackReq, ReactReq, DeepVerifyReq = _schemas.EvalFastReq, _schemas.CreateFpackReq, _schemas.ReactReq, _schemas.DeepVerifyReq
 ArenaReq, ProposePetCardReq, ApprovePetCardReq = _schemas.ArenaReq, _schemas.ProposePetCardReq, _schemas.ApprovePetCardReq
 
 _CATALOG_IC_CACHE: Dict[tuple, Dict[str, tuple]] = {}
@@ -60,17 +61,17 @@ def _safe_pack_id(cutoff_d8: str, formula_hash: str) -> str:
 def _bump_trials(ctx: Any, in_replay: bool, eff_d8: str = "", eff_ts14: str = "", trial_sig: str = "", alias_sigs: Tuple[str, ...] = ()) -> int:
     if in_replay:
         return max(1, len(_list_visible_fpacks(ctx, eff_d8, eff_ts14)) + 1)
-    fp, cur, last_sigs = Path(ctx.data_dir) / "workbench_trials.json", 0, set()
+    fp, cur, prev_list = Path(ctx.data_dir) / "workbench_trials.json", 0, []
     if fp.is_file():
         with contextlib.suppress(Exception):
             doc = json.loads(fp.read_text(encoding="utf-8"))
             cur = int(doc.get("n_trials") or 0)
-            last_sigs = {str(s) for s in (doc.get("last_sigs") or ([doc["last_sig"]] if doc.get("last_sig") else [])) if s}
-    if trial_sig and cur > 0 and trial_sig in last_sigs:
+            prev_list = [str(s) for s in (doc.get("last_sigs") or ([doc["last_sig"]] if doc.get("last_sig") else [])) if s]
+    if trial_sig and cur > 0 and trial_sig in set(prev_list):
         return cur
-    new_sigs = [s for s in (trial_sig, *alias_sigs) if s]
+    merged = list(dict.fromkeys([*prev_list, *(s for s in (trial_sig, *alias_sigs) if s)]))[-64:]
     fp.parent.mkdir(parents=True, exist_ok=True)
-    fp.write_text(json.dumps({"n_trials": cur + 1, "last_sig": trial_sig, "last_sigs": new_sigs}, ensure_ascii=False), encoding="utf-8")
+    fp.write_text(json.dumps({"n_trials": cur + 1, "last_sig": trial_sig, "last_sigs": merged}, ensure_ascii=False), encoding="utf-8")
     return cur + 1
 
 
@@ -368,6 +369,7 @@ def register(ctx: Any) -> APIRouter:
             "regimes": [{"id": st, "label": EMOTION_REGIME_LABELS[st], "days": reg_cnts[st]} for st in EMOTION_V2_REGIMES],
             "stalls": list(_chef.MARKET_STALLS), "gate_stall": dict(_gates.MARKET_GATE_STALL),
             "market_gates": tape["gates_meta"], "current_market": tape["current_summary"],
+            "exit_catalog": _exits.get_exit_catalog(),
             "peers_catalog": list(_arena.PEER_SPECS), "style_ready": s_data["style_ready"],
             "style_pools": s_data["summary_by_norm"]["size_neutral"], "style_pools_by_norm": s_data["summary_by_norm"],
             "style_norms": [{"id": a, "label": b, "desc": c} for a, b, c in _styles.STYLE_NORM_SPECS],
@@ -403,6 +405,7 @@ def register(ctx: Any) -> APIRouter:
             return _react.run_strategy_factor_reaction(
                 ctx, base_strategy_id=req.base_strategy_id, factors=req.factors,
                 factor_roles=req.factor_roles, selected_gates=req.selected_gates,
+                selected_exits=req.selected_exits,
                 custom_signals_text=req.custom_signals_text, mainline_only=req.mainline_only,
                 style_slice=req.style_slice, style_norm=req.style_norm,
                 horizon_days=req.horizon_days, tightness=req.tightness, asof=req.asof,
@@ -417,6 +420,7 @@ def register(ctx: Any) -> APIRouter:
             return _deep.run_deep_verification(
                 ctx, base_strategy_id=req.base_strategy_id, factors=req.factors,
                 factor_roles=req.factor_roles, selected_gates=req.selected_gates,
+                selected_exits=req.selected_exits,
                 enabled_regimes=req.enabled_regimes, custom_signals_text=req.custom_signals_text,
                 horizon_days=req.horizon_days, tightness=req.tightness, mainline_only=req.mainline_only,
                 style_slice=req.style_slice, style_norm=req.style_norm, asof=req.asof,
@@ -433,7 +437,8 @@ def register(ctx: Any) -> APIRouter:
                 builtin_peer_id=req.builtin_peer_id, custom_signals_text=req.custom_signals_text,
                 peer_benchmark_id=req.peer_benchmark_id, horizon_days=req.horizon_days,
                 mainline_only=req.mainline_only, style_slice=req.style_slice, style_norm=req.style_norm,
-                base_strategy_id=req.base_strategy_id, selected_gates=req.selected_gates, asof=req.asof,
+                base_strategy_id=req.base_strategy_id, selected_gates=req.selected_gates,
+                selected_exits=req.selected_exits, asof=req.asof,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -448,7 +453,7 @@ def register(ctx: Any) -> APIRouter:
         return _pack_routes.handle_get_fpack_detail(ctx, pack_id, asof=asof)
 
     @router.post("/fpacks")
-    def post_create_fpack(req: EvalFastReq) -> Dict[str, Any]:
+    def post_create_fpack(req: CreateFpackReq) -> Dict[str, Any]:
         return _pack_routes.handle_create_fpack(
             ctx, req,
             run_eval_fn=lambda r, **kw: _run_evaluation(ctx, r, **kw),

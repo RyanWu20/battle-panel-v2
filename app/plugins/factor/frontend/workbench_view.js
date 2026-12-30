@@ -1,8 +1,8 @@
-// factor 工作台 V1.9 · 左栏 58%（三层估值风微舱 + 34项选股条件紧凑锁高货架 + 私房配方架 + 宠物试训台 · <= 430 行）
+// factor 工作台 V1.10 · 左栏 58%（四层估值风双子微舱 + 34项选股条件紧凑锁高货架 + 私房配方架 + 宠物试训台 · <= 600 行）
 import {
-  CHEF_PRESETS, DEFAULT_MARKET_GATES, DEFAULT_STALLS, DEFAULT_STYLE_POOLS,
-  defaultFactorRole, nextFactorRole, resolveIngredient,
-  resolvePlaybookDefaultHorizon, resolveStylePools,
+  CHEF_PRESETS, DEFAULT_EXIT_RULES, DEFAULT_MARKET_GATES, DEFAULT_STALLS, DEFAULT_STYLE_POOLS,
+  defaultFactorRole, nextFactorRole, normalizeExitSelection, resolveIngredient,
+  resolvePlaybookDefaultHorizon, resolveStylePools, toggleExitSelection,
 } from './market_meta.js';
 import { renderArenaMaster } from './arena_view.js';
 import { renderLeftTopShelves, renderStyleSliceBar } from './shelf_view.js';
@@ -42,7 +42,8 @@ export function renderTopbar(st) {
   const cat = st.catalog || {};
   const us = cat.universe_summary || {}, cnts = cat.counts || {}, cm = cat.current_market || {};
   const hasBase = Boolean(st.baseStrategyId && st.baseStrategyId !== 'universe_default');
-  const pickCnt = (st.selectedFactors?.length || 0) + (st.selectedGates?.length || 0) + (hasBase ? 1 : 0);
+  const exitCnt = hasBase ? normalizeExitSelection(st.selectedExits || []).length : 0;
+  const pickCnt = (st.selectedFactors?.length || 0) + (st.selectedGates?.length || 0) + (hasBase ? 1 + exitCnt : 0);
   const modes = [
     { id: 'fast', label: '🧺 挑条件合成', cnt: pickCnt || null, alert: false },
     { id: 'arena', label: '🧭 策略环境擂台', cnt: null, alert: false },
@@ -141,16 +142,19 @@ function renderFpacksMaster(st) {
       const passOk = p.status_gate === 'PASS' && (isPurify ? Number(m.valid_days ?? 0) >= 30 : (Number(m.valid_days ?? 0) >= 60 && Number(p.dsr || 0) >= 0.90));
       const pStyle = p.style_slice && p.style_slice !== 'all' ? (DEFAULT_STYLE_POOLS.find((s) => s.pool_id === p.style_slice)?.label || p.style_slice) : '';
       const pBase = p.base_strategy?.label || '';
+      const exMap = new Map(DEFAULT_EXIT_RULES.map((r) => [r.exit_id, r.short_name || r.name]));
+      const exNames = (p.selected_exits || []).map((e) => exMap.get(e) || e);
       return `<article class="fw-pack-item${sel ? ' is-sel' : ''}" data-fw-pack="${esc(p.pack_id)}">
         <div class="fw-ctrl-row" style="justify-content:space-between">
           <b class="fw-num">${esc(p.pack_id)}</b>
           <div class="fw-ctrl-row">
             ${pBase ? `<span class="fw-tag is-fresh">🎯 ${esc(pBase)}</span>` : ''}
+            ${exNames.length ? `<span class="fw-tag is-warn">🛡️ ${esc(exNames.join('+'))}</span>` : ''}
             ${pStyle ? `<span class="fw-tag is-fresh">${esc(pStyle)}</span>` : ''}
             <span class="fw-tag ${passOk ? 'is-hot' : 'is-warn'}">${passOk ? '🏆 过关配方' : '🙂 试验存档'}</span>
           </div>
         </div>
-        <div style="font-size:0.75rem;color:var(--fg-strong)"><b>条件：</b>${esc(ingNames || '自定义组合')}</div>
+        <div style="font-size:0.75rem;color:var(--fg-strong)"><b>条件：</b>${esc(ingNames || (exNames.length ? '底盘战法 + 离场风控' : '自定义组合'))}</div>
         <div class="fw-num" style="font-size:0.75rem">持有 ${p.horizon_days} 日 · 扣费年化 <b class="${Number(m.ann_excess_return || 0) >= 0 ? 'fw-up' : 'fw-down'}">${Number(m.ann_excess_return || 0) >= 0 ? '+' : ''}${exPct}%</b></div>
         <div class="fw-ctrl-row" style="justify-content:space-between">
           <span class="fw-dim fw-num" style="font-size:0.6875rem">截止 ${esc(p.cutoff_date)} · N=${nDays}天 · 置信 ${confPct}%</span>
@@ -249,10 +253,21 @@ export function bindWorkbenchEvents(card, toast, buildDefaultHypothesis) {
       if (card.baseStrategyId !== 'universe_default') {
         card.baseStrategyId = 'universe_default';
         card.horizonDays = 5;
+        card.exitDrawerOpen = false;
         card.fpackMenuOpen = false;
         toast('已恢复全市场自由合成模式');
         card._markDirty();
       }
+      return;
+    }
+    const exitBtn = ev.target?.closest?.('[data-fw-exit]');
+    if (exitBtn) {
+      ev.preventDefault();
+      const rules = card.catalog?.exit_catalog?.rules || DEFAULT_EXIT_RULES;
+      const out = toggleExitSelection(card.selectedExits, exitBtn.dataset.fwExit, 'right', rules);
+      card.selectedExits = out.next;
+      toast(out.next.length ? '已单选该离场与风控规则' : '已恢复固定周期到期离场');
+      card._markDirty();
       return;
     }
     const gateBtn = ev.target?.closest?.('[data-fw-gate]');
@@ -299,6 +314,7 @@ export function bindWorkbenchEvents(card, toast, buildDefaultHypothesis) {
       if (card.baseStrategyId !== sid) {
         card.baseStrategyId = sid;
         card.horizonDays = resolvePlaybookDefaultHorizon(sid, card.userStrategies);
+        if (sid === 'universe_default') card.exitDrawerOpen = false;
         card.deepVerifyResult = null;
         if (card.arenaResult && card.arenaSource === 'basket') card.arenaDirty = true;
         card._markDirty();
@@ -359,6 +375,35 @@ export function bindWorkbenchEvents(card, toast, buildDefaultHypothesis) {
       card.selectedGates = (card.selectedGates || []).filter((g) => g !== rmGateBtn.dataset.fwRmGate);
       card._markDirty(); return;
     }
+    const rmExitBtn = t?.closest?.('[data-fw-rm-exit]');
+    if (rmExitBtn) {
+      card.selectedExits = (card.selectedExits || []).filter((e) => e !== rmExitBtn.dataset.fwRmExit);
+      card._markDirty(); return;
+    }
+    const exitEl = t?.closest?.('[data-fw-exit]');
+    if (exitEl) {
+      const rules = card.catalog?.exit_catalog?.rules || DEFAULT_EXIT_RULES;
+      const out = toggleExitSelection(card.selectedExits, exitEl.dataset.fwExit, 'left', rules);
+      card.selectedExits = out.next;
+      if (out.replacedName) toast(`同组最多选 1 项：已从【${out.replacedName}】切换`);
+      card._markDirty(); return;
+    }
+    const addExitBtn = t?.closest?.('[data-fw-add-exit]');
+    if (addExitBtn) {
+      const rules = card.catalog?.exit_catalog?.rules || DEFAULT_EXIT_RULES;
+      const eid = addExitBtn.dataset.fwAddExit;
+      if (!(card.selectedExits || []).includes(eid)) {
+        const out = toggleExitSelection(card.selectedExits, eid, 'left', rules);
+        card.selectedExits = out.next;
+      }
+      toast('✓ 已挂载离场风控规则（点「测试战法提纯反应」刷新账单）');
+      card._markDirty(); return;
+    }
+    const scanTabBtn = t?.closest?.('[data-fw-scan-tab]');
+    if (scanTabBtn) {
+      card.reactScanTab = scanTabBtn.dataset.fwScanTab || 'factor';
+      card._paint(); return;
+    }
     const gateEl = t?.closest?.('[data-fw-gate]');
     if (gateEl) {
       const allG = ((card.catalog?.market_gates) || DEFAULT_MARKET_GATES).map((g) => g.gate_id);
@@ -372,7 +417,13 @@ export function bindWorkbenchEvents(card, toast, buildDefaultHypothesis) {
     const tierBtn = t?.closest?.('[data-fw-tier]');
     if (tierBtn) {
       const tid = tierBtn.dataset.fwTier;
-      card.collapsedTiers.has(tid) ? card.collapsedTiers.delete(tid) : card.collapsedTiers.add(tid);
+      const willOpen = card.collapsedTiers.has(tid);
+      if (willOpen) {
+        card.collapsedTiers.delete(tid);
+        if (tid === (card.catalog?.gate_stall?.id || 'market_gate')) card.exitDrawerOpen = false;
+      } else {
+        card.collapsedTiers.add(tid);
+      }
       card._paint(); return;
     }
     const styleEl = t?.closest?.('[data-fw-style]');
@@ -462,17 +513,26 @@ export function bindWorkbenchEvents(card, toast, buildDefaultHypothesis) {
     const act = t?.closest?.('[data-fw-act]')?.dataset?.fwAct;
     if (!act) return;
     if (act === 'toggle-fpack-menu') { card.fpackMenuOpen = !card.fpackMenuOpen; card._paint(); }
+    else if (act === 'toggle-exit-drawer') {
+      const hasBase = Boolean(card.baseStrategyId && card.baseStrategyId !== 'universe_default');
+      if (!hasBase) { toast('请先在上方「2 选股起点」选定一项底盘战法，再配置持仓离场与风控规则'); return; }
+      card.exitDrawerOpen = !card.exitDrawerOpen;
+      if (card.exitDrawerOpen) card.collapsedTiers.add(card.catalog?.gate_stall?.id || 'market_gate');
+      card._paint();
+    }
+    else if (act === 'clear-exits') { card.selectedExits = []; card._markDirty(); }
     else if (act === 'toggle-mainline') { card.mainlineOnly = !card.mainlineOnly; if (card.arenaResult) card.arenaDirty = true; card._markDirty(); }
     else if (act === 'close-unlock') { card.unlockFid = ''; card._paint(); }
     else if (act === 'close-deep-verify') { card.deepVerifyResult = null; card._paint(); }
     else if (act === 'toggle-nutrition') { card.showNutrition = !card.showNutrition; card._paint(); }
     else if (act === 'toggle-react-ortho') { card.showReactOrtho = !card.showReactOrtho; card._paint(); }
-    else if (act === 'reset-base-strat') { card.baseStrategyId = 'universe_default'; card.horizonDays = 5; card.deepVerifyResult = null; card._markDirty(); }
-    else if (act === 'clear-basket') { card.selectedFactors = []; card.selectedGates = []; card.factorRoles = {}; card.deepVerifyResult = null; card._markDirty(); }
+    else if (act === 'reset-base-strat') { card.baseStrategyId = 'universe_default'; card.horizonDays = 5; card.exitDrawerOpen = false; card.deepVerifyResult = null; card._markDirty(); }
+    else if (act === 'clear-basket') { card.selectedFactors = []; card.selectedGates = []; card.selectedExits = []; card.factorRoles = {}; card.deepVerifyResult = null; card._markDirty(); }
     else if (act === 'reset-all') {
       card.styleSlice = 'all'; card.styleNorm = 'size_neutral'; card.mainlineOnly = false;
       card.baseStrategyId = 'universe_default'; card.horizonDays = 5; card.reactTightness = 'standard';
-      card.selectedFactors = []; card.selectedGates = []; card.factorRoles = {};
+      card.selectedFactors = []; card.selectedGates = []; card.selectedExits = []; card.factorRoles = {};
+      card.exitDrawerOpen = false; card.reactScanTab = 'factor';
       card.reactCustomText = ''; card.deepVerifyResult = null; card.fpackMenuOpen = false;
       toast('已恢复全池与自由合成默认状态');
       card._markDirty();

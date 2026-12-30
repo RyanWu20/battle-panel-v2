@@ -24,6 +24,7 @@ class EvalFastReq(BaseModel):
     custom_weights: Optional[Dict[str, float]] = None
     enabled_regimes: List[str] = Field(default_factory=lambda: list(EMOTION_V2_REGIMES))
     selected_gates: List[str] = Field(default_factory=list)
+    selected_exits: List[str] = Field(default_factory=list, max_length=4)
     factor_roles: Dict[str, RoleLiteral] = Field(default_factory=dict)
     mainline_only: bool = False
     style_slice: StyleSliceLiteral = "all"
@@ -42,6 +43,7 @@ class ReactReq(BaseModel):
     factors: List[str] = Field(default_factory=list, max_length=5)
     factor_roles: Dict[str, RoleLiteral] = Field(default_factory=dict)
     selected_gates: List[str] = Field(default_factory=list)
+    selected_exits: List[str] = Field(default_factory=list, max_length=4)
     custom_signals_text: str = Field(default="", max_length=40000)
     horizon_days: Literal[5, 10, 20] = 20
     tightness: TightnessLiteral = "standard"
@@ -56,6 +58,7 @@ class DeepVerifyReq(BaseModel):
     factors: List[str] = Field(default_factory=list, max_length=5)
     factor_roles: Dict[str, RoleLiteral] = Field(default_factory=dict)
     selected_gates: List[str] = Field(default_factory=list)
+    selected_exits: List[str] = Field(default_factory=list, max_length=4)
     enabled_regimes: List[str] = Field(default_factory=lambda: list(EMOTION_V2_REGIMES))
     custom_signals_text: str = Field(default="", max_length=40000)
     horizon_days: Literal[5, 10, 20] = 10
@@ -72,6 +75,7 @@ class ArenaReq(BaseModel):
     factor_roles: Dict[str, RoleLiteral] = Field(default_factory=dict)
     base_strategy_id: str = Field(default="", max_length=96)
     selected_gates: List[str] = Field(default_factory=list)
+    selected_exits: List[str] = Field(default_factory=list, max_length=4)
     builtin_peer_id: str = "peer_b2"
     custom_signals_text: str = Field(default="", max_length=40000)
     peer_benchmark_id: str = "peer_b2"
@@ -80,6 +84,10 @@ class ArenaReq(BaseModel):
     style_slice: StyleSliceLiteral = "all"
     style_norm: StyleNormLiteral = "size_neutral"
     asof: str = ""
+
+
+class CreateFpackReq(EvalFastReq):
+    factors: List[str] = Field(default_factory=list, max_length=5)
 
 
 class ProposePetCardReq(EvalFastReq):

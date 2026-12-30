@@ -1,6 +1,7 @@
-// factor 工作台 V1.9 · 战法×因子提纯四步瀑布、三列守恒账单与单因子拍档扫描视图（<= 300 行）
+// factor 工作台 V1.10 · 战法×因子×离场动态五步瀑布、三列守恒账单与拍档/离场双页签扫描视图（<= 320 行）
 import { ROLE_META, TIGHTNESS_META } from './market_meta.js';
 import { renderDeepVerifyBox } from './deep_verify_view.js';
+import { renderExitCompatibilityScan, renderExitHealthStrip } from './exit_view.js';
 
 function fmtSigned(v, digits = 2, suffix = '%') {
   const n = Number(v) || 0;
@@ -65,11 +66,12 @@ function renderSnapshotReaction(rx, st, esc) {
       </div>`).join('')}</div>
     </div>` : ''}
     <div class="fw-viz-box">
-      <b class="fw-up" style="font-size:0.75rem">✓ 命中当前条件保留清单（${hits.length} / ${rx.total_stocks} 只）</b>
+      <b class="fw-up" style="font-size:0.75rem">✓ 命中当前条件保留清单（${hits.length} / ${rx.total_stocks} 只 · 含截止日实盘离场参考锚）</b>
       ${hits.length ? `<div class="fw-cap-list">${hits.map((h) => `<div class="fw-cap-row">
         <span class="fw-cap-pill is-ok">${esc(h.capsule)}</span>
         <span class="fw-tag is-fresh">${esc(h.style_label)} · ${esc(h.spatial_group)}</span>
         <span class="fw-dim fw-num" style="font-size:0.6875rem">${esc(h.factor_summary)}</span>
+        ${(h.exit_anchors || []).map((a) => `<span class="fw-tag is-warn">🛡️ ${esc(a)}</span>`).join('')}
       </div>`).join('')}</div>` : '<div class="fw-dim" style="font-size:0.75rem">当前条件门槛下暂无保留标的。</div>'}
     </div>
     ${missed.length ? `<div class="fw-viz-box">
@@ -84,7 +86,8 @@ function renderSnapshotReaction(rx, st, esc) {
 
 function renderWaterfallSteps(steps, hDays, esc) {
   if (!Array.isArray(steps) || steps.length < 4) return '';
-  return `<div class="fw-wf-grid" aria-label="四步提纯归因拆解">
+  const isFive = steps.length >= 5;
+  return `<div class="fw-wf-grid${isFive ? ' is-five' : ''}" aria-label="${isFive ? '五步提纯与离场归因拆解' : '四步提纯归因拆解'}">
     ${steps.map((s, idx) => {
       const hasN = Number(s.n || 0) > 0 && s.ex_h_pct !== null && s.ex_h_pct !== undefined;
       const exV = hasN ? Number(s.ex_h_pct) : 0;
@@ -132,9 +135,11 @@ export function renderReactionResultPane(st, fmap, pets, inReplay, slotLabels, b
   const ortho = rx.orthogonal_slices || {}, orthoOpen = !!st.showReactOrtho;
   const stale = !!st.basketDirty;
 
+  const activeExits = rx.selected_exits || [];
+  const holdTitle = activeExits.length ? `最长${h}日兜底` : `持有${h}日`;
   const ledgerCardHtml = `<div class="fw-viz-box">
     <div class="fw-dish-hd">
-      <b style="color:var(--fg-strong)">📋 《三列提纯对照账单》 · ${esc(rx.base_strategy?.label || '')}（持有${h}日·${esc(tightLbl)}）</b>
+      <b style="color:var(--fg-strong)">📋 《三列提纯对照账单》 · ${esc(rx.base_strategy?.label || '')}（${holdTitle}·${esc(tightLbl)}）</b>
       <div class="fw-ctrl-row">
         <button type="button" class="fw-chip${scope === 'full' ? ' is-on' : ''}" data-fw-rscope="full">全样本(${ew.total_days || 0}天)</button>
         <button type="button" class="fw-chip${scope === 'oos' ? ' is-on' : ''}" data-fw-rscope="oos">冻结盲测(≥${esc(ew.oos_split_date || '2025-04-01')})</button>
@@ -158,6 +163,7 @@ export function renderReactionResultPane(st, fmap, pets, inReplay, slotLabels, b
         <tr><td>1x ${h}槽盯市回撤</td><td class="fw-down">${Number(b.mtm_max_dd_pct || 0).toFixed(2)}%</td><td class="${dDd >= 0 ? 'fw-up' : 'fw-down'}"><b>${Number(k.mtm_max_dd_pct || 0).toFixed(2)}% (${fmtSigned(dDd)})</b></td><td class="fw-down">${Number(d.mtm_max_dd_pct || 0).toFixed(2)}%</td></tr>
       </tbody>
     </table>
+    ${renderExitHealthStrip(rx.exit_ablation, scope, h, esc)}
     ${renderPurifyCurveSvg(rx.curves, h, esc)}
     <div class="fw-ctrl-row" style="justify-content:space-between">
       <button type="button" class="fw-chip" data-fw-act="toggle-react-ortho">${orthoOpen ? '收起 四大股性池 × 大盘气象 正交子表' : '展开 四大股性池 × 大盘气象 正交子表'}</button>
@@ -212,25 +218,37 @@ export function renderReactionResultPane(st, fmap, pets, inReplay, slotLabels, b
     </tr>`;
   };
 
+  const scanTab = st.reactScanTab === 'exit' ? 'exit' : 'factor';
+  const exitScan = rx.exit_rule_scan || {};
+  const exitGoodCnt = (exitScan.items || []).filter((x) => x.fit_track === 'alpha' || x.fit_track === 'shield').length;
   const scanCardHtml = `<div class="fw-viz-box">
     <div class="fw-dish-hd">
-      <b style="color:var(--fg-strong)">⚗️ 《单因子化学反应扫描榜》</b>
-      <span class="fw-dim fw-num" style="font-size:0.6875rem">前半程(&lt;${esc(scan.split_date || '2025-04-01')})初筛 → 盲测期独立验真(${scan.scanned_count || 0}项)</span>
+      <b style="color:var(--fg-strong)">⚗️ 《${scanTab === 'exit' ? '离场风控盲测配伍榜' : '单因子化学反应扫描榜'}》</b>
+      <div class="fw-ctrl-row">
+        <button type="button" class="fw-chip${scanTab === 'factor' ? ' is-on' : ''}" data-fw-scan-tab="factor">选股因子搭档 (${scan.scanned_count || 0})</button>
+        <button type="button" class="fw-chip${scanTab === 'exit' ? ' is-on' : ''}" data-fw-scan-tab="exit">⚡ 离场风控配伍 (${exitGoodCnt}/6)</button>
+      </div>
     </div>
-    <b class="fw-up" style="font-size:0.75rem">⚡ 最佳拍档 Top 5（盲测期真增厚超额或稳压回撤）</b>
-    ${partners.length ? `<table class="fw-arena-tbl">
-      <thead><tr><th>搭档因子(角色)</th><th>发现期ΔEx${h}</th><th>盲测ΔEx${h}</th><th>盲测ΔDD</th><th>快捷配伍</th></tr></thead>
-      <tbody>${partners.map((it) => scanRowHtml(it, true)).join('')}</tbody>
-    </table>` : '<div class="fw-dim" style="font-size:0.75rem">当前切片样本偏少，暂无达标正增益搭档。</div>'}
-    <b class="fw-down" style="font-size:0.75rem;margin-top:0.25rem">⚠️ 相克误杀 Top 3（叠上反筛掉原战法牛股导致负增量）</b>
-    ${clashes.length ? `<table class="fw-arena-tbl">
-      <thead><tr><th>相克因子(勿乱叠)</th><th>发现期ΔEx${h}</th><th>盲测ΔEx${h}</th><th>盲测ΔDD</th><th>操作</th></tr></thead>
-      <tbody>${clashes.map((it) => scanRowHtml(it, false)).join('')}</tbody>
-    </table>` : '<div class="fw-dim" style="font-size:0.75rem">未检出显著负向误杀因子。</div>'}
+    ${scanTab === 'exit' ? `
+      <span class="fw-dim" style="font-size:0.6875rem">基于前半程(&lt;${esc(exitScan.split_date || scan.split_date || '2025-04-01')})初筛 → 冻结盲测期独立检验 6 项日线离场规则对当前保留票的真实增厚与压回撤能力</span>
+      ${renderExitCompatibilityScan(exitScan, activeExits, h, esc)}
+    ` : `
+      <b class="fw-up" style="font-size:0.75rem">⚡ 最佳拍档 Top 5（盲测期真增厚超额或稳压回撤）</b>
+      ${partners.length ? `<table class="fw-arena-tbl">
+        <thead><tr><th>搭档因子(角色)</th><th>发现期ΔEx${h}</th><th>盲测ΔEx${h}</th><th>盲测ΔDD</th><th>快捷配伍</th></tr></thead>
+        <tbody>${partners.map((it) => scanRowHtml(it, true)).join('')}</tbody>
+      </table>` : '<div class="fw-dim" style="font-size:0.75rem">当前切片样本偏少，暂无达标正增益搭档。</div>'}
+      <b class="fw-down" style="font-size:0.75rem;margin-top:0.25rem">⚠️ 相克误杀 Top 3（叠上反筛掉原战法牛股导致负增量）</b>
+      ${clashes.length ? `<table class="fw-arena-tbl">
+        <thead><tr><th>相克因子(勿乱叠)</th><th>发现期ΔEx${h}</th><th>盲测ΔEx${h}</th><th>盲测ΔDD</th><th>操作</th></tr></thead>
+        <tbody>${clashes.map((it) => scanRowHtml(it, false)).join('')}</tbody>
+      </table>` : '<div class="fw-dim" style="font-size:0.75rem">未检出显著负向误杀因子。</div>'}
+    `}
   </div>`;
 
   const pv = rx.pack_preview || {};
   const activeFactors = rx.selected_factors || [];
+  const canArchive = activeFactors.length > 0 || activeExits.length > 0;
   const curPet = (pets || []).find((p) => p.pet_name === st.ownerPet) || (pets || [])[0] || null;
   const outsideFams = curPet ? activeFactors.map((id) => fmap.get(id)?.family).filter((fam) => fam && !(curPet.allowed_families || []).includes(fam)) : [];
   const overCap3 = activeFactors.length > 3 || activeFactors.length === 0;
@@ -239,7 +257,7 @@ export function renderReactionResultPane(st, fmap, pets, inReplay, slotLabels, b
   const dsrPct = Math.round(Number(pv.dsr || 0) * 100);
   const gateBadge = pv.status_gate === 'PASS'
     ? `🏆 提纯过关 (N=${pv.sample_days || 0}天 · 置信 ${dsrPct}%)`
-    : (pv.guard_passed ? `✓ 盲测正增益 (N=${pv.sample_days || 0}天 · 置信 ${dsrPct}%)` : `🙂 待继续提纯 (N=${pv.sample_days || 0}天 · 置信 ${dsrPct}%)`);
+    : (pv.guard_passed ? `✓ 双轨校验通过 (N=${pv.sample_days || 0}天 · 置信 ${dsrPct}%)` : `🙂 待继续提纯 (N=${pv.sample_days || 0}天 · 置信 ${dsrPct}%)`);
 
   const packBoxHtml = `<div class="fw-pet-box">
     <div class="fw-ctrl-row" style="justify-content:space-between">
@@ -255,13 +273,13 @@ export function renderReactionResultPane(st, fmap, pets, inReplay, slotLabels, b
       </select>
     </div>
     <div class="fw-form-row">
-      <input type="text" class="fw-inp" data-fw-hypo maxlength="280" placeholder="一句话记录这套战法×因子提纯逻辑（≤280字）" value="${esc(st.hypothesis || buildDefaultHypothesis(st))}"/>
+      <input type="text" class="fw-inp" data-fw-hypo maxlength="280" placeholder="一句话记录这套战法×因子×离场逻辑（≤280字）" value="${esc(st.hypothesis || buildDefaultHypothesis(st))}"/>
     </div>
     ${(stale || blockedGuard || blockedDojo || overCap3 || outsideFams.length) ? `<div class="fw-warn" style="font-size:0.6875rem">
-      ${stale ? '配方条件已修改，请先点上方「测试战法提纯反应」刷新；' : ''}${!activeFactors.length ? '请先加入至少 1 项提纯条件再归档；' : ''}${activeFactors.length > 3 ? '送宠物道场最多限 3 项提纯条件；' : ''}${blockedGuard && activeFactors.length ? '需全样本与盲测期正增厚且满 30 个开仓日方可归档保存；' : ''}${!blockedGuard && blockedDojo ? `已可存入私房配方（送宠物盲测需置信度 ≥ 85%，当前 ${dsrPct}%）；` : ''}${outsideFams.length ? `${esc(curPet?.pet_name)} 不适配所选条件风格。` : ''}
+      ${stale ? '配方条件已修改，请先点上方「测试战法提纯反应」刷新；' : ''}${!canArchive ? '请先加入至少 1 项提纯条件或离场规则再归档；' : ''}${canArchive && !activeFactors.length ? '送宠物道场需另配 1～3 项选股因子条件；' : ''}${activeFactors.length > 3 ? '送宠物道场最多限 3 项提纯条件；' : ''}${blockedGuard && canArchive ? '需满 30 个开仓日且通过增厚轨（盲测正超额）或护盾轨（显著压回撤且不靠空仓摊薄）方可归档；' : ''}${!blockedGuard && blockedDojo && activeFactors.length ? `已可存入私房配方（送宠物盲测需置信度 ≥ 85%，当前 ${dsrPct}%）；` : ''}${outsideFams.length ? `${esc(curPet?.pet_name)} 不适配所选条件风格。` : ''}
     </div>` : ''}
     <div class="fw-form-row" style="justify-content:flex-end">
-      <button type="button" class="fw-btn is-pri" data-fw-act="pack-fpack" ${inReplay || st.savingPack || stale || blockedGuard || !activeFactors.length ? 'disabled' : ''}>${st.savingPack ? '保存中…' : '📦 存入私房配方'}</button>
+      <button type="button" class="fw-btn is-pri" data-fw-act="pack-fpack" ${inReplay || st.savingPack || stale || blockedGuard || !canArchive ? 'disabled' : ''}>${st.savingPack ? '保存中…' : '📦 存入私房配方'}</button>
       <button type="button" class="fw-btn is-ok" data-fw-act="send-dojo" ${inReplay || st.sendingDojo || stale || blockedDojo || overCap3 || outsideFams.length > 0 ? 'disabled' : ''}>${st.sendingDojo ? '道场盲测中…' : `🐾 送给${esc(st.ownerPet)}盲测`}</button>
     </div>
   </div>`;

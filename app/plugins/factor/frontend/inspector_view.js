@@ -1,11 +1,12 @@
-// factor 工作台 V1.9 · 右栏 42%（顶部吸顶「当前配方检查单」+ 🔬深度验真 + 三方案/战法提纯自然滚动结果 · <= 350 行）
+// factor 工作台 V1.10 · 右栏 42%（顶部吸顶「当前配方检查单」+ 🔬深度验真 + 三方案/战法提纯自然滚动结果 · <= 600 行）
 import {
   DEFAULT_MARKET_GATES, DEFAULT_STYLE_POOLS, PET_QUIPS, ROLE_META,
   SLOT_LABELS, THEATER_STEPS, TIGHTNESS_META, analyzeBasketClient,
-  resolveBaseStrategyLabel, resolveIngredient,
+  normalizeExitSelection, resolveBaseStrategyLabel, resolveIngredient,
 } from './market_meta.js';
 import { renderArenaInspector, renderStyleContrastBox } from './arena_view.js';
 import { renderDeepVerifyBox } from './deep_verify_view.js';
+import { resolveExitCatalog } from './exit_view.js';
 import { renderPurifyCurveSvg, renderReactionResultPane } from './reaction_view.js';
 import { esc } from './workbench_view.js';
 
@@ -108,14 +109,18 @@ function normalizeDishes(st) {
 export function buildDefaultHypothesis(st) {
   const fmap = new Map(((st.catalog?.factors) || []).map((f) => { const it = resolveIngredient(f); return [it.factor_id, it]; }));
   const gmap = new Map(((st.catalog?.market_gates) || DEFAULT_MARKET_GATES).map((g) => [g.gate_id, g.name]));
+  const { rules: exRules, ruleMap: exMap } = resolveExitCatalog(st.catalog);
   const hasBase = Boolean(st.baseStrategyId && st.baseStrategyId !== 'universe_default');
   if (hasBase) {
     const stratList = st.userStrategies?.length ? st.userStrategies : (st.catalog?.user_strategies || []);
     const bLbl = st.reactionResult?.base_strategy?.label || resolveBaseStrategyLabel(st.baseStrategyId, stratList);
     const names = (st.selectedFactors || []).slice(0, 3).map((id) => fmap.get(id)?.ingredient_name || fmap.get(id)?.cn_name || id);
+    const exNames = normalizeExitSelection(st.selectedExits || [], exRules).map((id) => exMap.get(id)?.name || id);
     const hDays = st.horizonDays || 10;
-    if (!names.length) return `以【${bLbl}】为底盘战法，扫描并检验因子提纯边际增厚。`;
-    return `以【${bLbl}】为底盘战法，叠加【${names.join(' + ')}】做无前视提纯排雷，T+1开盘持有${hDays}日增厚超额并压降回撤。`;
+    const exTail = exNames.length ? `，配【${exNames.join(' + ')}】次日开盘离场（最长${hDays}日兜底）` : `，T+1开盘持有${hDays}日`;
+    if (!names.length && !exNames.length) return `以【${bLbl}】为底盘战法，扫描并检验因子与离场风控边际增厚。`;
+    if (!names.length) return `以【${bLbl}】为底盘战法${exTail}，截断深跌回撤并提升资金周转效率。`;
+    return `以【${bLbl}】为底盘战法，叠加【${names.join(' + ')}】做无前视提纯排雷${exTail}，增厚超额并压降回撤。`;
   }
   const dishes = normalizeDishes(st);
   const dish = dishes.find((d) => d.dish_id === st.activeDishId) || dishes[0];
@@ -131,17 +136,19 @@ export function buildDefaultHypothesis(st) {
   return `${stylePrefix}${gatePrefix}用【${names.join(' + ')}】组合选股，T+1开盘持有${hDays}日扣费后具备稳健正超额。`;
 }
 
-function renderSynthesisTheater(st, fmap, gmap, hasBase) {
+function renderSynthesisTheater(st, fmap, gmap, exMap, activeExits, hasBase) {
   const gatePills = (st.selectedGates || []).map((gid) => `<span class="fw-tag is-warn">🚦 ${esc(gmap.get(gid) || gid)}</span>`).join('');
   const facPills = (st.selectedFactors || []).map((fid) => {
     const rk = st.factorRoles?.[fid] || 'score';
     return `<span class="fw-tag is-fresh">${ROLE_META[rk]?.icon || '🎯'} ${esc(fmap.get(fid)?.ingredient_name || fid)}</span>`;
   }).join('');
+  const exitPills = (activeExits || []).map((eid) => `<span class="fw-tag is-hot">🛡️ ${esc(exMap.get(eid)?.short_name || exMap.get(eid)?.name || eid)}</span>`).join('');
   const stepIdx = Math.min(THEATER_STEPS.length - 1, Number(st.theaterStep) || 0);
   const quip = PET_QUIPS[st.ownerPet] || PET_QUIPS['鲸鱼娘'];
+  const stepWord = activeExits?.length ? '五步提纯与离场账单' : '四步账单';
   return `<div class="fw-theater" role="status" aria-live="polite">
-    <div class="fw-th-core">⚗️ 合成炉运转中 · ${hasBase ? `正在核算底盘战法×${(st.selectedFactors || []).length}项提纯条件四步账单…` : `正在把 ${(st.selectedFactors || []).length} 项选股条件熔成 3 套方案…`}</div>
-    <div class="fw-ctrl-row" style="justify-content:center">${gatePills}${facPills}</div>
+    <div class="fw-th-core">⚗️ 合成炉运转中 · ${hasBase ? `正在核算底盘战法×${(st.selectedFactors || []).length}项条件${activeExits?.length ? `+${activeExits.length}项离场` : ''}${stepWord}…` : `正在把 ${(st.selectedFactors || []).length} 项选股条件熔成 3 套方案…`}</div>
+    <div class="fw-ctrl-row" style="justify-content:center">${gatePills}${facPills}${exitPills}</div>
     <div style="display:flex;flex-direction:column;gap:0.25rem">
       ${THEATER_STEPS.map((txt, idx) => `<div class="fw-th-step${idx === stepIdx ? ' is-act' : ''}">
         <span>${idx < stepIdx ? '✓' : (idx === stepIdx ? '⏳' : '○')}</span><span>${esc(txt)}</span>
@@ -158,14 +165,16 @@ export function renderInspectorPane(st) {
   const gmap = new Map(((cat.market_gates) || DEFAULT_MARKET_GATES).map((g) => [g.gate_id, g.name]));
   const selFactors = st.selectedFactors || [], selGates = st.selectedGates || [];
   const hasBase = Boolean(st.baseStrategyId && st.baseStrategyId !== 'universe_default');
+  const { rules: exRules, ruleMap: exMap } = resolveExitCatalog(cat);
+  const activeExits = hasBase ? normalizeExitSelection(st.selectedExits || [], exRules) : [];
   const stratList = st.userStrategies?.length ? st.userStrategies : (cat.user_strategies || []);
   const styleLbl = DEFAULT_STYLE_POOLS.find((p) => p.pool_id === (st.styleSlice || 'all'))?.label || '全池';
   const baseLbl = resolveBaseStrategyLabel(st.baseStrategyId, stratList);
-  const hasNonDefaultScope = hasBase || (st.styleSlice && st.styleSlice !== 'all') || Boolean(st.mainlineOnly);
+  const hasNonDefaultScope = hasBase || (st.styleSlice && st.styleSlice !== 'all') || Boolean(st.mainlineOnly) || Boolean((st.selectedExits || []).length);
 
   const basketNotes = (!hasBase && !st.basketDirty && st.cookResult?.basket_notes?.length && !st.evaluating)
     ? st.cookResult.basket_notes
-    : analyzeBasketClient(selFactors, cat.factors, selGates, st.factorRoles, st.baseStrategyId);
+    : analyzeBasketClient(selFactors, cat.factors, selGates, st.factorRoles, st.baseStrategyId, activeExits, st.styleSlice || 'all');
 
   const ctaBtnHtml = hasBase
     ? `<button type="button" class="fw-btn is-cta${st.basketDirty ? ' is-dirty' : ''}" data-fw-act="react-now" ${st.evaluating ? 'disabled' : ''}>
@@ -184,7 +193,7 @@ export function renderInspectorPane(st) {
       <b style="color:var(--fg-strong)">📋 当前配方检查单</b>
       <div class="fw-ctrl-row">
         <button type="button" class="fw-chip" data-fw-act="preset-basket">🎲 换一组推荐</button>
-        ${(selFactors.length || selGates.length) ? `<button type="button" class="fw-chip" data-fw-act="clear-basket" title="仅清空已选条件与开仓闸门，保留左侧股票池与底盘战法">清空条件</button>` : ''}
+        ${(selFactors.length || selGates.length || activeExits.length) ? `<button type="button" class="fw-chip" data-fw-act="clear-basket" title="清空已选条件、开仓闸门与离场规则，保留左侧股票池与底盘战法">清空条件</button>` : ''}
         ${hasNonDefaultScope ? `<button type="button" class="fw-chip" data-fw-act="reset-all" title="恢复全池、全市场自由合成并清空全部条件">全部重置</button>` : ''}
       </div>
     </div>
@@ -200,8 +209,8 @@ export function renderInspectorPane(st) {
       </div>
     </div>
     ${showGearRow ? `<div class="fw-ctrl-row" style="justify-content:space-between">
-      <div class="fw-ctrl-row">
-        <span class="fw-dim" style="font-size:0.6875rem">持有周期</span>
+      <div class="fw-ctrl-row" title="${hasBase ? '触发离场规则次日开盘提前平仓，未触发则最长持有至该周期到期兜底平仓' : 'T+1 开盘买入后固定持有周期'}">
+        <span class="fw-dim" style="font-size:0.6875rem">${hasBase ? '最长周期' : '持有周期'}</span>
         ${[5, 10, 20].map((h) => `<button type="button" class="fw-chip${curH === h ? ' is-on' : ''}" data-fw-horizon="${h}">${h}日</button>`).join('')}
       </div>
       <div class="fw-ctrl-row">
@@ -211,10 +220,17 @@ export function renderInspectorPane(st) {
     </div>` : ''}
     <div class="fw-blayer">
       <div class="fw-ctrl-row" style="justify-content:space-between">
-        <span class="fw-dim" style="font-size:0.6875rem">开仓闸门：${selGates.length ? `${selGates.length}/3 道环境锁` : '全天候（不限开仓日）'}</span>
+        <span class="fw-dim" style="font-size:0.6875rem">闸门：${selGates.length ? `${selGates.length}/3 道` : '全天候'}${hasBase ? ` · 离场：${activeExits.length ? `${activeExits.length}/2 项` : `固定${curH}日`}` : ''}</span>
         <span class="fw-dim" style="font-size:0.6875rem">因子：${selFactors.length}/5 项（点角标切角色）</span>
       </div>
-      ${selGates.length ? `<div class="fw-ctrl-row">${selGates.map((gid) => `<span class="fw-bitem is-gate-pill"><button type="button" class="fw-bchip" data-fw-rm-gate="${esc(gid)}" title="移除该大盘总闸门">🚦 ${esc(gmap.get(gid) || gid)} <span>×</span></button></span>`).join('')}</div>` : ''}
+      ${(selGates.length || activeExits.length) ? `<div class="fw-ctrl-row">
+        ${selGates.map((gid) => `<span class="fw-bitem is-gate-pill"><button type="button" class="fw-bchip" data-fw-rm-gate="${esc(gid)}" title="移除该大盘总闸门">🚦 ${esc(gmap.get(gid) || gid)} <span>×</span></button></span>`).join('')}
+        ${activeExits.map((eid) => {
+          const sp = exMap.get(eid);
+          const icon = sp?.group === 'shield' ? '🛡️' : '⚡';
+          return `<span class="fw-bitem is-exit-pill"><button type="button" class="fw-bchip" data-fw-rm-exit="${esc(eid)}" title="移除该离场与风控规则">${icon} ${esc(sp?.short_name || sp?.name || eid)} <span>×</span></button></span>`;
+        }).join('')}
+      </div>` : ''}
       ${selFactors.length ? `<div class="fw-ctrl-row">${selFactors.map((id) => {
         const it = fmap.get(id), rk = st.factorRoles?.[id] || 'score', rm = ROLE_META[rk] || ROLE_META.score;
         return `<span class="fw-bitem">
@@ -226,15 +242,15 @@ export function renderInspectorPane(st) {
     ${basketNotes.slice(0, 2).map((n) => `<div class="fw-note ${n.level === 'warn' ? 'is-warn' : (n.level === 'ok' ? 'is-ok' : '')}">${n.level === 'warn' ? '⚠️ ' : (n.level === 'ok' ? '✓ ' : '💡 ')}${esc(n.text)}</div>`).join('')}
     <div class="fw-ctrl-row">
       ${ctaBtnHtml}
-      <button type="button" class="fw-btn is-pri" data-fw-act="deep-verify-now" ${st.evaluating || st.deepVerifyLoading || !selFactors.length ? 'disabled' : ''} title="检验 3×3 粗档盲测高原、双倍滑点冲击与剔除暴利妖股抗压">
+      <button type="button" class="fw-btn is-pri" data-fw-act="deep-verify-now" ${st.evaluating || st.deepVerifyLoading || (!selFactors.length && !activeExits.length) ? 'disabled' : ''} title="检验 3×3 粗档盲测高原、双倍滑点冲击与晚卖1日/剔除妖股抗压">
         ${st.deepVerifyLoading ? '🔬 验真中…' : '🔬 深度验真'}
       </button>
-      <button type="button" class="fw-btn" data-fw-act="goto-arena" title="携带当前底盘、闸门与因子去和同行标杆战法分环境比武">🧭 环境擂台</button>
+      <button type="button" class="fw-btn" data-fw-act="goto-arena" title="携带当前底盘、闸门、离场与因子去和同行标杆战法分环境比武">🧭 环境擂台</button>
     </div>
   </div>`;
 
   if (st.evaluating) {
-    return `<aside class="fw-right-col">${receiptCardHtml}${renderSynthesisTheater(st, fmap, gmap, hasBase)}</aside>`;
+    return `<aside class="fw-right-col">${receiptCardHtml}${renderSynthesisTheater(st, fmap, gmap, exMap, activeExits, hasBase)}</aside>`;
   }
   if (hasBase) {
     return `<aside class="fw-right-col">${receiptCardHtml}${renderReactionResultPane(st, fmap, pets, inReplay, SLOT_LABELS, buildDefaultHypothesis, esc)}</aside>`;

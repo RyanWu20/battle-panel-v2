@@ -25,6 +25,7 @@ _styles = _load_sibling(__file__, __package__ or "", "factor", "style_pools")
 _playbooks = _load_sibling(__file__, __package__ or "", "factor", "selection_playbooks")
 _rm = _load_sibling(__file__, __package__ or "", "factor", "reaction_metrics")
 _usr = _load_sibling(__file__, __package__ or "", "factor", "user_strategies")
+_exits = _load_sibling(__file__, __package__ or "", "factor", "exit_rules")
 
 _CODE6_RE = re.compile(r"(?<!\d)(00\d{4}|30\d{4}|60\d{4}|68\d{4})(?:\.(?:SZ|SH))?(?!\d)", re.IGNORECASE)
 _DATE_RE = re.compile(r"(20\d{2}[-/]?\d{2}[-/]?\d{2})")
@@ -99,6 +100,8 @@ def evaluate_signal_mask_on_regime(
     mainline_only: bool = False,
     next_sell: Optional[np.ndarray] = None,
     custom_univ: Optional[np.ndarray] = None,
+    u_out_mat: Optional[np.ndarray] = None,
+    bm_dur: Optional[np.ndarray] = None,
 ) -> Dict[str, Any]:
     """Fair T+1 open execution with limit-up block, limit-down exit delay, 18.0 bps cost, and unfiltered benchmark."""
     op = cube["open_prices"]
@@ -133,13 +136,17 @@ def evaluate_signal_mask_on_regime(
         js = np.flatnonzero(buy_ok)
         if len(js) == 0:
             continue
-        u_acts = nxt_s[u_nom, js]
+        u_acts = u_out_mat[t, js] if u_out_mat is not None else nxt_s[u_nom, js]
         p_in, p_out = op[u_in, js], op[u_acts, js]
         ok_px = (p_out > 0) & np.isfinite(p_out)
         if not np.any(ok_px):
             continue
         net_rets = (p_out[ok_px] / p_in[ok_px] - 1.0) - cost_rt
-        ex_rets = net_rets - bm_ret
+        if u_out_mat is not None and bm_dur is not None:
+            taus = np.clip(u_acts[ok_px] - u_in, 1, bm_dur.shape[1] - 1)
+            ex_rets = net_rets - bm_dur[t, taus]
+        else:
+            ex_rets = net_rets - bm_ret
         active_days += 1
         hit_count += int(len(net_rets))
         win_hits += int(np.sum(ex_rets > 0.0))
@@ -259,6 +266,7 @@ def run_strategy_arena(
     style_norm: str = "size_neutral",
     base_strategy_id: str = "",
     selected_gates: Sequence[str] = (),
+    selected_exits: Sequence[str] = (),
     asof: str = "",
 ) -> Dict[str, Any]:
     t0 = time.perf_counter()
@@ -272,7 +280,9 @@ def run_strategy_arena(
     is_sliced, ctag = (s_slice != "all"), f"{s_slice}:{s_norm}"
     t_len, n_codes = eff_univ.shape
     clean_gates = [str(g) for g in dict.fromkeys(selected_gates or ()) if g in _gates.MARKET_GATE_IDS]
+    clean_exits = _exits.normalize_exit_rules(selected_exits) if has_base else []
     user_gate_mask = _gates.build_combined_gate_mask(tape, clean_gates) if clean_gates else None
+    my_ex_kw: Dict[str, Any] = {}
 
     if strategy_source == "custom_signals":
         my_mask_raw, matched_dates, matched_c6 = _parse_custom_signals(custom_signals_text, cube["codes"], cube["dates"])
@@ -315,7 +325,13 @@ def run_strategy_arena(
             my_mask = (uncond_mask & user_gate_mask[:, None]) if user_gate_mask is not None else uncond_mask
             full_mask = (uncond_full & user_gate_mask[:, None]) if user_gate_mask is not None else uncond_full
             f_sfx = f" + {len(f_list)}项因子提纯" if f_list else "（裸战法）"
-            strat_label = f"{bs['label']}{f_sfx}"
+            ex_sfx = f" + {'/'.join(_exits.EXIT_RULE_NAMES[e] for e in clean_exits)}" if clean_exits else ""
+            strat_label = f"{bs['label']}{f_sfx}{ex_sfx}"
+            if clean_exits and int(horizon_days) in (5, 10, 20):
+                pre_ar = _rm.precompute_trade_outcomes(cube, bench_univ=eff_univ)
+                exit_ctx = _exits.get_or_build_exit_context(ctx, cube, tape)
+                u_ar, _ = _exits.build_exit_u_out_matrix(exit_ctx, uncond_mask, pre_ar, int(horizon_days), clean_exits)
+                my_ex_kw = {"u_out_mat": u_ar, "bm_dur": _exits.precompute_matched_benchmarks(cube, bench_univ=eff_univ)}
         else:
             def _top_mask(cf_map: Dict[str, np.ndarray], u_mat: np.ndarray) -> np.ndarray:
                 csig, _ = apply_factor_roles(cf_map, u_mat, factor_roles)
@@ -350,7 +366,7 @@ def run_strategy_arena(
     ]
     zone_rows: List[Dict[str, Any]] = []
     for zid, ztitle, zmask, role_pid, map_gate in zone_defs:
-        my_ev = evaluate_signal_mask_on_regime(my_mask, zmask, cube, horizon_days, mainline_only=mainline_only, next_sell=nxt_s, custom_univ=eff_univ)
+        my_ev = evaluate_signal_mask_on_regime(my_mask, zmask, cube, horizon_days, mainline_only=mainline_only, next_sell=nxt_s, custom_univ=eff_univ, **my_ex_kw)
         role_name = next(p["name"] for p in PEER_SPECS if p["id"] == role_pid)
         role_ev = evaluate_signal_mask_on_regime(peers[role_pid], zmask, cube, horizon_days, mainline_only=mainline_only, next_sell=nxt_s, custom_univ=eff_univ)
         foc_ev = role_ev if focus_peer_id == role_pid else evaluate_signal_mask_on_regime(peers[focus_peer_id], zmask, cube, horizon_days, mainline_only=mainline_only, next_sell=nxt_s, custom_univ=eff_univ)
@@ -379,7 +395,7 @@ def run_strategy_arena(
     ]
     sent_rows: List[Dict[str, Any]] = []
     for sid, stitle, smask, spid in sent_defs:
-        me = evaluate_signal_mask_on_regime(my_mask, smask, cube, horizon_days, mainline_only=mainline_only, next_sell=nxt_s, custom_univ=eff_univ)
+        me = evaluate_signal_mask_on_regime(my_mask, smask, cube, horizon_days, mainline_only=mainline_only, next_sell=nxt_s, custom_univ=eff_univ, **my_ex_kw)
         pe = evaluate_signal_mask_on_regime(peers[spid], smask, cube, horizon_days, mainline_only=mainline_only, next_sell=nxt_s, custom_univ=eff_univ)
         pname = next(p["name"] for p in PEER_SPECS if p["id"] == spid)
         sent_rows.append({"slice_id": sid, "title": stitle, "my": me, "peer_name": pname, "peer_mean_excess_pct": pe["mean_excess_pct"]})
@@ -405,10 +421,10 @@ def run_strategy_arena(
         rec_gates = ["gate_amv_non_bear", "gate_thermo_no_heat"]
 
     rec_mask = _gates.build_combined_gate_mask(tape, rec_gates)
-    uncond = evaluate_signal_mask_on_regime(uncond_mask, np.ones(t_len, dtype=bool), cube, horizon_days, mainline_only=mainline_only, next_sell=nxt_s, custom_univ=eff_univ)
-    gated_ev = evaluate_signal_mask_on_regime(uncond_mask, rec_mask, cube, horizon_days, mainline_only=mainline_only, next_sell=nxt_s, custom_univ=eff_univ)
-    oos_uncond = evaluate_signal_mask_on_regime(uncond_mask, oos_half, cube, horizon_days, mainline_only=mainline_only, next_sell=nxt_s, custom_univ=eff_univ)
-    oos_gated = evaluate_signal_mask_on_regime(uncond_mask, oos_half & rec_mask, cube, horizon_days, mainline_only=mainline_only, next_sell=nxt_s, custom_univ=eff_univ)
+    uncond = evaluate_signal_mask_on_regime(uncond_mask, np.ones(t_len, dtype=bool), cube, horizon_days, mainline_only=mainline_only, next_sell=nxt_s, custom_univ=eff_univ, **my_ex_kw)
+    gated_ev = evaluate_signal_mask_on_regime(uncond_mask, rec_mask, cube, horizon_days, mainline_only=mainline_only, next_sell=nxt_s, custom_univ=eff_univ, **my_ex_kw)
+    oos_uncond = evaluate_signal_mask_on_regime(uncond_mask, oos_half, cube, horizon_days, mainline_only=mainline_only, next_sell=nxt_s, custom_univ=eff_univ, **my_ex_kw)
+    oos_gated = evaluate_signal_mask_on_regime(uncond_mask, oos_half & rec_mask, cube, horizon_days, mainline_only=mainline_only, next_sell=nxt_s, custom_univ=eff_univ, **my_ex_kw)
     g_names = [g[1] for g in _gates.MARKET_GATE_SPECS if g[0] in rec_gates]
     oos_ok = (oos_gated["active_days"] >= 5) and (oos_gated["mean_excess_pct"] > 0.0) and (oos_gated["mean_excess_pct"] >= oos_uncond["mean_excess_pct"])
     thin_note = f"（注：全周期加锁有效开仓 N={gated_ev['active_days']} 天，回合成台入库仍须满足有效样本与防过拟合门槛）" if gated_ev["active_days"] < 60 else ""
@@ -423,6 +439,7 @@ def run_strategy_arena(
         "ok": True, "arena_kind": "HISTORICAL_PK", "asof": cube["cutoff_iso"], "is_replay": cube["is_replay"],
         "base_strategy_id": base_strategy_id if has_base else "",
         "selected_gates": clean_gates,
+        "selected_exits": clean_exits,
         "style_slice": s_slice, "style_norm": s_norm, "style_label": _styles.STYLE_POOL_LABELS[s_slice], "style_contrast": contrast,
         "strategy_label": strat_label, "horizon_days": horizon_days, "focus_peer_id": focus_peer_id, "focus_peer_name": focus_peer_name,
         "peers_catalog": list(PEER_SPECS), "current_market": tape["current_summary"], "amv_zones": zone_rows, "sentiment_slices": sent_rows,

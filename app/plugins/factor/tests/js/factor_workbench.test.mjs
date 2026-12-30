@@ -7,8 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { FACTOR_CSS } from '../../frontend/css.js';
 import factorPlugin from '../../frontend.js';
 import {
-  BUILTIN_PLAYBOOK_SHELF, DEFAULT_MARKET_GATES, FALLBACK_ING,
-  analyzeBasketClient, defaultFactorRole, nextFactorRole, resolvePlaybookDefaultHorizon,
+  BUILTIN_PLAYBOOK_SHELF, DEFAULT_EXIT_RULES, DEFAULT_MARKET_GATES, FALLBACK_ING,
+  analyzeBasketClient, defaultFactorRole, nextFactorRole, normalizeExitSelection,
+  resolvePlaybookDefaultHorizon, toggleExitSelection,
 } from '../../frontend/market_meta.js';
 import { renderMasterPane, renderTopbar, toggleGateSelection, toggleRegimeCapsule } from '../../frontend/workbench_view.js';
 import { buildDefaultHypothesis, renderInspectorPane } from '../../frontend/inspector_view.js';
@@ -311,6 +312,7 @@ test('Factor frontend CSS and all 9 JS files enforce zero bare colors, motion sh
     path.join(PLUGIN_ROOT, 'frontend/css.js'),
     path.join(PLUGIN_ROOT, 'frontend/market_meta.js'),
     path.join(PLUGIN_ROOT, 'frontend/shelf_view.js'),
+    path.join(PLUGIN_ROOT, 'frontend/exit_view.js'),
     path.join(PLUGIN_ROOT, 'frontend/workbench_view.js'),
     path.join(PLUGIN_ROOT, 'frontend/inspector_view.js'),
     path.join(PLUGIN_ROOT, 'frontend/arena_view.js'),
@@ -464,6 +466,105 @@ test('Manual synthesis, SimReplay race cancel, 4-step waterfall reaction, Deep V
   await card._runArena();
   assert.equal(lastArenaBody.base_strategy_id, 'sel:b2');
   assert.deepEqual(lastArenaBody.selected_gates, ['gate_amv_non_bear']);
+
+  // V1.10 Exit & Risk-Control rules: 2-group x 3-rule auto-switch, 5-step waterfall, +1d stress KPI, Free-Synthesis suspension & fpack reload
+  assert.equal(DEFAULT_EXIT_RULES.length, 6);
+  const ex1 = toggleExitSelection([], 'stop_atr2', 'left');
+  assert.deepEqual(ex1.next, ['stop_atr2']);
+  const exSwitch = toggleExitSelection(ex1.next, 'stop_struct35', 'left');
+  assert.deepEqual(exSwitch.next, ['stop_struct35']);
+  assert.equal(exSwitch.replacedName, '2倍ATR止损');
+  const exBoth = toggleExitSelection(exSwitch.next, 'trend_st2', 'left');
+  assert.deepEqual(exBoth.next, ['stop_struct35', 'trend_st2']);
+  const exSolo = toggleExitSelection(exBoth.next, 'circuit_amv_bear', 'right');
+  assert.deepEqual(exSolo.next, ['circuit_amv_bear']);
+  assert.deepEqual(normalizeExitSelection(['trend_st2', 'stop_atr2', 'trail_atr3']), ['trail_atr3', 'trend_st2']);
+
+  const b1ExitWarn = analyzeBasketClient([], [], [], {}, 'sel:b1', ['trend_st2'], 'dividend');
+  assert.ok(b1ExitWarn.some((n) => n.text.includes('双日破快线护航')));
+
+  card.selectedExits = ['stop_atr2', 'trend_st2'];
+  card.exitDrawerOpen = true;
+  card._markDirty();
+  assert.ok(host.innerHTML.includes('离场与风控规则'));
+  assert.ok(host.innerHTML.includes('2倍ATR硬止损'));
+  assert.ok(host.innerHTML.includes('双日破快线护航'));
+  assert.ok(host.innerHTML.includes('最长周期'));
+
+  // Free-Synthesis (`universe_default`) suspends exits without erasing them
+  card.baseStrategyId = 'universe_default';
+  card.exitDrawerOpen = false;
+  card._markDirty();
+  assert.deepEqual(card._activeExits(), []);
+  assert.ok(host.innerHTML.includes('仅战法可用'));
+  assert.ok(host.innerHTML.includes('已暂存 2 项'));
+
+  // Restore playbook -> exits automatically reactivate and flow into /react, /deep_verify & 5-step waterfall
+  card.baseStrategyId = 'sel:b2';
+  assert.deepEqual(card._activeExits(), ['stop_atr2', 'trend_st2']);
+  card.reactionResult = {
+    ok: true, reaction_mode: 'HISTORICAL_REACTION', asof: currentAsof, horizon_days: 20, elapsed_ms: 64.0,
+    base_strategy: { strategy_id: 'sel:b2', label: 'B2 放量突破', source_kind: 'panel_selection' },
+    selected_factors: ['sp_skel_chip_res'], selected_exits: ['stop_atr2', 'trend_st2'],
+    eval_window: { total_days: 420, oos_split_date: '2025-04-01', cost_rt_bps: 18.0 },
+    purification_waterfall: {
+      full: [
+        { step_id: 'raw_playbook', label: '① 裸战法基线', n: 200, keep_rate_pct: 100, ex_h_pct: 0.80, step_delta_ex_pct: 0 },
+        { step_id: 'after_style_pool', label: '② +股票范围', n: 150, keep_rate_pct: 75, ex_h_pct: 1.10, step_delta_ex_pct: 0.30 },
+        { step_id: 'after_market_gate', label: '③ +开仓闸门', n: 130, keep_rate_pct: 65, ex_h_pct: 1.45, step_delta_ex_pct: 0.35 },
+        { step_id: 'after_factors', label: '④ +因子提纯', n: 90, keep_rate_pct: 45, ex_h_pct: 2.05, step_delta_ex_pct: 0.60 },
+        { step_id: 'after_exits', label: '⑤ +离场风控', n: 90, keep_rate_pct: 45, ex_h_pct: 2.48, step_delta_ex_pct: 0.43 },
+      ],
+    },
+    three_col_ledger: {
+      full: {
+        horizon_days: 20,
+        baseline: { n: 200, win_rate_pct: 51.0, ex_h_pct: 0.80, ex10_pct: 0.45, ex20_pct: 0.80, cr5_pct: 9.2, mtm_max_dd_pct: -18.2 },
+        kept: { n: 90, keep_rate_pct: 45.0, win_rate_pct: 60.2, ex_h_pct: 2.48, ex10_pct: 1.25, ex20_pct: 2.05, cr5_pct: 4.1, mtm_max_dd_pct: -9.4 },
+        dropped: { n: 110, keep_rate_pct: 55.0, win_rate_pct: 44.8, ex_h_pct: -0.39, ex10_pct: -0.20, ex20_pct: -0.39, cr5_pct: 12.3, mtm_max_dd_pct: -17.5 },
+        delta_ex_h_pct: 1.68, delta_cr5_pct: -5.1, delta_dd_pct: 8.8,
+      },
+    },
+    exit_ablation: {
+      full: {
+        n: 90, fixed_hold_days: 20.0, avg_hold_days: 10.4, early_exit_count: 58, early_exit_rate_pct: 64.4,
+        net_exit_lift_pct: 0.43, exit_bps_per_day: 14.9, fixed_payoff: 1.51, exit_payoff: 2.42,
+        fixed_mtm_dd_pct: -15.6, exit_mtm_dd_pct: -9.4, dd_cut_pct: 6.2, avg_invested_pct: 68.0,
+        fixed_calmar_1x: 0.24, exit_calmar_1x: 0.58, cash_dilution_warn: false,
+        save_count: 22, save3_pct: 24.4, regret_count: 9, regret5_pct: 10.0,
+      },
+    },
+    exit_rule_scan: {
+      split_date: '2025-04-01', horizon_days: 20, best_exit_id: 'trend_st2',
+      items: [{
+        exit_id: 'trend_st2', name: '双日破快线护航', fit_track: 'alpha', fit_label: '⚡ 盲测增厚',
+        oos_avg_hold_days: 10.2, oos_early_exit_rate_pct: 63.0, oos_lift_pct: 0.45, oos_dd_cut_pct: 7.4,
+        oos_save3_pct: 26.0, oos_regret5_pct: 11.0,
+      }],
+    },
+    curves: { curve_kind: 'purify3col', dates: ['2025-01-02', '2026-06-01'], baseline_nav: [1.0, 1.12], kept_nav: [1.0, 1.36], dropped_nav: [1.0, 0.92] },
+    orthogonal_slices: { style_pools: [], amv_weather: [] },
+    single_factor_scan: { scanned_count: 30, best_partners: [], worst_clashes: [] },
+    pack_preview: { pack_id: 'fp_26m06d01_exit', status_gate: 'PASS', guard_passed: true, dojo_ready: true, sample_days: 65, dsr: 0.93 },
+  };
+  card.deepVerifyResult = {
+    ok: true, verify_mode: 'STRATEGY_PURIFICATION', horizon_days: 20, tightness: 'standard', oos_split_date: '2025-04-01',
+    plateau: { verdict_code: 'PLATEAU_ROBUST', verdict_label: '🏔️ 稳健高原', verdict_tone: 'good', verdict_summary: '高原稳健', horizons: [5, 10, 20], tightness_gears: [{ id: 'loose', label: '宽松排雷' }, { id: 'standard', label: '标准提纯' }, { id: 'strict', label: '严选掐尖' }], cells: [] },
+    stress_audit: {
+      standard_18bps: { n: 90, ex_pct: 2.48, delta_ex_pct: 1.68, passed: true },
+      double_friction_36bps: { n: 90, ex_pct: 2.30, delta_ex_pct: 1.50, passed: true },
+      ex_top3_outliers: { removed_count: 3, ex_pct: 1.92, delta_ex_pct: 1.12, passed: true },
+      delayed_exit_plus1d: { n: 90, ex_pct: 2.15, delta_ex_pct: 1.35, avg_hold_days: 11.3, passed: true },
+    },
+    yearly_breakdown: { positive_years: 2, total_years: 2, rows: [] },
+  };
+  card.basketDirty = false;
+  card.reactScanTab = 'exit';
+  card._paint();
+  assert.ok(host.innerHTML.includes('⑤ +离场风控'));
+  assert.ok(host.innerHTML.includes('离场风控体检'));
+  assert.ok(host.innerHTML.includes('晚卖1日冲击 (+1d)'));
+  assert.ok(host.innerHTML.includes('离场风控盲测配伍榜'));
 
   await card.unmount();
 });

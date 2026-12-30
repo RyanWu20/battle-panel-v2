@@ -1,8 +1,9 @@
-// factor 工作台 V1.9 · 左货架三层估值风微舱（①股票范围 · ②选股起点 · ③大盘开仓总闸门 · <= 230 行）
+// factor 工作台 V1.10 · 左货架四层估值风微舱（①股票范围 · ②选股起点 · ③开仓总闸门 ‖ ④离场与风控双子舱 · <= 230 行）
 import {
   BUILTIN_PLAYBOOK_SHELF, DEFAULT_GATE_STALL, DEFAULT_MARKET_GATES,
   DEFAULT_STYLE_NORMS, resolveBaseStrategyLabel, resolveStylePools,
 } from './market_meta.js';
+import { renderExitDrawer, renderExitTwinCabin } from './exit_view.js';
 
 export function renderStyleSliceBar(st, esc, showMainlineBtn = true) {
   const cat = st.catalog || {};
@@ -95,7 +96,7 @@ export function renderLeftTopShelves(st, esc) {
       }).join('')}
     </div>
     ${isPasteActive ? `<div style="display:flex;flex-direction:column;gap:0.25rem;padding-top:0.125rem">
-      <textarea class="fw-ta" data-fw-react-txt placeholder="每行一条选股记录（例：2026-11-12 002371.SZ 或 2026-11-12 北方华创；满 5 个历史交易日走提纯回测，单日名单走截面碰撞诊断）">${esc(st.reactCustomText || '')}</textarea>
+      <textarea class="fw-ta" data-fw-react-txt placeholder="每行一条选股记录（例：2026-11-12 北方华创；输入交易日期 + 股票名称或代码，满 5 个历史交易日走提纯回测，单日名单走截面碰撞诊断）">${esc(st.reactCustomText || '')}</textarea>
     </div>` : ''}
   </div>`;
 
@@ -113,37 +114,39 @@ export function renderLeftTopShelves(st, esc) {
       const stTxt = liveOk === true ? '今日放行' : (liveOk === false ? '今日锁仓' : '');
       return `<span class="fw-tag ${liveOk === false ? 'is-warn' : 'is-hot'}">🚦 ${esc(g?.name || gid)}${stTxt ? ` · ${stTxt}` : ''}</span>`;
     }).join('')
-    : '<span class="fw-bento-sub">当前：全天候测试（不限开仓日） · 可按需加 1～3 道大盘锁过滤逆风期</span>';
+    : '<span class="fw-bento-sub">当前：全天候测试（不限开仓日）</span>';
 
-  const gatesGridHtml = gateCollapsed ? '' : `<div class="fw-gate-grid5">
-    ${gates.map((g) => {
-      const isSel = selGates.includes(g.gate_id);
-      const daySpan = g.trigger_days != null ? `历史放行 ${g.trigger_days}/${g.total_days} 天` : '大盘择时总闸门';
-      const liveTag = g.active_on_asof === true
-        ? '<span class="fw-tag is-hot">今日放行</span>'
-        : (g.active_on_asof === false ? '<span class="fw-tag">今日锁仓</span>' : '');
-      return `<button type="button" class="fw-ing is-gate${isSel ? ' is-sel' : ''}" data-fw-gate="${esc(g.gate_id)}" title="${esc(g.note)}（${esc(daySpan)} · 右键单选）" aria-pressed="${isSel}">
-        <div class="fw-ing-top">
-          <span class="fw-ing-name">${isSel ? '✓ ' : ''}${esc(g.name)}</span>
-          ${liveTag}
-        </div>
-        <div class="fw-ing-note">${esc(daySpan)} · ${esc(g.note)}</div>
-      </button>`;
-    }).join('')}
+  const gatesDrawerHtml = gateCollapsed ? '' : `<div class="fw-gate-drawer" data-fw-panel="gate-drawer">
+    <div class="fw-gate-grid5">
+      ${gates.map((g) => {
+        const isSel = selGates.includes(g.gate_id);
+        const daySpan = g.trigger_days != null ? `历史放行 ${g.trigger_days}/${g.total_days} 天` : '大盘择时总闸门';
+        const liveTag = g.active_on_asof === true
+          ? '<span class="fw-tag is-hot">今日放行</span>'
+          : (g.active_on_asof === false ? '<span class="fw-tag">今日锁仓</span>' : '');
+        return `<button type="button" class="fw-ing is-gate${isSel ? ' is-sel' : ''}" data-fw-gate="${esc(g.gate_id)}" title="${esc(g.note)}（${esc(daySpan)} · 右键单选）" aria-pressed="${isSel}">
+          <div class="fw-ing-top">
+            <span class="fw-ing-name">${isSel ? '✓ ' : ''}${esc(g.name)}</span>
+            ${liveTag}
+          </div>
+          <div class="fw-ing-note">${esc(daySpan)} · ${esc(g.note)}</div>
+        </button>`;
+      }).join('')}
+    </div>
   </div>`;
 
-  const shelf3Html = `<div class="fw-bento-cabin is-sub-cabin" data-fw-shelf="market-gate">
+  const shelf3TwinHtml = `<div class="fw-bento-cabin is-sub-cabin" data-fw-shelf="market-gate">
     <div class="fw-bento-hd">
       <div class="fw-gate-sum">
         <div class="fw-bento-title"><span class="fw-bento-step">3</span><span>${esc(gateStall.title || '大盘开仓总闸门')}</span></div>
         ${activeGateSummary}
       </div>
-      <button type="button" class="fw-chip" data-fw-tier="${esc(gateStall.id)}" aria-expanded="${!gateCollapsed}">
+      <button type="button" class="fw-chip${!gateCollapsed ? ' is-on' : ''}" data-fw-tier="${esc(gateStall.id)}" aria-expanded="${!gateCollapsed}">
         ${gateCollapsed ? `展开 ${gates.length} 道闸门` : '收起闸门'}
       </button>
     </div>
-    ${gatesGridHtml}
   </div>`;
 
-  return `<div class="fw-shelves-stack">${shelf1Html}${shelf2Html}${shelf3Html}</div>`;
+  const twinRowHtml = `<div class="fw-twin-row">${shelf3TwinHtml}${renderExitTwinCabin(st, esc)}</div>`;
+  return `<div class="fw-shelves-stack">${shelf1Html}${shelf2Html}${twinRowHtml}${gatesDrawerHtml}${renderExitDrawer(st, esc)}</div>`;
 }

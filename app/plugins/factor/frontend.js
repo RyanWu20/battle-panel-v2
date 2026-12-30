@@ -1,5 +1,6 @@
-// factor 工作台 V1.9 · 前端主入口（左货架微舱联动、手动点击合成、🔬深度高原验真、.fpack真回放与 SimReplay 隔离 · <= 380 行）
+// factor 工作台 V1.10 · 前端主入口（左货架双子微舱联动、手动点击合成、🔬深度高原验真、.fpack真回放与 SimReplay 隔离 · <= 600 行）
 import { ensureFactorCss } from './frontend/css.js';
+import { DEFAULT_EXIT_RULES, normalizeExitSelection } from './frontend/market_meta.js';
 import { bindWorkbenchEvents, esc, renderMasterPane, renderTopbar } from './frontend/workbench_view.js';
 import { buildDefaultHypothesis, renderInspectorPane } from './frontend/inspector_view.js';
 
@@ -16,7 +17,8 @@ export default {
         host, ctx, destroyed: false, _seq: 0, _evalSeq: 0, _arenaSeq: 0, _deepSeq: 0, _packSeq: 0,
         _debounceTimer: null, _theaterTimer: null, _presetIdx: 0,
         mode: 'fast', vizTab: 'nav', catalog: null, fpacks: [], petCards: [],
-        selectedFactors: [], selectedGates: [], factorRoles: {}, unlockFid: '', fpackMenuOpen: false,
+        selectedFactors: [], selectedGates: [], selectedExits: [], exitDrawerOpen: false,
+        factorRoles: {}, unlockFid: '', fpackMenuOpen: false,
         basketDirty: true, theaterStep: 0, justRevealed: false,
         horizonDays: 5, reactTightness: 'standard', neutralizeMode: 'default', combineMode: 'equal',
         mainlineOnly: false, styleSlice: 'all', styleNorm: 'size_neutral', enabledRegimes: [],
@@ -24,7 +26,7 @@ export default {
         ownerPet: '鲸鱼娘', equipSlot: 'size_multiplier', hypothesis: '', hypothesisDirty: false,
         cookResult: null, evalResult: null, activeDishId: '', activePackId: '', showNutrition: false,
         baseStrategyId: 'universe_default', userStrategies: [], reactCustomText: '',
-        reactionResult: null, reactScope: 'full', showReactOrtho: false,
+        reactionResult: null, reactScope: 'full', reactScanTab: 'factor', showReactOrtho: false,
         deepVerifyLoading: false, deepVerifyResult: null,
         arenaSource: 'basket', arenaBuiltinId: 'peer_b2', arenaCustomText: '',
         arenaPeerId: 'peer_b2', arenaHorizon: 5, arenaLoading: false, arenaResult: null, arenaDirty: false,
@@ -102,7 +104,10 @@ export default {
         if (this.baseStrategyId !== 'universe_default' && this.userStrategies.length && !this.userStrategies.some((s) => s.strategy_id === this.baseStrategyId)) {
           this.baseStrategyId = 'universe_default';
           this.horizonDays = 5;
+          this.exitDrawerOpen = false;
         }
+        const exitRules = cat?.exit_catalog?.rules || DEFAULT_EXIT_RULES;
+        this.selectedExits = normalizeExitSelection(this.selectedExits || [], exitRules);
         if (cat.style_ready === false && this.styleSlice !== 'all') this.styleSlice = 'all';
         const allRegs = (cat.regimes || []).map((r) => r.id);
         this.enabledRegimes = this.enabledRegimes.filter((r) => allRegs.includes(r));
@@ -128,6 +133,12 @@ export default {
     _getActiveDish() {
       const ds = this.cookResult?.dishes || [];
       return ds.find((d) => d.dish_id === this.activeDishId) || ds.find((d) => d.dish_id === this.cookResult?.recommended_dish_id) || ds[0] || null;
+    },
+
+    _activeExits() {
+      const hasBase = Boolean(this.baseStrategyId && this.baseStrategyId !== 'universe_default');
+      if (!hasBase) return [];
+      return normalizeExitSelection(this.selectedExits || [], this.catalog?.exit_catalog?.rules || DEFAULT_EXIT_RULES);
     },
 
     _cleanFactorRoles(fIds) {
@@ -172,6 +183,7 @@ export default {
       return {
         ...this._buildReqPayload(),
         factors: this.selectedFactors,
+        selected_exits: this._activeExits(),
         horizon_days: Number(this.horizonDays) || 10,
         tightness: this.reactTightness || 'standard',
         recipe_mode: 'strategy_reaction',
@@ -199,6 +211,7 @@ export default {
           factors: this.selectedFactors || [],
           factor_roles: this._cleanFactorRoles(this.selectedFactors),
           selected_gates: this.selectedGates || [],
+          selected_exits: this._activeExits(),
           custom_signals_text: this.reactCustomText || '',
           horizon_days: hDays,
           tightness: this.reactTightness || 'standard',
@@ -222,7 +235,8 @@ export default {
     },
 
     async _runDeepVerify() {
-      if (!(this.selectedFactors || []).length) { toast('请先从左侧挑至少 1 项选股条件，再启动深度验真'); return; }
+      const activeExits = this._activeExits();
+      if (!(this.selectedFactors || []).length && !activeExits.length) { toast('请先从左侧挑至少 1 项选股条件（或挂载离场风控规则），再启动深度验真'); return; }
       const catSeq = this._seq, dseq = ++this._deepSeq, expAsof = this.catalog?.asof || '';
       const hasBase = Boolean(this.baseStrategyId && this.baseStrategyId !== 'universe_default');
       const hDays = [5, 10, 20].includes(Number(this.horizonDays)) ? Number(this.horizonDays) : (hasBase ? 10 : 5);
@@ -233,6 +247,7 @@ export default {
           factors: this.selectedFactors || [],
           factor_roles: this._cleanFactorRoles(this.selectedFactors),
           selected_gates: this.selectedGates || [],
+          selected_exits: activeExits,
           enabled_regimes: this.enabledRegimes || [],
           custom_signals_text: this.reactCustomText || '',
           horizon_days: hDays,
@@ -313,6 +328,9 @@ export default {
         this.horizonDays = [5, 10, 20].includes(Number(pk.horizon_days)) ? Number(pk.horizon_days) : 10;
         this.reactTightness = ['loose', 'standard', 'strict'].includes(pk.tightness) ? pk.tightness : 'standard';
         this.selectedGates = [...(pk.selected_gates || [])].slice(0, 3);
+        this.selectedExits = normalizeExitSelection(pk.selected_exits || [], this.catalog?.exit_catalog?.rules || DEFAULT_EXIT_RULES);
+        this.reactCustomText = this.baseStrategyId === 'ext:custom_paste' ? String(pk.restored_signals_text || '') : '';
+        this.exitDrawerOpen = false;
         this.selectedFactors = pFactors.slice(0, 5);
         this.factorRoles = { ...(pk.factor_roles || {}) };
         this.mode = 'fast';
@@ -409,6 +427,7 @@ export default {
           factor_roles: this._cleanFactorRoles(this.selectedFactors),
           base_strategy_id: this.arenaSource === 'basket' && hasBase ? this.baseStrategyId : '',
           selected_gates: this.arenaSource === 'basket' ? (this.selectedGates || []) : [],
+          selected_exits: this.arenaSource === 'basket' ? this._activeExits() : [],
           builtin_peer_id: this.arenaBuiltinId,
           custom_signals_text: this.arenaSource === 'basket' ? (this.reactCustomText || '') : (this.arenaCustomText || ''),
           peer_benchmark_id: this.arenaPeerId,

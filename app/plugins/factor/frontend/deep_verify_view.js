@@ -30,6 +30,7 @@ export function renderDeepVerifyBox(st, esc) {
   const s18 = sa.standard_18bps || {};
   const s36 = sa.double_friction_36bps || {};
   const out3 = sa.ex_top3_outliers || {};
+  const dly1 = sa.delayed_exit_plus1d || null;
   const isPurify = dv.verify_mode === 'STRATEGY_PURIFICATION';
 
   const matrixRowsHtml = horizons.map((h) => {
@@ -81,12 +82,17 @@ export function renderDeepVerifyBox(st, esc) {
         <b class="${s36.passed ? 'fw-up' : 'fw-down'}">${fmtSignedPct(s36.ex_pct)}</b>
         <span>${s36.passed ? '✓ 翻倍扣费仍赚超额' : '⚠️ 高滑点下净超额为负'}${isPurify ? ` (Δ${fmtSignedPct(s36.delta_ex_pct)})` : ''}</span>
       </div>
-      <div class="fw-kpi">
+      ${dly1 ? `<div class="fw-kpi">
+        <span>晚卖1日冲击 (+1d)</span>
+        <b class="${dly1.passed ? 'fw-up' : 'fw-down'}">${fmtSignedPct(dly1.ex_pct)}</b>
+        <span>${dly1.passed ? '✓ 反应慢1天仍稳健' : '⚠️ 卖点时效敏感'} · 均持 ${Number(dly1.avg_hold_days || dv.horizon_days).toFixed(1)}天</span>
+      </div>` : `<div class="fw-kpi">
         <span>剔除前${out3.removed_count || 3}大暴利票</span>
         <b class="${out3.passed ? 'fw-up' : 'fw-down'}">${fmtSignedPct(out3.ex_pct)}</b>
         <span>${out3.passed ? '✓ 不靠个别妖股撑场面' : '⚠️ 剔除极值后净超额为负'}</span>
-      </div>
+      </div>`}
     </div>
+    ${dly1 ? `<div class="fw-dim fw-num" style="font-size:0.6875rem">另：剔除前${out3.removed_count || 3}大暴利票后净超额 <b class="${out3.passed ? 'fw-up' : 'fw-down'}">${fmtSignedPct(out3.ex_pct)}</b>（${out3.passed ? '✓ 不靠个别妖股撑场面' : '⚠️ 剔除极值后偏弱'}）</div>` : ''}
 
     ${yearlyRows.length ? `<div style="display:flex;flex-direction:column;gap:0.25rem">
       <div class="fw-ctrl-row" style="justify-content:space-between">

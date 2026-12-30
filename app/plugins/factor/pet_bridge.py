@@ -22,6 +22,7 @@ _arena = _load_sibling(__file__, __package__ or "", "factor", "strategy_arena")
 _styles = _load_sibling(__file__, __package__ or "", "factor", "style_pools")
 _usr = _load_sibling(__file__, __package__ or "", "factor", "user_strategies")
 _rm = _load_sibling(__file__, __package__ or "", "factor", "reaction_metrics")
+_exits = _load_sibling(__file__, __package__ or "", "factor", "exit_rules")
 
 DojoCampaignRecord, PET_PERSONA_REGISTRY = _gate.DojoCampaignRecord, _gate.PET_PERSONA_REGISTRY
 PetEvolutionLedger, TacticalGeneCard = _gate.PetEvolutionLedger, _gate.TacticalGeneCard
@@ -161,6 +162,10 @@ def run_blind_dojo_graduation(ctx: Any, ledger: PetEvolutionLedger, card_id: str
     )
     saved_roles = {str(k): str(v) for k, v in raw_roles.items() if v in ("filter", "veto")}
     saved_gates = [str(g) for g in raw_gates if g in _gates.MARKET_GATE_IDS]
+    raw_exits = rules.get("selected_exits") if isinstance(rules.get("selected_exits"), list) else (
+        (manifest.get("target") or {}).get("exit_rules") or p_metrics.get("selected_exits") or []
+    )
+    saved_exits = _exits.normalize_exit_rules(raw_exits)
     s_slice = str(rules.get("style_slice") or manifest.get("universe", {}).get("style_slice") or p_metrics.get("style_slice") or "all")
     s_norm = str(rules.get("style_norm") or manifest.get("universe", {}).get("style_norm") or p_metrics.get("style_norm") or "size_neutral")
     ml_only = bool(rules.get("mainline_only") or manifest.get("universe", {}).get("mainline_only") or p_metrics.get("mainline_only") or False)
@@ -189,10 +194,11 @@ def run_blind_dojo_graduation(ctx: Any, ledger: PetEvolutionLedger, card_id: str
             fid: _store.get_clean_factor_matrix(cube, fid, str(f_neut_map.get(fid) or neut))
             for fid in weights if fid in cube["factor_idx"]
         }
-    if not clean_mats:
+    if not clean_mats and base_st is None:
         raise ValueError("因子包内无当前张量可用因子，无法执行盲测道场考核")
 
-    mkt_mask = _gates.build_combined_gate_mask(_gates.get_or_build_market_tape(ctx, cube), saved_gates) if saved_gates else None
+    tape = _gates.get_or_build_market_tape(ctx, cube) if (saved_gates or saved_exits) else None
+    mkt_mask = _gates.build_combined_gate_mask(tape, saved_gates) if (saved_gates and tape is not None) else None
     card = ledger.cards[card_id]
     enabled_set = set(card.enabled_regimes)
 
@@ -204,12 +210,16 @@ def run_blind_dojo_graduation(ctx: Any, ledger: PetEvolutionLedger, card_id: str
             all_roles = {fid: saved_roles.get(fid, "score") for fid in clean_mats}
             keep_c = eff_univ & _rm.build_factor_keep_mask(clean_mats, eff_univ, all_roles, mkt_gate_mask=mkt_mask, tightness=saved_tight)
             kept_buy = base_buy & keep_c
+            u_out_eq: Optional[np.ndarray] = None
+            if saved_exits and tape is not None:
+                exit_ctx = _exits.get_or_build_exit_context(ctx, cube, tape)
+                u_out_eq, _ = _exits.build_exit_u_out_matrix(exit_ctx, kept_buy, pre, h_eff, saved_exits)
             t_len = len(cube["dates"])
             campaigns_bs: List[DojoCampaignRecord] = []
             for camp_id, sl in _select_three_blind_windows(cube["regimes"], h_eff):
                 w_mask = np.zeros(t_len, dtype=bool)
                 w_mask[sl] = np.array([r in enabled_set for r in cube["regimes"][sl]], dtype=bool)
-                dd_eq, nav_eq = _rm.compute_1x_mtm_max_dd(kept_buy, w_mask, pre, t_len, horizon_days=h_eff)
+                dd_eq, nav_eq = _rm.compute_1x_mtm_max_dd(kept_buy, w_mask, pre, t_len, horizon_days=h_eff, u_out_mat=u_out_eq)
                 dd_bs, nav_bs = _rm.compute_1x_mtm_max_dd(base_buy, w_mask, pre, t_len, horizon_days=h_eff)
                 eq_s = np.diff(np.insert(nav_eq, 0, 1.0))[sl] / np.maximum(np.insert(nav_eq, 0, 1.0)[:-1][sl], 1e-8)
                 bs_s = np.diff(np.insert(nav_bs, 0, 1.0))[sl] / np.maximum(np.insert(nav_bs, 0, 1.0)[:-1][sl], 1e-8)

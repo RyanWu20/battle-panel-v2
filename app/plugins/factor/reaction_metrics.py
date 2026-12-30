@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""panel-v2 Factor Workbench V1.9 — Vectorized PIT Reaction Ledger, 4-Step Waterfall & 1x H-Slot MTM (`<= 380` lines).
+"""panel-v2 Factor Workbench V1.10 — Vectorized PIT Reaction Ledger, 5-Step Waterfall & 1x H-Slot MTM (`<= 600` lines).
 
 Implements strict A-share PIT execution physics matching `backtest_guard`:
 - Unpolluted raw universe baseline (`cube['universe_mask']`) + unfiltered benchmark (`bench_pool_t` never drops `T+1` limit-up stocks);
@@ -36,6 +36,28 @@ def build_next_sellable_idx(can_sell_open: np.ndarray) -> np.ndarray:
     return nxt
 
 
+def reanchored_open_return(
+    cube: Dict[str, Any],
+    u_in_arr: np.ndarray,
+    u_out_arr: np.ndarray,
+    js_arr: np.ndarray,
+) -> np.ndarray:
+    """Entry-day `(s_{u_in}, b_{u_in})` QFQ re-anchored gross open-to-open return (future dividends cancel to zero)."""
+    op = cube["open_prices"]
+    ro = cube.get("raw_open", op)
+    qs = cube.get("qfq_scale", np.ones_like(op))
+    qo = cube.get("qfq_offset", np.zeros_like(op))
+    ro_in, ro_out = ro[u_in_arr, js_arr], ro[u_out_arr, js_arr]
+    s_in = np.where(qs[u_in_arr, js_arr] > 0, qs[u_in_arr, js_arr], 1.0)
+    s_out = np.where(qs[u_out_arr, js_arr] > 0, qs[u_out_arr, js_arr], 1.0)
+    b_in, b_out = qo[u_in_arr, js_arr], qo[u_out_arr, js_arr]
+    px_out = ro_out * (s_out / s_in) + (b_out - b_in) / s_in
+    ok_re = (ro_in > 0) & (px_out > 0) & np.isfinite(ro_in) & np.isfinite(px_out)
+    fb_in, fb_out = np.maximum(op[u_in_arr, js_arr], 1e-8), op[u_out_arr, js_arr]
+    fb_ret = np.where((op[u_in_arr, js_arr] > 0) & (fb_out > 0), fb_out / fb_in - 1.0, np.nan)
+    return np.where(ok_re, px_out / np.maximum(ro_in, 1e-8) - 1.0, fb_ret)
+
+
 def precompute_trade_outcomes(
     cube: Dict[str, Any],
     bench_univ: Optional[np.ndarray] = None,
@@ -46,9 +68,6 @@ def precompute_trade_outcomes(
     never silently pollute the raw base-strategy baseline.
     """
     op = cube["open_prices"]
-    ro = cube.get("raw_open", op)
-    qs = cube.get("qfq_scale", np.ones_like(op))
-    qo = cube.get("qfq_offset", np.zeros_like(op))
     cb, cs = cube["can_buy_open"], cube["can_sell_open"]
     raw_univ = cube["universe_mask"]
     bm_univ = bench_univ if bench_univ is not None else raw_univ
@@ -56,16 +75,7 @@ def precompute_trade_outcomes(
     nxt_s = build_next_sellable_idx(cs)
 
     def _reanchored_ret(u_in_arr: np.ndarray, u_out_arr: np.ndarray, js_arr: np.ndarray) -> np.ndarray:
-        ro_in = ro[u_in_arr, js_arr]
-        ro_out = ro[u_out_arr, js_arr]
-        s_in = np.where(qs[u_in_arr, js_arr] > 0, qs[u_in_arr, js_arr], 1.0)
-        s_out = np.where(qs[u_out_arr, js_arr] > 0, qs[u_out_arr, js_arr], 1.0)
-        b_in, b_out = qo[u_in_arr, js_arr], qo[u_out_arr, js_arr]
-        px_out = ro_out * (s_out / s_in) + (b_out - b_in) / s_in
-        ok_re = (ro_in > 0) & (px_out > 0) & np.isfinite(ro_in) & np.isfinite(px_out)
-        fb_in, fb_out = np.maximum(op[u_in_arr, js_arr], 1e-8), op[u_out_arr, js_arr]
-        fb_ret = np.where((op[u_in_arr, js_arr] > 0) & (fb_out > 0), fb_out / fb_in - 1.0, np.nan)
-        return np.where(ok_re, px_out / np.maximum(ro_in, 1e-8) - 1.0, fb_ret)
+        return reanchored_open_return(cube, u_in_arr, u_out_arr, js_arr)
 
     step_ret = np.zeros((t_len, n_len), dtype=np.float64)
     if t_len >= 2:
@@ -142,17 +152,22 @@ def compute_1x_mtm_max_dd(
     *,
     horizon_days: int = 20,
     extra_cost_rt: float = 0.0,
-) -> Tuple[float, np.ndarray]:
-    """Compute non-leveraged `1x` `H`-slot daily mark-to-market portfolio MaxDD & equity curve."""
+    u_out_mat: Optional[np.ndarray] = None,
+    return_stats: bool = False,
+) -> Any:
+    """Compute non-leveraged `1x` `H`-slot daily mark-to-market portfolio MaxDD, NAV & cash-slot exposure."""
     h = int(horizon_days if horizon_days in (5, 10, 20) else 20)
     ve = int(pre["valid_t_end_by_h"][h])
     if ve <= 0 or t_len < 3:
-        return 0.0, np.ones(max(1, t_len), dtype=np.float64)
+        nav0 = np.ones(max(1, t_len), dtype=np.float64)
+        st0 = {"avg_invested_pct": 0.0, "max_exposure": 0.0, "ann_return_1x_pct": 0.0, "calmar_1x": 0.0}
+        return (0.0, nav0, st0) if return_stats else (0.0, nav0)
     step_ret = pre["step_ret"]
-    u_act_h = pre["u_acts"][h]
+    u_src = u_out_mat if u_out_mat is not None else pre["u_acts"][h]
     slot_w = 1.0 / float(h)
     half_cost = 0.5 * (COST_RT_REALISTIC + float(extra_cost_rt))
     daily_port_ret = np.zeros(t_len, dtype=np.float64)
+    daily_exp = np.zeros(t_len, dtype=np.float64)
 
     active_ts = np.flatnonzero(day_mask[:ve] & np.any(buy_mask[:ve], axis=1))
     for t in active_ts:
@@ -161,15 +176,24 @@ def compute_1x_mtm_max_dd(
         if k == 0:
             continue
         u_in = int(t + 1)
-        u_outs = u_act_h[t, js]
-        w_each = slot_w / float(k)
-        daily_port_ret[u_in] -= slot_w * half_cost
+        if u_in >= t_len - 1:
+            continue
+        # Strict 1x cash cap: new cohort can only invest free cash not locked by delayed prior slots (`max_exposure <= 1.0`)
+        avail_cash = max(0.0, 1.0 - float(daily_exp[u_in + 1]))
+        eff_slot_w = min(slot_w, avail_cash)
+        if eff_slot_w <= 1e-9:
+            continue
+        u_outs = u_src[t, js]
+        w_each = eff_slot_w / float(k)
+        daily_port_ret[u_in] -= eff_slot_w * half_cost
         u_nom = u_in + h
         is_nom = (u_outs == u_nom) & (u_nom <= t_len - 1)
         if np.any(is_nom):
             js_nom = js[is_nom]
+            cnt_nom = float(len(js_nom))
             daily_port_ret[u_in + 1 : u_nom + 1] += w_each * np.sum(step_ret[u_in:u_nom, js_nom], axis=1)
-            daily_port_ret[u_nom] -= w_each * float(len(js_nom)) * half_cost
+            daily_exp[u_in + 1 : u_nom + 1] += w_each * cnt_nom
+            daily_port_ret[u_nom] -= w_each * cnt_nom * half_cost
         if not np.all(is_nom):
             js_del = js[~is_nom]
             uo_del = u_outs[~is_nom]
@@ -178,14 +202,38 @@ def compute_1x_mtm_max_dd(
                 alive = uo_del > u
                 if np.any(alive):
                     daily_port_ret[u + 1] += w_each * float(np.sum(step_ret[u, js_del[alive]]))
+                    daily_exp[u + 1] += w_each * float(np.sum(alive))
                 exiting = uo_del == (u + 1)
                 if np.any(exiting):
                     daily_port_ret[u + 1] -= w_each * float(np.sum(exiting)) * half_cost
 
-    nav = np.cumprod(1.0 + np.clip(daily_port_ret, -0.25, 0.25))
+    nav = np.cumprod(1.0 + np.clip(daily_port_ret, -0.35, 0.35))
     peaks = np.maximum.accumulate(np.insert(nav, 0, 1.0))[1:]
     max_dd = float(np.min(nav / peaks - 1.0)) if len(nav) else 0.0
-    return max_dd, nav
+    if not return_stats:
+        return max_dd, nav
+
+    dm_idx = np.flatnonzero(day_mask[:ve])
+    if len(dm_idx) > 0:
+        w_lo = int(dm_idx[0]) + 1
+        w_hi = min(t_len, int(dm_idx[-1]) + 1 + h)
+    else:
+        w_lo, w_hi = 1, min(t_len, ve + h)
+    exp_win = daily_exp[w_lo:w_hi]
+    act_days = max(20, int(len(dm_idx)) or ve)
+    avg_inv = float(np.mean(exp_win)) * 100.0 if len(exp_win) else 0.0
+    end_idx = min(t_len - 1, w_hi - 1)
+    start_nav = float(nav[w_lo - 1]) if w_lo >= 1 and (w_lo - 1) < len(nav) else 1.0
+    term_nav = float(np.clip((nav[end_idx] / max(start_nav, 1e-8)) if end_idx >= 0 else 1.0, 0.05, 50.0))
+    ann_ret = float(term_nav ** (242.0 / float(act_days)) - 1.0)
+    calmar = ann_ret / max(abs(max_dd), 0.01)
+    stats = {
+        "avg_invested_pct": round(avg_inv, 1),
+        "max_exposure": round(float(np.max(daily_exp)) if len(daily_exp) else 0.0, 4),
+        "ann_return_1x_pct": round(ann_ret * 100.0, 2),
+        "calmar_1x": round(calmar, 3),
+    }
+    return max_dd, nav, stats
 
 
 def _safe_mean_pct(arr: np.ndarray) -> float:
@@ -204,6 +252,10 @@ def summarize_mask_column(
     base_ex_h: Optional[float] = None,
     base_ex20: Optional[float] = None,
     extra_cost_rt: float = 0.0,
+    u_out_mat: Optional[np.ndarray] = None,
+    early_trig_mask: Optional[np.ndarray] = None,
+    bm_dur: Optional[np.ndarray] = None,
+    cube: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Compute full metrics for one column (`原策略基线` / `提纯保留组` / `弃选组`) at `horizon_days`."""
     h = int(horizon_days if horizon_days in (5, 10, 20) else 20)
@@ -218,6 +270,7 @@ def summarize_mask_column(
         return {
             "horizon_days": h,
             "n": 0, "active_days": 0, "keep_rate_pct": keep_rate,
+            "avg_hold_days": float(h),
             "win_rate_pct": 0.0, "abs_win_rate_pct": 0.0,
             "ex_h_pct": 0.0, "ex5_pct": 0.0, "ex10_pct": 0.0, "ex20_pct": 0.0,
             "delta_ex_h_pct": d_ex_h, "delta_ex20_pct": d_ex20,
@@ -230,11 +283,25 @@ def summarize_mask_column(
     n5 = pre["net5"][ts_idx, js_idx] - ext
     n10 = pre["net10"][ts_idx, js_idx] - ext
     n20 = pre["net20"][ts_idx, js_idx] - ext
-    nh = pre["net_mats"][h][ts_idx, js_idx] - ext
     ex5 = n5 - pre["bm5"][ts_idx]
     ex10 = n10 - pre["bm10"][ts_idx]
     ex20 = n20 - pre["bm20"][ts_idx]
-    ex_h = nh - pre["bm_vecs"][h][ts_idx]
+
+    u_in_arr = ts_idx + 1
+    if u_out_mat is not None and cube is not None:
+        u_out_arr = u_out_mat[ts_idx, js_idx]
+        nh = reanchored_open_return(cube, u_in_arr, u_out_arr, js_idx) - COST_RT_REALISTIC - ext
+        if bm_dur is not None:
+            max_tau = bm_dur.shape[1] - 1
+            tau_bm = np.minimum(np.clip(u_out_arr - u_in_arr, 1, max_tau), np.maximum(1, (t_len - 1) - u_in_arr))
+            ex_h = nh - bm_dur[ts_idx, tau_bm]
+        else:
+            ex_h = nh - pre["bm_vecs"][h][ts_idx]
+        avg_hold = round(float(np.mean(u_out_arr - u_in_arr)), 2)
+    else:
+        nh = pre["net_mats"][h][ts_idx, js_idx] - ext
+        ex_h = nh - pre["bm_vecs"][h][ts_idx]
+        avg_hold = round(float(np.mean(pre["u_acts"][h][ts_idx, js_idx] - u_in_arr)), 2)
 
     ex_h_pct = _safe_mean_pct(ex_h)
     ex5_pct = _safe_mean_pct(ex5)
@@ -244,9 +311,10 @@ def summarize_mask_column(
     fin_h = np.isfinite(ex_h)
     win_pct = round(float(np.mean(ex_h[fin_h] > 0.0)) * 100.0, 1) if np.any(fin_h) else 0.0
     abs_win_pct = round(float(np.mean(nh[np.isfinite(nh)] > 0.0)) * 100.0, 1) if np.any(np.isfinite(nh)) else 0.0
-    fin_n5 = n5[np.isfinite(n5)]
+    n5_eff = np.where(u_out_mat is not None and (u_out_mat[ts_idx, js_idx] - u_in_arr) < 5, nh, n5) if u_out_mat is not None else n5
+    fin_n5 = n5_eff[np.isfinite(n5_eff)]
     cr5_pct = round(float(np.mean(fin_n5 <= -0.05)) * 100.0, 1) if len(fin_n5) else 0.0
-    max_dd, nav = compute_1x_mtm_max_dd(buy_mask, day_mask, pre, t_len, horizon_days=h, extra_cost_rt=ext)
+    max_dd, nav = compute_1x_mtm_max_dd(buy_mask, day_mask, pre, t_len, horizon_days=h, extra_cost_rt=ext, u_out_mat=u_out_mat)
     delta_ex_h = 0.0 if base_ex_h is None else round(ex_h_pct - float(base_ex_h), 2)
     delta_ex20 = 0.0 if base_ex20 is None else round(ex20_pct - float(base_ex20), 2)
 
@@ -255,6 +323,7 @@ def summarize_mask_column(
         "n": n_sig,
         "active_days": d_act,
         "keep_rate_pct": keep_rate,
+        "avg_hold_days": avg_hold,
         "win_rate_pct": win_pct,
         "abs_win_rate_pct": abs_win_pct,
         "ex_h_pct": ex_h_pct,
@@ -330,6 +399,10 @@ def build_three_column_ledger(
     *,
     horizon_days: int = 20,
     extra_cost_rt: float = 0.0,
+    u_out_mat: Optional[np.ndarray] = None,
+    early_trig_mask: Optional[np.ndarray] = None,
+    bm_dur: Optional[np.ndarray] = None,
+    cube: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Guarantees exact conservation: `kept.n + dropped.n == baseline.n` at `horizon_days`."""
     h = int(horizon_days if horizon_days in (5, 10, 20) else 20)
@@ -338,7 +411,8 @@ def build_three_column_ledger(
     col_base = summarize_mask_column(base_buyable, day_mask, pre, t_len, horizon_days=h, extra_cost_rt=extra_cost_rt)
     col_kept = summarize_mask_column(
         kept_mask, day_mask, pre, t_len, horizon_days=h,
-        base_n=col_base["n"], base_ex_h=col_base["ex_h_pct"], base_ex20=col_base["ex20_pct"], extra_cost_rt=extra_cost_rt,
+        base_n=col_base["n"], base_ex_h=col_base["ex_h_pct"], base_ex20=col_base["ex20_pct"],
+        extra_cost_rt=extra_cost_rt, u_out_mat=u_out_mat, early_trig_mask=early_trig_mask, bm_dur=bm_dur, cube=cube,
     )
     col_drop = summarize_mask_column(
         drop_mask, day_mask, pre, t_len, horizon_days=h,
@@ -366,8 +440,12 @@ def build_purification_waterfall(
     t_len: int,
     *,
     horizon_days: int = 20,
+    u_out_mat: Optional[np.ndarray] = None,
+    early_trig_mask: Optional[np.ndarray] = None,
+    bm_dur: Optional[np.ndarray] = None,
+    cube: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
-    """4-Step Purification Waterfall (`裸战法 -> +股性池 -> +大盘闸门 -> +因子`) isolating each layer's edge."""
+    """4-Step (or 5-Step when exit rules active) Purification Waterfall isolating each layer's edge."""
     h = int(horizon_days if horizon_days in (5, 10, 20) else 20)
     gate_2d = mkt_gate_mask[:, None] if mkt_gate_mask is not None else np.ones_like(raw_buyable, dtype=bool)
     m0 = raw_buyable
@@ -383,6 +461,15 @@ def build_purification_waterfall(
         ("after_market_gate", "③ +开仓闸门", summarize_mask_column(m2, day_mask, pre, t_len, horizon_days=h, base_n=base_n, base_ex_h=base_ex)),
         ("after_factors", "④ +因子提纯", summarize_mask_column(m3, day_mask, pre, t_len, horizon_days=h, base_n=base_n, base_ex_h=base_ex)),
     ]
+    if u_out_mat is not None and cube is not None:
+        steps_raw.append((
+            "after_exits",
+            "⑤ +离场风控",
+            summarize_mask_column(
+                m3, day_mask, pre, t_len, horizon_days=h, base_n=base_n, base_ex_h=base_ex,
+                u_out_mat=u_out_mat, early_trig_mask=early_trig_mask, bm_dur=bm_dur, cube=cube,
+            ),
+        ))
     out: List[Dict[str, Any]] = []
     prev_ex: Optional[float] = float(base_ex) if c0["n"] > 0 else None
     for sid, lbl, col in steps_raw:

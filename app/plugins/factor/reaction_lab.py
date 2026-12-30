@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""panel-v2 Factor Workbench V1.9 — User Strategy x Factor Chemical Reaction Lab (`reaction_lab.py`, <= 540 lines).
+"""panel-v2 Factor Workbench V1.10 — User Strategy x Factor x Exit Reaction Lab (`reaction_lab.py`, <= 600 lines).
 
 Implements `POST /api/p/factor/react` dual-mode engine:
 - Mode A (`HISTORICAL_REACTION`, `>= 5` historical trigger trading days):
@@ -11,7 +11,10 @@ Implements `POST /api/p/factor/react` dual-mode engine:
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import os
+from pathlib import Path
 import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
@@ -29,18 +32,45 @@ _styles = _load_sibling(__file__, __package__ or "", "factor", "style_pools")
 _spatial = _load_sibling(__file__, __package__ or "", "factor", "spatial_factors")
 _usr = _load_sibling(__file__, __package__ or "", "factor", "user_strategies")
 _rm = _load_sibling(__file__, __package__ or "", "factor", "reaction_metrics")
+_exits = _load_sibling(__file__, __package__ or "", "factor", "exit_rules")
 
 REACTION_EVAL_DAYS = 680
 _RAW_PRE_CACHE = TTLCache(max_size=6)
 _SCAN_MASK_CACHE = TTLCache(max_size=8)
 
 
-def get_cached_raw_pre(cube: Dict[str, Any]) -> Dict[str, Any]:
+def get_cached_raw_pre(cube: Dict[str, Any], *, cache_dir: Optional[Path] = None) -> Dict[str, Any]:
     """Cache unpolluted `precompute_trade_outcomes(cube)` keyed strictly by raw PIT cube identity."""
-    ckey = (cube.get("cache_scope"), cube["cutoff_d8"], bool(cube.get("is_replay")), len(cube["dates"]), len(cube["codes"]))
+    t_len, n_len = len(cube["dates"]), len(cube["codes"])
+    ckey = (cube.get("cache_scope"), cube["cutoff_d8"], bool(cube.get("is_replay")), t_len, n_len)
     if (hit := _RAW_PRE_CACHE.get(ckey, ttl=3600.0)) is not None:
         return hit
-    pre = _rm.precompute_trade_outcomes(cube)
+    scope_h = hashlib.sha256(str(cube.get("cache_scope")).encode("utf-8")).hexdigest()[:8]
+    npz_fp = (cache_dir / f"raw_pre_v1_{scope_h}_{cube['cutoff_d8']}_{t_len}_{n_len}.npz") if (cache_dir is not None and not cube.get("is_replay")) else None
+    pre: Optional[Dict[str, Any]] = None
+    if npz_fp is not None and npz_fp.is_file():
+        try:
+            with np.load(npz_fp, allow_pickle=False) as z:
+                if z["net20"].shape == (t_len, n_len) and z["u20"].shape == (t_len, n_len):
+                    nm = {h: np.array(z[f"net{h}"]) for h in (5, 10, 20)}
+                    um = {h: np.array(z[f"u{h}"]) for h in (5, 10, 20)}
+                    bv = {h: np.array(z[f"bm{h}"]) for h in (5, 10, 20)}
+                    tm = {h: np.unpackbits(z[f"tr{h}"], axis=1)[:, :n_len].astype(bool) for h in (5, 10, 20)}
+                    vt = {h: int(z["ve"][i]) for i, h in enumerate((5, 10, 20))}
+                    pre = {"valid_t_end": vt[20], "valid_t_end_by_h": vt, "tradable_20": tm[20], "tradable_by_h": tm, "net_mats": nm, "bm_vecs": bv, "u_acts": um, "net5": nm[5], "net10": nm[10], "net20": nm[20], "bm5": bv[5], "bm10": bv[10], "bm20": bv[20], "u_act20": um[20], "step_ret": np.array(z["step"])}
+        except Exception:
+            pre = None
+    if pre is None:
+        pre = _rm.precompute_trade_outcomes(cube)
+        if npz_fp is not None:
+            with contextlib.suppress(Exception):
+                npz_fp.parent.mkdir(parents=True, exist_ok=True)
+                tmp_fp = npz_fp.with_name(f"{npz_fp.stem}.{os.getpid()}.tmp.npz")
+                arrs: Dict[str, np.ndarray] = {"step": pre["step_ret"], "ve": np.array([pre["valid_t_end_by_h"][h] for h in (5, 10, 20)])}
+                for h in (5, 10, 20):
+                    arrs.update({f"net{h}": pre["net_mats"][h], f"u{h}": pre["u_acts"][h], f"bm{h}": pre["bm_vecs"][h], f"tr{h}": np.packbits(pre["tradable_by_h"][h], axis=1)})
+                np.savez(tmp_fp, **arrs)
+                os.replace(tmp_fp, npz_fp)
     _RAW_PRE_CACHE.set(ckey, pre)
     return pre
 
@@ -54,10 +84,21 @@ def _default_scan_role(fid: str) -> str:
 
 def _get_scan_masks(
     cube: Dict[str, Any], eff_univ: np.ndarray, mainline_only: bool, is_sliced: bool, ctag: str, tightness: str,
+    cache_dir: Optional[Path] = None,
 ) -> Dict[str, Tuple[str, np.ndarray]]:
-    skey = (cube.get("cache_scope"), cube["cutoff_d8"], bool(cube.get("is_replay")), len(cube["dates"]), len(cube["codes"]), ctag, tightness)
+    t_len, n_len = len(cube["dates"]), len(cube["codes"])
+    skey = (cube.get("cache_scope"), cube["cutoff_d8"], bool(cube.get("is_replay")), t_len, n_len, ctag, tightness)
     if (hit := _SCAN_MASK_CACHE.get(skey, ttl=3600.0)) is not None:
         return hit
+    tag = hashlib.sha256(f"{ctag}|{tightness}".encode("utf-8")).hexdigest()[:10]
+    npz_fp = (cache_dir / f"scan_masks_v1_{cube['cutoff_d8']}_{t_len}_{n_len}_{tag}.npz") if (cache_dir is not None and not cube.get("is_replay")) else None
+    if npz_fp is not None:
+        with contextlib.suppress(Exception), np.load(npz_fp, allow_pickle=False) as z:
+            fids = [str(x) for x in z["fids"].tolist()]
+            loaded = {fid: (_default_scan_role(fid), np.unpackbits(z[f"m{i}"], axis=1)[:, :n_len].astype(bool)) for i, fid in enumerate(fids)}
+            if fids and all(m.shape == (t_len, n_len) for _, m in loaded.values()):
+                _SCAN_MASK_CACHE.set(skey, loaded)
+                return loaded
     scan_masks: Dict[str, Tuple[str, np.ndarray]] = {}
     for sp in _reg.FACTOR_ZOO_CATALOG:
         fid = sp.factor_id
@@ -70,6 +111,13 @@ def _get_scan_masks(
         rec_role = _default_scan_role(fid)
         scan_masks[fid] = (rec_role, _rm.build_factor_keep_mask({fid: f_mat}, eff_univ, {fid: rec_role}, tightness=tightness))
     _SCAN_MASK_CACHE.set(skey, scan_masks)
+    if npz_fp is not None and scan_masks:
+        with contextlib.suppress(Exception):
+            npz_fp.parent.mkdir(parents=True, exist_ok=True)
+            tmp_fp = npz_fp.with_name(f"{npz_fp.stem}.{os.getpid()}.tmp.npz")
+            arrays = {f"m{i}": np.packbits(m.astype(np.uint8), axis=1) for i, (_, m) in enumerate(scan_masks.values())}
+            np.savez(tmp_fp, schema_ver=np.array(["scan_v1"], dtype="U10"), fids=np.array(list(scan_masks.keys()), dtype="U40"), **arrays)
+            os.replace(tmp_fp, npz_fp)
     return scan_masks
 
 
@@ -92,7 +140,7 @@ def _clean_ledger_doc(raw_l: Dict[str, Any]) -> Dict[str, Any]:
 
 def _run_snapshot_reaction(
     ctx: Any, cube: Dict[str, Any], strat: Dict[str, Any], clean_factors: Dict[str, np.ndarray],
-    eff_roles: Dict[str, str], selected_gates: Sequence[str], style_data: Dict[str, Any],
+    eff_roles: Dict[str, str], selected_gates: Sequence[str], clean_exits: Sequence[str], style_data: Dict[str, Any],
     style_slice: str, style_norm: str, mainline_only: bool, tightness: str,
     tape: Dict[str, Any], n_trials: int, t0: float,
 ) -> Dict[str, Any]:
@@ -129,6 +177,8 @@ def _run_snapshot_reaction(
         if (j := c_to_j.get(fc)) is not None and np.isfinite(cube["log_mktcap"][-1, j]) and cube["raw_close"][-1, j] > 0
     }
     sp_diag = _spatial.diagnose_snapshot_spatial(ctx, snap_codes, str(cube["cutoff_d8"]), float_map)
+    exit_ctx = _exits.get_or_build_exit_context(ctx, cube, tape)
+    exit_anchors = _exits.build_snapshot_exit_anchors(exit_ctx, codes_all, snap_codes, clean_exits)
 
     pool_counts = {"dividend": 0, "whitehorse": 0, "growth": 0, "hotmoney": 0, "other": 0}
     hit_capsules, missed_capsules, warning_capsules = [], [], []
@@ -170,7 +220,11 @@ def _run_snapshot_reaction(
             if not reasons_miss and clean_factors and not bool(keep_last[j]):
                 reasons_miss.append(f"综合打分低于分位线(P{cuts['score']:.0f})")
 
-        entry = {**cap, "style_pool": p_id, "style_label": p_lbl, "spatial_group": sp_grp, "factor_summary": " · ".join(fac_tags[:3]) if fac_tags else "待选因子"}
+        entry = {
+            **cap, "style_pool": p_id, "style_label": p_lbl, "spatial_group": sp_grp,
+            "factor_summary": " · ".join(fac_tags[:3]) if fac_tags else "待选因子",
+            "exit_anchors": exit_anchors.get(fc, []),
+        }
         if not reasons_miss:
             hit_capsules.append(entry)
         else:
@@ -206,7 +260,7 @@ def _run_snapshot_reaction(
         "anti_hindsight_note": note, "total_stocks": len(snap_codes),
         "hit_count": len(hit_capsules), "missed_count": len(missed_capsules), "warning_count": len(warning_capsules),
         "style_distribution": style_dist, "hit_capsules": hit_capsules, "missed_capsules": missed_capsules,
-        "warning_capsules": warning_capsules, "gate_status": gate_status,
+        "warning_capsules": warning_capsules, "gate_status": gate_status, "selected_exits": list(clean_exits),
         "current_market": tape.get("current_summary") or {}, "n_trials": n_trials,
         "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
     }
@@ -214,7 +268,7 @@ def _run_snapshot_reaction(
 
 def run_strategy_factor_reaction(
     ctx: Any, *, base_strategy_id: str, factors: Sequence[str], factor_roles: Optional[Dict[str, str]] = None,
-    selected_gates: Sequence[str] = (), custom_signals_text: str = "", mainline_only: bool = False,
+    selected_gates: Sequence[str] = (), selected_exits: Sequence[str] = (), custom_signals_text: str = "", mainline_only: bool = False,
     style_slice: str = "all", style_norm: str = "size_neutral", horizon_days: int = 20, tightness: str = "standard",
     asof: str = "", bump_trials_fn: Optional[Callable[..., int]] = None,
     safe_pack_id_fn: Optional[Callable[[str, str], str]] = None, include_internal: bool = False,
@@ -230,6 +284,7 @@ def run_strategy_factor_reaction(
     is_sliced, ctag = (s_slice != "all"), f"{s_slice}:{s_norm}:{int(mainline_only)}"
 
     clean_gates = [str(g) for g in dict.fromkeys(selected_gates or ()) if g in _gates.MARKET_GATE_IDS]
+    clean_exits = _exits.normalize_exit_rules(selected_exits)
     f_list = [str(f) for f in dict.fromkeys(factors or ()) if f]
     clean_factors, all_clean_factors, factor_neut_map, eff_roles = {}, {}, {}, {}
     for fid in f_list:
@@ -247,19 +302,21 @@ def run_strategy_factor_reaction(
     strat = _usr.resolve_user_strategy(ctx, cube, base_strategy_id, custom_text=custom_signals_text)
     _, eff_ts14, _ = _store.resolve_effective_clock(ctx, asof)
     paste_h = hashlib.sha256(custom_signals_text.strip().encode("utf-8")).hexdigest()[:8] if strat["source_kind"] == "external_paste" else ""
-    trial_sig = f"react|{strat['strategy_id']}:{paste_h}|h{h_days}|{tight}|{','.join(f'{k}:{eff_roles[k]}' for k in sorted(clean_factors))}|{','.join(sorted(clean_gates))}|{s_slice}:{s_norm}|{int(mainline_only)}"
+    ex_sig = f"|ex:{','.join(clean_exits)}" if clean_exits else ""
+    trial_sig = f"react|{strat['strategy_id']}:{paste_h}|h{h_days}|{tight}|{','.join(f'{k}:{eff_roles[k]}' for k in sorted(clean_factors))}|{','.join(sorted(clean_gates))}|{s_slice}:{s_norm}|{int(mainline_only)}{ex_sig}"
     raw_trials = bump_trials_fn(ctx, bool(cube["is_replay"]), str(cube["cutoff_d8"]), eff_ts14, trial_sig) if callable(bump_trials_fn) else 1
-    n_trials = int(raw_trials) + (2 if clean_gates else 0) + (1 if is_sliced else 0) + (1 if tight != "standard" else 0)
+    n_trials = int(raw_trials) + (2 if clean_gates else 0) + (1 if is_sliced else 0) + (1 if tight != "standard" else 0) + len(clean_exits)
 
     if strat["mode"] == "SNAPSHOT_REACTION":
-        return _run_snapshot_reaction(ctx, cube, strat, clean_factors, eff_roles, clean_gates, style_data, s_slice, s_norm, mainline_only, tight, tape, n_trials, t0)
+        return _run_snapshot_reaction(ctx, cube, strat, clean_factors, eff_roles, clean_gates, clean_exits, style_data, s_slice, s_norm, mainline_only, tight, tape, n_trials, t0)
 
     t_len = len(cube["dates"])
-    pre = get_cached_raw_pre(cube)
+    cache_dir = Path(ctx.data_dir) / "cache" if getattr(ctx, "data_dir", None) is not None else None
+    pre = get_cached_raw_pre(cube, cache_dir=cache_dir)
     ve_h = int(pre["valid_t_end_by_h"][h_days])
     raw_buyable = strat["signal_mask"] & pre["tradable_by_h"][h_days]
     if int(np.sum(np.any(raw_buyable[:ve_h], axis=1))) < 5 and strat["source_kind"] == "external_paste":
-        return _run_snapshot_reaction(ctx, cube, strat, clean_factors, eff_roles, clean_gates, style_data, s_slice, s_norm, mainline_only, tight, tape, n_trials, t0)
+        return _run_snapshot_reaction(ctx, cube, strat, clean_factors, eff_roles, clean_gates, clean_exits, style_data, s_slice, s_norm, mainline_only, tight, tape, n_trials, t0)
 
     mkt_mask = _gates.build_combined_gate_mask(tape, clean_gates) if clean_gates else None
     gate_2d = mkt_mask[:, None] if mkt_mask is not None else np.ones_like(raw_buyable, dtype=bool)
@@ -267,14 +324,31 @@ def run_strategy_factor_reaction(
     scoped_buyable = raw_buyable & pool_mask & gate_2d
     factor_keep = _rm.build_factor_keep_mask(clean_factors, eff_univ, eff_roles, active_rows=np.any(scoped_buyable, axis=1), tightness=tight)
     keep_cond = pool_mask & gate_2d & factor_keep
+    kept_full_mask = raw_buyable & keep_cond
+
+    exit_ctx = _exits.get_or_build_exit_context(ctx, cube, tape)
+    bm_dur = _exits.precompute_matched_benchmarks(cube, data_dir=getattr(ctx, "data_dir", None))
+    u_out_mat, early_mask = (
+        _exits.build_exit_u_out_matrix(exit_ctx, raw_buyable, pre, h_days, clean_exits)
+        if clean_exits else (None, None)
+    )
+    ex_kw = {"u_out_mat": u_out_mat, "early_trig_mask": early_mask, "bm_dur": bm_dur, "cube": cube} if clean_exits else {}
 
     all_days = np.ones(t_len, dtype=bool)
     disc_days, oos_days, split_iso, is_canon_split = _rm.resolve_discovery_oos_masks(cube["dates"], ve_h, gap_days=h_days + 1)
-    led_full = _rm.build_three_column_ledger(raw_buyable, keep_cond, all_days, pre, t_len, horizon_days=h_days)
-    led_disc = _rm.build_three_column_ledger(raw_buyable, keep_cond, disc_days, pre, t_len, horizon_days=h_days)
-    led_oos = _rm.build_three_column_ledger(raw_buyable, keep_cond, oos_days, pre, t_len, horizon_days=h_days)
-    waterfall_full = _rm.build_purification_waterfall(raw_buyable, pool_mask, mkt_mask, factor_keep, all_days, pre, t_len, horizon_days=h_days)
-    waterfall_oos = _rm.build_purification_waterfall(raw_buyable, pool_mask, mkt_mask, factor_keep, oos_days, pre, t_len, horizon_days=h_days)
+    led_full = _rm.build_three_column_ledger(raw_buyable, keep_cond, all_days, pre, t_len, horizon_days=h_days, **ex_kw)
+    led_disc = _rm.build_three_column_ledger(raw_buyable, keep_cond, disc_days, pre, t_len, horizon_days=h_days, **ex_kw)
+    led_oos = _rm.build_three_column_ledger(raw_buyable, keep_cond, oos_days, pre, t_len, horizon_days=h_days, **ex_kw)
+    waterfall_full = _rm.build_purification_waterfall(raw_buyable, pool_mask, mkt_mask, factor_keep, all_days, pre, t_len, horizon_days=h_days, **ex_kw)
+    waterfall_oos = _rm.build_purification_waterfall(raw_buyable, pool_mask, mkt_mask, factor_keep, oos_days, pre, t_len, horizon_days=h_days, **ex_kw)
+    exit_ablation = (
+        {
+            "full": _exits.compute_exit_ablation(cube, pre, bm_dur, kept_full_mask, all_days, h_days, u_out_mat, early_mask),
+            "oos": _exits.compute_exit_ablation(cube, pre, bm_dur, kept_full_mask, oos_days, h_days, u_out_mat, early_mask),
+        }
+        if clean_exits and u_out_mat is not None and early_mask is not None
+        else None
+    )
 
     style_rows: List[Dict[str, Any]] = []
     pm = (style_data.get("masks") or {}).get(s_norm) or {}
@@ -284,16 +358,16 @@ def run_strategy_factor_reaction(
         ortho_keep = (cube["mainline_mask"] if mainline_only else np.ones_like(raw_buyable, dtype=bool)) & gate_2d & factor_keep_all
         for pid, plb, _ in _styles.STYLE_POOL_SPECS:
             if pid != "all" and pid in pm:
-                sub_l = _rm.build_three_column_ledger(raw_buyable & pm[pid], ortho_keep, all_days, pre, t_len, horizon_days=h_days)
+                sub_l = _rm.build_three_column_ledger(raw_buyable & pm[pid], ortho_keep, all_days, pre, t_len, horizon_days=h_days, **ex_kw)
                 style_rows.append({"pool_id": pid, "label": plb, **_clean_ledger_doc(sub_l)})
 
     st3 = np.asarray(tape["amv_state3"], dtype="U4")
     weather_rows = [
-        {"weather_id": wid, "label": wlb, **_clean_ledger_doc(_rm.build_three_column_ledger(raw_buyable, keep_cond, st3 == wval, pre, t_len, horizon_days=h_days))}
+        {"weather_id": wid, "label": wlb, **_clean_ledger_doc(_rm.build_three_column_ledger(raw_buyable, keep_cond, st3 == wval, pre, t_len, horizon_days=h_days, **ex_kw))}
         for wid, wlb, wval in (("amv_bull", "☀️ AMV 多头顺风区", "多"), ("amv_chop", "⛅ AMV 震荡轮动区", "震"), ("amv_bear", "🌧️ AMV 空头防守区", "空"))
     ]
 
-    scan_masks = _get_scan_masks(cube, eff_univ, mainline_only, is_sliced, ctag, tight)
+    scan_masks = _get_scan_masks(cube, eff_univ, mainline_only, is_sliced, ctag, tight, cache_dir=cache_dir)
     scan_base = scoped_buyable if int(np.sum(scoped_buyable[:ve_h])) >= 8 else raw_buyable
     scan_disc_n = int(np.sum(scan_base[:ve_h] & disc_days[:ve_h, None]))
     scan_oos_n = int(np.sum(scan_base[:ve_h] & oos_days[:ve_h, None]))
@@ -326,6 +400,8 @@ def run_strategy_factor_reaction(
     best_ids = {x["factor_id"] for x in best_partners}
     clash_disc = sorted([x for x in scan_all if x["factor_id"] not in best_ids and x["disc_kept_n"] >= min_scan_n and (x["disc_score"] < 0.0 or x["disc_delta_ex_h_pct"] < 0.0)], key=lambda x: (x["disc_score"], x["disc_delta_ex_h_pct"]))
     worst_clashes = [x for x in clash_disc if x["oos_delta_ex_h_pct"] < 0.0][:3]
+    exit_scan_base = kept_full_mask if int(np.sum(kept_full_mask[:ve_h])) >= 8 else scan_base
+    exit_rule_scan = _exits.scan_single_exit_rules(cube, exit_ctx, pre, bm_dur, exit_scan_base, disc_days, oos_days, h_days, clean_exits, split_iso)
 
     nav_kept, nav_base, nav_drop = led_full["kept"]["mtm_nav"], led_full["baseline"]["mtm_nav"], led_full["dropped"]["mtm_nav"]
     ex_curve = nav_kept / np.maximum(nav_base, 1e-8)
@@ -337,7 +413,6 @@ def run_strategy_factor_reaction(
     dsr_val = _gate.compute_deflated_sharpe_ratio(sr_ann, max(10, len(act_r)), max(1, n_trials)) if sample_days >= 10 else 0.0
 
     ics, coh_deltas, coh_beats = [], [], []
-    kept_full_mask = raw_buyable & keep_cond
     if clean_factors and ve_h > 0:
         f_mats = list(clean_factors.values())
         if len(f_mats) > 1:
@@ -382,15 +457,16 @@ def run_strategy_factor_reaction(
     base_st_rules = {**base_st_doc, "pinned_signals": pinned_sigs} if pinned_sigs else dict(base_st_doc)
     weights = {fid: round(1.0 / max(1, len(clean_factors)), 4) for fid in clean_factors}
     neut_summary = next(iter(set(factor_neut_map.values()))) if len(set(factor_neut_map.values())) == 1 else "ind_and_size"
-    f_hash = _io.compute_formula_hash(weights, neut_summary, h_days, eff_roles, clean_gates, s_slice, s_norm, base_st_rules, mainline_only=bool(mainline_only), tightness=tight)
+    f_hash = _io.compute_formula_hash(
+        weights, neut_summary, h_days, eff_roles, clean_gates, s_slice, s_norm,
+        base_st_rules, mainline_only=bool(mainline_only), tightness=tight, selected_exits=clean_exits,
+    )
     raw_h = hashlib.sha256(f"react19|{f_hash}|{tight}".encode("utf-8")).hexdigest()[:12]
     pack_id = safe_pack_id_fn(str(cube["cutoff_d8"]), raw_h) if callable(safe_pack_id_fn) else f"fp_{str(cube['cutoff_d8'])[2:]}_{raw_h[:6]}"
 
     min_req_days = 15 if len(cube["dates"]) < 200 else 30
-    pack_save_ok = bool(
-        clean_factors and sample_days >= min_req_days and led_full["delta_ex_h_pct"] > 0.0 and led_oos["delta_ex_h_pct"] >= 0.0
-        and (led_full["kept"]["ex_h_pct"] > 0.0 or led_oos["kept"]["ex_h_pct"] > 0.0 or led_full["delta_ex_h_pct"] >= 0.25)
-    )
+    ab_full = exit_ablation["full"] if exit_ablation else {}
+    ab_oos = exit_ablation["oos"] if exit_ablation else {}
 
     cal_span = max(20, ve_h)
     term_ex_ratio = float(np.clip(ex_curve[ve_h - 1] if ve_h > 0 else 1.0, 0.05, 50.0))
@@ -403,7 +479,8 @@ def run_strategy_factor_reaction(
 
     pack_metrics: Dict[str, Any] = {
         "valid_days": sample_days, "reaction_active_days": sample_days, "recipe_mode": "strategy_reaction",
-        "horizon_days": h_days, "tightness": tight, "base_strategy": base_st_doc, "selected_gates": clean_gates,
+        "horizon_days": h_days, "tightness": tight, "base_strategy": base_st_doc,
+        "selected_gates": clean_gates, "selected_exits": clean_exits,
         "factor_roles": {k: v for k, v in eff_roles.items() if v in ("filter", "veto")},
         "style_slice": s_slice, "style_norm": s_norm, "mainline_only": bool(mainline_only),
         "ic_mean": round(ic_mean_v, 5), "icir_ann": round(icir_v, 4), "nw_t_stat": round(nw_t, 3),
@@ -413,14 +490,43 @@ def run_strategy_factor_reaction(
         "n_trials": int(n_trials), "dsr": round(dsr_val, 4), "cost_round_trip_bps": _rm.COST_RT_BPS,
         "delta_ex_h_pct": led_full["delta_ex_h_pct"], "oos_delta_ex_h_pct": led_oos["delta_ex_h_pct"],
         "delta_ex20_pct": led_full["delta_ex_h_pct"], "oos_delta_ex20_pct": led_oos["delta_ex_h_pct"],
+        **(
+            {
+                "exit_lift_pct": ab_full.get("net_exit_lift_pct", 0.0),
+                "oos_exit_lift_pct": ab_oos.get("net_exit_lift_pct", 0.0),
+                "exit_avg_hold_days": ab_full.get("avg_hold_days", float(h_days)),
+                "exit_early_rate_pct": ab_full.get("early_exit_rate_pct", 0.0),
+                "exit_save3_pct": ab_full.get("save3_pct", 0.0),
+                "exit_regret5_pct": ab_full.get("regret5_pct", 0.0),
+                "oos_exit_regret5_pct": ab_oos.get("regret5_pct", 0.0),
+                "exit_dd_cut_pct": ab_full.get("dd_cut_pct", 0.0),
+                "exit_dd_cut_rel": ab_full.get("dd_cut_rel", 0.0),
+                "exit_calmar_delta": ab_full.get("calmar_delta", 0.0),
+                "exit_invested_keep_ratio": ab_full.get("invested_keep_ratio", 1.0),
+                "exit_cash_dilution_warn": bool(ab_full.get("cash_dilution_warn", False)),
+            }
+            if clean_exits else {}
+        ),
     }
     status_gate = _io.evaluate_reaction_status_gate(pack_metrics)
-    pack_save_ok = pack_save_ok and (status_gate in ("PASS", "WARN_OVERFIT"))
+    has_edge = (
+        led_full["kept"]["ex_h_pct"] > 0.0
+        or led_oos["kept"]["ex_h_pct"] > 0.0
+        or led_full["delta_ex_h_pct"] >= 0.25
+        or (bool(clean_exits) and float(ab_full.get("dd_cut_pct", 0.0)) >= 2.0)
+    )
+    pack_save_ok = bool(
+        (clean_factors or clean_exits)
+        and sample_days >= min_req_days
+        and has_edge
+        and (status_gate in ("PASS", "WARN_OVERFIT"))
+    )
+    eng_tier = "reaction_v110" if clean_exits else "reaction_v19"
     pet_md = _io.render_pet_card_md(
-        pack_id, "reaction_v19", status_gate, cube["cutoff_iso"], h_days, _rm.COST_RT_BPS,
+        pack_id, eng_tier, status_gate, cube["cutoff_iso"], h_days, _rm.COST_RT_BPS,
         weights or {"base_only": 1.0}, pack_metrics, list(_reg.EMOTION_V2_REGIMES), [],
         factor_roles=pack_metrics["factor_roles"], selected_gates=clean_gates,
-        style_slice=s_slice, style_norm=s_norm, base_strategy=base_st_doc,
+        style_slice=s_slice, style_norm=s_norm, base_strategy=base_st_doc, selected_exits=clean_exits,
     )
 
     idx_sl = slice(0, t_len, max(1, t_len // 140))
@@ -440,14 +546,18 @@ def run_strategy_factor_reaction(
         },
         "base_strategy": base_st_doc, "base_strategy_rules": base_st_rules,
         "selected_factors": f_list, "factor_roles": eff_roles, "factor_neutralize": factor_neut_map,
-        "selected_gates": clean_gates, "style_slice": s_slice, "style_norm": s_norm, "mainline_only": bool(mainline_only),
+        "selected_gates": clean_gates, "selected_exits": clean_exits,
+        "style_slice": s_slice, "style_norm": s_norm, "mainline_only": bool(mainline_only),
         "purification_waterfall": {"full": waterfall_full, "oos": waterfall_oos},
         "three_col_ledger": {"full": _clean_ledger_doc(led_full), "discovery": _clean_ledger_doc(led_disc), "oos": _clean_ledger_doc(led_oos)},
+        "exit_ablation": exit_ablation,
         "orthogonal_slices": {"style_pools": style_rows, "amv_weather": weather_rows},
         "single_factor_scan": {"split_date": split_iso, "horizon_days": h_days, "scanned_count": len(scan_all), "best_partners": best_partners, "worst_clashes": worst_clashes},
+        "exit_rule_scan": exit_rule_scan,
         "curves": curves_compact,
         "pack_preview": {
-            "pack_id": pack_id, "status_gate": status_gate, "guard_passed": pack_save_ok, "dojo_ready": status_gate == "PASS",
+            "pack_id": pack_id, "engine_tier": eng_tier, "status_gate": status_gate, "guard_passed": pack_save_ok,
+            "dojo_ready": bool(clean_factors and status_gate == "PASS"),
             "horizon_days": h_days, "sample_days": sample_days, "dsr": pack_metrics["dsr"], "n_trials": int(n_trials),
             "weights": weights, "neutralize_mode": neut_summary, "factor_neutralize": factor_neut_map,
             "metrics": pack_metrics, "pet_card_md": pet_md,
@@ -458,4 +568,6 @@ def run_strategy_factor_reaction(
         out_doc["_kept_mask"] = kept_full_mask
         out_doc["_codes"] = list(cube["codes"])
         out_doc["_dates_iso"] = [_store.d8_to_iso(d) for d in cube["dates"]]
+        if clean_exits and u_out_mat is not None:
+            out_doc["_kept_exit_tau"] = _exits.build_kept_exit_tau_matrix(kept_full_mask, u_out_mat, ve_h)
     return out_doc

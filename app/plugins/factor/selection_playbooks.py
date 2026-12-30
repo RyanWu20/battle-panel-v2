@@ -21,6 +21,7 @@ _store = _load_sibling(__file__, __package__ or "", "factor", "tensor_store")
 
 PLAYBOOK_SCHEMA_VER = "playbook_v19_2"
 _PLAYBOOK_MEM_CACHE = TTLCache(max_size=6)
+_OHLCV_MEM_CACHE = TTLCache(max_size=4)
 
 BUILTIN_SELECTION_PLAYBOOKS: Tuple[Dict[str, Any], ...] = (
     {"id": "sel:b1", "label": "B1 缩量低吸", "default_horizon": 10, "desc": "双线多头+缩量回踩支撑且J值低位转强"},
@@ -348,23 +349,39 @@ def _load_bulk_qfq_matrices(
         sel_v = "vol" if "vol" in k_cols else ("volume" if "volume" in k_cols else "0")
 
         ro, rh, rl, rc = [np.full((t_all, n_len), np.nan, dtype=np.float64) for _ in range(4)]
-        for r in conn.execute(
-            f"SELECT ts_code, trade_date, {sel_o}, {sel_h}, {sel_l}, close, {sel_v} "
-            f"FROM kline WHERE trade_date >= ? AND trade_date <= ?",
-            (lo_d8, eff_d8),
-        ):
-            if (j := c_to_j.get(str(r[0] or "").upper())) is None:
-                continue
-            if (ti := d_to_i.get(norm_d8(r[1]))) is None or r[5] is None:
-                continue
-            c_v = float(r[5])
-            if c_v <= 0.0:
-                continue
-            o_v = float(r[2]) if (r[2] is not None and float(r[2]) > 0.0) else c_v
-            h_v = float(r[3]) if (r[3] is not None and float(r[3]) > 0.0) else max(o_v, c_v)
-            l_v = float(r[4]) if (r[4] is not None and float(r[4]) > 0.0) else min(o_v, c_v)
-            ro[ti, j], rh[ti, j], rl[ti, j], rc[ti, j] = o_v, h_v, l_v, c_v
-            v_m[ti, j] = float(r[6] or 0.0)
+
+        def _ingest_kline_rows(rows: Any) -> None:
+            for r in rows:
+                if (j := c_to_j.get(str(r[0] or "").upper())) is None:
+                    continue
+                if (ti := d_to_i.get(norm_d8(r[1]))) is None or r[5] is None:
+                    continue
+                c_v = float(r[5])
+                if c_v <= 0.0:
+                    continue
+                o_v = float(r[2]) if (r[2] is not None and float(r[2]) > 0.0) else c_v
+                h_v = float(r[3]) if (r[3] is not None and float(r[3]) > 0.0) else max(o_v, c_v)
+                l_v = float(r[4]) if (r[4] is not None and float(r[4]) > 0.0) else min(o_v, c_v)
+                ro[ti, j], rh[ti, j], rl[ti, j], rc[ti, j] = o_v, h_v, l_v, c_v
+                v_m[ti, j] = float(r[6] or 0.0)
+
+        use_chunks = 0 < n_len <= 900
+        up_codes = [str(c).upper() for c in codes]
+        if use_chunks:
+            for ci in range(0, n_len, 600):
+                sub_c = up_codes[ci : ci + 600]
+                ph = ",".join("?" for _ in sub_c)
+                _ingest_kline_rows(conn.execute(
+                    f"SELECT ts_code, trade_date, {sel_o}, {sel_h}, {sel_l}, close, {sel_v} "
+                    f"FROM kline WHERE ts_code IN ({ph}) AND trade_date >= ? AND trade_date <= ?",
+                    (*sub_c, lo_d8, eff_d8),
+                ))
+        else:
+            _ingest_kline_rows(conn.execute(
+                f"SELECT ts_code, trade_date, {sel_o}, {sel_h}, {sel_l}, close, {sel_v} "
+                f"FROM kline WHERE trade_date >= ? AND trade_date <= ?",
+                (lo_d8, eff_d8),
+            ))
 
         eff_s = np.ones((t_all, n_len), dtype=np.float64)
         eff_b = np.zeros((t_all, n_len), dtype=np.float64)
@@ -383,15 +400,29 @@ def _load_bulk_qfq_matrices(
 
             sd_m = np.ones((t_all, n_len), dtype=np.float64)
             bd_m = np.zeros((t_all, n_len), dtype=np.float64)
-            for r in conn.execute(
-                "SELECT ts_code, trade_date, qfq_scale, qfq_offset FROM factor WHERE trade_date >= ? AND trade_date <= ?",
-                (lo_d8, eff_d8),
-            ):
-                j = c_to_j.get(str(r[0] or "").upper())
-                if j is not None and (ti := d_to_i.get(norm_d8(r[1]))) is not None and r[2] is not None:
-                    if float(r[2]) > 0.0:
-                        sd_m[ti, j] = float(r[2])
-                    bd_m[ti, j] = float(r[3] or 0.0)
+            if use_chunks:
+                for ci in range(0, n_len, 600):
+                    sub_c = up_codes[ci : ci + 600]
+                    ph = ",".join("?" for _ in sub_c)
+                    for r in conn.execute(
+                        f"SELECT ts_code, trade_date, qfq_scale, qfq_offset FROM factor WHERE ts_code IN ({ph}) AND trade_date >= ? AND trade_date <= ?",
+                        (*sub_c, lo_d8, eff_d8),
+                    ):
+                        j = c_to_j.get(str(r[0] or "").upper())
+                        if j is not None and (ti := d_to_i.get(norm_d8(r[1]))) is not None and r[2] is not None:
+                            if float(r[2]) > 0.0:
+                                sd_m[ti, j] = float(r[2])
+                            bd_m[ti, j] = float(r[3] or 0.0)
+            else:
+                for r in conn.execute(
+                    "SELECT ts_code, trade_date, qfq_scale, qfq_offset FROM factor WHERE trade_date >= ? AND trade_date <= ?",
+                    (lo_d8, eff_d8),
+                ):
+                    j = c_to_j.get(str(r[0] or "").upper())
+                    if j is not None and (ti := d_to_i.get(norm_d8(r[1]))) is not None and r[2] is not None:
+                        if float(r[2]) > 0.0:
+                            sd_m[ti, j] = float(r[2])
+                        bd_m[ti, j] = float(r[3] or 0.0)
 
             eff_s = sd_m / s_anc[None, :]
             eff_b = (bd_m - b_anc[None, :]) / s_anc[None, :]
@@ -422,13 +453,73 @@ def _load_bulk_qfq_matrices(
     return o_q, h_q, l_q, c_q, v_m
 
 
+def load_eval_ohlcv_with_warmup(ctx: Any, cube: Dict[str, Any], *, warmup_bars: int = 125) -> Dict[str, Any]:
+    """Load & forward-fill causal QFQ `[T_all, N]` OHLCV + raw `traded` mask (shared by playbooks & exit_rules)."""
+    eff_d8 = str(cube["cutoff_d8"])
+    dates_ev, codes = list(cube["dates"]), list(cube["codes"])
+    t_ev, n_len = len(dates_ev), len(codes)
+    okey = (str(getattr(ctx, "data_dir", "")), cube.get("cache_scope"), eff_d8, t_ev, n_len, int(warmup_bars))
+    if (hit := _OHLCV_MEM_CACHE.get(okey, ttl=3600.0)) is not None:
+        return hit
+
+    warm_dates: List[str] = []
+    if dates_ev and hasattr(ctx, "db_read"):
+        warm_d8 = (datetime.strptime(dates_ev[0], "%Y%m%d") - timedelta(days=max(195, int(warmup_bars * 1.6)))).strftime("%Y%m%d")
+        with contextlib.suppress(Exception):
+            conn = ctx.db_read("track_pool.db")
+            try:
+                cal = conn.execute(
+                    "SELECT DISTINCT trade_date FROM kline WHERE ts_code IN ('000001.SH','000001.SZ','600519.SH') AND trade_date >= ? AND trade_date <= ? ORDER BY trade_date ASC",
+                    (warm_d8, eff_d8),
+                ).fetchall()
+                if not cal:
+                    cal = conn.execute(
+                        "SELECT DISTINCT trade_date FROM kline WHERE trade_date >= ? AND trade_date <= ? ORDER BY trade_date ASC",
+                        (warm_d8, eff_d8),
+                    ).fetchall()
+                warm_dates = [norm_d8(r[0]) for r in cal if norm_d8(r[0]) and norm_d8(r[0]) < dates_ev[0]][-int(warmup_bars) :]
+            finally:
+                conn.close()
+
+    all_dates = [*warm_dates, *dates_ev]
+    t_all = len(all_dates)
+    o_q, h_q, l_q, c_q, v_m = (
+        _load_bulk_qfq_matrices(ctx, codes, all_dates, eff_d8)
+        if hasattr(ctx, "db_read")
+        else (*[np.full((t_all, n_len), np.nan, dtype=np.float64) for _ in range(4)], np.zeros((t_all, n_len), dtype=np.float64))
+    )
+    if not np.any(np.isfinite(c_q)) and "open_prices" in cube:
+        all_dates, t_all = list(dates_ev), t_ev
+        op = np.asarray(cube["open_prices"], dtype=np.float64)
+        rc = np.asarray(cube.get("raw_close", op), dtype=np.float64)
+        qs = np.asarray(cube.get("qfq_scale", np.ones_like(op)), dtype=np.float64)
+        qo = np.asarray(cube.get("qfq_offset", np.zeros_like(op)), dtype=np.float64)
+        c_q = np.where(rc > 0, rc * qs + qo, op)
+        o_q = np.where(op > 0, op, c_q)
+        h_q = np.maximum(o_q, c_q) * 1.008
+        l_q = np.minimum(o_q, c_q) * 0.992
+        v_m = np.where(np.isfinite(c_q) & (c_q > 0), 1.0, 0.0)
+
+    traded = (v_m > 0) & np.isfinite(c_q) & (c_q > 0)
+    for t in range(1, t_all):
+        m = ~np.isfinite(c_q[t]) & np.isfinite(c_q[t - 1])
+        o_q[t, m], h_q[t, m], l_q[t, m], c_q[t, m] = c_q[t - 1, m], c_q[t - 1, m], c_q[t - 1, m], c_q[t - 1, m]
+
+    bundle = {
+        "all_dates": all_dates, "o_q": o_q, "h_q": h_q, "l_q": l_q,
+        "c_q": c_q, "v_m": v_m, "traded": traded, "sl_ev": slice(t_all - t_ev, t_all),
+    }
+    _OHLCV_MEM_CACHE.set(okey, bundle)
+    return bundle
+
+
 def get_or_build_playbook_masks(ctx: Any, cube: Dict[str, Any]) -> Dict[str, np.ndarray]:
     """Return cached `[T, N]` causal boolean masks for all 7 selection playbooks + 5 peer benchmarks."""
     eff_d8, in_rep = str(cube["cutoff_d8"]), bool(cube["is_replay"])
     dates_ev, codes = list(cube["dates"]), list(cube["codes"])
     t_ev, n_len = len(dates_ev), len(codes)
     mkey = (str(ctx.data_dir), PLAYBOOK_SCHEMA_VER, cube.get("cache_scope"), eff_d8, t_ev, n_len)
-    if (hit := _PLAYBOOK_MEM_CACHE.get(mkey, ttl=600.0)) is not None:
+    if (hit := _PLAYBOOK_MEM_CACHE.get(mkey, ttl=3600.0)) is not None:
         return hit
 
     npz_fp = Path(ctx.data_dir) / "cache" / f"playbook_signals_{eff_d8}_{t_ev}_{n_len}.npz"
@@ -439,32 +530,10 @@ def get_or_build_playbook_masks(ctx: Any, cube: Dict[str, Any]) -> Dict[str, np.
                 _PLAYBOOK_MEM_CACHE.set(mkey, loaded)
                 return loaded
 
-    warm_d8 = (datetime.strptime(dates_ev[0], "%Y%m%d") - timedelta(days=195)).strftime("%Y%m%d")
-    conn = ctx.db_read("track_pool.db")
-    try:
-        cal = conn.execute(
-            "SELECT DISTINCT trade_date FROM kline WHERE ts_code IN ('000001.SH','000001.SZ','600519.SH') AND trade_date >= ? AND trade_date <= ? ORDER BY trade_date ASC",
-            (warm_d8, eff_d8),
-        ).fetchall()
-        if not cal:
-            cal = conn.execute(
-                "SELECT DISTINCT trade_date FROM kline WHERE trade_date >= ? AND trade_date <= ? ORDER BY trade_date ASC",
-                (warm_d8, eff_d8),
-            ).fetchall()
-        warm_dates = [norm_d8(r[0]) for r in cal if norm_d8(r[0]) and norm_d8(r[0]) < dates_ev[0]][-125:]
-        all_dates = [*warm_dates, *dates_ev]
-    finally:
-        conn.close()
-
-    t_all = len(all_dates)
-    o_q, h_q, l_q, c_q, v_m = _load_bulk_qfq_matrices(ctx, codes, all_dates, eff_d8)
-    for t in range(1, t_all):
-        m = ~np.isfinite(c_q[t]) & np.isfinite(c_q[t - 1])
-        o_q[t, m], h_q[t, m], l_q[t, m], c_q[t, m] = c_q[t - 1, m], c_q[t - 1, m], c_q[t - 1, m], c_q[t - 1, m]
-
+    ob = load_eval_ohlcv_with_warmup(ctx, cube, warmup_bars=125)
     q_ev = cube["tensor"][:, :, cube["factor_idx"]["dl_quadrant_score"]].astype(np.float64) if "dl_quadrant_score" in cube["factor_idx"] else None
     p_ev = cube["tensor"][:, :, cube["factor_idx"]["pv_corr_10d"]].astype(np.float64) if "pv_corr_10d" in cube["factor_idx"] else None
-    masks = compute_playbook_masks_from_ohlcv(o_q, h_q, l_q, c_q, v_m, cube["universe_mask"], quadrant_ev=q_ev, pv_corr_ev=p_ev)
+    masks = compute_playbook_masks_from_ohlcv(ob["o_q"], ob["h_q"], ob["l_q"], ob["c_q"], ob["v_m"], cube["universe_mask"], quadrant_ev=q_ev, pv_corr_ev=p_ev)
 
     if not in_rep:
         with contextlib.suppress(Exception):

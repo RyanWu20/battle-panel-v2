@@ -29,6 +29,7 @@ _usr = _load_sibling(__file__, __package__ or "", "factor", "user_strategies")
 _arena = _load_sibling(__file__, __package__ or "", "factor", "strategy_arena")
 _rm = _load_sibling(__file__, __package__ or "", "factor", "reaction_metrics")
 _react = _load_sibling(__file__, __package__ or "", "factor", "reaction_lab")
+_exits = _load_sibling(__file__, __package__ or "", "factor", "exit_rules")
 
 HORIZON_GEARS: Tuple[int, ...] = (5, 10, 20)
 TIGHTNESS_GEARS: Tuple[Tuple[str, str, str], ...] = (
@@ -70,6 +71,8 @@ def _compute_ex_top3_outliers(
     pre: Dict[str, Any],
     h_days: int,
     t_len: int,
+    *,
+    ex_kw: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Mask out the top 3 highest excess-return individual trades across the full window and recompute."""
     ve = int(pre["valid_t_end_by_h"][h_days])
@@ -86,7 +89,11 @@ def _compute_ex_top3_outliers(
             "win_rate_pct": 0.0,
             "passed": False,
         }
-    net_vals = pre["net_mats"][h_days][ts_idx, js_idx]
+    kw = ex_kw or {}
+    if kw.get("u_out_mat") is not None and kw.get("cube") is not None:
+        net_vals = _rm.reanchored_open_return(kw["cube"], ts_idx + 1, kw["u_out_mat"][ts_idx, js_idx], js_idx) - _rm.COST_RT_REALISTIC
+    else:
+        net_vals = pre["net_mats"][h_days][ts_idx, js_idx]
     order = np.argsort(np.where(np.isfinite(net_vals), net_vals, -1e9))
     drop_k = min(3, n_tot - 1)
     top_pos = order[-drop_k:]
@@ -97,10 +104,10 @@ def _compute_ex_top3_outliers(
         base_col = _rm.summarize_mask_column(base_mask, all_days, pre, t_len, horizon_days=h_days)
         trim_col = _rm.summarize_mask_column(
             trimmed, all_days, pre, t_len, horizon_days=h_days,
-            base_n=base_col["n"], base_ex_h=base_col["ex_h_pct"],
+            base_n=base_col["n"], base_ex_h=base_col["ex_h_pct"], **kw,
         )
         ex_v, d_ex = trim_col["ex_h_pct"], trim_col["delta_ex_h_pct"]
-        passed = ex_v > 0.0
+        passed = (ex_v > 0.0) or (bool(kw) and d_ex >= -0.15 and (trim_col["mtm_max_dd_pct"] - base_col["mtm_max_dd_pct"]) >= 2.0)
     else:
         trim_col = _rm.summarize_mask_column(trimmed, all_days, pre, t_len, horizon_days=h_days)
         ex_v = trim_col["ex_h_pct"]
@@ -125,6 +132,7 @@ def run_deep_verification(
     factors: Sequence[str] = (),
     factor_roles: Optional[Dict[str, str]] = None,
     selected_gates: Sequence[str] = (),
+    selected_exits: Sequence[str] = (),
     enabled_regimes: Sequence[str] = (),
     custom_signals_text: str = "",
     horizon_days: int = 10,
@@ -141,8 +149,9 @@ def run_deep_verification(
     cur_h = int(horizon_days if horizon_days in HORIZON_GEARS else 10)
     cur_tight = tightness if tightness in _rm.ROLE_TIGHTNESS_CUTOFFS else "standard"
     f_list = [str(f) for f in dict.fromkeys(factors or ()) if f]
-    if not f_list:
-        raise ValueError("请先挑选至少 1 项选股因子条件，再启动「🔬 深度验真（粗档高原×极限抗压）」")
+    clean_exits = _exits.normalize_exit_rules(selected_exits) if has_base else []
+    if not f_list and not clean_exits:
+        raise ValueError("请先挑选至少 1 项选股因子条件（或为底盘战法挂载离场风控规则），再启动「🔬 深度验真」")
 
     eval_d = _react.REACTION_EVAL_DAYS if has_base else max(_store.DEFAULT_EVAL_DAYS, 520)
     cube = _store.get_or_build_cube(ctx, asof=asof, eval_days=eval_d)
@@ -191,13 +200,18 @@ def run_deep_verification(
     # Bump trials (+2 extra penalty for running the 3x3 coarse sweep, deduplicated by recipe signature)
     _, eff_ts14, _ = _store.resolve_effective_clock(ctx, asof)
     paste_h = hashlib.sha256(custom_signals_text.strip().encode("utf-8")).hexdigest()[:8] if custom_signals_text.strip() else ""
+    ex_sig = f"|ex:{','.join(clean_exits)}" if clean_exits else ""
     dv_sig = (
         f"deepv19|{base_strategy_id or 'free'}:{paste_h}|"
         f"{','.join(f'{k}:{eff_roles[k]}' for k in sorted(clean_factors))}|"
-        f"{','.join(sorted(clean_gates))}|{s_slice}:{s_norm}|{int(mainline_only)}"
+        f"{','.join(sorted(clean_gates))}|{s_slice}:{s_norm}|{int(mainline_only)}{ex_sig}"
     )
     raw_trials = bump_trials_fn(ctx, bool(cube["is_replay"]), str(cube["cutoff_d8"]), eff_ts14, dv_sig) if callable(bump_trials_fn) else 1
-    n_trials = int(raw_trials) + 2
+    n_trials = int(raw_trials) + 2 + len(clean_exits)
+
+    exit_ctx = _exits.get_or_build_exit_context(ctx, cube, tape) if clean_exits else None
+    bm_dur = _exits.precompute_matched_benchmarks(cube) if clean_exits else None
+    ex_by_h: Dict[int, Dict[str, Any]] = {}
 
     # Unified non-overlapping Discovery (`< 2025-04-01` with 21d gap) vs Frozen OOS (`>= 2025-04-01`) across all 9 cells
     ve_20 = int(pre["valid_t_end_by_h"][20])
@@ -217,19 +231,24 @@ def run_deep_verification(
     cell_map: Dict[Tuple[int, str], Dict[str, Any]] = {}
     for hi_idx, h_val in enumerate(HORIZON_GEARS):
         raw_h = (sig_mask_base & pre["tradable_by_h"][h_val]) if has_base else pre["tradable_by_h"][h_val]
+        if clean_exits and exit_ctx is not None and bm_dur is not None:
+            u_h, e_h = _exits.build_exit_u_out_matrix(exit_ctx, raw_h, pre, h_val, clean_exits)
+            ex_by_h[h_val] = {"u_out_mat": u_h, "early_trig_mask": e_h, "bm_dur": bm_dur, "cube": cube}
+        h_kw = ex_by_h.get(h_val, {})
         for gi_idx, (g_id, g_lbl, _) in enumerate(TIGHTNESS_GEARS):
             k_mask = gear_keep_masks[g_id]
             if has_base:
-                ld = _rm.build_three_column_ledger(raw_h, k_mask, disc_days, pre, t_len, horizon_days=h_val)
-                lo = _rm.build_three_column_ledger(raw_h, k_mask, oos_days, pre, t_len, horizon_days=h_val)
-                lf = _rm.build_three_column_ledger(raw_h, k_mask, all_days, pre, t_len, horizon_days=h_val)
+                ld = _rm.build_three_column_ledger(raw_h, k_mask, disc_days, pre, t_len, horizon_days=h_val, **h_kw)
+                lo = _rm.build_three_column_ledger(raw_h, k_mask, oos_days, pre, t_len, horizon_days=h_val, **h_kw)
+                lf = _rm.build_three_column_ledger(raw_h, k_mask, all_days, pre, t_len, horizon_days=h_val, **h_kw)
                 disc_n, oos_n, full_n = ld["kept"]["n"], lo["kept"]["n"], lf["kept"]["n"]
                 disc_metric, oos_metric, full_metric = ld["delta_ex_h_pct"], lo["delta_ex_h_pct"], lf["delta_ex_h_pct"]
                 oos_ex, full_ex = lo["kept"]["ex_h_pct"], lf["kept"]["ex_h_pct"]
                 oos_win, oos_dd = lo["kept"]["win_rate_pct"], lo["kept"]["mtm_max_dd_pct"]
                 disc_score = float(disc_metric) - 0.20 * float(ld["delta_cr5_pct"]) + 0.10 * float(ld["delta_dd_pct"])
                 min_oos = max(1, min(8, lo["baseline"]["n"] // 8))
-                is_pos = (oos_n >= min_oos) and (oos_metric > 0.0)
+                shield_ok = bool(clean_exits) and (oos_metric >= -0.15) and (float(lo["delta_dd_pct"]) >= 2.0)
+                is_pos = (oos_n >= min_oos) and ((oos_metric > 0.0) or shield_ok)
             else:
                 buy_m = raw_h & k_mask
                 cd = _rm.summarize_mask_column(buy_m, disc_days, pre, t_len, horizon_days=h_val)
@@ -299,13 +318,30 @@ def run_deep_verification(
     raw_cur = (sig_mask_base & pre["tradable_by_h"][cur_h]) if has_base else pre["tradable_by_h"][cur_h]
     cur_keep = gear_keep_masks[cur_tight]
     buy_cur = raw_cur & cur_keep
+    cur_ex_kw = ex_by_h.get(cur_h, {})
+    dly1_doc: Optional[Dict[str, Any]] = None
     if has_base:
         base_18 = _rm.summarize_mask_column(raw_cur, all_days, pre, t_len, horizon_days=cur_h, extra_cost_rt=0.0)
-        c18 = _rm.summarize_mask_column(buy_cur, all_days, pre, t_len, horizon_days=cur_h, extra_cost_rt=0.0, base_n=base_18["n"], base_ex_h=base_18["ex_h_pct"])
-        c36 = _rm.summarize_mask_column(buy_cur, all_days, pre, t_len, horizon_days=cur_h, extra_cost_rt=0.0018, base_n=base_18["n"], base_ex_h=base_18["ex_h_pct"])
-        s18_doc = {"n": c18["n"], "ex_pct": c18["ex_h_pct"], "delta_ex_pct": c18["delta_ex_h_pct"], "win_rate_pct": c18["win_rate_pct"], "mtm_max_dd_pct": c18["mtm_max_dd_pct"], "passed": bool(c18["ex_h_pct"] > 0.0)}
-        s36_doc = {"n": c36["n"], "ex_pct": c36["ex_h_pct"], "delta_ex_pct": c36["delta_ex_h_pct"], "win_rate_pct": c36["win_rate_pct"], "mtm_max_dd_pct": c36["mtm_max_dd_pct"], "passed": bool(c36["ex_h_pct"] > 0.0)}
-        out3_doc = _compute_ex_top3_outliers(buy_cur, raw_cur, True, pre, cur_h, t_len)
+        c18 = _rm.summarize_mask_column(buy_cur, all_days, pre, t_len, horizon_days=cur_h, extra_cost_rt=0.0, base_n=base_18["n"], base_ex_h=base_18["ex_h_pct"], **cur_ex_kw)
+        c36 = _rm.summarize_mask_column(buy_cur, all_days, pre, t_len, horizon_days=cur_h, extra_cost_rt=0.0018, base_n=base_18["n"], base_ex_h=base_18["ex_h_pct"], **cur_ex_kw)
+        sh_18 = bool(clean_exits) and (c18["delta_ex_h_pct"] >= -0.15) and ((c18["mtm_max_dd_pct"] - base_18["mtm_max_dd_pct"]) >= 2.0)
+        sh_36 = bool(clean_exits) and (c36["delta_ex_h_pct"] >= -0.35) and ((c36["mtm_max_dd_pct"] - base_18["mtm_max_dd_pct"]) >= 1.5)
+        s18_doc = {"n": c18["n"], "ex_pct": c18["ex_h_pct"], "delta_ex_pct": c18["delta_ex_h_pct"], "win_rate_pct": c18["win_rate_pct"], "mtm_max_dd_pct": c18["mtm_max_dd_pct"], "passed": bool(c18["ex_h_pct"] > 0.0 or sh_18)}
+        s36_doc = {"n": c36["n"], "ex_pct": c36["ex_h_pct"], "delta_ex_pct": c36["delta_ex_h_pct"], "win_rate_pct": c36["win_rate_pct"], "mtm_max_dd_pct": c36["mtm_max_dd_pct"], "passed": bool(c36["ex_h_pct"] > 0.0 or sh_36)}
+        out3_doc = _compute_ex_top3_outliers(buy_cur, raw_cur, True, pre, cur_h, t_len, ex_kw=cur_ex_kw)
+        if clean_exits and exit_ctx is not None and bm_dur is not None:
+            u_dly, e_dly = _exits.build_exit_u_out_matrix(exit_ctx, buy_cur, pre, cur_h, clean_exits, delay_bars=1)
+            cd1 = _rm.summarize_mask_column(
+                buy_cur, all_days, pre, t_len, horizon_days=cur_h,
+                base_n=base_18["n"], base_ex_h=base_18["ex_h_pct"],
+                u_out_mat=u_dly, early_trig_mask=e_dly, bm_dur=bm_dur, cube=cube,
+            )
+            sh_d1 = (cd1["delta_ex_h_pct"] >= -0.20) and ((cd1["mtm_max_dd_pct"] - base_18["mtm_max_dd_pct"]) >= 1.5)
+            dly1_doc = {
+                "n": cd1["n"], "ex_pct": cd1["ex_h_pct"], "delta_ex_pct": cd1["delta_ex_h_pct"],
+                "win_rate_pct": cd1["win_rate_pct"], "mtm_max_dd_pct": cd1["mtm_max_dd_pct"],
+                "avg_hold_days": cd1["avg_hold_days"], "passed": bool(cd1["ex_h_pct"] > 0.0 or sh_d1),
+            }
     else:
         c18 = _rm.summarize_mask_column(buy_cur, all_days, pre, t_len, horizon_days=cur_h, extra_cost_rt=0.0)
         c36 = _rm.summarize_mask_column(buy_cur, all_days, pre, t_len, horizon_days=cur_h, extra_cost_rt=0.0018)
@@ -324,9 +360,9 @@ def run_deep_verification(
         if td_cnt < 5:
             continue
         if has_base:
-            ly = _rm.build_three_column_ledger(raw_cur, cur_keep, ymask, pre, t_len, horizon_days=cur_h)
+            ly = _rm.build_three_column_ledger(raw_cur, cur_keep, ymask, pre, t_len, horizon_days=cur_h, **cur_ex_kw)
             ky = ly["kept"]
-            y_pos = (ky["n"] > 0) and (ly["delta_ex_h_pct"] > 0.0 or ky["ex_h_pct"] > 0.0)
+            y_pos = (ky["n"] > 0) and (ly["delta_ex_h_pct"] > 0.0 or ky["ex_h_pct"] > 0.0 or (bool(clean_exits) and ly["delta_dd_pct"] >= 2.0))
             yearly_rows.append({
                 "year": yr,
                 "trading_days": td_cnt,
@@ -362,6 +398,7 @@ def run_deep_verification(
         "asof": cube["cutoff_iso"],
         "is_replay": bool(cube["is_replay"]),
         "base_strategy": strat_doc,
+        "selected_exits": clean_exits,
         "horizon_days": cur_h,
         "tightness": cur_tight,
         "oos_split_date": split_iso,
@@ -388,7 +425,8 @@ def run_deep_verification(
             "standard_18bps": s18_doc,
             "double_friction_36bps": s36_doc,
             "ex_top3_outliers": out3_doc,
-            "all_passed": bool(s18_doc["passed"] and s36_doc["passed"] and out3_doc["passed"]),
+            **({"delayed_exit_plus1d": dly1_doc} if dly1_doc is not None else {}),
+            "all_passed": bool(s18_doc["passed"] and s36_doc["passed"] and out3_doc["passed"] and (dly1_doc is None or dly1_doc["passed"])),
         },
         "yearly_breakdown": {
             "positive_years": pos_years,

@@ -56,7 +56,8 @@ def handle_create_fpack(
         try:
             rx = _react.run_strategy_factor_reaction(
                 ctx, base_strategy_id=req.base_strategy_id, factors=req.factors, factor_roles=req.factor_roles,
-                selected_gates=req.selected_gates, custom_signals_text=req.custom_signals_text,
+                selected_gates=req.selected_gates, selected_exits=getattr(req, "selected_exits", ()),
+                custom_signals_text=req.custom_signals_text,
                 mainline_only=req.mainline_only, style_slice=req.style_slice, style_norm=req.style_norm,
                 horizon_days=req.horizon_days, tightness=req.tightness, asof=req.asof,
                 bump_trials_fn=bump_trials_fn, safe_pack_id_fn=safe_pack_id_fn, include_internal=True,
@@ -64,7 +65,7 @@ def handle_create_fpack(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if rx.get("reaction_mode") != "HISTORICAL_REACTION" or not rx["pack_preview"]["guard_passed"]:
-            raise HTTPException(status_code=400, detail="该策略×因子提纯组合未达过关标准（需为 ≥5 日历史信号流且盲测与提纯正增益通过校验）")
+            raise HTTPException(status_code=400, detail="该策略×因子/离场提纯组合未达过关标准（需为 ≥5 日历史信号流且盲测与提纯/护盾双轨校验过关）")
 
         pv, cv, out_dir = rx["pack_preview"], rx["curves"], Path(ctx.data_dir) / "fpacks"
         has_pet = req.owner_pet in PET_PERSONA_REGISTRY
@@ -77,17 +78,20 @@ def handle_create_fpack(
         zpath = _io.write_fpack(
             out_dir, pv["pack_id"], rx["asof"], pv["horizon_days"], pv.get("neutralize_mode", "ind_and_size"), True,
             pv["weights"], pv["metrics"], list(EMOTION_V2_REGIMES), [], q_navs, b_nav, ex_nav,
-            dates=rx.get("_dates_iso") or cv["dates"], engine_tier="reaction_v19",
+            dates=rx.get("_dates_iso") or cv["dates"], engine_tier=pv.get("engine_tier", "reaction_v19"),
             owner_pet=req.owner_pet if has_pet else None, slot=slot_v if has_pet else None,
             make_zip=True, created_ts14=now_ts14, factor_roles=rx["factor_roles"], selected_gates=rx["selected_gates"],
             style_slice=rx["style_slice"], style_norm=rx["style_norm"], mainline_only=req.mainline_only,
             base_strategy=rx.get("base_strategy_rules") or rx["base_strategy"],
             factor_neutralize=rx.get("factor_neutralize"), kept_mask=rx.get("_kept_mask"),
             codes=rx.get("_codes"), purify_curves=cv, curve_kind="purify3col", tightness=rx.get("tightness", "standard"),
+            selected_exits=rx.get("selected_exits"), kept_exit_tau=rx.get("_kept_exit_tau"),
         )
         _io.validate_fpack_pit(out_dir / f"{pv['pack_id']}.fpack", require_pass_for_sim=False)
         return {"ok": True, "pack_id": pv["pack_id"], "zip_name": zpath.name, "evaluation": _strip_internal_keys(rx)}
 
+    if not req.factors:
+        raise HTTPException(status_code=400, detail="全市场自由合成需至少选择 1 项选股因子条件")
     ev = run_eval_fn(req)
     resp, cube, bt, out_dir, has_pet = ev["response"], ev["cube"], ev["bt_res"], Path(ctx.data_dir) / "fpacks", (req.owner_pet in PET_PERSONA_REGISTRY)
     if req.recipe_mode != "standard" and resp["status_gate"] != "PASS":
@@ -138,7 +142,8 @@ def handle_propose_pet_card(
         try:
             rx = _react.run_strategy_factor_reaction(
                 ctx, base_strategy_id=req.base_strategy_id, factors=req.factors, factor_roles=req.factor_roles,
-                selected_gates=req.selected_gates, custom_signals_text=req.custom_signals_text,
+                selected_gates=req.selected_gates, selected_exits=getattr(req, "selected_exits", ()),
+                custom_signals_text=req.custom_signals_text,
                 mainline_only=req.mainline_only, style_slice=req.style_slice, style_norm=req.style_norm,
                 horizon_days=req.horizon_days, tightness=req.tightness, asof=req.asof,
                 bump_trials_fn=lambda *_a, **_k: ledger.cumulative_trials.get(req.owner_pet, 0) + 1,
@@ -173,12 +178,13 @@ def handle_propose_pet_card(
             _io.write_fpack(
                 out_dir, card_pack_id, rx["asof"], pv["horizon_days"], pv.get("neutralize_mode", "ind_and_size"), True,
                 pv["weights"], m_card, list(EMOTION_V2_REGIMES), [], q_navs, b_nav, k_nav / np.maximum(b_nav, 1e-8),
-                dates=rx.get("_dates_iso") or cv["dates"], engine_tier="reaction_v19", owner_pet=req.owner_pet, slot=card.slot,
+                dates=rx.get("_dates_iso") or cv["dates"], engine_tier=pv.get("engine_tier", "reaction_v19"), owner_pet=req.owner_pet, slot=card.slot,
                 make_zip=True, created_ts14=now_ts14, factor_roles=rx["factor_roles"], selected_gates=rx["selected_gates"],
                 style_slice=rx["style_slice"], style_norm=rx["style_norm"], mainline_only=req.mainline_only,
                 base_strategy=rx.get("base_strategy_rules") or rx["base_strategy"],
                 factor_neutralize=rx.get("factor_neutralize"), kept_mask=rx.get("_kept_mask"),
                 codes=rx.get("_codes"), purify_curves=cv, curve_kind="purify3col", tightness=rx.get("tightness", "standard"),
+                selected_exits=rx.get("selected_exits"), kept_exit_tau=rx.get("_kept_exit_tau"),
             )
             try:
                 _bridge.run_blind_dojo_graduation(ctx, ledger, card_id, out_dir / f"{card_pack_id}.fpack", effective_asof=live_d8)

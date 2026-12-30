@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""panel-v2 Factor Workbench V1.9 — Causal Base Strategy Reader & `.fpack` Replayer (`user_strategies.py`, <= 340 lines).
+"""panel-v2 Factor Workbench V1.10 — Causal Base Strategy Reader & `.fpack` Replayer (`user_strategies.py`, <= 600 lines).
 
 Purges static `watchlist` (`wl:*`) groups and single-day `slot_*.json` (`slot:*`) snapshots from base strategies,
 preserving only:
@@ -120,6 +120,7 @@ def list_visible_fpacks(ctx: Any, eff_d8: str, eff_ts14: str = "") -> List[Dict[
                 "n_trials": mf.get("validation", {}).get("n_trials", 1),
                 "enabled_regimes": mf.get("regime_gate", {}).get("enabled_states", []),
                 "selected_gates": rules.get("selected_gates") or mf.get("regime_gate", {}).get("market_gates") or metrics.get("selected_gates") or [],
+                "selected_exits": rules.get("selected_exits") or (mf.get("target") or {}).get("exit_rules") or metrics.get("selected_exits") or [],
                 "factor_roles": rules.get("factor_roles") or metrics.get("factor_roles") or {},
                 "factor_neutralize": rules.get("factor_neutralize") or {},
                 "style_slice": rules.get("style_slice") or mf.get("universe", {}).get("style_slice") or metrics.get("style_slice") or "all",
@@ -144,7 +145,13 @@ def get_visible_fpack_detail(ctx: Any, pack_id: str, eff_d8: str, eff_ts14: str 
     if pk is None:
         return None
     curves = _io.read_fpack_curves(Path(pk["_dir"]), pk.get("curve_kind") or "")
+    raw_bs = pk.get("_raw_base_strategy") if isinstance(pk.get("_raw_base_strategy"), dict) else None
+    pins = _io.extract_pinned_signals(raw_bs)
     clean = {k: v for k, v in pk.items() if not k.startswith("_")}
+    if pins:
+        clean["restored_signals_text"] = "\n".join(
+            f"{p[:4]}-{p[4:6]}-{p[6:8]} {p[9:]}" for p in pins
+        )
     clean["curves"] = curves
     return clean
 
@@ -181,15 +188,17 @@ def list_user_strategies(ctx: Any, *, asof: str = "") -> Dict[str, Any]:
             "desc": pb["desc"],
         })
     for pk in list_visible_fpacks(ctx, eff_d8, eff_ts14):
-        w_names = [fmap[k].cn_name if k in fmap else k for k in list((pk.get("weights") or {}).keys())[:3]]
+        w_names = [fmap[k].cn_name if k in fmap else k for k in list((pk.get("weights") or {}).keys())[:3] if k != "base_only"]
+        ex_names = [_io.EXIT_PLAIN_NAMES[e] for e in (pk.get("selected_exits") or ()) if e in _io.EXIT_PLAIN_NAMES]
+        tag_txt = "+".join([*w_names, *ex_names]) or "自定义"
         strategies.append({
             "strategy_id": f"fpack:{pk['pack_id']}",
-            "label": f"已存配方 · {pk['pack_id']}（{'+'.join(w_names) or '自定义'}）",
+            "label": f"已存配方 · {pk['pack_id']}（{tag_txt}）",
             "short_label": pk["pack_id"],
             "source_kind": "saved_fpack",
             "expected_mode": "HISTORICAL_STREAM",
             "default_horizon": int(pk.get("horizon_days") or 10),
-            "desc": f"截止 {pk['cutoff_date']} · 持有{pk['horizon_days']}日 · 支持叠加新条件二次提纯",
+            "desc": f"截止 {pk['cutoff_date']} · 最长持{pk['horizon_days']}日 · 支持叠加新条件二次提纯",
         })
     strategies.append({
         "strategy_id": "ext:custom_paste",
