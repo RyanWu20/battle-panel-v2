@@ -245,8 +245,8 @@ export const WATCH_CSS = `
 
 .it-card .itw-plot-wrap{position:relative;display:flex;flex:1 1 0;min-height:130px;min-width:0}
 .it-card .itw-svg-col{position:relative;display:flex;flex-direction:column;flex:1 1 0;min-width:0;min-height:0;cursor:crosshair}
-.it-card .itw-svg-price{width:100%;flex:1 1 0;min-height:90px;display:block}
-.it-card .itw-svg-vol{width:100%;height:38px;flex:0 0 38px;display:block;border-top:1px dashed var(--line-soft)}
+.it-card .itw-svg-price{width:100%;flex:1 1 0;min-height:90px;display:block;cursor:crosshair}
+.it-card .itw-svg-vol{width:100%;height:38px;flex:0 0 38px;display:block;border-top:1px dashed var(--line-soft);cursor:crosshair}
 .it-card .itw-yax{display:flex;flex-direction:column;justify-content:space-between;align-items:flex-end;width:96px;flex:0 0 96px;padding:2px 0 40px 6px;font-family:var(--font-num);font-variant-numeric:tabular-nums;font-size:0.675rem;color:var(--dim);white-space:nowrap;user-select:none}
 .it-card .itw-yax .is-up{color:var(--up)}
 .it-card .itw-yax .is-dn{color:var(--down)}
