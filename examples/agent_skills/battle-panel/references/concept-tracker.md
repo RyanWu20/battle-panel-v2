@@ -1,5 +1,7 @@
 # 概念追踪（Concept Tracker）唯一权威数据与排版契约
 
+> **单源内置契约与事件硬准入**：方法论配合阅读 `references/concept-sop.md`，事件轴准入必读 `references/event-axis-gate.md`；每次定时周更或手动「立即运行」均强制新开独立会话执行（兼容 Alma 专属专家 Bot / HANA / CLI）。
+
 > 仅在执行 `concept_master`（全量总表周更/按需刷新）或 `concept_card`（新增/更新单概念概况卡）时读取本文件，方法论与模板配合阅读 `references/concept-sop.md`，底层表结构参见 `references/data-sources.md`。
 > **宿主准入与跨平台中立**：本契约零私有平台绑定，完全兼容 **HANA、Claude Code、Codex CLI、Gemini CLI（Tier 1）**、**Workbuddy / Cursor（Tier 2）** 以及 **豆包 / 网页端 AI（Tier 3，限 `concept_card` 单卡模式）**。全量总表 `concept_master` 需本地文件读取权限，仅限 Tier 1/2 宿主（Tier 3 硬拦截 `TIER_NOT_SUPPORTED`）。
 
@@ -36,7 +38,7 @@
    - **Tier 1 / Tier 2（有本地 Shell / 文件权限）**：
      先用工单 `task.md` 注入的本机 Python 绝对路径运行只读预处理引擎（Windows 中文/空格路径外层必须加双引号）：
      ```bash
-     "<PythonExe>" -X utf8 "<PanelAppDir>/tools/concept/concept_prep.py" --date YYYYMMDD
+     "<PythonExe>" -X utf8 "<PanelAppDir>/tools/concept/concept_prep.py" --date YYYYMMDD --dry-run
      ```
      随后直接读取 `<WorkspaceDir>/夏天-activity/概念追踪/_data/concept_prep_YYYYMMDD.md`（已锁定 `TRACK_DATA_READONLY=1`、前复权 `qfq`、统一 `880008` 收盘价口径、跨源 `asof` 校验、周末/同日双跑幂等）。
    - **Tier 3（豆包 / 网页端 AI，执行 `concept_card`）**：

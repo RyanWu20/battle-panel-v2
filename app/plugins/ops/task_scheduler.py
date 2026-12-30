@@ -138,10 +138,34 @@ def should_run(
     return True, "due"
 
 
+def effective_job_config(job_id: str, base_cfg: Dict[str, Any], ledger_doc: Dict[str, Any]) -> Dict[str, Any]:
+    cfg = dict(base_cfg)
+    ov = (ledger_doc.get("job_schedules") or {}).get(job_id)
+    if isinstance(ov, dict):
+        if "enabled" in ov:
+            cfg["enabled"] = bool(ov["enabled"])
+        wds = [int(x) for x in (ov.get("weekdays") or ()) if isinstance(x, int) and 0 <= int(x) <= 6]
+        if wds:
+            cfg["weekdays"] = tuple(wds)
+        hm = ov.get("start_hhmm")
+        if isinstance(hm, (list, tuple)) and len(hm) == 2:
+            sh, sm = int(hm[0]), int(hm[1])
+            if 0 <= sh <= 23 and 0 <= sm <= 59:
+                cfg["start_hhmm"] = (sh, sm)
+                if (sh, sm) >= tuple(cfg.get("retry_until_hhmm", (23, 30))):
+                    cfg["retry_until_hhmm"] = (23, 59)
+        if host_s := str(ov.get("requested_host") or "").strip().lower():
+            cfg["requested_host"] = host_s
+    return cfg
+
+
 def _default_dispatch(ctx: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
     runner_key = str(cfg.get("runner_key") or "").strip()
     timeout_s = float(cfg.get("timeout_s") or SUBPROCESS_TIMEOUT_S)
-    return _runner._invoke_ops_runner(ctx, ["script", runner_key], timeout_s=timeout_s)
+    args = ["script", runner_key]
+    if runner_key == "concept_weekly_update" and (req_host := str(cfg.get("requested_host") or "").strip()):
+        args.extend(["--host", req_host, "--trigger", "scheduled"])
+    return _runner._invoke_ops_runner(ctx, args, timeout_s=timeout_s)
 
 
 def _artifact_as_of_matches(rel_path: str, day_ymd: str) -> tuple[bool, str]:
@@ -184,14 +208,15 @@ def tick(
     verifier = verify_fn or _artifact_as_of_matches
     results: Dict[str, str] = {}
 
-    for job_id, cfg in SCHEDULED_JOBS.items():
-        if not cfg.get("enabled"):
-            results[job_id] = "disabled"
-            continue
+    for job_id, base_cfg in SCHEDULED_JOBS.items():
         with _store._exclusive_lock(lp, timeout_s=5.0):
             doc = _store._read_ledger_unlocked(lp)
             if _store.reconcile_stale_unlocked(doc, now_ts=now_ts):
                 _store._write_ledger_unlocked(lp, doc, now_ts=now_ts)
+            cfg = effective_job_config(job_id, base_cfg, doc)
+            if not cfg.get("enabled"):
+                results[job_id] = "disabled"
+                continue
             eligible, reason = should_run(job_id, cfg, now_cst, doc)
         if not eligible:
             results[job_id] = reason
@@ -199,10 +224,11 @@ def tick(
         if _STOP.is_set():
             results[job_id] = "stopping"
             break
-        acquired, _existing = _store.acquire_job_lock(job_id, day, path=lp, now_ts=now_ts)
+        acquired, lock_rec = _store.acquire_job_lock(job_id, day, path=lp, now_ts=now_ts)
         if not acquired:
             results[job_id] = "busy"
             continue
+        attempt_no = int((lock_rec or {}).get("attempt") or 1)
         _log.info("task_scheduler triggering %s for %s (%s)", job_id, day, reason)
         try:
             env = dispatcher(ctx, cfg)
@@ -211,7 +237,7 @@ def tick(
                 job_id, day, status="failed", exit_code=1,
                 error_summary=f"{type(exc).__name__}: {exc}",
                 message=f"自动调度异常：{type(exc).__name__}: {exc}",
-                path=lp,
+                expected_attempt=attempt_no, path=lp,
             )
             results[job_id] = "exception"
             continue
@@ -221,7 +247,7 @@ def tick(
                 job_id, day, status="incomplete", exit_code=None,
                 error_summary=str(env.get("detail") or "timeout"),
                 message="自动调度超时未返回，已标记 incomplete 并释放锁",
-                path=lp, now_ts=fin_ts,
+                expected_attempt=attempt_no, path=lp, now_ts=fin_ts,
             )
             results[job_id] = "timeout"
         elif not env.get("ok"):
@@ -229,7 +255,7 @@ def tick(
             _store.finish_job_run(
                 job_id, day, status="failed", exit_code=1,
                 error_summary=detail, message=detail,
-                path=lp, now_ts=fin_ts,
+                expected_attempt=attempt_no, path=lp, now_ts=fin_ts,
             )
             results[job_id] = "failed"
         else:
@@ -247,7 +273,7 @@ def tick(
             _store.finish_job_run(
                 job_id, day, status=status, exit_code=rc,
                 error_summary="" if status == "done" else msg, message=msg,
-                path=lp, now_ts=fin_ts,
+                expected_attempt=attempt_no, path=lp, now_ts=fin_ts,
             )
             results[job_id] = status
 

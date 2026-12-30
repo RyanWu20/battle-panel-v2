@@ -1,6 +1,6 @@
 ---
 name: battle-panel
-description: BattlePanel 作战面板 v2 内置只读权威协作契约。面向多宿主 AI（Tier 1: HANA / Claude Code / Codex / Gemini CLI；Tier 2: Workbuddy / Cursor；Tier 3: 豆包 / 网页端），按工单路径直读命中章节并输出至沙箱 output/ 目录，由面板提交闸门校验并原子落盘。
+description: BattlePanel 作战面板 v2 内置只读权威协作契约。面向多宿主 AI（Tier 1: Alma 专属专家 Bot / HANA / Claude Code / Codex / Gemini CLI；Tier 2: Workbuddy / Cursor；Tier 3: 豆包 / 网页端），按工单路径直读命中章节并输出至沙箱 output/ 目录，由面板提交闸门校验并原子落盘。
 ---
 
 # BattlePanel 作战面板 · 内置只读权威协作契约
@@ -24,8 +24,8 @@ description: BattlePanel 作战面板 v2 内置只读权威协作契约。面向
 | 任务类型 / 意图 | 允许宿主层级 | 按需读取的参考文件 | 工单产物与最终落点 |
 |---|---|---|---|
 | `daily_review`：写每日复盘 / 接入自有复盘 | Tier 1 / 2 / 3 | `references/daily-review.md` + `references/data-sources.md` | 工单 `output/draft.md` → `<WorkspaceDir>/夏天-activity/每日复盘/日复盘 YYYY-MM-DD.md`（可选 `output/alert_drafts.json`） |
-| `concept_master`：更新概念追踪全量总表 | **仅限 Tier 1 / 2（需本地 FS）** | `references/concept-tracker.md` + `references/concept-sop.md` + `references/data-sources.md` | 先跑 `tools/concept/concept_prep.py` 读简报，写工单 `output/draft.md` → `<WorkspaceDir>/夏天-activity/概念追踪/概念与催化总表.md` |
-| `concept_card`：新增/更新单概念概况卡 | Tier 1 / 2 / 3 | `references/concept-tracker.md` + `references/concept-sop.md` + `references/data-sources.md` | 工单 `output/draft.md`（或带 `BP-RUN` 信封文本）→ `<WorkspaceDir>/夏天-activity/概念追踪/{概念名}/概况.md` |
+| `concept_master`：更新概念追踪全量总表 | **仅限 Tier 1 / 2（需本地 FS）** | `references/concept-tracker.md` + `references/concept-sop.md` + `references/event-axis-gate.md` + `references/data-sources.md` | 消费预处理简报，写工单 `output/draft.md` → `<WorkspaceDir>/夏天-activity/概念追踪/概念与催化总表.md`（可选 `output/event_updates.json`） |
+| `concept_card`：新增/更新单概念概况卡 | Tier 1 / 2 / 3 | `references/concept-tracker.md` + `references/concept-sop.md` + `references/event-axis-gate.md` + `references/data-sources.md` | 工单 `output/draft.md`（或带 `BP-RUN` 信封文本）→ `<WorkspaceDir>/夏天-activity/概念追踪/{概念名}/概况.md` |
 | **盘中口头关注 / 新建概念立项（无工单口头触发）** | Tier 1（本地 FS） | `references/concept-tracker.md` + `references/concept-sop.md`（§盘中口头关注与新建概念立项流程） | 直调 `tools/concept/concept_cli.py`（`inspect` / `add-active` / `add-watch` / `update-card` / `rollback`），原子过检落盘 `概念与催化总表.md`、`{slug}/概况.md` 与 `concept_config.json`，严禁裸写总表 |
 | `stock_deep` / `quick_ask`：个股报告 / 随手问 | Tier 1 / 2 / 3 | `references/data-sources.md` | 仅留存工单 `output/` 或剪贴板，**严禁写入** `每日复盘/` 或 `概念追踪/` |
 | `ledger_extract`：持仓/交割单结构化提取 | Tier 1 / 2 / 3 | `references/real-ledger-import.md` | 工单 `output/draft.json` 供前端预览确认，不自动覆写 `ledger.json` |

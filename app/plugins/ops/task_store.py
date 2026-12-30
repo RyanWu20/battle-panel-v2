@@ -95,6 +95,7 @@ def _empty_ledger() -> Dict[str, Any]:
         "schema": LEDGER_SCHEMA,
         "auto_schedule": False,  # 影子模式默认关闭自动调度，防双写
         "paused_jobs": {},
+        "job_schedules": {},
         "runs": {},  # "<job_id>::<YYYYMMDD>" -> dict
         "updated_at": _now_iso(),
     }
@@ -111,6 +112,8 @@ def _read_ledger_unlocked(path: Path) -> Dict[str, Any]:
         doc.setdefault("auto_schedule", False)
         if not isinstance(doc.get("paused_jobs"), dict):
             doc["paused_jobs"] = {}
+        if not isinstance(doc.get("job_schedules"), dict):
+            doc["job_schedules"] = {}
         if not isinstance(doc.get("runs"), dict):
             doc["runs"] = {}
         return doc
@@ -219,17 +222,20 @@ def finish_job_run(
     exit_code: Optional[int] = None,
     error_summary: str = "",
     message: str = "",
+    expected_attempt: Optional[int] = None,
     path: Optional[Path] = None,
     now_ts: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """结束单次运行并释放单飞锁；非法 status 强制降级为 incomplete。"""
+    """结束单次运行并释放单飞锁；若 expected_attempt 不匹配（旧超时任务晚归），绝不误清当前新运行锁。"""
     p = path or default_ledger_path()
     ts = time.time() if now_ts is None else float(now_ts)
     norm_status = status if status in VALID_STATUSES and status != "running" else "incomplete"
     key = _run_key(job_id, target_date)
     with _exclusive_lock(p, timeout_s=5.0):
         doc = _read_ledger_unlocked(p)
-        rec = doc["runs"].get(key) or {"job_id": job_id, "target_date": target_date, "attempt": 1}
+        rec = doc["runs"].get(key) or {"job_id": job_id, "target_date": target_date, "attempt": expected_attempt or 1}
+        if expected_attempt is not None and isinstance(doc["runs"].get(key), dict) and int(rec.get("attempt") or 0) != int(expected_attempt):
+            return dict(rec)
         lock = rec.get("lock") if isinstance(rec.get("lock"), dict) else {}
         started_ts = lock.get("started_ts")
         duration_s: Optional[float] = None
@@ -247,6 +253,75 @@ def finish_job_run(
         return dict(rec)
 
 
+_WEEKDAY_CN = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+
+
+def format_weekly_label(weekdays: List[int], start_hhmm: List[int], enabled: bool = True) -> str:
+    days_txt = "、".join(_WEEKDAY_CN[d] for d in weekdays if 0 <= d <= 6) or "周五"
+    hm_txt = f"{int(start_hhmm[0]):02d}:{int(start_hhmm[1]):02d}"
+    return f"每{days_txt} {hm_txt}" + ("" if enabled else "（已暂停）")
+
+
+def get_job_schedule(job_id: str, *, path: Optional[Path] = None) -> Dict[str, Any]:
+    p = path or default_ledger_path()
+    with _exclusive_lock(p, timeout_s=5.0):
+        doc = _read_ledger_unlocked(p)
+        raw = (doc.get("job_schedules") or {}).get(job_id)
+        paused = bool((doc.get("paused_jobs") or {}).get(job_id, False))
+    if isinstance(raw, dict):
+        wds = [int(x) for x in (raw.get("weekdays") or [4]) if isinstance(x, int) and 0 <= int(x) <= 6] or [4]
+        hhmm = raw.get("start_hhmm") if isinstance(raw.get("start_hhmm"), list) and len(raw["start_hhmm"]) == 2 else [20, 30]
+        en = bool(raw.get("enabled", True)) and not paused
+        return {
+            "job_id": job_id, "enabled": en, "weekday": wds[0], "weekdays": wds,
+            "start_hhmm": [int(hhmm[0]), int(hhmm[1])], "time_hm": f"{int(hhmm[0]):02d}:{int(hhmm[1]):02d}",
+            "requested_host": str(raw.get("requested_host") or ""), "updated_at": str(raw.get("updated_at") or ""),
+        }
+    return {
+        "job_id": job_id, "enabled": not paused, "weekday": 4, "weekdays": [4],
+        "start_hhmm": [20, 30], "time_hm": "20:30", "requested_host": "", "updated_at": "",
+    }
+
+
+def set_job_schedule(
+    job_id: str,
+    *,
+    enabled: bool = True,
+    weekdays: List[int],
+    start_hhmm: Tuple[int, int],
+    requested_host: str = "",
+    path: Optional[Path] = None,
+) -> Dict[str, Any]:
+    p = path or default_ledger_path()
+    clean_days = sorted({int(d) for d in weekdays if 0 <= int(d) <= 6})
+    if not clean_days:
+        raise ValueError("weekdays 至少需包含 1 个有效星期（0=周一 .. 6=周日）")
+    hh, mm = int(start_hhmm[0]), int(start_hhmm[1])
+    if not (0 <= hh <= 23 and 0 <= mm <= 59):
+        raise ValueError(f"时间超出合法范围：{hh:02d}:{mm:02d}")
+    host_s = str(requested_host or "").strip().lower()
+    if host_s == "alma::alma":
+        raise ValueError("总管家 @alma 不可作为概念追踪绑定专家，请选择领域专家 Bot（如夏天）")
+    now_s = _now_iso()
+    entry = {
+        "job_id": job_id,
+        "enabled": bool(enabled),
+        "weekday": clean_days[0],
+        "weekdays": clean_days,
+        "start_hhmm": [hh, mm],
+        "time_hm": f"{hh:02d}:{mm:02d}",
+        "requested_host": host_s,
+        "label": format_weekly_label(clean_days, [hh, mm], bool(enabled)),
+        "updated_at": now_s,
+    }
+    with _exclusive_lock(p, timeout_s=5.0):
+        doc = _read_ledger_unlocked(p)
+        doc.setdefault("job_schedules", {})[job_id] = entry
+        doc.setdefault("paused_jobs", {})[job_id] = not bool(enabled)
+        _write_ledger_unlocked(p, doc)
+    return entry
+
+
 def set_job_paused(
     job_id: str,
     paused: bool,
@@ -257,6 +332,9 @@ def set_job_paused(
     with _exclusive_lock(p, timeout_s=5.0):
         doc = _read_ledger_unlocked(p)
         doc["paused_jobs"][job_id] = bool(paused)
+        if isinstance(sched := (doc.get("job_schedules") or {}).get(job_id), dict):
+            sched["enabled"] = not bool(paused)
+            sched["updated_at"] = _now_iso()
         _write_ledger_unlocked(p, doc)
         return {"job_id": job_id, "paused": bool(paused), "auto_schedule": bool(doc.get("auto_schedule", False))}
 
@@ -276,6 +354,7 @@ def get_tasks_snapshot(
         if reconcile_stale_unlocked(doc, now_ts=now_ts, pid_checker=pid_checker):
             _write_ledger_unlocked(p, doc, now_ts=now_ts)
     paused_map = doc.get("paused_jobs") or {}
+    sched_map = doc.get("job_schedules") or {}
     runs = doc.get("runs") or {}
     items: List[Dict[str, Any]] = []
     counts = {"done": 0, "running": 0, "failed": 0, "incomplete": 0, "pending": 0, "paused": 0, "external": 0}
@@ -291,8 +370,14 @@ def get_tasks_snapshot(
             counts["pending"] += 1
         if paused:
             counts["paused"] += 1
+        spec_dict = spec.to_dict()
+        if isinstance(ov := sched_map.get(spec.id), dict):
+            wds = [int(x) for x in (ov.get("weekdays") or [4]) if isinstance(x, int) and 0 <= int(x) <= 6] or [4]
+            hm = ov.get("start_hhmm") if isinstance(ov.get("start_hhmm"), list) and len(ov["start_hhmm"]) == 2 else [20, 30]
+            spec_dict["schedule"] = format_weekly_label(wds, hm, bool(ov.get("enabled", True)) and not paused)
+            spec_dict["schedule_config"] = ov
         items.append({
-            **spec.to_dict(),
+            **spec_dict,
             "target_date": day,
             "status": status,
             "paused": paused,

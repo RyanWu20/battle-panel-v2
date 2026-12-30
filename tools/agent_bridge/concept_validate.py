@@ -336,16 +336,18 @@ def validate_concept_card_markdown(
             f"概念概况卡 `{target_id}` 的时间线缺少信源溯源标注（须标明信源名称、公告编号或原始 URL）",
         )
     base_lines_set = {ln.strip() for ln in str(baseline_text or "").splitlines() if ln.strip()}
-    dated_to_check = [
-        ln for ln in tl_lines
-        if re.search(r"\d{4}-\d{2}-\d{2}", ln) and (not base_lines_set or ln not in base_lines_set)
-    ]
-    for dln in dated_to_check:
+    is_bullet = lambda s: s.startswith(("-", "*", "•")) or bool(re.match(r"^\d+[.)、]\s*", s))
+    added_tl = [ln for ln in tl_lines if is_bullet(ln) and (not base_lines_set or ln not in base_lines_set)]
+    existing_dated = [ln for ln in tl_lines if re.search(r"\d{4}-\d{2}-\d{2}", ln) and ln in base_lines_set]
+    for dln in added_tl:
         if not any(tok in dln for tok in prov_tokens):
             raise AgentBridgeError(
                 "CONTRACT_VIOLATION",
                 f"概念概况卡 `{target_id}` 新增时间线催化条目缺少信源溯源标注（须标明信源名称、公告编号或原始 URL）: {dln[:80]}",
             )
+    if added_tl:
+        from tools.concept.event_gate import validate_card_timeline_additions  # noqa: PLC0415
+        validate_card_timeline_additions(added_tl, existing_dated, target_id=target_id)
 
     orig_lines = _effective_line_count(baseline_text)
     new_lines = _effective_line_count(txt)

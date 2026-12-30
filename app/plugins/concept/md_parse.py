@@ -5,20 +5,15 @@ from __future__ import annotations
 import re
 from typing import Any, Callable, Mapping
 
-NameResolver = Callable[[str], str]
+from tools.concept.concept_consts import (
+    DEFAULT_SLUG_SECTOR_MAP,
+    STAGE_ENUMS,
+    STAGE_HEAT_MAP,
+    STOCK_PURITY_ENUMS,
+    STOCK_ROLE_ENUMS,
+)
 
-# 唯一显式生命周期状态机（废弃历史单期补丁词如“万科收复”“农化续强”）
-STAGE_ENUMS: tuple[str, ...] = ("发酵", "主升", "分歧", "退潮", "二波", "归档")
-STAGE_HEAT_MAP: dict[str, str] = {
-    "主升": "hot",
-    "二波": "hot",
-    "发酵": "warm",
-    "分歧": "warm",
-    "退潮": "cool",
-    "归档": "cool",
-}
-STOCK_ROLE_ENUMS: tuple[str, ...] = ("容量中军", "情绪先锋", "连板高标", "产业链配套")
-STOCK_PURITY_ENUMS: tuple[str, ...] = ("主业核心", "参股", "蹭概念", "公告证伪")
+NameResolver = Callable[[str], str]
 
 # 仅用于未带显式 stage_enum 的历史旧档语义兜底（严禁塞入个股/单期事件补丁词）
 _LEGACY_COOL_KEYS = ("降温", "回撤", "蓄势", "退潮", "防守", "冷却", "归档", "破位", "破线", "全破", "同跌", "跟跌", "失守", "证伪", "夭折", "结束", "回落", "份额转出", "底部", "未验")
@@ -27,15 +22,7 @@ _LEGACY_HOT_KEYS = ("催化", "放量", "启动", "量产", "点火", "收复", 
 _LEGACY_TAIL_DOWN_KEYS = ("分歧", "回调", "回落", "分化", "未进", "未起", "未验", "未续", "未认", "试水", "待开工", "等新车", "无公告", "无新催化", "钱撤", "钱续撤", "钱先撤", "回吐")
 _LEGACY_NEG_TAIL_KEYS = ("结束", "证伪", "夭折", "失守", "破位", "全破", "破线扩", "无公告", "无新催化", "钱续撤", "钱撤")
 
-# 默认内置兜底映射（优先由外部 _data/concept_config.json 覆盖；已修复 TFLN 886084.TI 与 CPO 886033.TI 串码）
-_SLUG_SECTOR_MAP: dict[str, str] = {
-    "物理AI": "999001.TI", "AI应用数据要素": "999002.TI", "极端天气厄尔尼诺链": "999018.TI", "兵装重组": "886101.TI", "AI短剧出版传媒": "886060.TI",
-    "房地产现房销售": "881153.TI", "汽车华为智行链": "885834.TI", "稀土永磁": "885343.TI", "磷化铟InP": "881129.TI", "PCB覆铜板": "884092.TI",
-    "MLCC": "886112.TI", "薄膜铌酸锂TFLN": "884262.TI", "光纤光缆": "886084.TI", "光通信CPO": "886033.TI", "玻璃基板": "886111.TI", "CRO创新药": "885927.TI",
-    "风电海上风电": "881280.TI", "光伏反内卷": "881279.TI", "数字货币稳定币": "885866.TI", "中药": "881141.TI", "铜工业金属": "884054.TI",
-    "量子安全": "885730.TI", "大消费扩内需": "881160.TI", "国产DUV光刻机量产": "886054.TI", "电子特气": "881172.TI", "光刻胶": "885864.TI",
-    "先进存储DRAM": "886042.TI", "固态电池": "886032.TI", "商业航天": "886078.TI",
-}
+_SLUG_SECTOR_MAP: dict[str, str] = dict(DEFAULT_SLUG_SECTOR_MAP)
 _THS_CODE_RE, _NUM_RE = re.compile(r"\b(\d{6}\.(?:TI|SH|SZ|BJ))\b"), re.compile(r"[+\-\u2212]\s*\d+(?:\.\d+)?")
 _STAGE_DAYS_RE = re.compile(r"[（(]\s*(\d+)\s*(?:d|D|天|交易日)\s*[）)]")
 _TARGET_META_RE = re.compile(r"^([^\[\]【】（）()]+?)(?:\s*[\[【]([^\]】]+)[\]】])?$")

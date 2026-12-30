@@ -240,9 +240,13 @@ def _update_lifecycle_tracker(
         if cur_enum not in STAGE_ENUMS:
             cur_enum = "分歧"
 
+        prev_changed_at = str(old.get("stage_changed_at") or old_last or eff_date8)
+        prev_stage_enum = str(old.get("prev_stage_enum") or "")
         if old_enum and cur_enum != old_enum:
-            days = int(md_days) if md_days is not None and int(md_days) >= 1 else 1
+            days = 1
             eff_last = eff_date8
+            prev_stage_enum = old_enum
+            prev_changed_at = eff_date8
         elif not is_trading_day or (old_last and old_last >= eff_date8):
             days = old_days or (int(md_days) if md_days is not None else 1)
             eff_last = old_last or eff_date8
@@ -255,6 +259,8 @@ def _update_lifecycle_tracker(
             "slug": slug,
             "name": str(a.get("name") or slug),
             "stage_enum": cur_enum,
+            "prev_stage_enum": prev_stage_enum,
+            "stage_changed_at": prev_changed_at,
             "days_in_stage": days,
             "last_date": eff_last,
         }

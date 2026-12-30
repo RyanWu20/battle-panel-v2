@@ -20,12 +20,18 @@ from tools.agent_bridge.registry import (
 
 HANA_PROBE_TIMEOUT_S = 6.0
 
-HOST_PRIORITY: tuple[str, ...] = ("hana", "claude_code", "codex", "gemini_cli", "workbuddy", "web_ai")
+HOST_PRIORITY: tuple[str, ...] = ("hana", "alma", "claude_code", "codex", "gemini_cli", "workbuddy", "web_ai")
 
 HOST_SPECS: Mapping[str, Mapping[str, Any]] = MappingProxyType({
     "hana": MappingProxyType({
         "id": "hana", "tier": 1, "call_mode": "hana", "label": "HANA",
         "description": "本机 HANA 后台无头会话（自动派发与轮询）",
+        "capabilities": MappingProxyType({"fs_local": True, "exec_local": True, "headless_spawn": True, "session_wake": True}),
+        "cli_bins": (), "cred_rel": (),
+    }),
+    "alma": MappingProxyType({
+        "id": "alma", "tier": 1, "call_mode": "alma", "label": "Alma 专家",
+        "description": "本机 Alma 绑定金融专家 Bot（每次强制新开独立无头会话）",
         "capabilities": MappingProxyType({"fs_local": True, "exec_local": True, "headless_spawn": True, "session_wake": True}),
         "cli_bins": (), "cred_rel": (),
     }),
@@ -77,7 +83,8 @@ def _is_known_preference_id(
     portable_root: Path | str | None = None, out_dir: Path | str | None = None,
 ) -> bool:
     if not pref: return True
-    if pref in HOST_SPECS or pref == WEB_DEFAULT_AGENT_KEY or pref.startswith("hana::"): return True
+    if pref == "alma::alma": return False
+    if pref in HOST_SPECS or pref == WEB_DEFAULT_AGENT_KEY or pref.startswith(("hana::", "alma::")): return True
     if not is_valid_agent_key(pref): return False
     reg = load_registry(registry_path=registry_path, config_path=config_path, portable_root=portable_root, out_dir=out_dir)
     return pref in reg.get("agents", {})
@@ -118,7 +125,7 @@ def save_host_preferences(
         eff_hana = pref.split("::", 1)[1]
     payload = {"preferred_host": pref, "preferred_hana_agent": eff_hana, "updated_at": now_iso()}
     atomic_write_json(path, payload)
-    if "::" in pref and not pref.startswith("hana::") and pref != WEB_DEFAULT_AGENT_KEY:
+    if "::" in pref and not pref.startswith(("hana::", "alma::")) and pref != WEB_DEFAULT_AGENT_KEY:
         set_registry_active_key(pref, registry_path=registry_path, config_path=path, portable_root=portable_root, out_dir=out_dir)
     return {**payload, "config_path": to_posix_path(path)}
 
@@ -259,6 +266,9 @@ def probe_host(
     if hid not in HOST_SPECS:
         raise AgentBridgeError("UNKNOWN_HOST", f"未知宿主标识: {hid}")
     if hid == "hana": return _probe_hana(hana_home=hana_home, pid_checker=pid_checker, http_get=http_get)
+    if hid == "alma":
+        from tools.agent_bridge.alma_adapter import probe_alma_host  # noqa: PLC0415
+        return probe_alma_host(_base_entry("alma"), home_dir=home_dir, env=env, http_get=http_get)
     if hid in ("claude_code", "codex", "gemini_cli"): return _probe_cli_host(hid, home_dir=home_dir, env=env, which_fn=which_fn)
     entry = _base_entry(hid)
     entry.update({"status": "MOUNTED", "available": True, "likely_authed": True})
@@ -347,6 +357,19 @@ def detect_hosts(
             expired_ui.append(_make_pending_ui_entry(pid, p, now_ts))
 
     ui_hosts: list[dict[str, Any]] = [*connecting_ui, *[h for h in dyn_mounted if h["id"] not in connecting_keys], *expired_ui]
+    alma_entry = by_id["alma"]
+    if alma_entry["available"] and alma_entry["agents"]:
+        for bot in alma_entry["agents"]:
+            bslug = str(bot["id"])
+            skey = f"alma::{bslug}"
+            sub_entry = {
+                **alma_entry, "id": skey, "agent_key": skey, "sub_agent_name": bslug,
+                "alma_bot_slug": bslug, "dm_thread_id": str(bot.get("dm_thread_id") or ""),
+                "label": f"Alma · {bot.get('name') or bslug}", "display_name": f"Alma · {bot.get('name') or bslug}",
+                "description": f"本机 Alma 绑定专家 Bot（{bslug} · 独立新会话）", "locator_host": "",
+            }
+            by_id[skey] = sub_entry
+            ui_hosts.append(sub_entry)
     hana_entry = by_id["hana"]
     if hana_entry["available"]:
         if hana_entry["agents"]:
@@ -424,6 +447,11 @@ def resolve_active_host(
         portable_root=portable_root, out_dir=out_dir, now_fn=now_fn,
     )
     target_id = str(requested_host or "").strip().lower() or str(snap["preferred_host"] or "").strip().lower()
+    if target_id == "alma::alma":
+        return {"ok": False, "error_code": "BUTLER_BOT_FORBIDDEN", "requested_host": target_id, "reason": "总管家 @alma 不可作为概念追踪执行专家，请选择领域专家 Bot（如 alma::summer）", "candidates": [h for h in snap["ui_hosts"] if h["available"]]}
+    if target_id == "alma" and snap["by_id"]["alma"]["available"] and snap["by_id"]["alma"]["agents"]:
+        first_slug = str(snap["by_id"]["alma"]["agents"][0]["id"])
+        target_id = f"alma::{first_slug}"
     if not target_id:
         chosen = snap["by_id"][snap["recommended_host"]]
         return {"ok": True, "host": chosen, "selection_source": "recommended", "preferred_hana_agent": snap["preferred_hana_agent"]}

@@ -22,10 +22,21 @@ class TaskRunBody(BaseModel):
     date: str = ""
     force: bool = False
     downstream: bool = False
+    async_run: bool = False
+    requested_host: str = ""
+    prep_only: bool = False
 
 
 class TaskPauseBody(BaseModel):
     paused: bool = True
+
+
+class TaskScheduleBody(BaseModel):
+    enabled: bool = True
+    weekday: int = 4
+    weekdays: list[int] | None = None
+    time_hm: str = "20:30"
+    requested_host: str = ""
 
 STATE_UI_NOTES, STATE_ENGINE = "ui_notes", "engine_state"
 PANEL_OPS, PANEL_PANIC, PANEL_ALERT, WRITE_ALERT = "ops", "panic_breadth", "alert_plan_persistent", "alert_plan"
@@ -226,9 +237,27 @@ def register(ctx: Any) -> APIRouter:
     @router.post("/ops/tasks/{job_id}/run")
     def ops_tasks_run(job_id: str, body: TaskRunBody = TaskRunBody()) -> Any:
         try:
-            out = _task_runner.run_task(ctx, job_id, target_date=body.date or None, force=body.force, downstream=body.downstream)
+            out = _task_runner.run_task(
+                ctx, job_id, target_date=body.date or None, force=body.force,
+                downstream=body.downstream, async_run=body.async_run,
+                requested_host=body.requested_host, prep_only=body.prep_only,
+            )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc))
+        code = int(out.pop("http", 200 if out.get("ok") else 500))
+        return JSONResponse(out, status_code=code)
+
+    @router.post("/ops/tasks/{job_id}/schedule")
+    def ops_tasks_schedule(job_id: str, body: TaskScheduleBody = TaskScheduleBody()) -> Any:
+        try:
+            out = _task_runner.configure_task_schedule(
+                ctx, job_id, enabled=body.enabled, weekday=body.weekday,
+                weekdays=body.weekdays, time_hm=body.time_hm, requested_host=body.requested_host,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+        if out.get("ok"):
+            _task_scheduler.wake()
         code = int(out.pop("http", 200 if out.get("ok") else 500))
         return JSONResponse(out, status_code=code)
 
