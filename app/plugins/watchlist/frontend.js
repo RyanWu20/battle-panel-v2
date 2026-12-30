@@ -1,7 +1,7 @@
 // 自选池卡片前端入口（状态管理、v6 体检只读集成、Bento 卡片与高密度列表双视图；透传 data-role="kline" / data-role="sector" / data-open-kline / data-open-amv）
 import { ALL_STOCK_GID, MOD, PAYLOAD_CACHE_MS, LEVELS_CACHE_MS, HINTS_CACHE_MS, silentGet, esc, code6, num, pct, signCls, errText, relTime, parseQuoteAsof, readMode, writeMode, readView, writeView, readFont, ensureStyle } from './frontend/css.js';
 import { freshEod, createSparkHydrator } from './frontend/spark.js';
-import { FILTER_LABELS, itemGroupsOf, filterGroupItems, sortedGroupItems, summaryBarHtml, buildLevelIndex, listTableHtml, stockCardHtml, sectorCardHtml, isMmddGroup, fmtMmddName, groupBarHtml } from './frontend/render.js';
+import { FILTER_LABELS, itemGroupsOf, filterGroupItems, sortedGroupItems, sinceAddedMeta, summaryBarHtml, buildLevelIndex, listTableHtml, stockCardHtml, sectorCardHtml, isMmddGroup, fmtMmddName, groupBarHtml } from './frontend/render.js';
 import { bindWatchlistActions } from './frontend/actions.js';
 import { ensureMenuStyle } from './frontend/group_menu.js';
 
@@ -126,7 +126,7 @@ export default {
         const items = (d && d.items) || [], gs = (d && d.groups) || [];
         const gOrdSig = gs.map((g) => g.id + ':' + ((g.item_order || []).join('.'))).join('|');
         return [d && d.quote_asof || '', S.mode, S.view, S.sort ? S.sort.key + ':' + S.sort.dir : '', S.group, S.filter || '', S.q || '', items.length, gOrdSig].join('#')
-          + items.map((it) => { const q = it.quote || {}; return '|' + [it.code, itemGroupsOf(it).join('+'), it.order, q.price, q.change_pct, q.amount, q.pct_5m, it.regime, it.level, it.pct, (it.badges || []).map((b) => (b && b.label) || '').join('+')].join(','); }).join('');
+          + items.map((it) => { const q = it.quote || {}, sa = it.since_added || {}; return '|' + [it.code, itemGroupsOf(it).join('+'), it.order, q.price, q.change_pct, q.amount, q.pct_5m, sa.entry_date, sa.entry_price, sa.pct, it.regime, it.level, it.pct, (it.badges || []).map((b) => (b && b.label) || '').join('+')].join(','); }).join('');
       };
 
       const tryPatchPriceCells = (visible, isSec, nextBodyKey, effectiveLive) => {
@@ -146,6 +146,10 @@ export default {
             if (pEl) pEl.textContent = hasQ ? num(q.price, 2) : '—';
             if (cEl) { cEl.className = (isList ? 'wl-px-chg ' : 'wl-chg ') + (chgValid ? signCls(q.change_pct) : ''); cEl.textContent = chgValid ? pct(q.change_pct) : '—'; }
             if (box) box.title = !hasQ ? '暂无行情' : ((effectiveLive && it.quote_source === 'live') ? '实时（tick_feed）' : '收盘');
+            if (isList) {
+              const saEl = el.querySelector('.wl-sa-pct'), saBox = el.querySelector('.wl-sa-cell');
+              if (saEl) { const sm = sinceAddedMeta(it); saEl.className = 'wl-sa-pct ' + sm.pctCls; saEl.textContent = sm.pctTxt; if (saBox) saBox.title = sm.tip; }
+            }
           }
         });
         return true;

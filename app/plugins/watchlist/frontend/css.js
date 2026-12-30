@@ -55,7 +55,7 @@ export const CSS = `
 @keyframes wlSpin{to{transform:rotate(360deg)}}
 .wl-loading-txt,.wl-meta,.wl-hint-calm,.wl-mode-t,.wl-dsg.g-C,.wl-sr-cd,.wl-cd,.wl-sc-sec,.wl-sec-link,.wl-ord,.wl-grip,.wl-kv2,.wl-empty-hint,.wl-msg,.wl-font-lbl,.wl-sum-asof,.wl-amt-sub{color:var(--dim)}
 .wl-meta,.wl-hint-calm,.wl-sr-cd,.wl-ord,.wl-grip,.wl-cd,.wl-font-lbl,.wl-sc-sec,.wl-sum-asof,.wl-amt-sub{font-size:0.72rem}
-.wl-sr-cd,.wl-cd,.wl-ord,.wl-px-main,.wl-px-chg,.wl-amt-main,.wl-lv-top b,.wl-lv-pct,.wl-price,.wl-chg{font-variant-numeric:tabular-nums}
+.wl-sr-cd,.wl-cd,.wl-ord,.wl-px-main,.wl-px-chg,.wl-sa-pct,.wl-sa-dt,.wl-amt-main,.wl-lv-top b,.wl-lv-pct,.wl-price,.wl-chg{font-variant-numeric:tabular-nums}
 .wl-sr-cd,.wl-cd,.wl-ord{font-family:var(--font-mono)}
 .wl-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:6px 12px;min-height:40px;box-sizing:border-box;background:var(--card);border:1px solid var(--line-soft);border-radius:var(--radius-md)}
 .wl-head-l{display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
@@ -135,18 +135,19 @@ export const CSS = `
 .wl-sw.is-live i{transform:translateX(16px);background:var(--accent-on)}
 .wl-msg{font-size:0.74rem;line-height:1.4}
 .wl-msg:empty{display:none}
-.wl-msg.is-err,.wl-px-chg.up,.wl-kv2 b.up,.wl-dsg.g-S,.wl-chg.up,.wl-amt-sub.up{color:var(--up)}
-.wl-px-chg.down,.wl-kv2 b.down,.wl-dsg.g-D,.wl-chg.down,.wl-amt-sub.down{color:var(--down)}
+.wl-msg.is-err,.wl-px-chg.up,.wl-sa-pct.up,.wl-kv2 b.up,.wl-dsg.g-S,.wl-chg.up,.wl-amt-sub.up{color:var(--up)}
+.wl-px-chg.down,.wl-sa-pct.down,.wl-kv2 b.down,.wl-dsg.g-D,.wl-chg.down,.wl-amt-sub.down{color:var(--down)}
 .wl-list-wrap{background:var(--card);border:1px solid var(--line-soft);border-radius:var(--radius-md);overflow:auto;box-shadow:var(--shadow-card)}
 .wl-list-tbl{width:100%;table-layout:fixed;border-collapse:collapse;font-size:0.78rem;font-variant-numeric:tabular-nums}
 .wl-list-tbl.is-sec-tbl{table-layout:auto}
-.wl-list-tbl col.c-stk{width:15%}
-.wl-list-tbl col.c-px{width:9%}
-.wl-list-tbl col.c-amt{width:10%}
-.wl-list-tbl col.c-spk{width:12%}
-.wl-list-tbl col.c-sc{width:15%}
-.wl-list-tbl col.c-ht{width:24%}
-.wl-list-tbl col.c-lv{width:11%}
+.wl-list-tbl col.c-stk{width:14%}
+.wl-list-tbl col.c-px{width:8.5%}
+.wl-list-tbl col.c-sa{width:8.5%}
+.wl-list-tbl col.c-amt{width:9%}
+.wl-list-tbl col.c-spk{width:11%}
+.wl-list-tbl col.c-sc{width:14%}
+.wl-list-tbl col.c-ht{width:21%}
+.wl-list-tbl col.c-lv{width:10%}
 .wl-list-tbl col.c-act{width:4%}
 .wl-list-tbl th{position:sticky;top:0;z-index:2;background:var(--card2);color:var(--dim);font-weight:600;font-size:0.72rem;padding:7px 10px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap;user-select:none}
 .wl-list-tbl th.n,.wl-list-tbl td.n{text-align:right}
@@ -165,9 +166,12 @@ export const CSS = `
 .wl-gtag{display:inline-flex;align-items:center;padding:0 5px;border-radius:var(--radius-sm);border:1px solid var(--line-soft);background:var(--card2);color:var(--dim);font-size:0.6875rem;line-height:1.38;flex:0 0 auto;max-width:6.2em;overflow:hidden;text-overflow:ellipsis}
 .wl-gtag:hover{border-color:var(--accent);color:var(--accent-ink)}
 .wl-gtag.is-hold{background:var(--accent-bg);border-color:color-mix(in srgb,var(--accent) 42%,transparent);color:var(--accent-ink);font-weight:600}
-.wl-px-cell,.wl-amt-cell,.wl-lv-cell{display:flex;flex-direction:column;align-items:flex-end;gap:1px;line-height:1.28}
+.wl-px-cell,.wl-sa-cell,.wl-amt-cell,.wl-lv-cell{display:flex;flex-direction:column;align-items:flex-end;gap:1px;line-height:1.28}
 .wl-px-main{font-size:0.86rem;font-weight:600;color:var(--fg-strong)}
-.wl-px-chg{font-size:0.72rem;font-weight:600}
+.wl-px-chg,.wl-sa-pct{font-size:0.72rem;font-weight:600}
+.wl-sa-pct{font-size:0.8rem}
+.wl-sa-pct.is-empty{color:var(--dim);font-weight:400}
+.wl-sa-dt{font-size:0.6875rem;color:var(--dim)}
 .wl-amt-main{font-size:0.8rem;font-weight:600;color:var(--fg)}
 .wl-list-spark{width:100%;max-width:138px;min-width:76px;height:24px;display:block;margin:0 auto;overflow:hidden}
 .wl-list-spark path,.wl-list-spark line{fill:none;vector-effect:non-scaling-stroke}

@@ -30,7 +30,8 @@
     "read": [
       "amv_board.db",
       "ths_board.db",
-      "buy_signal.db"
+      "buy_signal.db",
+      "track_pool.db"
     ],
     "panel": [
       "watchlist",

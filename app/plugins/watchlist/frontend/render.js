@@ -93,12 +93,33 @@ export function buildLevelIndex(payload) {
   return out;
 }
 
+export function sinceAddedMeta(it) {
+  const sa = it && it.since_added;
+  const q = (it && it.quote) || {};
+  const ep = (sa && sa.entry_price != null && isFinite(Number(sa.entry_price)) && Number(sa.entry_price) > 0) ? Number(sa.entry_price) : null;
+  const qPx = (q.price != null && isFinite(Number(q.price)) && Number(q.price) > 0) ? Number(q.price) : null;
+  const cp = qPx != null ? qPx : ((sa && sa.curr_price != null && isFinite(Number(sa.curr_price)) && Number(sa.curr_price) > 0) ? Number(sa.curr_price) : null);
+  const pctVal = (ep != null && cp != null)
+    ? ((cp / ep - 1) * 100)
+    : ((sa && sa.pct != null && isFinite(Number(sa.pct))) ? Number(sa.pct) : null);
+  const rawDate = String((sa && sa.entry_date) || (it && it.added_at) || '').trim();
+  const shortDate = /^\d{4}-\d{2}-\d{2}/.test(rawDate) ? rawDate.slice(5, 10) : '';
+  const hasPct = pctVal != null && isFinite(pctVal);
+  const pctTxt = hasPct ? ((pctVal > 0 ? '+' : '') + pctVal.toFixed(2) + '%') : '—';
+  const pctCls = hasPct ? (pctVal === 0 ? '' : signCls(pctVal)) : 'is-empty';
+  const tip = hasPct && ep != null && cp != null
+    ? (`基准 ${rawDate.slice(0, 10)} · ${num(ep, 2)} → ${num(cp, 2)}（前复权）`)
+    : (rawDate ? (`入池 ${rawDate.slice(0, 10)} · 暂无前复权基准价`) : '缺入池日期，无法计算累计涨幅');
+  return { pctVal: hasPct ? pctVal : null, pctTxt, pctCls, shortDate, tip };
+}
+
 export function sortedGroupItems(S, items, isSec) {
   if (!S.sort || S.sort.key === 'order') return items;
   const k = S.sort.key, mul = S.sort.dir === 'asc' ? 1 : -1;
   const valOf = (it) => {
     const q = it.quote || {};
     if (k === 'chg') return isSec ? it.pct : (q.price > 0 ? q.change_pct : null);
+    if (k === 'since') return isSec ? null : sinceAddedMeta(it).pctVal;
     if (k === 'amt') return q.amount != null && isFinite(Number(q.amount)) ? Number(q.amount) : (it.flow != null && isFinite(Number(it.flow)) ? Math.abs(Number(it.flow)) * 1e8 : null);
     if (k === 'regime') return REGIME_ORD[it.regime] || 0;
     if (k === 'score' || k === 'hint_tier') {
@@ -233,10 +254,13 @@ function listStockRowHtml(S, it, idx) {
     : '<span class="wl-hint-calm">—</span>';
   const crossHtml = crossPoolTagsHtml(S, it), subRow = (m.showSubCode ? '<span class="wl-cd is-link" ' + m.ka + '>' + esc(m.c6) + '</span>' : '') + crossHtml;
   const rmTip = S.group === ALL_STOCK_GID ? '点击两次从全部自选分组移出' : '点击两次从当前分组移出';
+  const sa = sinceAddedMeta(it);
+  const saHtml = '<div class="wl-sa-cell" title="' + esc(sa.tip) + '"><span class="wl-sa-pct ' + sa.pctCls + '">' + esc(sa.pctTxt) + '</span>' + (sa.shortDate ? '<span class="wl-sa-dt">' + esc(sa.shortDate) + '</span>' : '') + '</div>';
   return '<tr class="wl-tr' + (m.lvBroken ? ' is-broken' : '') + (m.rowHasBad ? ' is-risk' : '') + '" draggable="true" data-ctx="stock" data-code="' + esc(it.code) + '" data-name="' + esc(m.dispName) + '" data-kind="stock" data-group="' + esc(S.group || it.group || '') + '">'
     + '<td><div class="wl-stk-cell"><div class="wl-stk-top"><span class="wl-nm is-link" ' + m.ka + '>' + esc(m.dispName) + '</span>' + buyBadgesHtml(it, m.muteBuy, 2) + spatialBadgeHtml(it, m.muteBuy) + '</div>'
     + (subRow ? '<div class="wl-stk-sub">' + subRow + '</div>' : '') + '</div></td>'
     + '<td class="n"><div class="wl-px-cell" title="' + esc(m.qsrc) + '"><span class="wl-px-main">' + m.pxTxt + '</span><span class="wl-px-chg ' + m.chgCls + '">' + m.chgTxt + '</span></div></td>'
+    + '<td class="n">' + saHtml + '</td>'
     + '<td class="n"><div class="wl-amt-cell"><span class="wl-amt-main">' + esc(m.amtMain) + '</span>' + (m.amtSub ? '<span class="wl-amt-sub ' + m.amtSubCls + '">' + esc(m.amtSub) + '</span>' : '') + '</div></td>'
     + '<td class="c"><svg class="wl-list-spark" viewBox="0 0 88 24" preserveAspectRatio="none" aria-hidden="true">' + listSparkInitialHtml(S, it.code) + '</svg></td>'
     + '<td>' + scoreCol + '</td><td class="wl-col-hints">' + hintsCol + '</td><td class="n">' + m.lvListHtml + '</td>'
@@ -260,10 +284,11 @@ export function listTableHtml(S, items, isSec) {
     return '<th class="' + (cls || '') + (key ? ' is-sort' : '') + (on ? ' is-on' : '') + '"' + (key ? ' data-sort="' + key + '"' : '') + (tip ? ' title="' + esc(tip) + '"' : '') + '>' + label + arr + '</th>';
   };
   const pxTitle = S.mode === 'live' ? '现价 / 涨跌%' : '收盘 / 涨跌%';
-  const cols = isSec ? '' : '<colgroup><col class="c-stk"><col class="c-px"><col class="c-amt"><col class="c-spk"><col class="c-sc"><col class="c-ht"><col class="c-lv"><col class="c-act"></colgroup>';
+  const cols = isSec ? '' : '<colgroup><col class="c-stk"><col class="c-px"><col class="c-sa"><col class="c-amt"><col class="c-spk"><col class="c-sc"><col class="c-ht"><col class="c-lv"><col class="c-act"></colgroup>';
   const head = isSec
     ? th('#', 'order') + th('板块') + th('层级') + th('多空', 'regime') + th('涨幅', 'chg', 'n') + th('日期', '', 'n') + '<th></th>'
     : th('标的', '', '', '股名 + 买点短标 + 代码与跨池分组标签') + th(pxTitle, 'chg', 'n', '点击按涨跌幅排序')
+      + th('入池以来', 'since', 'n', '点击按进入自选以来的累计涨幅排序（前复权基准，缺日期或基准价显 —）')
       + th('成交额 / 动量', 'amt', 'n', '点击按成交额排序；盘中显示5m涨速，盘后显示主力净额')
       + th('近20日走势', '', 'c', '最近20个交易日收盘趋势与黄线参考')
       + th('v6打分 & 板块位', 'score', '', '点击按 v6 通用打分排序；点击板块名直达板块详情')

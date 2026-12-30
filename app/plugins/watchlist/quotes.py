@@ -192,6 +192,7 @@ def _build_watchlist(ctx: Any, mode: str = "", owner: Any = None) -> Dict[str, A
     quotes, out, bull_n, asofs, tables, now_m = (_eod_quotes_for(ctx, eod_need) if eod_need else {}), [], 0, [], _store._search_index(ctx), time.monotonic()
     ml_ss = {} if replay else _ctx_panel_cache(ctx, "_wl_ml_ss_cache", "amv_mainline_latest", "stock_summary", now_m)
     rb_map = {} if replay else _ctx_panel_cache(ctx, "_wl_rb_cache", "risk_badges_latest", "by_code", now_m)
+    sa_bases = _enrich._since_added_bases(ctx, a_stocks, today8, owner=owner) if a_stocks else {}
     for it in stocks:
         ts = it["code"]
         base_row = {"kind": "stock", "code": ts, "name": _store._resolve_name(ctx, ts, it["name"], tables), "added_at": it["added_at"], "order": it["order"], "group": it["group"], "groups": list(_wl_item_groups(it))}
@@ -214,7 +215,8 @@ def _build_watchlist(ctx: Any, mode: str = "", owner: Any = None) -> Dict[str, A
         bull_n += int(regime in ("多", "偏多"))
         st_rb = rb_map.get(code6) if isinstance(rb_map, dict) else None
         st_sp = _enrich._stock_spatial_badge(ctx, ts, code6, owner=owner)
-        out.append({**base_row, "quote": quote, "quote_source": qsrc, "regime": regime, "sector": sector, "div": _enrich._stock_div(ctx, code6, owner=owner), "flow": _enrich._stock_flow(ctx, code6, owner=owner), "badges": _enrich._stock_badges(ctx, ts, code6, owner=owner), **({"risk_badge": st_rb} if isinstance(st_rb, dict) else {}), **({"spatial_badge": st_sp} if isinstance(st_sp, dict) and st_sp.get("active") else {})})
+        st_sa = _enrich._resolve_since_added(sa_bases.get(ts), quote)
+        out.append({**base_row, "quote": quote, "quote_source": qsrc, "regime": regime, "sector": sector, "div": _enrich._stock_div(ctx, code6, owner=owner), "flow": _enrich._stock_flow(ctx, code6, owner=owner), "badges": _enrich._stock_badges(ctx, ts, code6, owner=owner), **({"risk_badge": st_rb} if isinstance(st_rb, dict) else {}), **({"spatial_badge": st_sp} if isinstance(st_sp, dict) and st_sp.get("active") else {}), **({"since_added": st_sa} if isinstance(st_sa, dict) else {})})
     sec_quotes, sec_live_pct, sec_live_date = {it["code"]: _enrich._sector_quote(ctx, it["code"], owner=owner) for it in sectors}, {}, ""
     if sectors and (has_live_hub or callable(getattr(facade, "live_snapshot", None))) and (ov := [it["code"] for it in sectors if should_overlay(ctx, (sec_quotes.get(it["code"]) or {}).get("date"), now=cur_now)[0]]):
         sec_live_pct, sec_live_date = _live_sector_pct_for(ctx, ov, owner=owner)

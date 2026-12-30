@@ -371,7 +371,7 @@ def test_manifest_mounts_at_root_and_declares_write() -> None:
     assert m.backend.root_entry == "register_root", "旧前端请求 /api/watchlist*，必须经 root_entry 挂到 /api"
     assert m.data_write == ("watchlist",), "写白名单必须正好是 watchlist"
     assert "watchlist" in core_paths.WRITABLE_PANEL
-    assert sorted(m.data_read) == ["amv_board.db", "buy_signal.db", "ths_board.db"]
+    assert sorted(m.data_read) == ["amv_board.db", "buy_signal.db", "ths_board.db", "track_pool.db"]
     assert sorted(m.panel_read) == ["amv_mainline_latest", "focus_levels", "risk_badges_latest", "watchlist", "watchlist_quotes"]
     assert m.json_read == ("stock_names", "watchlist_enrich_cache")
     assert m.lib_read == ("amv_regime",)
@@ -384,7 +384,7 @@ def test_manifest_json_data_block_shape() -> None:
     # 读白名单：watchlist（条目）+ watchlist_quotes（行情拼接）+ focus_levels；写白名单只有 watchlist。
     assert sorted(blk["panel"]) == ["amv_mainline_latest", "focus_levels", "risk_badges_latest", "watchlist", "watchlist_quotes"]
     assert blk["write"] == ["watchlist"]
-    assert blk["read"] == ["amv_board.db", "ths_board.db", "buy_signal.db"]
+    assert blk["read"] == ["amv_board.db", "ths_board.db", "buy_signal.db", "track_pool.db"]
     assert sorted(blk["json"]) == ["stock_names", "watchlist_enrich_cache"]
     assert blk["misc"] == ["watchlist_enrich_cache"]
 
