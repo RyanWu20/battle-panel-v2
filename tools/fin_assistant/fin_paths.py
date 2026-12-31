@@ -229,6 +229,22 @@ def legacy_tools_dir(ws: Path | None = None) -> Path:
     return legacy_activity_dir(ws) / "工具"
 
 
+def xiaoshi_cache_dir(ws: Path | None = None) -> Path:
+    return legacy_tools_dir(ws) / "xiaoshi_cache"
+
+
+def mainline_data_dir(ws: Path | None = None) -> Path:
+    return legacy_tools_dir(ws) / "mainline_data"
+
+
+def l2_master_csv_path(ws: Path | None = None) -> Path:
+    return legacy_tools_dir(ws) / "l2_data" / "l2_master.csv"
+
+
+def peg_output_dir(ws: Path | None = None) -> Path:
+    return legacy_tools_dir(ws) / "peg" / "output"
+
+
 def legacy_cards_dir(ws: Path | None = None) -> Path:
     return legacy_activity_dir(ws) / "参考卡片"
 

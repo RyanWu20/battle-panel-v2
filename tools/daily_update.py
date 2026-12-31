@@ -21,9 +21,10 @@ if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools._common import ROOT, default_ws, fmt_d10, now_str, read_json, resolve_path, ro_connect, utf8_stdout  # noqa: E402
+from tools.fin_assistant import fin_paths  # noqa: E402
 
 WS = default_ws()
-DEFAULT_DATA_DIR, DEFAULT_POOL_DIR, _T = WS / "data", WS / "夏天-activity" / "工具" / "xiaoshi_cache", ROOT / "tools"
+DEFAULT_DATA_DIR, DEFAULT_POOL_DIR, _T = WS / "data", fin_paths.xiaoshi_cache_dir(WS), ROOT / "tools"
 _STEP_SPECS: Tuple[Tuple[str, str, str, Tuple[str, ...]], ...] = (
     ("stock_names", "common/build_stock_names.py", "全 A 个股与 ETF 中文名称表（stock_names.json）", ("names",)),
     ("boards", "data_sources/build_boards.py", "板块骨架（清单 / 成分 / 初始份额）", ("board", "b")),
@@ -264,7 +265,7 @@ def _products(step: str, date: str, data_dir: Path, panel_dir: Path, pool_dir: P
         "selection": [panel_dir / "selection_latest.json"], "etf_snapshot": [panel_dir / "etf_snapshot_latest.json"],
         "etf_minute": [panel_dir / f"etf_minute_flow_{d8}.json", panel_dir / "etf_minute_flow_latest.json"],
         "live": [panel_dir / f for f in ("amv_live.json", "intraday.json", "amv_live_sector_track.json")],
-        "valuation": [ws_dir / "夏天-activity/工具/peg/output/peg_dashboard.html"], "news": [data_dir / "news/news.db"],
+        "valuation": [fin_paths.peg_output_dir(ws_dir) / "peg_dashboard.html"], "news": [data_dir / "news/news.db"],
         "starter_docs": [ws_dir / "夏天-activity/概念追踪/概念与催化总表.md"], "ops_snap": [panel_dir / "ops_status.json"],
     }.get(step, [panel_dir / f"review_six_cells_{d8}.json", panel_dir / "review_six_cells_latest.json"])
 

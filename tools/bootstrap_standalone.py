@@ -15,6 +15,7 @@ if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools._common import ROOT, default_data_dir, default_ws, ro_connect, table_cols, table_exists, utf8_stdout  # noqa: E402
+from tools.fin_assistant import fin_paths  # noqa: E402
 
 WS_DEFAULT, DATA_DIR_DEFAULT = default_ws(), default_data_dir()
 
@@ -180,7 +181,7 @@ def bootstrap_offline(ws_dir: Path, data_dir: Path, panel_dir: Optional[Path] = 
             actions.append("news_db_init_offline")
     _safe("news", _heal_news)
 
-    if not _nonempty(ws / "夏天-activity/工具/peg/output/peg_dashboard.html"):
+    if not _nonempty(fin_paths.peg_output_dir(ws) / "peg_dashboard.html"):
         def _heal_peg() -> None:
             from tools import build_valuation_peg
             build_valuation_peg.build_valuation_html(ws, ddir, offline=True, log=log)

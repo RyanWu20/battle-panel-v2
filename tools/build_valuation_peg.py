@@ -11,6 +11,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from tools._common import TZ_SH, default_data_dir, default_ws, now_sh, utf8_stdout  # noqa: E402
+from tools.fin_assistant import fin_paths  # noqa: E402
 
 PEG_SCRIPT = ROOT / "tools" / "peg" / "peg_dashboard.py"
 WS_DEFAULT, DATA_DIR_DEFAULT = default_ws(), default_data_dir()
@@ -41,9 +42,9 @@ def _build_offline_html(ws: Path, ddir: Path, cache_dir: Path, score_path: Path)
 
 def build_valuation_html(ws_dir: Path, data_dir: Path, *, out_path: Optional[Path] = None, offline: bool = False, dry_run: bool = False, candidates: int = 120, log=print) -> Path:
     t0, ws, ddir = time.time(), Path(ws_dir).expanduser().resolve(), Path(data_dir).expanduser().resolve()
-    peg_base = ws / "夏天-activity" / "工具" / "peg"
-    target = Path(out_path).expanduser().resolve() if out_path else (peg_base / "output" / "peg_dashboard.html")
-    cache_dir, score_path = peg_base / "cache", ddir / "panel_v2" / "score" / "latest.json"
+    peg_out_dir = fin_paths.peg_output_dir(ws)
+    target = Path(out_path).expanduser().resolve() if out_path else (peg_out_dir / "peg_dashboard.html")
+    cache_dir, score_path = peg_out_dir.parent / "cache", ddir / "panel_v2" / "score" / "latest.json"
     if not offline and not dry_run and PEG_SCRIPT.is_file():
         target.parent.mkdir(parents=True, exist_ok=True)
         cache_dir.mkdir(parents=True, exist_ok=True)

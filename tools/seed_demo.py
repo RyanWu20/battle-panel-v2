@@ -20,6 +20,7 @@ if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools._common import ROOT, ensure_root_on_path, read_json as _jread, write_json_atomic as _jwrite  # noqa: E402
+from tools.fin_assistant import fin_paths  # noqa: E402
 
 TOOL_NAME, MARKER_NAME, DEFAULT_DIRNAME = "tools/seed_demo.py", ".panel_demo_marker.json", "panel_demo_ws"
 DEMO_TAG = "DEMO 数据，非真实行情，仅用于演示面板效果"
@@ -339,7 +340,7 @@ def write_full_demo_extras(out: Path, data_dir: Path, panel_dir: Path, date: str
             "rank_spread": 0, "peg_consistent": True, "ind_pct": round(18.0 + i * 15.0, 1), "pe3y_pct": round(25.0 + i * 12.0, 1),
             "score_total": round(82.0 - i * 4.0, 1), "score_grade": "A" if i == 0 else "B",
         })
-    peg_html = out / "夏天-activity" / "工具" / "peg" / "output" / "peg_dashboard.html"
+    peg_html = fin_paths.peg_output_dir(out) / "peg_dashboard.html"
     demo_peg = {
         "generated": {"date": date, "time": "15:00:00", "weekday": "DEMO"},
         "meta": {"report_period": f"DEMO 演示数据（{date}）", "report_period_short": "DEMO", "report_basis": "3秒体验合成样本；切换到真实模式点击「刷新数据」即可拉取全市场 PEG 雷达",

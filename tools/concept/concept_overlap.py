@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from tools.concept.concept_metrics import code6_of, norm_date8, read_json_ro, ts_code_of
+from tools.fin_assistant import fin_paths
 
 
 def _extract_hithink_items(doc: Any) -> list[dict[str, Any]]:
@@ -23,7 +24,7 @@ def _extract_hithink_items(doc: Any) -> list[dict[str, Any]]:
 
 def load_event_aux_pools(ws_dir: Path, data_dir: Path, eff_date8: str) -> dict[str, Any]:
     """读取当日涨停/跌停/炸板/龙虎榜与 ETF 份额快照（缺失时安全降级为空字典）。"""
-    ht_dir = Path(ws_dir) / "夏天-activity" / "工具" / "xiaoshi_cache"
+    ht_dir = fin_paths.xiaoshi_cache_dir(ws_dir)
     lu_by_c6: dict[str, dict[str, Any]] = {}
     ld_by_c6: dict[str, dict[str, Any]] = {}
     lb_by_c6: dict[str, dict[str, Any]] = {}
