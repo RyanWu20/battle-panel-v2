@@ -502,6 +502,13 @@ export function bindWorkbenchEvents(card, toast, buildDefaultHypothesis) {
     const appBtn = t?.closest?.('[data-fw-approve]');
     if (appBtn) {
       const cid = appBtn.dataset.fwApprove, pass = appBtn.dataset.fwPass === '1';
+      if (pass && appBtn.dataset.confirmApprove !== '1') {
+        appBtn.dataset.confirmApprove = '1'; appBtn.dataset.origTxt = appBtn.textContent || '批准挂载实盘';
+        appBtn.textContent = '再点确认挂载';
+        setTimeout(() => { if (appBtn.isConnected && appBtn.dataset.confirmApprove === '1') { delete appBtn.dataset.confirmApprove; appBtn.textContent = appBtn.dataset.origTxt || '批准挂载实盘'; } }, 4000);
+        return;
+      }
+      delete appBtn.dataset.confirmApprove;
       try {
         await card.ctx.api.post(`/pet_cards/${encodeURIComponent(cid)}/approve`, { approved: pass });
         toast(pass ? `✓ 已批准 ${cid} 挂载实盘` : `已撤回 ${cid}`);

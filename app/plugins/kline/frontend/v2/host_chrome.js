@@ -52,7 +52,7 @@ export function createHostChrome(store, dataCache, handlers) {
   const root = doc.createElement('div'); if (!embedded) root.id = 'klineModal';
   root.className = `${embedded ? 'klv2 is-embedded' : 'klv2'}${customD ? ' is-custom-drawer' : ''}${customD && customD.keepInSplit !== false ? ' is-keep-split' : ''} notranslate`;
   if (customD && Number(customD.width) > 0) root.style.setProperty('--klv2-rdrawer-w', `${Math.round(Number(customD.width))}px`);
-  root.setAttribute('translate', 'no'); root.setAttribute('data-mode', 'single'); root.style.display = embedded ? 'flex' : 'none';
+  root.setAttribute('translate', 'no'); root.setAttribute('data-mode', 'single'); root.style.display = embedded ? 'flex' : 'none'; root.hidden = !embedded;
   const drawHtml = DRAW_TOOLS.map((t, i) => `${i > 0 && t.group !== DRAW_TOOLS[i - 1].group ? '<span class="klv2-draw-sep"></span>' : ''}<button type="button" class="klv2-draw-btn" data-draw-tool="${esc(t.id)}" title="${esc(t.label)}">${t.icon}</button>`).join('');
   const rtabsHtml = RIGHT_TABS.map(([k, lb]) => `<button type="button" class="klv2-rtab" role="tab" data-rtab="${k}" aria-selected="false">${lb}</button>`).join('');
   const rpanelsHtml = RIGHT_TABS.map(([k]) => `<div class="klv2-rbody" data-rpanel="${k}"${k === 'score' ? '' : ' hidden'}></div>`).join('');

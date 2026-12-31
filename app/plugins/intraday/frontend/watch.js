@@ -348,13 +348,19 @@ function bindSplitterDrag(st, sig) {
 
 function bindDragReorder(st, sig) {
   const clearOver = () => clearRowDragMarks(st.host);
+  let lastDownNode = null;
+  st.host.addEventListener('pointerdown', (ev) => { lastDownNode = ev.target || null; }, { ...sig, capture: true });
+  st.host.addEventListener('pointerup', () => { lastDownNode = null; }, sig);
   st.host.addEventListener('dragstart', (ev) => {
     const th = ev.target?.closest?.('th[data-watch-col]');
     if (th) { st.dragCtx = { kind: 'col', id: th.getAttribute('data-watch-col') }; try { ev.dataTransfer?.setData('text/plain', st.dragCtx.id); } catch (e) {} return; }
     const drw = ev.target?.closest?.('.itw-drw-row[data-drw-kind]');
     if (drw) { st.dragCtx = { kind: drw.getAttribute('data-drw-kind'), id: drw.getAttribute('data-drw-id') }; try { ev.dataTransfer?.setData('text/plain', st.dragCtx.id); } catch (e) {} return; }
     const tr = ev.target?.closest?.('tr.itw-tr[data-code]');
-    if (tr && !ev.target?.closest?.('.itw-nm,.itw-cd,[data-watch-note]')) {
+    const blockedByTarget = ev.target?.closest?.('.itw-nm,.itw-cd,[data-watch-note]');
+    const blockedByDown = lastDownNode?.closest?.('.itw-nm,.itw-cd,[data-watch-note]');
+    lastDownNode = null;
+    if (tr && !blockedByTarget && !blockedByDown) {
       st.dragCtx = { kind: 'row', id: tr.getAttribute('data-code') || '', after: false };
       tr.classList.add('is-row-dragging');
       try { ev.dataTransfer?.setData('text/plain', st.dragCtx.id); if (ev.dataTransfer) ev.dataTransfer.effectAllowed = 'move'; } catch (e) {}

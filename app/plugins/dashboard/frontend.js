@@ -131,6 +131,12 @@ export default {
         if (btn && !btn.disabled) {
           const isCond = btn.hasAttribute('data-ccancel'), id = btn.getAttribute(isCond ? 'data-ccancel' : 'data-cancel') || '';
           if (!id) return;
+          if (btn.dataset.confirmCancel !== '1') {
+            btn.dataset.confirmCancel = '1'; btn.textContent = '确认';
+            setTimeout(() => { if (btn.isConnected && btn.dataset.confirmCancel === '1') { delete btn.dataset.confirmCancel; btn.textContent = '撤'; } }, 3500);
+            return;
+          }
+          delete btn.dataset.confirmCancel;
           btn.disabled = true; btn.textContent = '…';
           try {
             await api.post(isCond ? '/api/condition/cancel' : '/api/order/cancel', isCond ? { cond_id: id } : { order_id: id });

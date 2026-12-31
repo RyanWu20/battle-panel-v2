@@ -67,15 +67,15 @@ def _overlay_stocks(obj: Dict[str, Any], keys: Iterable[str], q_idx: Dict[str, A
     return hit
 
 
-def _load_v3_enrichment(ctx: Any, asof_hint: str, target_codes: Iterable[str], fallback_scores: Dict[str, float]) -> Dict[str, Dict[str, Any]]:
+def _load_v3_enrichment(ctx: Any, asof_hint: str, target_codes: Iterable[str], fallback_scores: Dict[str, float]) -> tuple[Dict[str, Dict[str, Any]], bool]:
     codes = sorted({str(c) for c in target_codes if c and c != "ALL"})
     if not codes:
-        return {}
+        return {}, False
     try:
         with _store._db_conn(ctx, _store.AMV_DB) as conn:
             ds, _ = _migration._resolve_pit_date_latest(ctx, conn, asof_hint or None)
             if not ds:
-                return {}
+                return {}, False
             dates = list(reversed(_store._window_dates(conn, ds, 25)))
             peer_map: Dict[str, Optional[float]] = dict(fallback_scores)
             if len(dates) >= 2 and dates[-1] == ds:
@@ -86,13 +86,13 @@ def _load_v3_enrichment(ctx: Any, asof_hint: str, target_codes: Iterable[str], f
                         ser = _migration._compute_amv_pct_series(dates, m_map.keys(), share_by_lv[lv_cur], t_last)
                         for c_code, pv in (ser.get(t_last) or {}).items():
                             peer_map[c_code] = pv
-            return _crowding.build_board_v3_map(ctx, conn, ds, codes, amv_peer_map=peer_map)
+            return _crowding.build_board_v3_map(ctx, conn, ds, codes, amv_peer_map=peer_map), False
     except HTTPException as exc:
         if exc.status_code == 503:
-            return {}
+            return {}, True
         raise
     except Exception:  # noqa: BLE001
-        return {}
+        return {}, True
 
 
 def _build_replay_fallback_mainline(ctx: Any, level: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -207,7 +207,7 @@ def build_mainline(ctx: Any, level: Optional[str] = None, ver: Optional[str] = N
     for th in macro_themes:
         extra_codes.update(str(sub["code"]) for sk in _THEME_SUB_KEYS for sub in (th.get(sk) or ()) if isinstance(sub, dict) and sub.get("code"))
 
-    v3_map = _load_v3_enrichment(ctx, meta_asof, extra_codes, fb_scores)
+    v3_map, v3_degraded = _load_v3_enrichment(ctx, meta_asof, extra_codes, fb_scores)
     for s in sectors:
         if (bc := str(s.get("code") or "")) in v3_map:
             s.update(v3_map[bc])
@@ -268,6 +268,8 @@ def build_mainline(ctx: Any, level: Optional[str] = None, ver: Optional[str] = N
         "caliber": meta.get("caliber") or "", "level": lv, "macro_themes": macro_themes, "sectors": sectors,
         "by_code": by_code, "concept_clusters": concept_clusters, "concept_to_cluster": concept_to_cluster,
     }
+    if v3_degraded:
+        out["v3_degraded"] = True
     if applied and live_meta:
         la = live_meta.get("asof")
         out.update(meta={**meta, "live_phase": phase, "live_asof": la, "live_pct_applied": True},

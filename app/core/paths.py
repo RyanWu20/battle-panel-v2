@@ -49,7 +49,7 @@ _LEGACY_READABLE_JSON: dict[str, Path] = {
     "stock_names": WS / "data" / "stock_names.json",
     "pinyin_index": WS / "engine" / "state" / "pinyin_index.json",
     "hcl_latest": WS / "data" / "hcl_latest.json",
-    "kline_indicator_settings": SUMMER_TOOLS_DIR / "xiaoshi_cache" / "kline_indicator_settings.json",
+    "kline_indicator_settings": (DATA_DIR if os.environ.get("PANEL_V2_DATA_DIR") else SUMMER_TOOLS_DIR) / "xiaoshi_cache" / "kline_indicator_settings.json",
     "watchlist_enrich_cache": SUMMER_TOOLS_DIR / "xiaoshi_cache" / "watchlist_enrich_cache.json",
 }
 
@@ -134,7 +134,7 @@ WRITABLE_STATE: dict[str, Path] = {
     "wake_switch": STATE_DIR / "wake_switch.json",
 }
 WRITABLE_MISC: dict[str, Path] = {
-    "kline_indicator_settings": SUMMER_TOOLS_DIR / "xiaoshi_cache" / "kline_indicator_settings.json",
+    "kline_indicator_settings": (DATA_DIR if os.environ.get("PANEL_V2_DATA_DIR") else SUMMER_TOOLS_DIR) / "xiaoshi_cache" / "kline_indicator_settings.json",
     "watchlist_enrich_cache": SUMMER_TOOLS_DIR / "xiaoshi_cache" / "watchlist_enrich_cache.json",
 }
 WRITABLE_JSONL: dict[str, Path] = {

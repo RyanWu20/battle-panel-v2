@@ -305,8 +305,16 @@ test('JSDOM mount / refresh 防闪 / 分页切换 / 撤单 / 持仓池透传 K �
 
     host.querySelector('[data-cancel="O1"]').click();
     await new Promise((r) => setTimeout(r, 10));
+    assert.equal(calls.post.length, 0, '首次点击撤单应先进入确认态，不直接发 POST');
+    assert.equal(host.querySelector('[data-cancel="O1"]').textContent, '确认');
+    host.querySelector('[data-cancel="O1"]').click();
+    await new Promise((r) => setTimeout(r, 10));
     assert.deepEqual(calls.post[0], ['/api/order/cancel', { order_id: 'O1' }]);
 
+    host.querySelector('[data-ccancel="C1"]').click();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(calls.post.length, 1, '首次点击撤销条件单应先进入确认态');
+    assert.equal(host.querySelector('[data-ccancel="C1"]').textContent, '确认');
     host.querySelector('[data-ccancel="C1"]').click();
     await new Promise((r) => setTimeout(r, 10));
     assert.deepEqual(calls.post[1], ['/api/condition/cancel', { cond_id: 'C1' }]);

@@ -199,6 +199,7 @@ const card = {
       this._api(qMig).catch(() => null),
     ]);
     if (this.destroyed || (seq != null && seq !== this._seq) || (this._cacheEpoch || 0) !== epoch || this.level !== lv) return;
+    this._flowDegraded = !d || !!d.error || !migDoc || !!migDoc.error;
     const migMap = {};
     if (Array.isArray(migDoc?.rows)) {
       for (const mr of migDoc.rows) if (mr?.code) migMap[mr.code] = mr;
@@ -227,6 +228,7 @@ const card = {
     const bits = [this.rankRecent.dates[this.dayB] || '—', `周期 ${this._effectiveWin()} 天`, `${this._poolSize()} 个板块`];
     if (this.drillL1) bits.push('已筛 ' + this.drillL1);
     if (this.flowMeta?.live) bits.push(`涨跌${this.flowMeta.phase === 'post_close_transition' ? '收盘实时' : '实时'}${this.flowMeta.date ? ' ' + this.flowMeta.date : ''}`);
+    if (this._flowDegraded) bits.push('部分资金流暂缺');
     const msg = bits.join(' · ');
     this.status.textContent = msg; this.status.hidden = true;
     if (this.metaInline) { this.metaInline.textContent = msg; this.metaInline.hidden = this.view === 'mainline'; }

@@ -557,7 +557,7 @@ export function createKlineHost(store, dataCache, opts) {
     const o = opt || {}, ov = addons.resolveOpen(o), cur = stNow(), code = String(o.code || cur.code || '').trim(); if (!code) return false;
     const initDays = ov.period === 't5' ? 5 : 1, nextPeriod = ov.period === 't5' ? 't' : ov.period;
     const nextList = Array.isArray(o.list) && o.list.length ? o.list : (cur.open && cur.list.length ? cur.list : []), nextMode = ov.viewMode || (cur.open && cur.viewMode === 'compare' ? 'single' : (cur.viewMode || 'single'));
-    if (!embedded) { chrome.root.style.display = 'flex'; win?.__v2Overlay?.push?.('kline'); }
+    if (!embedded) { chrome.root.hidden = false; chrome.root.style.display = 'flex'; win?.__v2Overlay?.push?.('kline'); }
     opening = true; try { store.openStock({ code, name: o.name || '', list: nextList, period: nextPeriod, intradayDate: o.intradayDate, viewMode: nextMode }); intradayChart.setDayCount(initDays, { silent: true }); } finally { opening = false; }
     if (!remoteLoaded) { remoteLoaded = true; store.loadRemoteSettings?.(); }
     chrome.syncAll(); if (stNow().leftListOpen) chrome.renderList(false); startLive(); loadCurrent({ force: false, keepDayCount: true }); scheduleResize(); return true;
@@ -567,7 +567,7 @@ export function createKlineHost(store, dataCache, opts) {
     repeatCoalescing = false; stepInFlight = false; lastStepTs = 0; stopLive(); abortScopes(['main', 'main_multi', 'prefetch_multi', 'step_multi', 'main_cal', 'main_base', 'main_aux', 'vol_profile', 'more']);
     chrome.setBusy(false); chrome.closeSearch(); chrome.closePopovers(); overlays.closeMenus(); indPanel.close(); helperDrag.cancel(); overlayDrag.cancelAll(); drawers?.order?.resetTempLedger?.(); addons.onClose(); drawings.setActiveTool(null); drawings.clearRange();
     if (cmpMounted) { cmpMounted = false; lastCmpListKey = ''; compareView.unmount(); }
-    klineReadyForCode = ''; clearScoreSignal(); store.close(); if (!embedded) { chrome.root.style.display = 'none'; win?.__v2Overlay?.pop?.('kline'); }
+    klineReadyForCode = ''; clearScoreSignal(); store.close(); if (!embedded) { chrome.root.style.display = 'none'; chrome.root.hidden = true; win?.__v2Overlay?.pop?.('kline'); }
   }
   function refresh(force) {
     const st = stNow(); if (!st.open) return Promise.resolve();
