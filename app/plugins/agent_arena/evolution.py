@@ -203,9 +203,21 @@ def build_evolution_report(
 
     bars_by_code = _load_kline_bars(ctx, list(codes), anchor_date=eff_today)
     price_fn = _make_price_fn(bars_by_code)
+    quotes_mod = getattr(ctx, "quotes", None) if ctx is not None else None
+    ibars_cache: dict[tuple[str, str], list[dict[str, Any]]] = {}
+
+    def _intraday_fn(code: str, d8: str) -> list[dict[str, Any]]:
+        if quotes_mod is None or not code or not d8:
+            return []
+        key = (str(code).upper(), norm_d8(d8))
+        if key not in ibars_cache:
+            rows = _ALPHA._load_minute_bars_cached(quotes_mod, key[0], key[1])  # noqa: SLF001
+            ibars_cache[key] = [{"time": hm, "low": px, "high": px, "price": px} for hm, px, _ in rows] if rows else []
+        return ibars_cache[key]
 
     episodes = build_position_episodes(
-        execs, decs, price_series_fn=price_fn, daily_regime_map=daily_regime,
+        execs, decs, price_series_fn=price_fn, intraday_series_fn=_intraday_fn if quotes_mod is not None else None,
+        daily_regime_map=daily_regime,
         registered_playbooks=playbooks, tag_overrides=tag_overrides, stop_overrides=stop_overrides,
     )
     open_playbook_counts: dict[str, int] = {}
@@ -249,10 +261,31 @@ def build_evolution_report(
     day_orders = [d for d in decs if isinstance(d, dict) and str(d.get("action") or "").upper() in ("BUY", "SELL")]
     day_execs = [e for e in execs if isinstance(e, dict)]
     intraday_map = _load_call_intraday_bars(ctx, journal_rows, eff_today)
+    sl_by_code: dict[str, float] = {}
+    if isinstance(live_state, dict) and isinstance(live_state.get("positions"), dict):
+        for k_pos, v_pos in live_state["positions"].items():
+            if isinstance(v_pos, dict) and v_pos.get("stop_loss_1r") is not None:
+                try:
+                    sl_v = float(v_pos["stop_loss_1r"])
+                    if sl_v > 0:
+                        sl_by_code[str(k_pos).upper()] = sl_v
+                except (TypeError, ValueError):
+                    pass
+    for k_ov, v_ov in stop_overrides.items():
+        if isinstance(v_ov, dict):
+            raw_sl = v_ov.get("effective_stop_loss_1r") if v_ov.get("effective_stop_loss_1r") is not None else v_ov.get("stop_loss_1r")
+            if raw_sl is not None:
+                try:
+                    sl_v = float(raw_sl)
+                    if sl_v > 0:
+                        sl_by_code[str(k_ov).upper()] = sl_v
+                except (TypeError, ValueError):
+                    pass
     graded_calls = grade_due_calls(
         journal_rows, today_date8=eff_today, bars_by_code=bars_by_code,
         day_orders=day_orders, day_executions=day_execs,
         intraday_by_code=intraday_map, positions_qty_by_code=pos_qty_map,
+        stop_loss_1r_by_code=sl_by_code,
     )
 
     disc_sum = _DISC.build_discipline_audit(ctx, store, seat, sim_base_dir=sim_dir, events=events)["summary"]

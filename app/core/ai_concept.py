@@ -71,10 +71,10 @@ def _norm_date(raw: str | None) -> tuple[str, str]:
     return today.strftime("%Y-%m-%d"), today.strftime("%Y%m%d")
 
 
-def _load_skill_docs() -> tuple[str, str, str]:
+def _load_skill_docs() -> tuple[str, str, str, str]:
     bp = paths.PANEL_V2_DIR / "examples" / "agent_skills" / "battle-panel"
     rd = lambda p: p.read_text(encoding="utf-8") if p.is_file() else ""
-    return rd(bp / "SKILL.md"), rd(bp / "references" / "concept-tracker.md"), rd(bp / "references" / "concept-sop.md")
+    return rd(bp / "SKILL.md"), rd(bp / "references" / "concept-tracker.md"), rd(bp / "references" / "concept-sop.md"), rd(bp / "references" / "event-axis-gate.md")
 
 
 def _load_or_build_prep_report(ws: Path, dd: Path, cdir: Path, d8: str) -> dict[str, Any]:
@@ -169,41 +169,35 @@ def build_concept_prompt_bundle(
         out_file = cdir / "概念与催化总表.md"
 
     rep = _load_or_build_prep_report(ws, dd, cdir, d8)
-    skill_md, tracker_md, sop_md = _load_skill_docs()
+    skill_md, tracker_md, sop_md, gate_md = _load_skill_docs()
     skill_path = paths.PANEL_V2_DIR / "examples" / "agent_skills" / "battle-panel" / "SKILL.md"
-    tracker_ref = skill_path.parent / "references" / "concept-tracker.md"
-    sop_ref = skill_path.parent / "references" / "concept-sop.md"
-    prep_script = paths.PANEL_V2_DIR / "tools" / "concept" / "concept_prep.py"
+    refs_dir = skill_path.parent / "references"
+    tracker_ref, sop_ref, gate_ref = refs_dir / "concept-tracker.md", refs_dir / "concept-sop.md", refs_dir / "event-axis-gate.md"
 
-    digest = (
-        _build_card_slice_digest(rep, eff_cname, out_file)
-        if norm_mode == "card"
-        else _trim_utf8_bytes(str(rep.get("compact_md") or ""), _COMPACT_MAX_BYTES)
-    )
+    digest = _build_card_slice_digest(rep, eff_cname, out_file) if norm_mode == "card" else _trim_utf8_bytes(str(rep.get("compact_md") or ""), _COMPACT_MAX_BYTES)
     ov = rep.get("overlap_matrix") or {}
+    refs_inline = f"`{_posix(tracker_ref)}` + `{_posix(sop_ref)}` + `{_posix(gate_ref)}`"
 
     if norm_mode == "master":
         agent_prompt = (
-            f"请更新 {target_dash}（{wd}）的 BattlePanel 概念追踪全量总表并写入工单 output/draft.md：\n"
-            f"- 先运行确定性预处理：`python \"{_posix(prep_script)}\" --date {d8}` 并读取 `_data/concept_prep_{d8}.md`；\n"
-            f"- 直读内置只读契约：`{_posix(tracker_ref)}` + `{_posix(sop_ref)}`；\n"
-            f"- 基于工单 `input/baseline.md` 增量更新全部 4 张表（显式 `stage_enum` <=14字、下一验证节点 <=60字、观察池表头保留『多空』、核销上周预测台账、总表仅留最新 1 期摘要）。"
+            f"请更新 {target_dash}（{wd}）的 BattlePanel 概念追踪全量总表并写入工单 output/draft.md（如有新增四维一手硬事件可同步写 output/event_updates.json）：\n"
+            f"- 优先消费下方已注入的确定性预处理简报快照（或直读 `_data/concept_prep_{d8}.md`，盘中禁止无 `--dry-run` 重跑 `concept_prep.py`）；\n"
+            f"- 直读单源内置契约：{refs_inline}；\n"
+            f"- 基于工单 `input/baseline.md` 增量更新全部 4 张表（显式 `stage_enum` <=14字、下一验证节点 <=60字、观察池表头含『多空』、核销预测台账、严守事件硬准入门槛）。"
         )
         standalone_prompt = (
-            f"请严格按下方 BattlePanel 唯一概念追踪契约，基于 {target_dash}（{wd}）预处理简报增量更新《概念与催化总表.md》：\n"
-            f"- 保留四大分区表格与 `[概念名](./目录名/概况.md)` 链接；当前阶段采用显式状态机（发酵/主升/分歧/退潮/二波/归档 + 天数，<=14字），下一验证节点 <=60字。\n\n"
-            f"【概念追踪权威契约】\n{tracker_md}\n\n---\n{digest}"
+            f"请严格按下方 BattlePanel 唯一内置概念追踪契约，基于 {target_dash}（{wd}）预处理简报增量更新《概念与催化总表.md》：\n\n"
+            f"【概念追踪与事件硬准入权威契约】\n{tracker_md}\n\n{gate_md}\n\n---\n{digest}"
         )
     else:
         agent_prompt = (
             f"请更新或新建概念「{eff_cname}」的概况卡（数据日 {target_dash}）并写入工单 output/draft.md：\n"
-            f"- 直读内置只读契约：`{_posix(tracker_ref)}` + `{_posix(sop_ref)}`；\n"
-            f"- §3 仅保留最新 1–2 期判断，§4 新增催化强制标注发布日期、信源名称、URL/公告编号与信源级别（一手公告/官方文件/二手转述），§5 核心标的池分离中军与先锋并标注业务含金量。"
+            f"- 直读单源内置契约：{refs_inline}；\n"
+            f"- §3 仅留最新 1–2 期判断；§4 时间线严守 `event-axis-gate.md`（去重同源快讯、拒旧闻翻炒、只收改变供需/政策/定价/阶段状态的一手硬节点并对齐生命周期）。"
         )
         standalone_prompt = (
-            f"请严格按下方 BattlePanel 单概念概况卡契约，基于 {target_dash}（{wd}）量化切片更新「{eff_cname}」的《概况.md》：\n"
-            f"- 必须包含定位、产业链链位、当前阶段（仅留最新1–2期）、时间线（强制信源溯源）、核心标的池（分离容量中军/情绪先锋并标业务含金量）；保留首尾 `BP-RUN` 信封。\n\n"
-            f"【概况卡标准模板与方法论】\n{sop_md}\n\n---\n{digest}"
+            f"请严格按下方 BattlePanel 单概念概况卡与事件硬准入契约，基于 {target_dash}（{wd}）量化切片更新「{eff_cname}」《概况.md》（保留首尾 `BP-RUN` 信封）：\n\n"
+            f"【概况卡模板与事件硬门槛】\n{sop_md}\n\n{gate_md}\n\n---\n{digest}"
         )
 
     return {
@@ -229,8 +223,8 @@ def build_concept_prompt_bundle(
         "digest_bytes": len(digest.encode("utf-8")),
         "agent_prompt": agent_prompt,
         "standalone_prompt": standalone_prompt,
-        "skill_install_prompt": f"内置只读契约：`{_posix(skill_path)}` → `{_posix(tracker_ref)}` + `{_posix(sop_ref)}`",
-        "skill_contract_md": f"{skill_md}\n\n---\n\n{tracker_md}\n\n---\n\n{sop_md}".strip(),
+        "skill_install_prompt": f"内置只读契约：`{_posix(skill_path)}` → {refs_inline}",
+        "skill_contract_md": f"{skill_md}\n\n---\n\n{tracker_md}\n\n---\n\n{sop_md}\n\n---\n\n{gate_md}".strip(),
     }
 
 

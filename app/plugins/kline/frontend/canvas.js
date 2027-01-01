@@ -1,5 +1,5 @@
 // K 线插件 · 画布绘制层（日线 / 分时 / 筹码峰，主题 token 现取）
-import { dailyAxis, intradayAxis, overlayExtent } from './marks.js?v=0.9.79';
+import { dailyAxis, intradayAxis, overlayExtent } from './marks.js?v=0.9.80';
 
 const tok = (name, fb) => { try { return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fb; } catch { return fb; } };
 const fmtVol = (v) => { const n = Number(v); return (!Number.isFinite(n) || n <= 0) ? '0' : n >= 1e8 ? (n / 1e8).toFixed(2) + '亿' : n >= 1e4 ? (n / 1e4).toFixed(1) + '万' : String(Math.round(n)); };

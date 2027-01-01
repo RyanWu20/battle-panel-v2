@@ -87,7 +87,7 @@ def _apply_all_real_pct(ctx: Any, conn: Any, fl: Dict[str, Any], ds: str, period
 def build_rank(ctx: Any, date: Optional[str], level: str, period: int) -> Dict[str, Any]:
     owner = _owner()
     with _db_conn(ctx, AMV_DB) as conn:
-        ds, is_latest = _store._resolve_date_latest(conn, date, owner=owner)
+        ds, is_latest = _migration._resolve_pit_date_latest(ctx, conn, date, owner=owner)
         if not ds:
             return {"error": "no data"}
         rows = _fetch(conn, "SELECT code, name, amv, share, rank FROM sector_daily WHERE date=? AND level=? ORDER BY code", (ds, level))
@@ -121,7 +121,7 @@ def build_series(ctx: Any, code: str, level: Optional[str], days: int, period: i
     owner = _owner()
     with _db_conn(ctx, AMV_DB) as conn:
         lv, code = _store._resolve_level(conn, code, level, owner=owner)
-        ds_cap, is_latest = _store._resolve_date_latest(conn, date, owner=owner) if date else (None, True)
+        ds_cap, is_latest = _migration._resolve_pit_date_latest(ctx, conn, date, owner=owner)
         sql = "SELECT date, name, amv, share, rank FROM sector_daily WHERE level=? AND code=?" + (" AND date<=?" if ds_cap else "") + " ORDER BY date DESC LIMIT ?"
         rows = list(reversed(_fetch(conn, sql, (lv, code, ds_cap, days) if ds_cap else (lv, code, days))))
         if not rows:
@@ -155,7 +155,7 @@ def build_series(ctx: Any, code: str, level: Optional[str], days: int, period: i
 def build_board_flow(ctx: Any, date: Optional[str], period: int, level: Optional[str]) -> Dict[str, Any]:
     owner, postclose = _owner(), _store._is_postclose(ctx)
     with _db_conn(ctx, AMV_DB) as conn:
-        ds, is_latest = _store._resolve_date_latest(conn, date, owner=owner)
+        ds, is_latest = _migration._resolve_pit_date_latest(ctx, conn, date, owner=owner)
         if not ds:
             return {"error": "no data"}
         stamp, dk = _db_stamp(conn), _flow_disk_key(period, level)
@@ -180,12 +180,16 @@ def build_board_flow(ctx: Any, date: Optional[str], period: int, level: Optional
         "unit": "flow_calc=亿元（涨跌成交额差·自算）｜flow_main=万元（主力动向·eltdx）",
         "source": "全部本地自算；板块分类=同花顺 THS（行业+概念，2026-09-30 换源；东财已退役）",
         "flow_calc": fl["flow_calc"], "flow_main": fl["flow_main"], "main_days": main_days,
+        "flow_main_ex_top1": fl.get("flow_main_ex_top1") or {}, "flow_ex_top1_yi": fl.get("flow_ex_top1_yi") or {},
+        "flow_ex_top1_3d_yi": fl.get("flow_ex_top1_3d_yi") or {}, "inflow_breadth_pct": fl.get("inflow_breadth_pct") or {},
+        "flow_source_map": fl.get("flow_source_map") or {}, "is_single_leader_trap": fl.get("is_single_leader_trap") or {},
+        "top1_share_pct": fl.get("top1_share_pct") or {},
         "amv_pct": fl["amv_pct"], "real_pct": fl["real_pct"], "diverge": fl["diverge"],
         "bull": _dual_bull(ctx, ds, level, cur_codes), "st": _struct_tags(ctx, ds, level, cur_codes, period),
         "st_period": period, "st_days": 31,
     }
     if allowed is not None:
-        for k in ("flow_calc", "flow_main", "main_days", "amv_pct", "real_pct", "diverge", "bull", "st"):
+        for k in ("flow_calc", "flow_main", "main_days", "flow_main_ex_top1", "flow_ex_top1_yi", "flow_ex_top1_3d_yi", "inflow_breadth_pct", "flow_source_map", "is_single_leader_trap", "top1_share_pct", "amv_pct", "real_pct", "diverge", "bull", "st"):
             out[k] = {c: v for c, v in out[k].items() if c in allowed}
     with _CACHE_LOCK:
         if len(_FLOW_CACHE) >= _CACHE_MAX:
@@ -200,7 +204,7 @@ def build_board_flow(ctx: Any, date: Optional[str], period: int, level: Optional
 def build_rank_recent(ctx: Any, level: str, days: int) -> Dict[str, Any]:
     owner, postclose = _owner(), _store._is_postclose(ctx)
     with _db_conn(ctx, AMV_DB) as conn:
-        if not (ds := _store._resolve_date(conn, None, owner=owner)):
+        if not (ds := _migration._resolve_pit_date_latest(ctx, conn, None, owner=owner)[0]):
             return {"dates": [], "total": [], "level": level, "codes": [], "weight": []}
         stamp, dk = _db_stamp(conn), _store._recent_disk_key(level, days)
         ck = ("rr", ds, level, days, stamp)

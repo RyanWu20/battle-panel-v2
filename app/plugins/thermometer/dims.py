@@ -46,6 +46,7 @@ def build_dims(
     panic_median: float | None = None, panic_amount: float | None = None, flow_series: dict | None = None,
     index_flow: dict | None = None, dragon: dict | None = None, row_source: str = "sentiment",
     panic_series: dict | None = None, margin_series: dict | None = None, dragon_series: dict | None = None,
+    live_overlay: bool = False, live_phase: str | None = None,
 ) -> dict[str, Any]:
     """四维装配（广度 / 接力 / 资金 / 位置）。"""
     _f, pct_rank, _sample_n, _item, _dim, TW = _df._f, _df.pct_rank, _df._sample_n, _df._item, _df._dim, _df.TARGET_WINDOW
@@ -57,7 +58,9 @@ def build_dims(
 
     def ser_item(key: str, label: str, col_key: str, unit: str, *, direction: str = "high_hot", scale: float = 1.0, src_col: str | None = None) -> dict:
         val = last(col_key)
-        return _item(key, label, None if val is None else val * scale, direction=direction, pct=pct_rank(ser[col_key], val, window), base=_sample_n(ser[col_key], window), source=f"{src_prefix}:{src_col or col_key}", unit=unit)
+        it = _item(key, label, None if val is None else val * scale, direction=direction, pct=pct_rank(ser[col_key], val, window), base=_sample_n(ser[col_key], window), source=f"{src_prefix}:{src_col or col_key}", unit=unit)
+        _attach_prev(it, ser[col_key], window, scale=scale)
+        return it
 
     # ① 广度
     breadth_items = [
@@ -65,7 +68,7 @@ def build_dims(
         ser_item("zt_total", "涨停家数", "zt_total", "家"), ser_item("dt_total", "跌停家数", "dt_total", "家", direction="low_hot"),
         _item("median_pct", "全A中位涨跌", panic_median, direction="high_hot", pct=None if panic_median_q is None else float(panic_median_q) / 100.0, base=None if panic_median_q is None else 250, source="panic:items.median", unit="%", used=panic_median_q is not None, why="上游 /api/panic 未提供（250 日分位）" if panic_median_q is None else ""),
     ]
-    b_note = f"{window} 日基（{'emotion v2.0 沪深非 ST kline 现算' if is_v2 else 'sentiment 收盘行'}，现 {n} 行；全A中位为 panic 250 日基）"
+    b_note = f"{'今日实时读数 · ' if live_overlay else ''}{'沪深非 ST 涨跌涨跌停' if is_v2 else '情绪收盘涨跌停'} + 全A中位涨跌 · {window} 日分位"
     dims = [_dim("breadth", "广度", breadth_items, note=b_note)]
 
     # ② 接力
@@ -84,6 +87,10 @@ def build_dims(
     elif eff_rate is None:
         promo_item["used"], promo_item["why"] = False, "上游 emotion 未提供涨停连板率（无样本）"
     burst_item = _item("burst", "炸板率" if is_v2 else "炸板率（只看分位）", (None if last("burst") is None else round(float(last("burst")) * 100.0, 2)) if is_v2 else None, direction="low_hot", pct=pct_rank(ser["burst"], last("burst"), window), base=_sample_n(ser["burst"], window), source=f"{src_prefix}:zt_ever/zt_total", unit="%" if is_v2 else "", text=None if is_v2 else f"{window} 日分位（绝对值不可比，自算偏高）")
+    if is_v2:
+        _attach_prev(burst_item, ser["burst"], window, scale=100.0)
+    if live_overlay and str(live_phase or "INTRADAY").upper() != "POST_CLOSE_LIVE" and (_f(rows[-1].get("zt_ever")) or 0.0) < 10.0:
+        burst_item["used"], burst_item["why"] = False, "盘中曾涨停样本不足（<10 只），暂不给分"
     dims.append(_dim("relay", "接力", [ser_item("height", "最高板", "height", "板"), ser_item("lb2plus", "连板数（2 板+）", "lb2plus", "家"), promo_item, burst_item], note="涨停连板率分母 <10 只时不参与"))
 
     # ③ 资金：量能 + 主力资金 + 龙虎榜 + 两融净买
@@ -136,7 +143,9 @@ def build_dims(
         (False, f"序列陈旧（最新 {flow_date or '缺'}，情绪侧 {asof or '缺'}）：分位仅供参考，不参与打分") if flow_stale else (True, "")
     )
     flow_item = _item("main_ratio", "主力资金（880008 占成交）", flow_ratio, direction="high_hot", pct=flow_pct, base=flow_base, source=f"{flow_src} · 占成交% = 主力净额/成交额 · 250 日分位" if flow_pct is not None else flow_src, unit="%", text=flow_text, used=flow_used, why=flow_why)
-    flow_item.update(asof=flow_date, main_net_yi=None if flow_net is None else round(flow_net / 1e8, 2), history=flow_hist, source_kind="series" if fs_rows else "live", stale=flow_stale)
+    flow_is_t1 = bool(live_overlay and flow_d8 and _norm_d8(prev_asof) and flow_d8 == _norm_d8(prev_asof))
+    flow_item.update(asof=flow_date, main_net_yi=None if flow_net is None else round(flow_net / 1e8, 2), history=flow_hist, source_kind="series" if fs_rows else "live", stale=flow_stale, t_minus_1=flow_is_t1)
+    if fs_rows and len(fs_rows) >= 2: _attach_prev(flow_item, [r["zc_pct"] for r in fs_rows], TW)
 
     ht_rows = [r for r in ((dragon or {}).get("rows") or []) if r.get("net_sum") is not None]
     fb_rows = [r for r in ((dragon_series or {}).get("rows") or []) if r.get("net_sum") is not None]
@@ -191,7 +200,8 @@ def build_dims(
     # ④ 位置（880008 全A）
     pos_dim, pos_items, probe, pos_asof = _df.position_block(index)
     pos8 = _norm_d8(pos_asof)
-    probe.update(asof=asof, tail_patched=bool(((index or {}).get("meta") or {}).get("tail_patched")), fresh=bool(pos8 and asof8 and pos8 >= asof8))
+    pos_is_t1 = bool(live_overlay and pos8 and prev8 and pos8 == prev8)
+    probe.update(asof=asof, tail_patched=bool(((index or {}).get("meta") or {}).get("tail_patched")), fresh=bool(pos8 and asof8 and (pos8 >= asof8 or pos_is_t1)))
     if pos_items and pos_items[0]["used"]:
         if not probe["fresh"]:
             probe["reason"] = why = f"位置序列最新 {pos_asof or '缺'}，缺至 {asof or '缺'}（不拿旧点位冒充今日）"
@@ -199,11 +209,15 @@ def build_dims(
                 it.update(used=False, stale=True, why=why)
             pos_dim = _dim("position", "位置", pos_items, note=why)
         else:
-            pos_dim["note"] = " · ".join(b for b in (pos_dim["note"], f"数据日 {pos_asof}（情绪库 {asof}）" if pos8 > asof8 else "", "行情补尾" if probe["tail_patched"] else "") if b)
+            if pos_is_t1:
+                for it in pos_items:
+                    it["t_minus_1"] = True
+            pos_dim["note"] = " · ".join(b for b in (pos_dim["note"], f"T-1 收盘（{pos_asof}）" if pos_is_t1 else (f"数据日 {pos_asof}（情绪库 {asof}）" if pos8 > asof8 else ""), "行情补尾" if probe["tail_patched"] else "") if b)
     dims.append(pos_dim)
 
     return {
-        "ok": True, "asof": asof, "emotion_source": row_source, "margin_asof": mg_date,
+        "ok": True, "asof": asof, "baseline_asof": prev_asof if live_overlay else asof, "is_live_overlay": bool(live_overlay),
+        "emotion_source": row_source, "margin_asof": mg_date,
         "sentiment_rows": n, "sentiment_window": window, "target_window": TW, "position_asof": pos_asof,
         "flow_series": [{"date": str(r.get("date")), "net_yi": _f(r.get("main_net_yi")), "zc_pct": _f(r.get("zc_pct"))} for r in fs_rows[-60:]],
         "dims": dims, "missing": [{"dim": d["key"], "dim_label": d["label"], "key": m["key"], "label": m["label"], "why": m["why"]} for d in dims for m in d["missing"]],

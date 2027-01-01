@@ -1,6 +1,6 @@
 /** K线 v2 纯数学指标计算库（纯 ESM，零 DOM，零裸色值，Node 可直接单测）。 */
-import { d8Of, num } from './theme.js?v=0.9.79';
-import { amtLimitPct } from './store.js?v=0.9.79';
+import { d8Of, num } from './theme.js?v=0.9.80';
+import { amtLimitPct } from './store.js?v=0.9.80';
 
 const EPS = 1e-4, U_SEG = [[30, 0.18], [90, 0.27], [90, 0.28], [30, 0.27]];
 const ok = (x) => typeof x === 'number' && Number.isFinite(x), numOr0 = (x) => num(x) ?? 0, mkArr = (n, v = null) => new Array(n).fill(v);
@@ -146,22 +146,45 @@ export function calcRSI(bars, periods) {
   });
 }
 export function calcBrick(bars) {
-  const arr = Array.isArray(bars) ? bars : [], L = arr.length, values = mkArr(L); let v2 = null, v4 = null, v5 = null;
+  const arr = Array.isArray(bars) ? bars : [], L = arr.length, values = mkArr(L), tsi = mkArr(L), tsiDelta = mkArr(L), dcbp = mkArr(L, false), revStates = mkArr(L);
+  let v2 = null, v4 = null, v5 = null, en1 = null, en2 = null, ed1 = null, ed2 = null;
   for (let i = 0; i < L; i += 1) {
     let hi = -Infinity, lo = Infinity; for (let x = Math.max(0, i - 3); x <= i; x += 1) { if (arr[x].high > hi) hi = arr[x].high; if (arr[x].low < lo) lo = arr[x].low; }
     const span = hi - lo;
     v2 = smaWeight(span === 0 ? 0 : ((hi - arr[i].close) / span) * 100 - 90, v2, 4, 1); v4 = smaWeight(span === 0 ? 0 : ((arr[i].close - lo) / span) * 100, v4, 6, 1); v5 = smaWeight(v4, v5, 6, 1);
     const b = v5 - v2; values[i] = Math.max(0, (b > 4 ? b : 0) - 4);
+    const c = num(arr[i]?.close), pc = i > 0 ? num(arr[i - 1]?.close) : null;
+    if (c != null && pc != null) {
+      const df = c - pc, adf = Math.abs(df);
+      en1 = en1 === null ? df : emaStep(df, en1, 6); en2 = en2 === null ? en1 : emaStep(en1, en2, 6);
+      ed1 = ed1 === null ? adf : emaStep(adf, ed1, 6); ed2 = ed2 === null ? ed1 : emaStep(ed1, ed2, 6);
+      tsi[i] = ed2 > 1e-12 ? (100 * en2) / ed2 : 0;
+      if (tsi[i - 1] != null) tsiDelta[i] = tsi[i] - tsi[i - 1];
+    }
   }
   const candles = values.map((v, i) => { const pv = values[i - 1] ?? v; return { time: arr[i].time, open: pv, high: Math.max(pv, v), low: Math.min(pv, v), close: v }; });
   const rising = values.map((v, i) => (i > 0 && values[i - 1] < v ? 1 : 0)), reversals = [], streaks = []; let run = 1, dir = null;
   for (let i = 1; i < L; i += 1) {
-    if (i >= 2 && rising[i - 1] === 0 && rising[i] === 1 && (values[i - 2] - values[i - 1]) > 0 && (values[i] - values[i - 1]) > ((values[i - 2] - values[i - 1]) * 2) / 3) reversals.push({ idx: i, time: arr[i].time, label: 'B' });
+    const m = tsi[i], m1 = tsi[i - 1];
+    if (i >= 7 && m != null && m1 != null && m > m1 && m1 < 0) {
+      let minPrev = m1, full6 = true;
+      for (let k = i - 6; k < i; k += 1) { if (tsi[k] == null) { full6 = false; break; } if (tsi[k] < minPrev) minPrev = tsi[k]; }
+      if (full6 && m1 <= minPrev + 1e-12) dcbp[i] = true;
+    }
+    const firstRed = i >= 2 && rising[i - 1] === 0 && rising[i] === 1;
+    const isRev = firstRed && (values[i - 2] - values[i - 1]) > 0 && (values[i] - values[i - 1]) > ((values[i - 2] - values[i - 1]) * 2) / 3;
+    if (firstRed) {
+      const dm = tsiDelta[i], weak = dm != null && dm <= 0, resonant = !weak && dcbp[i];
+      if (isRev || resonant) {
+        const state = resonant ? 'resonant' : (weak ? 'weak' : 'normal'), label = resonant ? 'B+' : (weak ? 'b' : 'B');
+        revStates[i] = state; reversals.push({ idx: i, time: arr[i].time, label, state, weak, resonant, tsi: m, tsiDelta: dm });
+      } else if (weak) revStates[i] = 'weak';
+    }
     const step = values[i] > values[i - 1] ? 1 : (values[i] < values[i - 1] ? -1 : 0);
     if (step === 0) { run = 1; dir = null; continue; }
     run = step === dir ? run + 1 : 1; dir = step; if (run % 4 === 0) streaks.push({ idx: i, time: arr[i].time, count: run, dir, label: String(run) });
   }
-  return { values, candles, reversals, streaks };
+  return { values, candles, reversals, streaks, tsi, tsiDelta, dcbp, revStates };
 }
 export function calcAmvPct(bars, opts) {
   const arr = Array.isArray(bars) ? bars : [], o = opts || {}, win = Math.max(20, Number(o.window) || 250), minS = Math.max(1, Number(o.minSamples) || 20), smoothN = o.smooth === undefined ? 3 : Math.max(1, Number(o.smooth) || 1);
@@ -280,4 +303,4 @@ export function calcVirtualVolume(bars, opts) {
   if (!(prog > 0.02) || prog >= 0.999) return null;
   const amt = num(last.amount); return { idx: bars.length - 1, progress: prog, estimatedAmount: amt != null ? amt / prog : null, source };
 }
-export { calcDailyChips } from './chips_calc.js?v=0.9.79';
+export { calcDailyChips } from './chips_calc.js?v=0.9.80';

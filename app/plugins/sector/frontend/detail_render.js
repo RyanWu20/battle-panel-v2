@@ -43,7 +43,7 @@ export function ensureScore(api) {
     SCORE.secOk = !!(sm?.available && sm.map); SCORE.secMap = SCORE.secOk ? sm.map : {};
     if (!j || j.__err || !j.available || !j.map) {
       const err = j?.__err;
-      return Object.assign(SCORE, { state: 'none', map: {}, reason: err ? (err.status === 404 ? '未装载 score 插件（/api/p/score/map 404）' : `打分读取失败：${err.message || err}`) : (j?.reason || '打分数据不可用') });
+      return Object.assign(SCORE, { state: 'none', map: {}, reason: err ? (err.status === 404 ? '打分数据暂不可用' : `打分读取失败：${err.message || err}`) : (j?.reason || '打分数据不可用') });
     }
     return Object.assign(SCORE, { state: 'ok', map: j.map, asof: j.asof || null, stale: !!j.stale });
   }));

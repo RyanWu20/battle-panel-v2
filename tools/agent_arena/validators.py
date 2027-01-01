@@ -12,14 +12,8 @@ from tools.agent_arena.panel_client import normalize_ts_code
 from tools.agent_arena.storage import now_str
 
 VALID_WAKE_RULE_TYPES: tuple[str, ...] = (
-    "price_above",
-    "price_below",
-    "auction_price_above",
-    "auction_price_below",
-    "pct_change",
-    "volume_spike",
-    "sector_move",
-    "schedule_time",
+    "price_above", "price_below", "auction_price_above", "auction_price_below",
+    "pct_change", "volume_spike", "sector_move", "schedule_time",
 )
 
 _F10_CLAIM_RE = re.compile(
@@ -111,113 +105,54 @@ def validate_rejected_candidates(
 
 
 def validate_place_order(
-    *,
-    ts_code: str,
-    side: str,
-    thesis: str,
-    stop_loss_1r: float | None = None,
-    horizon: str,
-    qty: int | None = None,
-    position_pct: float | None = None,
-    order_type: str | None = None,
-    price: float | None = None,
-    rejected_candidates: list[dict[str, Any]] | None = None,
-    require_rejected_candidates: bool = False,
-    max_slippage_pct: float | None = None,
-    allow_stale_limit: bool = False,
-    quote: dict[str, Any] | None = None,
+    *, ts_code: str, side: str, thesis: str, stop_loss_1r: float | None = None, horizon: str,
+    qty: int | None = None, position_pct: float | None = None, order_type: str | None = None,
+    price: float | None = None, rejected_candidates: list[dict[str, Any]] | None = None,
+    require_rejected_candidates: bool = False, max_slippage_pct: float | None = None,
+    allow_stale_limit: bool = False, quote: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """白盒下单硬校验：必填字段 + 整手股数 + 止损方向 + 可选淘汰股 + 行情新鲜度守门 + 滑点保护。"""
     ts = normalize_ts_code(ts_code)
     if not ts:
-        raise ArenaValidationError(
-            f"非法证券代码: {ts_code!r}",
-            error_code="invalid_ts_code",
-            details={"fix_hint": "请传 6 位 A 股代码或带后缀代码，如 '600519.SH'、'000001.SZ'、'300750.SZ'。"},
-        )
+        raise ArenaValidationError(f"非法证券代码: {ts_code!r}", error_code="invalid_ts_code", details={"fix_hint": "请传 6 位 A 股代码或带后缀代码，如 '600519.SH'、'000001.SZ'、'300750.SZ'。"})
     side_u = str(side or "").strip().upper()
     if side_u not in ("BUY", "SELL"):
-        raise ArenaValidationError(
-            f"非法方向 side: {side!r}（仅允许 BUY / SELL）",
-            error_code="invalid_side",
-            details={"fix_hint": "买入请传 side='BUY'，卖出请传 side='SELL'。"},
-        )
+        raise ArenaValidationError(f"非法方向 side: {side!r}（仅允许 BUY / SELL）", error_code="invalid_side", details={"fix_hint": "买入请传 side='BUY'，卖出请传 side='SELL'。"})
     raw_ot = str(order_type or "").strip().lower()
     has_pos_price = False
     if price is not None:
-        try:
-            px_num = float(price)
+        try: px_num = float(price)
         except (TypeError, ValueError):
-            raise ArenaValidationError(
-                f"非法委托价 price={price!r}：必须为大于 0 的数字",
-                error_code="INVALID_PRICE",
-                details={"fix_hint": "限价单请传入大于 0 的 price；市价单请省略 price 或传 order_type='market'。"},
-            ) from None
+            raise ArenaValidationError(f"非法委托价 price={price!r}：必须为大于 0 的数字", error_code="INVALID_PRICE", details={"fix_hint": "限价单请传入大于 0 的 price；市价单请省略 price 或传 order_type='market'。"}) from None
         if px_num <= 0:
-            raise ArenaValidationError(
-                f"INVALID_PRICE: 限价单必须指定正委托价（收到 price={price!r}）",
-                error_code="INVALID_PRICE",
-                details={"fix_hint": "委托价 price 必须大于 0；若想按现价即时撮合请去掉 price 并传 order_type='market'（或省略 order_type）。"},
-            )
+            raise ArenaValidationError(f"INVALID_PRICE: 限价单必须指定正委托价（收到 price={price!r}）", error_code="INVALID_PRICE", details={"fix_hint": "委托价 price 必须大于 0；若想按现价即时撮合请去掉 price 并传 order_type='market'（或省略 order_type）。"})
         has_pos_price = True
     otype = raw_ot or ("limit" if has_pos_price else "market")
     if otype not in ("limit", "market"):
-        raise ArenaValidationError(
-            f"非法委托方式 order_type: {order_type!r}（仅允许 limit / market）",
-            details={"fix_hint": "限价单传 order_type='limit' 并配 price，市价单传 order_type='market'（或省略 order_type 自动按是否带正 price 推断）。"},
-        )
+        raise ArenaValidationError(f"非法委托方式 order_type: {order_type!r}（仅允许 limit / market）", details={"fix_hint": "限价单传 order_type='limit' 并配 price，市价单传 order_type='market'（或省略 order_type 自动按是否带正 price 推断）。"})
     if position_pct is not None:
         pct_v = float(position_pct)
         if pct_v <= 0.0 or pct_v > 1.0:
-            raise ArenaValidationError(
-                f"position_pct={position_pct!r} 越界：必须传入 (0, 1] 小数比例（如 20% 仓位请传 0.2，勿传百分比 20）",
-                error_code="invalid_position_pct",
-                details={"fix_hint": f"请将 position_pct 改为 0~1 小数，例如 {round(min(1.0, max(0.05, pct_v / 100.0)), 2) if pct_v > 1 else 0.2}。"},
-            )
+            raise ArenaValidationError(f"position_pct={position_pct!r} 越界：必须传入 (0, 1] 小数比例（如 20% 仓位请传 0.2，勿传百分比 20）", error_code="invalid_position_pct", details={"fix_hint": f"请将 position_pct 改为 0~1 小数，例如 {round(min(1.0, max(0.05, pct_v / 100.0)), 2) if pct_v > 1 else 0.2}。"})
     if (qty is None or int(qty) <= 0) and (position_pct is None or float(position_pct) <= 0):
-        raise ArenaValidationError(
-            "qty 与 position_pct 必须至少提供一个正值",
-            error_code="invalid_qty",
-            details={"fix_hint": "按固定股数买请传 qty=100（100的整数倍），按比例买请传 position_pct=0.2。"},
-        )
+        raise ArenaValidationError("qty 与 position_pct 必须至少提供一个正值", error_code="invalid_qty", details={"fix_hint": "按固定股数买请传 qty=100（100的整数倍），按比例买请传 position_pct=0.2。"})
     if side_u == "BUY" and qty is not None and (int(qty) <= 0 or int(qty) % 100 != 0):
         near_lot = max(100, (int(qty) // 100) * 100)
-        raise ArenaValidationError(
-            f"A股买入股数 qty={qty} 非法：买单必须是 100 股（1 手）的正整数倍",
-            error_code="odd_lot_buy_rejected",
-            details={"fix_hint": f"请将买入 qty 调整为 100 的正整数倍，例如 qty={near_lot}。"},
-        )
+        raise ArenaValidationError(f"A股买入股数 qty={qty} 非法：买单必须是 100 股（1 手）的正整数倍", error_code="odd_lot_buy_rejected", details={"fix_hint": f"请将买入 qty 调整为 100 的正整数倍，例如 qty={near_lot}。"})
     thesis_s = str(thesis or "").strip()
     if len(thesis_s) < 8:
-        raise ArenaValidationError(
-            "白盒铁律：thesis（交易逻辑）不能为空且至少 8 字",
-            error_code="missing_thesis",
-            details={"fix_hint": "请用至少 8 个字简明记录本次买卖的真实依据（回测信号、量价承接或离场理由均可）。"},
-        )
+        raise ArenaValidationError("白盒铁律：thesis（交易逻辑）不能为空且至少 8 字", error_code="missing_thesis", details={"fix_hint": "请用至少 8 个字简明记录本次买卖的真实依据（回测信号、量价承接或离场理由均可）。"})
     horizon_s = str(horizon or "").strip()
     if not horizon_s:
-        raise ArenaValidationError(
-            "白盒铁律：horizon（预期持仓周期）不能为空",
-            error_code="missing_horizon",
-            details={"fix_hint": "请传入预期周期，如 '1-3d'、'5d'、'2w' 或卖出时传 'exit'。"},
-        )
+        raise ArenaValidationError("白盒铁律：horizon（预期持仓周期）不能为空", error_code="missing_horizon", details={"fix_hint": "请传入预期周期，如 '1-3d'、'5d'、'2w' 或卖出时传 'exit'。"})
     sl_val: float | None = None
     if side_u == "BUY":
         if stop_loss_1r is None or float(stop_loss_1r) <= 0:
-            raise ArenaValidationError(
-                "白盒铁律：stop_loss_1r（事前 1R 止损价）必须为正数",
-                error_code="missing_stop_loss_1r",
-                details={"fix_hint": "买入请传严格低于买入价的事前 1R 逻辑失效位（会在 K 线同图画出止损虚线）。"},
-            )
+            raise ArenaValidationError("白盒铁律：stop_loss_1r（事前 1R 止损价）必须为正数", error_code="missing_stop_loss_1r", details={"fix_hint": "买入请传严格低于买入价的事前 1R 逻辑失效位（会在 K 线同图画出止损虚线）。"})
         sl_val = round(float(stop_loss_1r), 4)
     elif stop_loss_1r is not None and float(stop_loss_1r) > 0:
         sl_val = round(float(stop_loss_1r), 4)
-
-    norm_rej = validate_rejected_candidates(
-        rejected_candidates,
-        target_ts_code=ts,
-        required=(side_u == "BUY" and bool(require_rejected_candidates)),
-    )
+    norm_rej = validate_rejected_candidates(rejected_candidates, target_ts_code=ts, required=(side_u == "BUY" and bool(require_rejected_candidates)))
 
     q = quote if isinstance(quote, dict) else {}
     last_px = float(q["last"]) if q.get("last") not in (None, "") and float(q["last"]) > 0 else None
@@ -349,7 +284,7 @@ def check_evidence_fingerprint(
         for c_item in codes:
             code_secs.setdefault(c_item, set()).update(secs)
             all_secs.update(secs)
-            if c_item == ts and tool in ("get_stock_brief", "compare_stocks", "get_backtest_bars", "wake_inline_push", "replay_inline_pulse"):
+            if c_item == ts and tool in ("get_stock_brief", "compare_stocks", "get_backtest_bars", "wake_inline_push", "replay_inline_pulse", "wait_until_market_time"):
                 inspected_code = True
         if tool == "get_news_brief":
             global_news = True

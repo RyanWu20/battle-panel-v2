@@ -22,7 +22,7 @@ def test_concept_and_sector_zero_theme_guard_violations() -> None:
 
 def test_sector_container_query_isolated_to_sec_stage_and_rem_scale() -> None:
     fe_dir = SECTOR_DIR / "frontend"
-    for fname in ("legacy.css.js", "mainline_v3.js", "mainline_view.js", "sector_v2_css.js", "ranking_css.js"):
+    for fname in ("legacy.css.js", "mainline_v3.js", "mainline_view.js", "sector_v2_css.js", "ranking_css.js", "sector_v3_cells.js"):
         src = (fe_dir / fname).read_text(encoding="utf-8")
         assert len(src.splitlines()) <= 600, f"{fname} 超过 600 行上限"
         assert not re.search(r"font-size\s*:\s*[0-9.]+px", src, re.I), f"{fname} 残留 px 字号"

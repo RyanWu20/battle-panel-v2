@@ -133,6 +133,7 @@ export function createCompute(opts) {
     return k === 'rank' ? ((r.rank == null || r.rankPrev == null) ? null : r.rankPrev - r.rank)
       : k === 'weight' ? r.weight : k === 'amv_pct' ? (flowMap[r.code]?.amv_pct ?? divMap[r.code]?.amv_pct)
       : k === 'real_pct' ? divMap[r.code]?.real_pct : k === 'main' ? (flowMap[r.code]?.main ?? null)
+      : k === 's_dual' ? (flowMap[r.code]?.v3?.s_dual ?? null) : k === 'ex_top1' ? (flowMap[r.code]?.v3?.ex_top1_yi ?? null)
       : k === 'score' ? (r.score ?? null) : r.d;
   }
 

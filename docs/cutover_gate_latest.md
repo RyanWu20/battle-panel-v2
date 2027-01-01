@@ -1,8 +1,8 @@
 # M4 切流门禁最新结果
 
-- 时间：2026-12-27 18:36:54
+- 时间：2026-12-31 00:05:38
 - 结论：**PASS**
-- 耗时：125.2s
+- 耗时：131.1s
 - 端点：http://127.0.0.1:8810
 
 | 项 | 结果 | 证据 |
@@ -12,18 +12,18 @@
 | 8810 路由与顶层结构基线 | PASS | exit=0 tchlist/*
   declared_retired /api/watchlist/reorder — 第三阶段清理：迁入 /api/p/watchlist/*
   declared_retired /api/watchlist/state — 第三阶段清理：迁入 /api/p/watchlist/*
-PASS  routes=309/180 methods=323/185 shapes_ok=77+2 skipped=9 retired_skipped=32 fails=0 extras=25 declared_new=170 declared_retired=41 (35 |
+PASS  routes=321/180 methods=337/185 shapes_ok=77+2 skipped=9 retired_skipped=32 fails=0 extras=25 declared_new=182 declared_retired=41 (47 |
 | AMV 快照 文件↔端点 | PASS | exit=0 amv_live: equal=True
 amv_regime_latest: equal=True
 position_cap_latest: equal=True |
 | 退役路由清理 & 只读防线 | PASS | legacy=无; kill=404 sign=404 (期望 404/405); sector/rank=405 (期望 405) |
-| 插件无写代码 | PASS | clean (480 files) |
-| kline 边界声明 | PASS | HTTP 200 intraday=False last=20261225 |
+| 插件无写代码 | PASS | clean (529 files) |
+| kline 边界声明 | PASS | HTTP 200 intraday=False last=20261230 |
 | pytest 全套 | PASS | exit=0  failed, 2 skipped
-[shard 5] OK           70.14s / 36 files / 501 passed, 0 failed, 1 skipped
-[shard 6] OK           60.50s / 37 files / 419 passed, 0 failed, 1 skipped
-[shard 7] OK           103.10s / 36 files / 376 passed, 0 failed, 0 skipped
-3339 passed, 7 skipped in 120.30s (8 shards, 290 |
+[shard 5] OK           70.21s / 38 files / 333 passed, 0 failed, 0 skipped
+[shard 6] OK           85.57s / 38 files / 368 passed, 0 failed, 1 skipped
+[shard 7] OK           111.14s / 39 files / 402 passed, 0 failed, 0 skipped
+3446 passed, 7 skipped in 124.96s (8 shards, 307 |
 
 ## 说明
 

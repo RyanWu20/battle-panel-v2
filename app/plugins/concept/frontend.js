@@ -6,6 +6,7 @@ import {
 } from './frontend/helpers.js';
 import { masterListHtml, tabsHtml, toolbarHtml } from './frontend/list.js';
 import { detailPaneHtml, resolveSelectedSlug, syncConceptKlineLists } from './frontend/detail.js';
+import { createWeeklyController } from './frontend/weekly.js';
 
 function fitToStage(wrap, stage) {
   if (!wrap || !stage) return;
@@ -19,11 +20,11 @@ const SHELL_HTML = '<header class="cp-hero pv-card card">'
   + '<div class="cp-hero-r"><div class="cp-layout-seg" role="group" aria-label="布局模式" data-k="layoutSeg"><button type="button" class="cp-seg-btn active" data-cplayout="split" aria-pressed="true">分栏</button><button type="button" class="cp-seg-btn" data-cplayout="grid" aria-pressed="false">网格</button></div>'
   + '<span class="cp-upd" data-k="upd">总表更新 <b>—</b></span>'
   + '<div class="cp-search"><input type="search" data-k="input" placeholder="检索题材 / 产业链 / 标的 / 板块…" aria-label="检索题材图谱、产业链或标的" autocomplete="off" /><button type="button" class="cp-search-clr" data-cpact="clear-q" title="清空搜索" hidden>×</button></div>'
+  + '<div class="cp-wk-wrap" data-k="wkWrap"><button type="button" class="cp-btn cp-wk-btn is-on" data-cpact="toggle-weekly" data-k="wkBtn" aria-expanded="false" title="设置每周固定时间自动追踪或选专家新开独立会话立即运行"><i class="cp-wk-dot"></i><span data-k="wkLabel">每周五 20:30</span></button><div class="cp-wk-pop pv-card card" data-k="wkPop" hidden></div></div>'
   + '<button type="button" class="cp-btn is-primary" data-cpact="open-ai-master" title="免 API Key 一键更新概念追踪总表或复制契约提示词">✨ 更新概念追踪</button>'
   + '<button type="button" class="cp-btn" data-cpact="reload">刷新</button></div></header>'
   + '<div class="cp-err" data-k="status" hidden></div><div class="cp-toolbar pv-card card" data-k="toolbar"></div>'
-  + '<div class="cp-body" data-k="body"><div class="cp-split" data-k="split"><div class="cp-master" data-k="master" role="listbox" aria-label="题材图谱列表"></div><section class="cp-detail pv-card card" data-k="detail" aria-live="polite"></section></div></div>'
-  + '<div class="cp-src">定位：题材图谱 · 产业链追踪（聚焦核心题材催化演进、上游→中游→下游产业链映射与多股并列看盘；区分于「板块 → 概念」层的同花顺 390 概念资金异动榜）。数据源：/api/concept.json（总表索引与 ?slug= 跟踪笔记，只读），点成分股直达 K 线多股并列，点板块直达板块详情。</div>';
+  + '<div class="cp-body" data-k="body"><div class="cp-split" data-k="split"><div class="cp-master" data-k="master" role="listbox" aria-label="题材图谱列表"></div><section class="cp-detail pv-card card" data-k="detail" aria-live="polite"></section></div></div>';
 
 export default {
   cards: [{
@@ -33,7 +34,7 @@ export default {
       const api = ctx.api, initArgs = (ctx && ctx.card && ctx.card.args) || {};
       const hasInitArgs = !!(initArgs && typeof initArgs === 'object' && Object.keys(initArgs).length);
       const S = {
-        alive: true, loading: false, view: 'active', layout: 'split', filter: 'all', q: '', jumpNote: '',
+        alive: true, loading: false, view: 'active', layout: 'split', filter: 'all', pitFilter: 'mainchain', q: '', jumpNote: '',
         data: null, selectedKey: '', pendingArgs: hasInitArgs ? { ...initArgs } : null,
         detailCache: new Map(), detailSeq: 0, detailPool: [], html: Object.create(null), el: {}, ro: null,
       };
@@ -42,7 +43,7 @@ export default {
       const wrap = Object.assign(document.createElement('div'), { className: 'cp-wb', innerHTML: SHELL_HTML });
       root.append(wrap);
       const el = { wrap, clearQ: wrap.querySelector('[data-cpact="clear-q"]'), reload: wrap.querySelector('[data-cpact="reload"]') };
-      for (const k of ['tabs', 'layoutSeg', 'upd', 'input', 'status', 'toolbar', 'body', 'split', 'master', 'detail']) el[k] = wrap.querySelector(`[data-k="${k}"]`);
+      for (const k of ['tabs', 'layoutSeg', 'upd', 'input', 'status', 'toolbar', 'body', 'split', 'master', 'detail', 'wkWrap', 'wkBtn', 'wkLabel', 'wkPop']) el[k] = wrap.querySelector(`[data-k="${k}"]`);
       S.el = el;
 
       const stage = root.parentElement;
@@ -68,9 +69,12 @@ export default {
         if (!force && cached && (cached.status === 'ok' || cached.status === 'loading')) return;
         const seq = ++S.detailSeq; S.detailCache.set(slug, { status: 'loading' }); renderDetailOnly();
         try {
-          const d = await api.get('/api/concept.json?slug=' + encodeURIComponent(slug));
+          const simObj = typeof window !== 'undefined' ? window.__v2SimShell : null;
+          const simDate = (simObj && typeof simObj.isReplay === 'function' && simObj.isReplay()) ? String(simObj.state?.()?.date || '') : '';
+          const d = await api.get('/api/concept.json?slug=' + encodeURIComponent(slug) + (simDate ? '&asof=' + encodeURIComponent(simDate) : ''));
           if (!S.alive) return;
-          S.detailCache.set(slug, (!d || d.ok === false) ? { status: 'error', httpStatus: 0, error: (d && d.error) || '未知错误' } : { status: 'ok', html: d.html || '' });
+          const pitTiers = (d && d.pit_tiers && (d.pit_tiers.available || d.pit_tiers.fail_closed)) ? d.pit_tiers : null;
+          S.detailCache.set(slug, (!d || d.ok === false) ? { status: 'error', httpStatus: 0, error: (d && d.error) || '未知错误' } : { status: 'ok', html: d.html || '', pitTiers });
         } catch (e) {
           if (!S.alive) return;
           S.detailCache.set(slug, { status: 'error', httpStatus: (e && e.status) || 0, error: errText(e) });
@@ -174,8 +178,18 @@ export default {
         if (key !== S.selectedKey || wasGrid) { S.selectedKey = key; syncMasterSelection(); el.detail.scrollTop = 0; renderDetailOnly(); }
         if (wasGrid && cardEl && typeof cardEl.scrollIntoView === 'function') { try { cardEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch { /* ignore */ } }
       };
+      S.wk = createWeeklyController({
+        api, el, isAlive: () => S.alive,
+        onCompleted: () => { if (S.alive && !S.loading) load({ resetDetail: true }); },
+      });
       const actions = {
-        reload: () => load({ resetDetail: true }),
+        reload: () => { S.wk.syncOnMount(); return load({ resetDetail: true }); },
+        'toggle-weekly': () => S.wk.toggle(),
+        'close-weekly': () => S.wk.close(),
+        'wk-day': (actEl) => S.wk.pickDay(actEl.getAttribute('data-wk-day')),
+        'wk-toggle-enable': () => S.wk.toggleEnable(),
+        'wk-save': () => S.wk.saveSchedule(),
+        'wk-run-now': () => S.wk.runNow(),
         'clear-q': () => { S.q = ''; S.jumpNote = ''; el.input.value = ''; render(); el.input.focus(); },
         'clear-filter': () => { S.q = ''; S.filter = 'all'; S.jumpNote = ''; el.input.value = ''; render(); },
         'retry-detail': (actEl) => { const slug = actEl.getAttribute('data-slug'); if (slug) ensureDetailLoaded(slug, { force: true }); },
@@ -218,8 +232,23 @@ export default {
         }
         const fchip = t.closest('[data-cpfilter]');
         if (fchip) { const next = fchip.getAttribute('data-cpfilter') || 'all'; if (next !== S.filter) { S.filter = next; el.master.scrollTop = 0; render(); } return; }
+        const pitCap = t.closest('[data-cppit]');
+        if (pitCap) {
+          const nextPit = pitCap.getAttribute('data-cppit') || 'mainchain';
+          S.pitFilter = (S.pitFilter === nextPit && nextPit !== 'mainchain') ? 'mainchain' : nextPit;
+          renderDetailOnly();
+          return;
+        }
         const cardEl = t.closest('.cp-mcard[data-cpselect]');
         if (cardEl) selectByKey(cardEl.getAttribute('data-cpselect'), cardEl);
+      });
+      wrap.addEventListener('contextmenu', (ev) => {
+        const pitCap = ev.target && ev.target.closest ? ev.target.closest('[data-cppit]') : null;
+        if (!pitCap) return;
+        ev.preventDefault();
+        const k = pitCap.getAttribute('data-cppit') || 'mainchain';
+        S.pitFilter = (S.pitFilter === k) ? (k === 'mainchain' ? 'all' : 'mainchain') : k;
+        renderDetailOnly();
       });
       el.master.addEventListener('keydown', (ev) => {
         if ((ev.key !== 'Enter' && ev.key !== ' ') || !ev.target || !ev.target.closest || ev.target.closest('[data-open-kline],[data-open-amv]')) return;
@@ -227,20 +256,34 @@ export default {
         if (cardEl) { ev.preventDefault(); selectByKey(cardEl.getAttribute('data-cpselect'), cardEl); }
       });
       el.input.addEventListener('input', () => { S.q = String(el.input.value || ''); el.master.scrollTop = 0; render(); });
-      S.onConceptUpdated = () => { if (S.alive && !S.loading) load({ resetDetail: true }); };
-      if (typeof document !== 'undefined') document.addEventListener('panel:concept-updated', S.onConceptUpdated);
+      if (el.wkPop) el.wkPop.addEventListener('change', (ev) => S.wk.onInputChange(ev.target));
+      S.onDocDown = (ev) => { if (S.wk?.state.open && el.wkWrap && !el.wkWrap.contains(ev.target)) S.wk.close(); };
+      S.onDocKey = (ev) => { if (ev.key === 'Escape' && S.wk?.state.open) S.wk.close(); };
+      S.onConceptUpdated = () => { if (S.alive && !S.loading) { S.wk.syncOnMount(); load({ resetDetail: true }); } };
+      if (typeof document !== 'undefined') {
+        document.addEventListener('panel:concept-updated', S.onConceptUpdated);
+        document.addEventListener('mousedown', S.onDocDown);
+        document.addEventListener('keydown', S.onDocKey);
+      }
       await load();
+      await S.wk.syncOnMount();
     },
     async unmount() {
       const S = this._cp;
       if (!S) return;
       S.alive = false;
-      if (S.onConceptUpdated && typeof document !== 'undefined') document.removeEventListener('panel:concept-updated', S.onConceptUpdated);
+      if (S.wk) S.wk.destroy();
+      if (typeof document !== 'undefined') {
+        if (S.onConceptUpdated) document.removeEventListener('panel:concept-updated', S.onConceptUpdated);
+        if (S.onDocDown) document.removeEventListener('mousedown', S.onDocDown);
+        if (S.onDocKey) document.removeEventListener('keydown', S.onDocKey);
+      }
       if (S.ro) { try { S.ro.disconnect(); } catch { /* ignore */ } S.ro = null; }
       if (S.detailCache) S.detailCache.clear();
       S.html = Object.create(null);
       this._cp = null;
     },
     async refresh() { const S = this._cp; if (S && S.alive && !S.loading) await S.load({ resetDetail: true }); },
+    async onSimClockChange() { const S = this._cp; if (S && S.alive) await S.load({ resetDetail: true }); },
   }],
 };

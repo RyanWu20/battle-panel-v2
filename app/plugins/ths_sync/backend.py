@@ -61,7 +61,8 @@ def _stock_name_lookup(ctx: Any) -> Dict[str, str]:
     with contextlib.suppress(Exception):
         raw = ctx.json_read("stock_names")
         if isinstance(raw, dict):
-            return {str(k).upper(): str(v) for k, v in raw.items() if v}
+            merged = {**(raw.get("etfs") if isinstance(raw.get("etfs"), dict) else {}), **(raw.get("names") if isinstance(raw.get("names"), dict) else raw)}
+            return {str(k).upper(): str(v).strip() for k, v in merged.items() if isinstance(v, str) and v.strip()}
     return {}
 
 
@@ -110,6 +111,10 @@ def _apply_panel_diff(
         cu = code.upper()
         if cu in by_code:
             it = by_code[cu]
+            c6 = cu.split(".")[0]
+            if (nm := names.get(cu) or names.get(c6)) and str(it.get("name") or "").strip().upper() in ("", c6, cu):
+                it["name"] = nm
+                changed = True
             cur_gs = _wl_item_groups(it)
             if gid not in cur_gs:
                 _wl_sync_item_groups(it, [*cur_gs, gid])
@@ -229,109 +234,118 @@ def build_sync(ctx: Any, body: Any) -> Dict[str, Any]:
     targets: List[tuple[str, str, str]] = []  # (gid, mode, remote_name)
     latest_mmdd_name = ""
     cleanup_keep_count = 0
-    with ctx.panel_lock("watchlist"):
-        doc = ctx.panel_json("watchlist")
-        groups, gmap, items = _panel_groups_and_items(doc)
+    doc_snap = ctx.panel_json("watchlist")
+    groups, gmap, items = _panel_groups_and_items(doc_snap)
 
-        if only_gid:
-            ginfo = gmap.get(only_gid)
-            if not ginfo or str(ginfo.get("kind") or "") == "sector":
-                raise HTTPException(status_code=400, detail="请先选择一个个股分组")
-            gcfg = st["groups"].get(only_gid) or {}
-            gname_only = str(ginfo.get("name") or only_gid)
-            if _engine.is_mmdd_name(gname_only) and not override_dir:
-                mode = "push_only"
-            else:
-                mode = "pull_only" if (only_gid == _HOLDINGS_GID or override_dir == "pull") else ("push_only" if override_dir == "push" else str(gcfg.get("mode") or "two_way"))
-            rname = str(gcfg.get("remote_name") or gname_only)
-            targets.append((only_gid, mode, rname))
+    if only_gid:
+        ginfo = gmap.get(only_gid)
+        if not ginfo or str(ginfo.get("kind") or "") == "sector":
+            raise HTTPException(status_code=400, detail="请先选择一个个股分组")
+        gcfg = st["groups"].get(only_gid) or {}
+        gname_only = str(ginfo.get("name") or only_gid)
+        if _engine.is_mmdd_name(gname_only) and not override_dir:
+            mode = "push_only"
         else:
-            seen_gids: set[str] = set()
-            for gid, gcfg in st["groups"].items():
-                if not gcfg.get("enabled") or gid == _HOLDINGS_GID or gid not in gmap:
-                    continue
-                gname_cur = str(gmap[gid].get("name") or gid)
-                if _engine.is_mmdd_name(gname_cur):
-                    continue
-                rname = str(gcfg.get("remote_name") or gname_cur)
-                mode = "push_only" if override_dir == "push" else ("pull_only" if override_dir == "pull" else str(gcfg.get("mode") or "two_way"))
-                targets.append((gid, mode, rname))
-                seen_gids.add(gid)
-            ds = st.get("daily_selection") or {}
-            if ds.get("enabled") and override_dir != "pull":
-                latest_mm = _engine.select_latest_mmdd(groups)
-                if latest_mm is not None:
-                    mm_gid = str(latest_mm["id"])
-                    mm_name = str(latest_mm.get("name") or "")
-                    if mm_gid not in seen_gids and _codes_in_group(items, mm_gid, gmap):
-                        targets.append((mm_gid, "push_only", mm_name))
-                        latest_mmdd_name = mm_name
-                        cleanup_keep_count = int(ds.get("keep_count") or 0)
-            hp = st.get("holdings_pull") or {}
-            if hp.get("enabled") and _HOLDINGS_GID in gmap and override_dir != "push":
-                targets.append((_HOLDINGS_GID, "pull_only", str(hp.get("remote_name") or "持仓")))
-
-        if not targets:
-            return {"ok": True, "synced": 0, "panel_changed": False, "details": [], "tip": "尚未勾选需要同步的分组，请在设置中勾选后再同步"}
-
-        panel_dirty = False
-        remote_updates: List[Dict[str, Any]] = []
-        details: List[Dict[str, Any]] = []
-        new_bases: Dict[str, List[str]] = {}
-
-        for gid, mode, rname in targets:
-            panel_codes = _codes_in_group(items, gid, gmap)
-            rg = remote_map.get(rname)
-            remote_codes = list(rg.get("codes") or []) if rg is not None else None
-            base_codes = st["bases"].get(gid)
-            rec = _engine.reconcile_group(base_codes, panel_codes, remote_codes, mode=mode, force_delete=force_delete)
-
-            if rec.needs_confirm:
-                st["pending_confirm"][gid] = {
-                    "gid": gid, "group_name": str(gmap[gid].get("name") or gid), "remote_name": rname,
-                    "mode": mode, "removals": rec.pending_removals,
-                    "removal_names": [names.get(c, c.split(".")[0]) for c in rec.pending_removals],
-                    "reason": rec.reason, "at": datetime.now().strftime("%H:%M:%S"),
-                }
-                details.append({"gid": gid, "name": str(gmap[gid].get("name") or gid), "status": "needs_confirm", "pending_removals": rec.pending_removals, "reason": rec.reason})
+            mode = "pull_only" if (only_gid == _HOLDINGS_GID or override_dir == "pull") else ("push_only" if override_dir == "push" else str(gcfg.get("mode") or "two_way"))
+        rname = str(gcfg.get("remote_name") or gname_only)
+        targets.append((only_gid, mode, rname))
+    else:
+        seen_gids: set[str] = set()
+        for gid, gcfg in st["groups"].items():
+            if not gcfg.get("enabled") or gid == _HOLDINGS_GID or gid not in gmap:
                 continue
+            gname_cur = str(gmap[gid].get("name") or gid)
+            if _engine.is_mmdd_name(gname_cur):
+                continue
+            rname = str(gcfg.get("remote_name") or gname_cur)
+            mode = "push_only" if override_dir == "push" else ("pull_only" if override_dir == "pull" else str(gcfg.get("mode") or "two_way"))
+            targets.append((gid, mode, rname))
+            seen_gids.add(gid)
+        ds = st.get("daily_selection") or {}
+        if ds.get("enabled") and override_dir != "pull":
+            latest_mm = _engine.select_latest_mmdd(groups)
+            if latest_mm is not None:
+                mm_gid = str(latest_mm["id"])
+                mm_name = str(latest_mm.get("name") or "")
+                if mm_gid not in seen_gids and _codes_in_group(items, mm_gid, gmap):
+                    targets.append((mm_gid, "push_only", mm_name))
+                    latest_mmdd_name = mm_name
+                    cleanup_keep_count = int(ds.get("keep_count") or 0)
+        hp = st.get("holdings_pull") or {}
+        if hp.get("enabled") and _HOLDINGS_GID in gmap and override_dir != "push":
+            targets.append((_HOLDINGS_GID, "pull_only", str(hp.get("remote_name") or "持仓")))
 
-            st["pending_confirm"].pop(gid, None)
-            if rec.panel_changed:
-                if _apply_panel_diff(doc, gid, gmap, rec.panel_add, rec.panel_remove, names):
-                    panel_dirty = True
-                    items = [x for x in (doc.get("items") or []) if isinstance(x, dict)]
-            if rec.remote_changed:
-                remote_updates.append({"gid": gid, "name": rname, "codes": rec.final_codes})
-            new_bases[gid] = rec.final_codes
-            if rec.panel_add or rec.panel_remove or rec.remote_add or rec.remote_remove:
-                _store.append_history(st, {
-                    "group": str(gmap[gid].get("name") or gid), "mode": mode,
-                    "p_add": len(rec.panel_add), "p_del": len(rec.panel_remove),
-                    "r_add": len(rec.remote_add), "r_del": len(rec.remote_remove),
-                })
-            details.append({
-                "gid": gid, "name": str(gmap[gid].get("name") or gid), "remote_name": rname, "status": "ok",
-                "panel_add": rec.panel_add, "panel_remove": rec.panel_remove,
-                "remote_add": rec.remote_add, "remote_remove": rec.remote_remove, "reason": rec.reason,
+    if not targets:
+        return {"ok": True, "synced": 0, "panel_changed": False, "details": [], "tip": "尚未勾选需要同步的分组，请在设置中勾选后再同步"}
+
+    panel_dirty = False
+    panel_diffs: List[tuple[str, List[str], List[str]]] = []
+    remote_updates: List[Dict[str, Any]] = []
+    details: List[Dict[str, Any]] = []
+    new_bases: Dict[str, List[str]] = {}
+
+    for gid, mode, rname in targets:
+        panel_codes = _codes_in_group(items, gid, gmap)
+        rg = remote_map.get(rname)
+        remote_codes = list(rg.get("codes") or []) if rg is not None else None
+        base_codes = st["bases"].get(gid)
+        rec = _engine.reconcile_group(base_codes, panel_codes, remote_codes, mode=mode, force_delete=force_delete)
+
+        if rec.needs_confirm:
+            st["pending_confirm"][gid] = {
+                "gid": gid, "group_name": str(gmap[gid].get("name") or gid), "remote_name": rname,
+                "mode": mode, "removals": rec.pending_removals,
+                "removal_names": [names.get(c, c.split(".")[0]) for c in rec.pending_removals],
+                "reason": rec.reason, "at": datetime.now().strftime("%H:%M:%S"),
+            }
+            details.append({"gid": gid, "name": str(gmap[gid].get("name") or gid), "status": "needs_confirm", "pending_removals": rec.pending_removals, "reason": rec.reason})
+            continue
+
+        st["pending_confirm"].pop(gid, None)
+        if rec.panel_changed:
+            panel_diffs.append((gid, list(rec.panel_add), list(rec.panel_remove)))
+        if rec.remote_changed:
+            remote_updates.append({"gid": gid, "name": rname, "codes": rec.final_codes})
+        new_bases[gid] = rec.final_codes
+        if rec.panel_add or rec.panel_remove or rec.remote_add or rec.remote_remove:
+            _store.append_history(st, {
+                "group": str(gmap[gid].get("name") or gid), "mode": mode,
+                "p_add": len(rec.panel_add), "p_del": len(rec.panel_remove),
+                "r_add": len(rec.remote_add), "r_del": len(rec.remote_remove),
             })
+        details.append({
+            "gid": gid, "name": str(gmap[gid].get("name") or gid), "remote_name": rname, "status": "ok",
+            "panel_add": rec.panel_add, "panel_remove": rec.panel_remove,
+            "remote_add": rec.remote_add, "remote_remove": rec.remote_remove, "reason": rec.reason,
+        })
 
-        if remote_updates:
-            _run_ths(ctx, "apply_remote", payload={"updates": [{"name": u["name"], "codes": u["codes"]} for u in remote_updates]}, timeout_s=30.0)
-        deleted_mmdd: List[str] = []
-        if latest_mmdd_name and cleanup_keep_count > 0:
-            remote_custom_names = [str(g.get("name") or "") for g in (remote_res.get("groups") or []) if isinstance(g, dict) and not g.get("is_dynamic")]
-            expired = _engine.find_expired_mmdd(remote_custom_names, latest_mmdd_name, cleanup_keep_count)
-            if expired:
-                del_res = _run_ths(ctx, "delete_mmdd", payload={"names": expired}, timeout_s=25.0)
-                deleted_mmdd = list(del_res.get("deleted") or [])
-                if deleted_mmdd:
-                    _store.append_history(st, {"group": f"清理过期选股({','.join(deleted_mmdd)})", "mode": "cleanup", "p_add": 0, "p_del": 0, "r_add": 0, "r_del": len(deleted_mmdd)})
-        if panel_dirty:
-            ctx.panel_write("watchlist", doc)
-            if callable(inv := get_hook("watchlist.invalidate")):
-                with contextlib.suppress(Exception):
-                    inv()
+    if remote_updates:
+        _run_ths(ctx, "apply_remote", payload={"updates": [{"name": u["name"], "codes": u["codes"]} for u in remote_updates]}, timeout_s=30.0)
+    deleted_mmdd: List[str] = []
+    if latest_mmdd_name and cleanup_keep_count > 0:
+        remote_custom_names = [str(g.get("name") or "") for g in (remote_res.get("groups") or []) if isinstance(g, dict) and not g.get("is_dynamic")]
+        expired = _engine.find_expired_mmdd(remote_custom_names, latest_mmdd_name, cleanup_keep_count)
+        if expired:
+            del_res = _run_ths(ctx, "delete_mmdd", payload={"names": expired}, timeout_s=25.0)
+            deleted_mmdd = list(del_res.get("deleted") or [])
+            if deleted_mmdd:
+                _store.append_history(st, {"group": f"清理过期选股({','.join(deleted_mmdd)})", "mode": "cleanup", "p_add": 0, "p_del": 0, "r_add": 0, "r_del": len(deleted_mmdd)})
+
+    if panel_diffs:
+        with ctx.panel_lock("watchlist"):
+            live_doc = ctx.panel_json("watchlist")
+            if not isinstance(live_doc, dict):
+                live_doc = {"groups": groups, "items": items}
+            _, live_gmap, _ = _panel_groups_and_items(live_doc)
+            eff_gmap = live_gmap or gmap
+            for gid_d, p_add, p_rem in panel_diffs:
+                if _apply_panel_diff(live_doc, gid_d, eff_gmap, p_add, p_rem, names):
+                    panel_dirty = True
+            if panel_dirty:
+                ctx.panel_write("watchlist", live_doc)
+                if callable(inv := get_hook("watchlist.invalidate")):
+                    with contextlib.suppress(Exception):
+                        inv()
 
     for gid, codes in new_bases.items():
         st["bases"][gid] = codes

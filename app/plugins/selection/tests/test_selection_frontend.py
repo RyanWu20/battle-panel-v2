@@ -348,7 +348,7 @@ def test_zg_clean_top30_and_gap4_controls() -> None:
     backend_src = (PLUGIN_DIR / "backend.py").read_text(encoding="utf-8")
     assert "zgClean: Optional[bool] = None" in backend_src and "'zgClean'" in prefs_src
     assert 'data-toggle="zgclean"' in toolbar_src and "精选Top30" in toolbar_src and 'data-toggle="pconly"' in toolbar_src
-    assert "export function zgTags(" in cells_src and "export function gapWarnBadge(" in cells_src and "zgTags(r)" in src
+    assert "export function zgTags(" in cells_src and "超4%弃" not in cells_src and "zgTags(r)" in src
 
 def test_v5_strategy_score_and_zgclean_guard() -> None:
     src = _src()

@@ -12,7 +12,7 @@ from app.plugins.quotes_tdx import client as _cli
 _today_str = lambda: ((n - timedelta(days=1)) if (n := datetime.now()).hour < 8 else n).strftime("%Y%m%d")  # noqa: E731
 
 logger = logging.getLogger("panel_v2.plugin.quotes_tdx.f10")
-F10_HTTP_TIMEOUT, F10_PROBE_TTL, F10_PROBE_TIMEOUT, F10_PROBE_PREFER_MS, F10_B1_TTL = 2.5, 900.0, 2.0, 200.0, 300.0
+F10_HTTP_TIMEOUT, F10_PROBE_TTL, F10_PROBE_TIMEOUT, F10_PROBE_PREFER_MS, F10_B1_TTL, F10_B1_INTRADAY_TTL = 2.5, 900.0, 2.0, 200.0, 300.0, 15.0
 F10_ENDPOINTS = [
     ("http://49.232.135.168:7615/TQLEX", "static.tdx.com.cn", "static.tdx IPv4 直连"),
     ("http://static.tdx.com.cn:7615/TQLEX", "static.tdx.com.cn", "static.tdx 域名（兜底）"),
@@ -21,6 +21,7 @@ _F10_LOCK = threading.RLock()
 _F10_CLIENT: dict[str, Any] = {"cli": None}
 _F10_HOSTS = ("static.tdx.com.cn", "hot.icfqs.com")
 _F10_ENDPOINT: dict[str, Any] = {}
+_B1_FLOW_AT: dict[str, tuple[str, str]] = {}
 THS_INDEX_MCP_URL, THS_INDEX_MCP_HOST, THS_HTTP_TIMEOUT = "https://fuyao.aicubes.cn/mcp/a-share-index", "fuyao.aicubes.cn", 20.0
 THS_CFG_FILE = WS / "legacy_tools" / "hithink_config.json"
 
@@ -132,10 +133,21 @@ def f10_call(fn_name: str, *args: Any, **kwargs: Any) -> Any:
 
 _f10_call = f10_call
 
-def f10_b1_flow(glb: str) -> dict[str, Any]:
+def _flow_clock(now_dt: datetime | None = None) -> tuple[str, str, float]:
+    now = now_dt or datetime.now()
+    d8 = ((now - timedelta(days=1)) if now.hour < 8 else now).strftime("%Y%m%d")
+    hms = now.strftime("%H:%M:%S")
+    ttl = F10_B1_INTRADAY_TTL if ("09:30:00" <= hms <= "15:00:00") else F10_B1_TTL
+    return d8, hms, ttl
+
+
+def f10_b1_flow(glb: str, *, now_dt: datetime | None = None) -> dict[str, Any]:
     if not (key := str(glb or "")):
         return {}
-    if (hit := _cli._B1_FLOW_CACHE.get(key, F10_B1_TTL)) is not None:
+    cur_d8, cur_hms, ttl = _flow_clock(now_dt)
+    meta = _B1_FLOW_AT.get(key)
+    crossed = bool(meta and ((meta[0] != cur_d8) or (meta[1] < "09:25:00" <= cur_hms) or (meta[1] < "09:30:00" <= cur_hms)))
+    if not crossed and (hit := _cli._B1_FLOW_CACHE.get(key, ttl)) is not None:
         return dict(hit)
     if not (recs := list(getattr(_cli.call("money_flow.daily", key), "records", None) or ())):
         return {}
@@ -144,6 +156,7 @@ def f10_b1_flow(glb: str) -> dict[str, Any]:
         out["main_net_5d"] = round(sum(five), 2)
     if out:
         _cli._B1_FLOW_CACHE.put(key, dict(out))
+        _B1_FLOW_AT[key] = (cur_d8, cur_hms)
     return out
 
 def money_flow_daily(code: str) -> list[dict[str, Any]]:
@@ -229,3 +242,4 @@ def reset_f10() -> None:
     with _F10_LOCK:
         _F10_CLIENT["cli"] = _F10_CLIENT["base_url"] = None
         _F10_ENDPOINT.clear()
+        _B1_FLOW_AT.clear()

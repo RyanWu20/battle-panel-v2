@@ -253,7 +253,11 @@ def register(ctx) -> APIRouter:
         promo_rate: float | None = Query(None, ge=0.0, le=1.0), promo_base: int | None = Query(None, ge=0),
         promo_label: str | None = Query(None), panic_median_q: float | None = Query(None, ge=0.0, le=100.0),
         panic_amount_q: float | None = Query(None, ge=0.0, le=100.0), panic_median: float | None = Query(None),
-        panic_amount: float | None = Query(None),
+        panic_amount: float | None = Query(None), live_date: str | None = Query(None), live_phase: str | None = Query(None),
+        live_up: float | None = Query(None, ge=0.0), live_down: float | None = Query(None, ge=0.0),
+        live_zt: float | None = Query(None, ge=0.0), live_dt: float | None = Query(None, ge=0.0),
+        live_zt_ever: float | None = Query(None, ge=0.0), live_height: float | None = Query(None, ge=0.0),
+        live_lb2plus: float | None = Query(None, ge=0.0),
     ) -> dict[str, Any]:
         in_replay, wm8 = _sim_watermark(ctx)
         rows, row_source = [], "sentiment"
@@ -271,6 +275,10 @@ def register(ctx) -> APIRouter:
                 conn.close()
         if not rows:
             return {"ok": False, "reason": "track_pool.db 里既无 emotion v2.0 日线也无 sentiment ts='close' 行", "dims": [], "missing": []}
+        base_d8, ld8 = _norm_d8(rows[-1].get("trade_date")), ("" if in_replay else _norm_d8(live_date))
+        live_ov = bool(ld8 and base_d8 and ld8 > base_d8 and any(v is not None for v in (live_up, live_zt, live_dt, live_height)))
+        if live_ov:
+            rows = [*rows, {"trade_date": ld8, "up_cnt": live_up, "down_cnt": live_down, "zt_total": live_zt, "dt_total": live_dt, "zt_ever": live_zt_ever, "height": live_height, "lb2plus": live_lb2plus, "promotion_2b": None if promo_rate is None else round(float(promo_rate) * 100.0, 4), "promotion_base": promo_base}]
         target_asof = _norm_d8(rows[-1].get("trade_date"))
         src = _load_dims_src(ctx, in_replay, wm8, target_asof)
         if in_replay and target_asof and any(_norm_d8(r.get("date")) == target_asof for r in (src["panic_series"].get("rows") or [])):
@@ -281,6 +289,7 @@ def register(ctx) -> APIRouter:
             panic_median_q=panic_median_q, panic_amount_q=panic_amount_q, panic_median=panic_median, panic_amount=panic_amount,
             flow_series=src["flow_series"], index_flow=index_flow, dragon=src["dragon"], row_source=row_source,
             panic_series=src["panic_series"], margin_series=src["margin_series"], dragon_series=src["dragon_series"],
+            live_overlay=live_ov, live_phase=None if in_replay else live_phase,
         )
 
     def _prewarm_replay(wm8: str) -> dict[str, Any]:

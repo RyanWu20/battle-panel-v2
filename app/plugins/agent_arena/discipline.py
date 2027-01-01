@@ -448,7 +448,7 @@ def _build_audit_items_for_universe(
                 "equity_diff": actual_pnl, "ret_diff_pct": round((val_px / entry_px - 1.0) * 100.0, 2) if (val_px and entry_px > 0) else None,
                 "verdict": (
                     f"违背自定契约亏损 {abs(actual_pnl):.2f} 元" if (actual_pnl is not None and actual_pnl < 0)
-                    else (f"⚠ 突破自定契约盈利 +{actual_pnl:.2f} 元（若流派升级请在盘后修订 risk_contract）" if actual_pnl is not None else "突破自定风控契约下单")
+                    else (f"⚠ 突破自定契约盈利 +{actual_pnl:.2f} 元（若流派升级请在盘后修订风控契约）" if actual_pnl is not None else "突破自定风控契约下单")
                 ),
                 "trade_key": f"{uid}:{code}:{lot['entry_ts']}",
             })

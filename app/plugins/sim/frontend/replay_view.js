@@ -150,9 +150,9 @@ export function createReplayView({ container, api, orderModal, onReplayChange })
     const ws = windowsData?.windows || windowsData || {}, ol = ws.online_eltdx || {}, ff = ws.full_fidelity || {}, c65 = ws.campaign_65d || {}, d2y = ws.dojo_2y || {};
     const rng = (w, fb) => (w.start && w.end ? `${fmtDate(w.start)} ~ ${fmtDate(w.end)}` : fb);
     const cards = [
-      [' is-online', '🌐 纯 eltdx 零库可用', ol.available !== false ? 'accent' : 'warn', ol.available !== false ? '在线直连' : '离线模式', `97 日真 1m + ${ol.minutes_history_years || 6} 年历史分时 + 全历史日K`, '无需下载海量本地库，任意 A股/ETF 随时开回放'],
+      [' is-online', '🌐 在线全历史直连', ol.available !== false ? 'accent' : 'warn', ol.available !== false ? '在线直连' : '离线模式', `97 日真 1m + ${ol.minutes_history_years || 6} 年历史分时 + 全历史日K`, '无需下载海量本地库，任意 A股/ETF 随时开回放'],
       ['', '⚡ 本地满血 20 日窗', 'up', '最高保真', rng(ff, '未命中本地快讯'), '含历史快讯 + 《日复盘》 + 本地分钟 + AMV'],
-      ['', '📦 本地 65日 / 2年宽窗', 'warn', '战役 & 道场', rng(c65, rng(d2y, '走纯 eltdx 兜底')), '本地复盘与 AMV 板块环境自动叠加上限'],
+      ['', '📦 本地 65日 / 2年宽窗', 'warn', '战役 & 道场', rng(c65, rng(d2y, '在线全历史兜底')), '本地复盘与 AMV 板块环境自动叠加上限'],
     ];
     return renderCard('🗓 时光机历史数据窗口透明标尺',
       `<div class="sim-win-grid">${cards.map(([cls, t, pc, p, v, d]) => `<div class="sim-win-card${cls}"><div style="display:flex;justify-content:space-between;gap:6px"><b>${t}</b><span class="sim-pill ${pc}">${p}</span></div><div class="sim-mono sim-accent">${v}</div><div class="sim-muted" style="font-size:0.68rem">${d}</div></div>`).join('')}</div><div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px;font-size:0.71rem"><div><span class="sim-pill down">全站 13 模块联动</span> ${ACTIVE_PANELS}</div><div><span class="sim-pill warn">防剧透沉底锁定 (4)</span> ${LOCKED_PANELS}</div></div>`,
@@ -164,7 +164,7 @@ export function createReplayView({ container, api, orderModal, onReplayChange })
     const presets = windowsData?.presets || [];
     const presetsBody = presets.length
       ? `<div class="sim-scen-grid">${presets.map((p, i) => `<article class="sim-scen-card"><div class="sim-scen-top"><span class="sim-scen-title">${esc(p.title || p.name || ('经典战役 #' + (i + 1)))}</span><span class="sim-pill accent sim-mono">${fmtDate(p.start_date)}</span></div><p class="sim-scen-desc">${esc(p.subtitle || p.desc || '真实历史转折窗口多日连续推演')}</p><div class="sim-chips-wrap">${(p.tags || []).slice(0, 3).map((tg) => `<span class="sim-pill">${esc(tg)}</span>`).join('')}</div><div style="display:flex;justify-content:space-between;align-items:center;font-size:0.71rem" class="sim-muted"><span>${p.campaign_days || 5} 交易日 · ${esc(p.tier_label || '高保真')}</span>${btnHtml('primary mini', `data-preset="${i}"${busy ? ' disabled' : ''}`, '🚀 立即穿越')}</div></article>`).join('')}</div>`
-      : '<div class="sim-empty-inline">暂未加载预设战役，可直接在下方自定义任意历史日期穿越（纯 eltdx 零库可用）。</div>';
+      : '<div class="sim-empty-inline">暂未加载预设战役，可直接在下方自定义任意历史日期穿越（支持全历史任意交易日回放）。</div>';
     const customBody = `<div class="sim-quick-bar"><label class="sim-muted">起始日 <input class="sim-inp sim-mono" type="date" data-rf="startDate" value="${esc(customForm.startDate)}" /></label><label class="sim-muted">战役天数 <input class="sim-inp sim-mono" type="number" min="1" max="15" data-rf="days" value="${esc(customForm.days)}" style="width:66px" /></label><label class="sim-muted">初始资金 <input class="sim-inp sim-mono" type="number" step="50000" min="10000" data-rf="initialCash" value="${esc(customForm.initialCash)}" style="width:108px" /></label><input class="sim-inp" data-rf="name" value="${esc(customForm.name)}" placeholder="战役代号（选填）" style="flex:1;min-width:130px" />${btnHtml('primary', `data-act="start-custom"${busy ? ' disabled' : ''}`, busy ? '⏳ 预加载中…' : '🚀 开启全盘时空穿越')}</div>`;
 
     container.innerHTML = (preloadingText ? `<div class="sim-loading" role="status" aria-live="polite"><i class="sim-spin"></i><span>${esc(preloadingText)}</span></div>` : '')

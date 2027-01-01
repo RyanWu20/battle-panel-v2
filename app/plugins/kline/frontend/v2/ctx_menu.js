@@ -1,9 +1,9 @@
 /** K线 v2 悬停自动展开级联右键菜单（3 分组高频交易动线 + 辅助线标签菜单）。 */
-import { COLORS as LAB_COLORS, SHAPES as LAB_SHAPES, SHAPE_LABEL } from '../labels.js?v=0.9.79';
-import { isIntradayPeriod } from './store.js?v=0.9.79';
-import { formatDeltaPct } from './overlay_lines.js?v=0.9.79';
-import { isHelperLineLocked, readAuxLock } from './helper_line_drag.js?v=0.9.79';
-import { esc } from './theme.js?v=0.9.79';
+import { COLORS as LAB_COLORS, SHAPES as LAB_SHAPES, SHAPE_LABEL } from '../labels.js?v=0.9.80';
+import { isIntradayPeriod } from './store.js?v=0.9.80';
+import { formatDeltaPct } from './overlay_lines.js?v=0.9.80';
+import { isHelperLineLocked, readAuxLock } from './helper_line_drag.js?v=0.9.80';
+import { esc } from './theme.js?v=0.9.80';
 
 const CTX_ID = 'klv2-ctxmenu', HOVER_OPEN_MS = 88, HOVER_CLOSE_MS = 110, SEP = { sep: true };
 export const COND_TYPES = Object.freeze([
@@ -54,10 +54,12 @@ export function buildContextMenuTree(ctx) {
   const curGroup = (s.code && ctx.watchGroupOf?.[s.code]) || '', rawGset = s.code && ctx.watchGroupsOf?.[s.code];
   const curSet = rawGset ? new Set(rawGset) : new Set(inWatch && curGroup ? [curGroup] : []);
   const labels = Array.isArray(ctx.labels) ? ctx.labels : [], labelsOn = ctx.labelsOn !== false;
-  const menuGroups = (Array.isArray(ctx.watchGroups) ? ctx.watchGroups : []).filter((g) => g && !/^\d{4}$/.test(String(g.name || '').trim()));
+  const isMmddNm = (v) => /^(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/.test(String(v || '').trim());
+  const fmtMmdd = (v) => { const t = String(v || '').trim(); return isMmddNm(t) ? `${t.slice(0, 2)}-${t.slice(2)}` : t; };
+  const menuGroups = (Array.isArray(ctx.watchGroups) ? ctx.watchGroups : []).filter((g) => g && !isMmddNm(g.name));
   const customIds = new Set(menuGroups.filter((g) => g.id !== 'stock_holdings' && g.id !== 'stock_default').map((g) => g.id));
   const inWatchlist = curSet.has('stock_default') || [...curSet].some((gid) => customIds.has(gid));
-  const mmddGid = String(ctx.mmddGroup || ''), mmddName = String(ctx.mmddName || ''), inMmdd = !!(mmddGid && curSet.has(mmddGid));
+  const mmddGid = String(ctx.mmddGroup || ''), mmddName = String(ctx.mmddName || ''), mmddDisp = fmtMmdd(mmddName), inMmdd = !!(mmddGid && curSet.has(mmddGid));
   const tradeChildren = [
     { act: 'buy', label: `以此价买入 ${pText}`, hint: deltaTxt || '限价', cls: 'is-up', disabled: !pv },
     { act: 'sell', label: `以此价卖出 ${pText}`, hint: deltaTxt || '限价', cls: 'is-down', disabled: !pv },
@@ -70,14 +72,14 @@ export function buildContextMenuTree(ctx) {
     ...(intra ? [] : [SEP, { id: 'alert_line', label: '白黄线预警', children: [['white', '跌破白线'], ['yellow', '跌破黄线']].map(([line, label]) => ({ act: 'alert_add', label, hint: '动态', data: { type: 'LINE_BELOW', line } })) }, { id: 'alert_ma', label: '移动均线预警', children: [['ma5', 'MA5'], ['ma10', 'MA10'], ['ma20', 'MA20'], ['ma60', 'MA60']].map(([ma, lb]) => ({ act: 'alert_add', label: `跌破 ${lb}`, hint: '动态', data: { type: 'MA_BELOW', ma } })) }]),
     SEP, { id: 'alert_list', label: `本票预警 (${alerts.length}条)`, children: alerts.length ? alerts.map((a) => ({ act: 'alert_del', label: a.kind === 'line' ? `跌破${a.tag || a.line}（动态）` : `${a.op === '>' ? '突破 ' : '跌破 '}${fmtP(a.price) || '—'}`, hint: a.enabled ? '删除' : '已停', cls: 'is-danger', data: { dp: a.dp_id }, keepOpen: true })) : [{ act: 'noop', label: '暂无预警', disabled: true }] },
   ];
-  const watchChildren = [...(menuGroups.length ? menuGroups.map((g) => { const on = g.id === 'stock_default' ? inWatchlist : curSet.has(g.id); return { act: 'watch_grp', label: g.name, star: on, data: { gid: g.id, gname: g.name, on: on ? '1' : '0' } }; }) : [{ act: 'noop', label: ctx.watchGroups ? '无自选分组' : '分组加载中…', disabled: true }]), SEP, { act: 'watch_newgrp', label: '新建分组…', hint: '＋' }];
+  const watchChildren = [...(menuGroups.length ? menuGroups.map((g) => { const on = curSet.has(g.id); return { act: 'watch_grp', label: g.name, star: on, keepOpen: true, data: { gid: g.id, gname: g.name, on: on ? '1' : '0' } }; }) : [{ act: 'noop', label: ctx.watchGroups ? '无自选分组' : '分组加载中…', disabled: true }]), SEP, { act: 'watch_newgrp', label: '新建分组…', hint: '＋' }];
   const labelChildren = [{ act: 'lab_new', label: '新建标签…', hint: '＋' }, { act: 'lab_show', label: '显示本票标签', checked: labelsOn, keepOpen: true }, SEP, { act: 'lab_clear', label: '清空本票标签', hint: labels.length ? `${labels.length}条` : '', disabled: !labels.length, cls: 'is-danger' }];
   const auxChildren = [...[['cost', '持仓成本线'], ['order', '委托挂单线'], ['tpsl', '止盈止损线'], ['alerts', '价格预警线'], ['bs', '历史买卖标记']].map(([k, label]) => ({ act: 'aux_toggle', label, checked: aux[k], data: { aux: k }, keepOpen: true })), SEP, { act: 'aux_pure', label: aux.pure ? '✨ 恢复交易辅助线' : '✨ 极简纯 K 线模式', hint: aux.pure ? '已隐藏' : '一键全隐', cls: aux.pure ? 'is-pure-on' : '', keepOpen: true }];
   return {
     header: { name: policy.blindMask ? (ctx.headerName || '盲测标的') : (s.name || s.code || '—'), priceText: pText, deltaText: deltaTxt, deltaUp: pv && lastPx ? Number(pv) >= lastPx : null },
     items: [
       { group: '交易与预警' }, { id: 'trade', label: pv ? `以此价买卖 (${pText})` : '以此价买卖', children: tradeChildren }, { id: 'alert', label: pv ? `设价格预警 (${pText})` : '设价格预警', hint: alerts.length ? `${alerts.length}条` : '', children: alertChildren },
-      SEP, { group: '自选与标签' }, ...(hideWatch ? [] : [{ id: 'watch', label: (inWatchlist || curSet.has('stock_holdings')) ? '加入自选 ★' : '加入自选', children: watchChildren }, { act: 'watch_sel', label: (inMmdd ? '已入选股' : '加入选股') + (mmddName ? ` (${mmddName})` : ''), star: inMmdd, data: { on: inMmdd ? '1' : '0', gid: mmddGid, gname: mmddName } }]),
+      SEP, { group: '自选与标签' }, ...(hideWatch ? [] : [{ id: 'watch', label: (inWatchlist || curSet.has('stock_holdings')) ? '加入自选 ★' : '加入自选', children: watchChildren }, { act: 'watch_sel', label: (inMmdd ? '已入选股' : '加入选股') + (mmddDisp ? ` (${mmddDisp})` : ''), star: inMmdd, keepOpen: true, data: { on: inMmdd ? '1' : '0', gid: mmddGid, gname: mmddName } }]),
       { id: 'label', label: '本票标签', hint: labels.length ? `${labels.length}条` : '', children: labelChildren },
       SEP, { group: '交易与辅助线' }, { id: 'aux', label: '交易与辅助线', hint: aux.pure ? '极简' : '', children: auxChildren },
     ],

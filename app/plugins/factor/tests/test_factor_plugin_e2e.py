@@ -193,7 +193,7 @@ def test_router_eval_fpack_sim_replay_truncation_and_pet_human_gate(tmp_path: Pa
 
     cat = client.get("/api/p/factor/catalog").json()
     assert cat["ok"] is True
-    assert len(cat["factors"]) == 32
+    assert len(cat["factors"]) == 34
     assert len(cat["pets"]) == 8
     avail_ids = {f["factor_id"] for f in cat["factors"] if f["available"]}
     assert {"dl_quadrant_score", "vol_atr_norm_14", "sec_0amv_vel5", "fund_roe_ttm"}.issubset(avail_ids)

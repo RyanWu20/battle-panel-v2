@@ -397,13 +397,16 @@ def build_campaign_detail(
     if mdd is None:
         mdd = calc_mdd
 
+    status_raw = str(rec.get("status") or "FINISHED").upper()
+    self_blind = bool(rec.get("blind_mode") if "blind_mode" in rec else (rm.get("blind_mode") or ((st.get("meta") or {}).get("blind_mode") if isinstance(st.get("meta"), dict) else False)))
+    sealed_self = bool(self_blind and (status_raw == "ACTIVE" or _RDATA._CAMP.is_cohort_still_active(store, aid, rec)))
     fifo = _RDATA.analyze_campaign_fifo(execs, decs, camp_evs)
-    blind_spec = rec.get("blind_spec") if (rec.get("blind_mode") and isinstance(rec.get("blind_spec"), dict)) else None
+    blind_spec = None if sealed_self else (rec.get("blind_spec") if (rec.get("blind_mode") and isinstance(rec.get("blind_spec"), dict)) else None)
     timeline, trades, counters = _RDATA.build_timeline_and_trades(
         fifo=fifo, decs=decs, camp_evs=camp_evs, eq_pts=eq_pts, blind_spec=blind_spec, stock_names=names,
     )
     a2c = (blind_spec.get("alias_to_code") or {}) if isinstance(blind_spec, dict) else {}
-    if a2c:
+    if a2c and not sealed_self:
         for row in timeline:
             rc = str(row.get("ts_code") or "").upper()
             if rc in a2c:
@@ -441,7 +444,7 @@ def build_campaign_detail(
     first_dr_self = _RDATA.d8(drs_self[0].get("trade_date")) if (drs_self and isinstance(drs_self[0], dict)) else ""
     start_d8 = _RDATA.d8(rec.get("start_date") or bs_self.get("start_date") or rm.get("start_date") or first_dr_self or (eq_pts[0]["date"] if eq_pts else ""))
     end_d8 = _RDATA.d8(fs.get("end_date") or st.get("trade_date") or rec.get("trade_date") or (eq_pts[-1]["date"] if eq_pts else start_d8))
-    kline_by_code = _RDATA.load_campaign_kline_bars(ctx, ordered_codes, start_d8, end_d8)
+    kline_by_code = {} if sealed_self else _RDATA.load_campaign_kline_bars(ctx, ordered_codes, start_d8, end_d8)
     for c in ordered_codes:
         cbars = kline_by_code.get(c) or []
         if not cbars:
@@ -468,7 +471,6 @@ def build_campaign_detail(
         for c in ordered_codes
     ]
 
-    status_raw = str(rec.get("status") or "FINISHED").upper()
     cid = str(rec.get("cohort_id") or "").strip().lower()
     is_squad = cid.startswith("coh_") or int(rec.get("peer_count") or 0) >= 2 or bool(rec.get("is_squad"))
     xp_awarded = int(fs["xp_awarded"]) if fs.get("xp_awarded") is not None else (
@@ -515,7 +517,6 @@ def build_campaign_detail(
         level = "partial" if level == "full" else level
         notice = f"{notice} 事件日志超出扫描上限，仅统计已扫描部分。".strip()
 
-    self_blind = bool(rec.get("blind_mode") if "blind_mode" in rec else (rm.get("blind_mode") or ((st.get("meta") or {}).get("blind_mode") if isinstance(st.get("meta"), dict) else False)))
     summary_obj = {
         "replay_uid": uid, "name": str(rec.get("name") or st.get("name") or "历史全景战役"),
         "blind_mode": self_blind, "status": status_raw,
@@ -548,7 +549,7 @@ def build_campaign_detail(
         include_peers=bool(include_siblings),
     )
 
-    return {
+    out_payload = {
         "ok": True, "agent_id": aid, "agent_name": str(seat.get("name") or aid), "replay_uid": uid,
         "summary": summary_obj, "siblings": siblings,
         "pet_growth": {
@@ -565,6 +566,9 @@ def build_campaign_detail(
             "event_count": len(camp_evs), "timeline_count": len(timeline), "events_truncated": events_truncated,
         },
     }
+    if self_blind and (sealed_self or any(str(s.get("status") or "").upper() == "ACTIVE" for s in siblings)):
+        return _RDATA.mask_active_blind_detail(out_payload, rec, names)
+    return out_payload
 
 
 def register_campaign_detail_routes(router: APIRouter, ctx: Any, store: Any, *, sim_base_dir: Path | None = None) -> None:

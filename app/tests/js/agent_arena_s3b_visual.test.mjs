@@ -18,15 +18,15 @@ import {
   matchArenaMarksToIntraday,
   paintIntradayArenaMarks,
   resolvePetCanvasColor,
-} from '../../plugins/kline/frontend/v2/arena_marks.js?v=0.9.79';
+} from '../../plugins/kline/frontend/v2/arena_marks.js?v=0.9.80';
 import {
   computeIntradayLayout,
   normalizeIntradayPayload,
   paintIntradayCanvas,
-} from '../../plugins/kline/frontend/v2/chart_intraday.js?v=0.9.79';
-import { defaultSlots } from '../../plugins/kline/frontend/v2/data_cache.js?v=0.9.79';
-import { createKlineStore } from '../../plugins/kline/frontend/v2/store.js?v=0.9.79';
-import { createHostAddons } from '../../plugins/kline/frontend/v2/host_addons.js?v=0.9.79';
+} from '../../plugins/kline/frontend/v2/chart_intraday.js?v=0.9.80';
+import { defaultSlots } from '../../plugins/kline/frontend/v2/data_cache.js?v=0.9.80';
+import { createKlineStore } from '../../plugins/kline/frontend/v2/store.js?v=0.9.80';
+import { createHostAddons } from '../../plugins/kline/frontend/v2/host_addons.js?v=0.9.80';
 
 import {
   renderModal,
@@ -75,22 +75,33 @@ test('pixel_avatar renders crisp 16x16 SVG, Canvas blocks, and profile modal wit
   assert.ok(modalHtml.includes('data-aa-profile-form'));
 });
 
-test('arena_marks matches daily & minute bars, stacks same-bar multi-pet marks, and hit-tests flags + 1R stop lines', () => {
+test('arena_marks matches daily & minute bars, collapses same-bar marks to 1 badge (B / B×N / S / S×N / T), and hit-tests flags + 1R stop lines', () => {
   const bars = [
     { time: 1, t8: '20261216', low: 58.0, high: 61.0 },
     { time: 2, t8: '20261217', low: 60.0, high: 64.5 },
+    { time: 3, t8: '20261218', low: 59.5, high: 63.0 },
+    { time: 4, t8: '20261219', low: 60.2, high: 65.0 },
   ];
   const marks = [
-    { agent_id: 'a1', name: '小乔', theme_color: 'amber', side: 'BUY', trade_date: '20261217', time_hm: '09:35', price: 61.2 },
-    { agent_id: 'a2', name: '周瑜', theme_color: 'cyan', side: 'BUY', trade_date: '20261217', time_hm: '10:10', price: 61.8 },
-    { agent_id: 'a3', name: '陆逊', theme_color: 'coral', side: 'SELL', trade_date: '20261217', time_hm: '14:40', price: 64.0 },
+    { agent_id: 'a1', name: '小乔', theme_color: 'amber', side: 'BUY', trade_date: '20261217', time_hm: '09:35', price: 61.2, qty: 100, thesis: '早盘低吸' },
+    { agent_id: 'a2', name: '周瑜', theme_color: 'cyan', side: 'BUY', trade_date: '20261217', time_hm: '10:10', price: 61.8, qty: 200, thesis: '突破加仓' },
+    { agent_id: 'a3', name: '陆逊', theme_color: 'coral', side: 'SELL', trade_date: '20261217', time_hm: '14:40', price: 64.0, qty: 100, thesis: '尾盘兑现' },
+    { agent_id: 'a4', name: '小猫', theme_color: 'amber', side: 'SELL', trade_date: '20261218', time_hm: '10:05', price: 62.5, qty: 300, amount: 18750, thesis: '第一次减仓' },
+    { agent_id: 'a5', theme_color: 'amber', side: 'SELL', trade_date: '20261218', time_hm: '14:50', price: 61.0, qty: 200, thesis: '第二次清仓' },
+    { agent_id: 'a6', name: '单买', theme_color: 'cobalt', side: 'BUY', trade_date: '20261216', time_hm: '09:45', price: 59.0 },
+    { agent_id: 'a7', name: '双买1', theme_color: 'amber', side: 'BUY', trade_date: '20261219', time_hm: '09:40', price: 60.8, qty: 100 },
+    { agent_id: 'a8', name: '双买2', theme_color: 'cyan', side: 'BUY', trade_date: '20261219', time_hm: '10:20', price: 61.5, qty: 100 },
   ];
   const pts = matchArenaMarksToBars(marks, bars);
-  assert.equal(pts.length, 3);
-  assert.equal(pts[0].slot, 0);
-  assert.equal(pts[1].slot, 1, 'second BUY on same bar must stack vertically at slot=1');
-  assert.equal(pts[2].isBuy, false);
-  assert.equal(pts[2].slot, 0);
+  assert.equal(pts.length, 4, 'at most ONE marker per bar: single B, mixed T, S×2, B×2');
+  const d16Buy = pts.find((p) => p.time === 1);
+  const d17Mix = pts.find((p) => p.time === 2);
+  const d18Sell = pts.find((p) => p.time === 3);
+  const d19Buy = pts.find((p) => p.time === 4);
+  assert.ok(d16Buy && d16Buy.count === 1 && d16Buy.label === 'B' && d16Buy.isBuy && !d16Buy.isMixed && d16Buy.marks.length === 1);
+  assert.ok(d17Mix && d17Mix.count === 3 && d17Mix.label === 'T' && d17Mix.isMixed && d17Mix.marks.length === 3);
+  assert.ok(d18Sell && d18Sell.count === 2 && d18Sell.label === 'S×2' && !d18Sell.isBuy && !d18Sell.isMixed && d18Sell.marks.length === 2);
+  assert.ok(d19Buy && d19Buy.count === 2 && d19Buy.label === 'B×2' && d19Buy.isBuy && !d19Buy.isMixed && d19Buy.marks.length === 2);
 
   // Minute bar matching
   const minBars = [
@@ -100,6 +111,7 @@ test('arena_marks matches daily & minute bars, stacks same-bar multi-pet marks, 
   const minPts = matchArenaMarksToBars([marks[1]], minBars);
   assert.equal(minPts.length, 1);
   assert.equal(minPts[0].time, 102);
+  assert.equal(minPts[0].label, 'B');
 
   // Primitive draw & hitTest
   const pal = { warn: 'W_COL', cyan: 'C_COL', up: 'U_COL', card: 'CARD', card2: 'CARD2', bg: 'BG', fgStrong: 'FG', mfOrange: 'ORG', accent: 'ACC' };
@@ -113,14 +125,16 @@ test('arena_marks matches daily & minute bars, stacks same-bar multi-pet marks, 
     stopLines: [{ agent_id: 'a1', name: '小乔', theme_color: 'amber', stop_loss_1r: 58.5, qty: 1000 }],
   });
   prim.attached({
-    chart: { timeScale: () => ({ timeToCoordinate: (t) => (t === 2 ? 200 : 100) }) },
+    chart: { timeScale: () => ({ timeToCoordinate: (t) => t * 100 }) },
     series: { priceToCoordinate: (p) => 300 - (p - 55) * 10 },
     requestUpdate: () => {},
   });
+  const drawnTexts = [];
   const noop = () => {};
   const fakeCtx = {
     save: noop, restore: noop, beginPath: noop, moveTo: noop, lineTo: noop, closePath: noop,
-    stroke: noop, fill: noop, rect: noop, fillRect: noop, fillText: noop, setLineDash: noop,
+    stroke: noop, fill: noop, rect: noop, fillRect: noop, setLineDash: noop,
+    fillText: (txt) => drawnTexts.push(String(txt)),
     measureText: (s) => ({ width: s.length * 6 }), globalAlpha: 1,
   };
   prim.paneViews()[0].renderer().draw({
@@ -128,11 +142,19 @@ test('arena_marks matches daily & minute bars, stacks same-bar multi-pet marks, 
       fn({ context: fakeCtx, bitmapSize: { width: 600, height: 400 }, horizontalPixelRatio: 1, verticalPixelRatio: 1 });
     },
   });
+  assert.ok(drawnTexts.includes('B'), 'must keep single B badge unchanged');
+  assert.ok(drawnTexts.includes('T'), 'must draw single T badge for same-bar B+S');
+  assert.ok(drawnTexts.includes('S×2'), 'must draw merged S×2 badge');
+  assert.ok(drawnTexts.includes('B×2'), 'must draw merged B×2 badge');
   const boxes = prim.getState().screenBoxes;
-  assert.equal(boxes.length, 4, '3 trade flags + 1 stop-loss right pill');
-  const firstBox = boxes.find((b) => b.kind === 'mark' && b.item.agent_id === 'a1');
-  const hit = prim.hitTest((firstBox.x0 + firstBox.x1) / 2, (firstBox.y0 + firstBox.y1) / 2);
+  assert.equal(boxes.length, 5, '4 per-bar trade flags + 1 stop-loss right pill');
+  const mixBox = boxes.find((b) => b.kind === 'mark' && b.item.agent_id === 'a1');
+  assert.equal(mixBox.items.length, 3, 'mixed T screenBox carries all 3 B+S fills');
+  const hit = prim.hitTest((mixBox.x0 + mixBox.x1) / 2, (mixBox.y0 + mixBox.y1) / 2);
   assert.ok(hit && hit.hits.length >= 1);
+  const sellMergedBox = boxes.find((b) => b.kind === 'mark' && b.item.agent_id === 'a4');
+  assert.equal(sellMergedBox.items.length, 2);
+  assert.ok((sellMergedBox.x1 - sellMergedBox.x0) > (boxes.find((b) => b.kind === 'mark' && b.item.agent_id === 'a6').x1 - boxes.find((b) => b.kind === 'mark' && b.item.agent_id === 'a6').x0), 'merged badge must be wider than single badge');
 });
 
 test('pet_view renders S3-C 3-tier onboarding_mode recruit selector and Soul Card onboarding/capability badges', () => {
@@ -437,6 +459,26 @@ test('arena_marks intraday: matches 1D/5D/auction/zoom slots, renders flags + 1R
   // Period change automatically hides lingering tooltip
   store.setPeriod('d');
   assert.equal(tipEl.hidden, true);
+
+  // Merged K-line same-day same-side marker tooltip expands all fills & owners cleanly
+  const kBars = [{ time: 1, t8: '20261218', low: 49.69, high: 52.00 }];
+  const s1 = { agent_id: 'cat_a', name: '小橘猫', theme_color: 'amber', side: 'SELL', trade_date: '20261218', time_hm: '10:05', price: 51.8, qty: 200, amount: 10360, thesis: '第一笔止盈' };
+  const s2 = { agent_id: 'cat_b', theme_color: 'cyan', side: 'SELL', trade_date: '20261218', time_hm: '14:50', price: 50.2, qty: 300, thesis: '第二笔离场' };
+  const primMerged = addon.getArenaPrimitive();
+  primMerged.attached({
+    chart: { timeScale: () => ({ timeToCoordinate: () => 200 }) },
+    series: { priceToCoordinate: (p) => 200 - (p - 50) * 10 },
+    requestUpdate: noop,
+  });
+  primMerged.update({ enabled: true, palette: { warn: 'W', cyan: 'C', card: 'CD', bg: 'BG', fgStrong: 'FG', mfOrange: 'O', accent: 'A' }, points: matchArenaMarksToBars([s1, s2], kBars), stopLines: [] });
+  const noop2 = () => {};
+  const fakeCtx2 = { save: noop2, restore: noop2, beginPath: noop2, moveTo: noop2, lineTo: noop2, closePath: noop2, stroke: noop2, fill: noop2, rect: noop2, fillRect: noop2, fillText: noop2, setLineDash: noop2, measureText: (s) => ({ width: s.length * 6 }), globalAlpha: 1 };
+  primMerged.paneViews()[0].renderer().draw({ useBitmapCoordinateSpace: (fn) => fn({ context: fakeCtx2, bitmapSize: { width: 600, height: 400 }, horizontalPixelRatio: 1, verticalPixelRatio: 1 }) });
+  const mb = primMerged.getState().screenBoxes[0];
+  addon.onCrosshairMove((mb.x0 + mb.x1) / 2, (mb.y0 + mb.y1) / 2);
+  assert.equal(tipEl.hidden, false);
+  assert.ok(tipEl.innerHTML.includes('小橘猫') && tipEl.innerHTML.includes('第一笔止盈') && tipEl.innerHTML.includes('10360.00元'));
+  assert.ok(tipEl.innerHTML.includes('cat_b') && tipEl.innerHTML.includes('第二笔离场') && tipEl.innerHTML.includes('15060.00元'));
 
   // createHostAddons forwards onIntraCrosshair cleanly
   const hostAddons = createHostAddons({ store, chrome, candleChart: null, intradayChart: fakeIntradayChart, skipRemoteAddons: true });

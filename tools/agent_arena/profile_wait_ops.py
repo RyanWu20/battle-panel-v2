@@ -116,8 +116,9 @@ def wait_until_market_time_op(
     max_wait_sec: float = 25.0,
     watch_codes: list[str] | None = None,
     thought: str = "",
+    tracer: Any = None,
 ) -> dict[str, Any]:
-    """快模型盘前/盘中卡点等待定时器（单次安全切片 <=45s 防 MCP 超时，到点即附大盘与观察股最新快照返回）。"""
+    """盘前/盘中卡点等待定时器（单次安全切片 <=45s 防网关断连，到点即返回大盘与观察股开盘承接五维快照并写入 ToolTraceRecorder）。"""
     target_uid, mode, _, camp = _replay_ops.resolve_replay_context(storage, seat, None)
     raw_tm = str(target_time or "09:25").strip()
     parts = raw_tm.split(":")
@@ -172,10 +173,12 @@ def wait_until_market_time_op(
     }
     if not reached:
         out["guidance"] = (
-            f"距离 {norm_target} 还有 {rem1:.0f} 秒（单次切片等待 {waited:.0f}s 以保持 MCP 连接不断线）。"
-            f"你可继续调用 wait_until_market_time(target_time='{norm_target}') 直到 reached=True，或先行收工交由 09:25 哨兵唤醒。"
+            f"距离 {norm_target} 还有 {rem1:.0f} 秒（单次切片等待 {waited:.0f}s 以保持连接不断线）。"
+            f"推荐使用 `arena_client.py wait --target-time {norm_target}` 在本地零上下文静默等待直至 reached=True。"
         )
         return out
+
+    from tools.agent_arena.morning_pack_ops import build_opening_support_card  # noqa: PLC0415
 
     try:
         mkt = panel.get_market_overview()
@@ -185,20 +188,25 @@ def wait_until_market_time_op(
 
     quotes: list[dict[str, Any]] = []
     for raw_c in (watch_codes or [])[:6]:
-        nc = normalize_ts_code(str(raw_c or ""))
-        if not nc:
+        if not (nc := normalize_ts_code(str(raw_c or ""))):
             continue
-        try:
-            br = panel.get_stock_brief(nc, daily_limit=5, include_news=False, style_profile=seat["style_profile"])
-            q = br.get("quote") if isinstance(br.get("quote"), dict) else {}
-            quotes.append({
-                "ts_code": nc, "last": q.get("last"), "change_pct": q.get("change_pct"),
-                "quote_time": q.get("quote_time"), "vol_ratio": (q.get("stats") or {}).get("vol_ratio"),
-            })
-        except ArenaError:
-            continue
+        card = build_opening_support_card(panel, nc, now_dt=now1, style_profile=seat["style_profile"])
+        if card and any(card.get(k) is not None for k in ("last", "open_price", "pre_close", "vwap")):
+            quotes.append(card)
     if quotes:
         out["watch_quotes"] = quotes
+    if tracer is not None and callable(getattr(tracer, "record", None)):
+        tracer.record(seat["agent_id"], seat["session_epoch"], tool="wait_until_market_time", sections=["market"])
+        for q_card in quotes:
+            if not q_card.get("ts_code"):
+                continue
+            q_secs = [
+                *(["quote5"] if any(q_card.get(k) is not None for k in ("last", "open_price", "pre_close")) else []),
+                *(["intraday"] if any(q_card.get(k) is not None for k in ("vwap", "first_1m_amount")) else []),
+                *(["flow"] if q_card.get("main_net_today") is not None else []),
+            ]
+            if q_secs:
+                tracer.record(seat["agent_id"], seat["session_epoch"], tool="wait_until_market_time", ts_codes=[q_card["ts_code"]], sections=q_secs)
     if not already_passed:
-        out["guidance"] = f"已到达 {norm_target}！请结合最新竞价/盘面快照做最后一次短思考并拍板。"
+        out["guidance"] = f"已到达 {norm_target}！上方已附最新大盘与观察股开盘承接五维快照，请直接基于真实承接完成拍板。"
     return out

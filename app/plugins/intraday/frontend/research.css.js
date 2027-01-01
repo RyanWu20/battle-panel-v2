@@ -22,9 +22,13 @@ table.rs-tbl { width:100%; border-collapse:collapse; font-size:0.72rem; }
 .rs-tbl thead th[data-k]:hover, .rs-open:hover { color:var(--fg); }
 .rs-tbl thead th.on { color:var(--accent); }
 .rs-tbl tbody td { padding:5px 8px; border-bottom:1px solid var(--line-soft); text-align:right; font-family:var(--font-mono); font-variant-numeric:tabular-nums; white-space:nowrap; }
-.rs-tbl tbody td.rs-mbar { background-repeat:no-repeat; background-position:right 6px bottom 2px; }
-.rs-tbl tbody td.rs-mbar.up { color:var(--up); background-image:linear-gradient(90deg,color-mix(in srgb,var(--up) 58%,transparent),color-mix(in srgb,var(--up) 58%,transparent)); }
-.rs-tbl tbody td.rs-mbar.down { color:var(--down); background-image:linear-gradient(90deg,color-mix(in srgb,var(--down) 58%,transparent),color-mix(in srgb,var(--down) 58%,transparent)); }
+.rs-tbl tbody td.rs-contrib { color:var(--fg); }
+.rs-tbl tbody td.up { color:var(--up); }
+.rs-tbl tbody td.down { color:var(--down); }
+.rs-tbl tbody td.rs-quiet { color:var(--dim); }
+.rs-tbl tbody td.rs-bar-on { background-repeat:no-repeat; background-position:right center; }
+.rs-tbl tbody td.rs-bar-on.rs-bar-up { background-image:linear-gradient(90deg,color-mix(in srgb,var(--up) 14%,transparent),color-mix(in srgb,var(--up) 14%,transparent)); }
+.rs-tbl tbody td.rs-bar-on.rs-bar-down { background-image:linear-gradient(90deg,color-mix(in srgb,var(--down) 14%,transparent),color-mix(in srgb,var(--down) 14%,transparent)); }
 .rs-tone-pill { display:inline-flex; align-items:center; padding:1px 8px; border-radius:var(--radius-pill); font-size:0.7rem; font-weight:600; font-family:var(--font-mono); font-variant-numeric:tabular-nums; background:var(--card2); border:1px solid var(--line-soft); color:var(--fg); }
 .rs-tone-pill.up { background:var(--up-bg); color:var(--up); border-color:var(--up); }
 .rs-tone-pill.down { background:var(--down-bg); color:var(--down); border-color:var(--down); }

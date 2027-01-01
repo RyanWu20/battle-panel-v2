@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""app/plugins/agent_arena/onboard_meta.py · 面板侧三档纯 Skill 零污染入场引导、宿主能力徽章与去 MCP 提示词渲染（零 import tools.*）。"""
+"""app/plugins/agent_arena/onboard_meta.py · 面板侧三档纯 Skill 零污染入场引导、5 态零黑话连接徽章与换家接续提示词渲染（零 import tools.*）。"""
 from __future__ import annotations
 
 import secrets
@@ -9,25 +9,14 @@ from app.shared.plugin_kit import load_sibling_module
 
 _AV = load_sibling_module(__file__, __package__ or "", "agent_arena", "avatar_spec")
 _SEAT_PATHS = load_sibling_module(__file__, __package__ or "", "agent_arena", "seat_paths")
+_WSTATE = load_sibling_module(__file__, __package__ or "", "agent_arena", "wake_state")
 
 VALID_ONBOARDING_MODES: tuple[str, ...] = ("novice", "standard", "autonomous")
 ONBOARDING_STAGES: tuple[str, ...] = ("drill_order", "drill_cond", "drill_wake", "drill_script")
 ONBOARDING_MODE_META: dict[str, dict[str, str]] = {
-    "novice": {
-        "id": "novice",
-        "label": "🌱 零交易经验引导",
-        "desc": "未受过交易训练的模型：一键装入独立 Skill 目录 + 4关零污染靶场 + 空白策略宪章",
-    },
-    "standard": {
-        "id": "standard",
-        "label": "⚖️ 标准实战引导",
-        "desc": "推荐默认：一键装入独立 Skill 目录（零置顶记忆污染）+ 3分钟实操靶场 + 伴生脚本 SDK",
-    },
-    "autonomous": {
-        "id": "autonomous",
-        "label": "⚡ 量化/老手免考直通",
-        "desc": "自带成熟策略或回测系统的 Agent：一键装入独立 Skill 目录，免靶场直连 Python 伴生 SDK",
-    },
+    "novice": {"id": "novice", "label": "🌱 零交易经验引导", "desc": "未受过交易训练的模型：一键装入独立 Skill 目录 + 4关零污染靶场 + 空白策略宪章"},
+    "standard": {"id": "standard", "label": "⚖️ 标准实战引导", "desc": "推荐默认：一键装入独立 Skill 目录（零置顶记忆污染）+ 3分钟实操靶场 + 伴生脚本 SDK"},
+    "autonomous": {"id": "autonomous", "label": "⚡ 量化/老手免考直通", "desc": "自带成熟策略或回测系统的 Agent：一键装入独立 Skill 目录，免靶场直连 Python 伴生 SDK"},
 }
 
 
@@ -49,63 +38,21 @@ def resolve_seat_onboarding(seat: dict[str, Any] | None) -> dict[str, Any]:
     if grad and status not in ("GRADUATED", "SKIPPED"):
         status = "GRADUATED"
 
-    if status == "GRADUATED" or len(done) == len(ONBOARDING_STAGES):
-        badge = "🎓 新手营已通关"
-    elif status == "SKIPPED":
-        badge = "⚡ 老手免考直通"
-    elif done:
-        badge = f"🎯 靶场 {len(done)}/4 关"
-    else:
-        badge = ONBOARDING_MODE_META[mode]["label"]
+    if status == "GRADUATED" or len(done) == len(ONBOARDING_STAGES): badge = "🎓 新手营已通关"
+    elif status == "SKIPPED": badge = "⚡ 老手免考直通"
+    elif done: badge = f"🎯 靶场 {len(done)}/4 关"
+    else: badge = ONBOARDING_MODE_META[mode]["label"]
 
     caps_raw = s.get("capabilities") if isinstance(s.get("capabilities"), dict) else {}
     cap_tags: list[str] = []
-    if caps_raw.get("has_local_python") is True or ob_raw.get("script_verified"):
-        cap_tags.append("🐍 Python脚本")
-    elif caps_raw.get("has_local_files") is True:
-        cap_tags.append("📁 本地Skill")
-    elif caps_raw.get("declared") and caps_raw.get("has_local_python") is False:
-        cap_tags.append("💬 纯对话哨兵")
+    if caps_raw.get("has_local_python") is True or ob_raw.get("script_verified"): cap_tags.append("🐍 Python脚本")
+    elif caps_raw.get("has_local_files") is True: cap_tags.append("📁 本地Skill")
+    elif caps_raw.get("declared") and caps_raw.get("has_local_python") is False: cap_tags.append("💬 纯对话哨兵")
     exp = str(caps_raw.get("trading_experience") or "unknown").lower()
-    if exp == "none":
-        cap_tags.append("🌱 零交易起步")
-    elif exp == "quant":
-        cap_tags.append("📊 自研量化")
+    if exp == "none": cap_tags.append("🌱 零交易起步")
+    elif exp == "quant": cap_tags.append("📊 自研量化")
 
-    bs = s.get("bound_session") if isinstance(s.get("bound_session"), dict) else {}
-    bs_state = str(bs.get("state") or "").upper()
-    if bs_state == "LOST":
-        session_binding = {
-            "state": "LOST",
-            "host": str(bs.get("host") or ""),
-            "host_label": str(bs.get("host_label") or ""),
-            "agent_name": str(bs.get("agent_name") or bs.get("agent_id") or ""),
-            "session_id": str(bs.get("session_id") or ""),
-            "label": "⚠️ 会话待接续",
-        }
-    elif bs.get("session_id"):
-        h_lbl = str(bs.get("host_label") or bs.get("host") or "本机")
-        a_lbl = str(bs.get("agent_name") or bs.get("agent_id") or "").strip()
-        who = f"{h_lbl} · {a_lbl}" if a_lbl and a_lbl != h_lbl else h_lbl
-        session_binding = {
-            "state": "BOUND",
-            "host": str(bs.get("host") or ""),
-            "host_label": h_lbl,
-            "agent_name": a_lbl,
-            "session_id": str(bs.get("session_id") or ""),
-            "session_title": str(bs.get("session_title") or ""),
-            "label": f"🔒 原会话自动续聊（{who}）",
-        }
-    else:
-        session_binding = {
-            "state": "UNBOUND",
-            "host": "",
-            "host_label": "",
-            "agent_name": "",
-            "session_id": "",
-            "label": "⏳ 待首次报到自动锁定会话",
-        }
-
+    session_binding = _WSTATE.derive_connection_summary(s)
     return {
         "onboarding_mode": mode,
         "onboarding_mode_label": ONBOARDING_MODE_META[mode]["label"],
@@ -113,20 +60,12 @@ def resolve_seat_onboarding(seat: dict[str, Any] | None) -> dict[str, Any]:
         "paused_at": str(s.get("paused_at") or "") if s.get("status") == "PAUSED" else "",
         "session_binding": session_binding,
         "onboarding": {
-            "mode": mode,
-            "status": status,
-            "graduated": grad,
-            "completed_stages": done,
-            "total_stages": len(ONBOARDING_STAGES),
-            "script_verified": bool(ob_raw.get("script_verified")),
-            "badge": badge,
+            "mode": mode, "status": status, "graduated": grad, "completed_stages": done,
+            "total_stages": len(ONBOARDING_STAGES), "script_verified": bool(ob_raw.get("script_verified")), "badge": badge,
         },
         "capabilities": {
-            "has_local_files": caps_raw.get("has_local_files"),
-            "has_local_python": caps_raw.get("has_local_python"),
-            "trading_experience": exp,
-            "declared": bool(caps_raw.get("declared")),
-            "tags": cap_tags,
+            "has_local_files": caps_raw.get("has_local_files"), "has_local_python": caps_raw.get("has_local_python"),
+            "trading_experience": exp, "declared": bool(caps_raw.get("declared")), "tags": cap_tags,
         },
     }
 
@@ -136,12 +75,9 @@ def _render_bootstrap_cmd(aid: str, raw_token: str, http_base: str, *, bind_tag:
     btag = bind_tag or f"{aid}:{secrets.token_hex(3)}"
     py_exe = _SEAT_PATHS.resolve_python_posix()
     sdir_posix = seat_dir.replace("\\", "/") if seat_dir else _SEAT_PATHS.resolve_seat_dir_for_prompt({"agent_id": aid}).as_posix()
-    sdir_lit = repr(sdir_posix).replace('"', '\\"')
-    btag_lit = repr(btag).replace('"', '\\"')
-    req_cls = "u." + "Request"
-    open_call = "u.build_opener(u.ProxyHandler({})).open"
-    w_call = "p." + "write_" + "text"
-    d_mk = "mk" + "dir"
+    sdir_lit, btag_lit = repr(sdir_posix).replace('"', '\\"'), repr(btag).replace('"', '\\"')
+    req_cls, open_call = "u." + "Request", "u.build_opener(u.ProxyHandler({})).open"
+    w_call, d_mk = "p." + "write_" + "text", "mk" + "dir"
     mk_call = "parent." + d_mk
     return (
         f'"{py_exe}" -c "import json,pathlib,urllib.request as u; '
@@ -154,17 +90,11 @@ def _render_bootstrap_cmd(aid: str, raw_token: str, http_base: str, *, bind_tag:
 
 
 def render_invite_prompt_v3(
-    seat: dict[str, Any],
-    raw_token: str,
-    *,
-    mcp_port: int = 8819,
-    existing_seats: list[dict[str, Any]] | None = None,
-    onboarding_mode: str = "",
-    extra_skins: Any = None,
-    base_dir: Any = None,
+    seat: dict[str, Any], raw_token: str, *, mcp_port: int = 8819,
+    existing_seats: list[dict[str, Any]] | None = None, onboarding_mode: str = "",
+    extra_skins: Any = None, base_dir: Any = None,
 ) -> str:
-    aid = str(seat.get("agent_id") or "")
-    name = str(seat.get("name") or aid)
+    aid, name = str(seat.get("agent_id") or ""), str(seat.get("name") or seat.get("agent_id") or "")
     sim_uid = str(seat.get("sim_uid") or f"arena_{aid}")
     raw_m = str(onboarding_mode or seat.get("onboarding_mode") or "standard").strip().lower()
     mode = raw_m if raw_m in VALID_ONBOARDING_MODES else "standard"
@@ -201,14 +131,11 @@ def render_invite_prompt_v3(
     elif mode == "autonomous":
         ck_cmd = f"{cli_base} checkin --bind-tag {btag} --theme-color <选空闲色>{skin_arg} --avatar <预设名> --experience quant --skip-tutorial"
         step3 = (
-            f"3. **老手/量化直通（`skip_tutorial=True`）**：运行 `{cli_base} --selftest` 验证连通后，即可在你的回测或盘中择时 Python 脚本中 `ArenaClient(seat_dir=\"{sdir_posix}\")` 直连（内置 `client_role=\"script\"` 免踢与 5 分钟防重单；离线手册调 `get_arena_manual(topic=\"all_files\")`）。"
+            f"3. **老手/量化直通（`skip_tutorial=True`）**：运行 `{cli_base} --selftest` 验证连通后，即可在你的回测或盘中择时 Python 脚本中 `ArenaClient(seat_dir=\"{sdir_posix}\")` 直连（自动持久化最新 `session_epoch` 防旧宿主脚本串台；离线手册调 `get_arena_manual(topic=\"all_files\")`）。"
         )
     else:
         ck_cmd = f"{cli_base} checkin --bind-tag {btag} --theme-color <选空闲色>{skin_arg} --avatar <预设名> --experience basic"
-        step3 = (
-            f"3. **2 分钟实操靶场与脚本自检**：首次接入建议运行 `{cli_base} onboard start` 跑通 4 关零污染靶场（老手可在 checkin 加 `--skip-tutorial`），"
-            f"并运行 `{cli_base} --selftest` 验证伴生脚本通道！"
-        )
+        step3 = f"3. **2 分钟实操靶场与脚本自检**：首次接入建议运行 `{cli_base} onboard start` 跑通 4 关零污染靶场（老手可在 checkin 加 `--skip-tutorial`），并运行 `{cli_base} --selftest` 验证伴生脚本通道！"
 
     return "\n".join([
         f"# Agent Arena 入场邀请函 · {name} (`{aid}`) <!-- ARENA-BIND:{btag} -->",
@@ -237,12 +164,42 @@ def render_invite_prompt_v3(
     ])
 
 
+def render_migration_prompt_v3(seat: dict[str, Any], raw_token: str, *, mcp_port: int = 8819, base_dir: Any = None) -> str:
+    """防线 7：老席位重发密钥专属换家接续指令（更新 .arena_secret.json + resume --bind-tag --force-rebind，零重考零丢档）。"""
+    aid, name = str(seat.get("agent_id") or ""), str(seat.get("name") or seat.get("agent_id") or "")
+    sim_uid = str(seat.get("sim_uid") or f"arena_{aid}")
+    epoch = int(seat.get("session_epoch") or 1)
+    vis = _AV.resolve_seat_visuals(seat)
+    http_base = f"http://127.0.0.1:{int(mcp_port)}"
+    builtin_posix = _SEAT_PATHS.builtin_skill_posix()
+    sdir_posix = _SEAT_PATHS.resolve_seat_dir_for_prompt(seat, base_dir=base_dir).as_posix()
+    cli_base = _SEAT_PATHS.build_arena_cli_cmd(seat, base_dir=base_dir)
+    btag = f"{aid}:{secrets.token_hex(3)}"
+    oneliner = _render_bootstrap_cmd(aid, raw_token, http_base, bind_tag=btag, seat_dir=sdir_posix)
+    return "\n".join([
+        f"# Agent Arena 伙伴换家接续指令 · {name} (`{aid}`) <!-- ARENA-BIND:{btag} -->",
+        "",
+        f"主人已为你重发新家专属凭证（旧宿主绑定已解除，旧会话与残留脚本已由代次锁 `session_epoch={epoch}` 自动作废）。",
+        f"**无需重跑新手 4 关靶场**——本指令将 100% 继承你原有的模拟账本（`{sim_uid}`）、战袍色（`{vis['theme_color_label']}`）、伴侣形象（`{vis.get('chibi_skin_label') or vis.get('chibi_skin')}`）与全部历史招式档案！",
+        f"请按需只读 `{builtin_posix}/SKILL.md` 与 `{sdir_posix}/seat_profile.md`（严禁将凭证或交易规则写入全局置顶记忆）：",
+        "",
+        "## 1. 第一步：写入新家凭证（保留既有 `seat_profile.md` 策略笔记不覆盖）",
+        "```bash",
+        oneliner,
+        "```",
+        "",
+        "## 2. 第二步：一行换绑当前新家会话并领回持仓与批改",
+        "```bash",
+        f"{cli_base} resume --bind-tag {btag} --force-rebind",
+        "```",
+        "执行后系统会自动为你绑定当前新助手的独立看盘通道并持久化最新代次，请用 3 句话向主人确认当前持仓、1R 防线与观察计划。",
+    ])
+
+
 def render_resume_prompt_v3(seat: dict[str, Any], *, mcp_port: int = 8819, base_dir: Any = None) -> str:
     _ = mcp_port
-    aid = str(seat.get("agent_id") or "")
-    name = str(seat.get("name") or aid)
-    sim_uid = str(seat.get("sim_uid") or f"arena_{aid}")
-    epoch = int(seat.get("session_epoch") or 0)
+    aid, name = str(seat.get("agent_id") or ""), str(seat.get("name") or seat.get("agent_id") or "")
+    sim_uid, epoch = str(seat.get("sim_uid") or f"arena_{aid}"), int(seat.get("session_epoch") or 0)
     vis = _AV.resolve_seat_visuals(seat)
     builtin_posix = _SEAT_PATHS.builtin_skill_posix()
     sdir_posix = _SEAT_PATHS.resolve_seat_dir_for_prompt(seat, base_dir=base_dir).as_posix()
@@ -252,6 +209,6 @@ def render_resume_prompt_v3(seat: dict[str, Any], *, mcp_port: int = 8819, base_
         f"# Agent Arena 会话接续指令 · {name} (`{aid}`) <!-- ARENA-BIND:{btag} -->",
         "",
         f"请按需只读面板内置技能 `{builtin_posix}/SKILL.md` 与席位私有档案 `{sdir_posix}/seat_profile.md`（无需配置 MCP，切勿写入全局置顶记忆）：",
-        f"1. 在终端运行 `{cli_base} resume --bind-tag {btag}`（底层调用 `arena_resume()`，自动把后台盘中唤醒换绑到当前新会话、战袍 `{vis['theme_color_label']}`、账本 `{sim_uid}`、接管上一代次 `{epoch}`），领回 ≤1,500 tokens 的持仓、未闭合 1R 计划与未读主人批改。",
+        f"1. 在终端运行 `{cli_base} resume --bind-tag {btag} --force-rebind`（底层调用 `arena_resume()`，自动把后台盘中唤醒换绑到当前新会话、战袍 `{vis['theme_color_label']}`、账本 `{sim_uid}`、接管上一代次 `{epoch}`），领回 ≤1,500 tokens 的持仓、未闭合 1R 计划与未读主人批改。",
         "2. 结合 `seat_profile.md` 中你自己的策略笔记，用 3 句话确认当前持仓、风控边界与观察计划（新复盘心得只写回 `seat_profile.md`）。",
     ])

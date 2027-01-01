@@ -1,22 +1,22 @@
 /** K线 v2 全视口工作台主控与零卡顿数据管线。 */
-import { injectV2Css } from './styles.js?v=0.9.79';
-import { d8Of as normD8, lsGet, num, watchTheme } from './theme.js?v=0.9.79';
-import { isCandlePeriod, isGlobalIndex, isIntradayPeriod, isTiIndex, MINUTE_PERIODS } from './store.js?v=0.9.79';
-import { buildIntradayVolSeries, computeVolDiff, isTradingHours } from './data_cache.js?v=0.9.79';
-import { createCandleChart } from './chart_candle.js?v=0.9.79';
-import { createIntradayChart } from './chart_intraday.js?v=0.9.79';
-import { createIntradayTapeStore, stepTradingDay } from './intraday_zoom.js?v=0.9.79';
-import { createCompareView } from './compare_view.js?v=0.9.79';
-import { createDrawingController } from './drawings.js?v=0.9.79';
-import { createOverlayController } from './overlays.js?v=0.9.79';
-import { createIndPanel } from './ind_panel.js?v=0.9.79';
-import { buildScoreModel, emitKlineScoreSignals, renderHudScoreChip } from './drawer_score.js?v=0.9.79';
-import { dispatchOpenSector, renderBoardStrip } from './split_info.js?v=0.9.79';
-import { createHostChrome, describeIntradayEmpty, fmtDate8 } from './host_chrome.js?v=0.9.79';
-import { bindSimClockRefresh, bindSplitLayout, buildHelperLines, buildHostApi, createHostAddons, createNoopHost, fetchCandleProgressive, mountRightDrawers, resolvePrimaryCost } from './host_addons.js?v=0.9.79';
-import { createOverlayDragController } from './overlay_drag.js?v=0.9.79';
-import { createHelperLineDragController, isHelperLineLocked } from './helper_line_drag.js?v=0.9.79';
-import { bindKlineReplayTween } from './replay_tween.js?v=0.9.79';
+import { injectV2Css } from './styles.js?v=0.9.80';
+import { d8Of as normD8, lsGet, num, watchTheme } from './theme.js?v=0.9.80';
+import { isCandlePeriod, isGlobalIndex, isIntradayPeriod, isTiIndex, MINUTE_PERIODS } from './store.js?v=0.9.80';
+import { buildIntradayVolSeries, computeVolDiff, isTradingHours } from './data_cache.js?v=0.9.80';
+import { createCandleChart } from './chart_candle.js?v=0.9.80';
+import { createIntradayChart } from './chart_intraday.js?v=0.9.80';
+import { createIntradayTapeStore, stepTradingDay } from './intraday_zoom.js?v=0.9.80';
+import { createCompareView } from './compare_view.js?v=0.9.80';
+import { createDrawingController } from './drawings.js?v=0.9.80';
+import { createOverlayController } from './overlays.js?v=0.9.80';
+import { createIndPanel } from './ind_panel.js?v=0.9.80';
+import { buildScoreModel, emitKlineScoreSignals, renderHudScoreChip } from './drawer_score.js?v=0.9.80';
+import { dispatchOpenSector, renderBoardStrip } from './split_info.js?v=0.9.80';
+import { createHostChrome, describeIntradayEmpty, fmtDate8 } from './host_chrome.js?v=0.9.80';
+import { bindSimClockRefresh, bindSplitLayout, buildHelperLines, buildHostApi, createHostAddons, createNoopHost, fetchCandleProgressive, mountRightDrawers, resolvePrimaryCost } from './host_addons.js?v=0.9.80';
+import { createOverlayDragController } from './overlay_drag.js?v=0.9.80';
+import { createHelperLineDragController, isHelperLineLocked } from './helper_line_drag.js?v=0.9.80';
+import { bindKlineReplayTween } from './replay_tween.js?v=0.9.80';
 const PERIOD_CYCLE = Object.freeze(['t', 'd', 'w', 'm60', 'm30', 'm15', 'm5', 'm1']), ALT_PERIODS = Object.freeze({ 1: 't', 2: 't5', 3: 'd', 4: 'w', 5: 'm60', 6: 'm30', 7: 'm15', 8: 'm5', 9: 'm1' }), KBD_LS_KEY = 'v2.kline.kbdWizard';
 const todayStr8 = () => { const d = new Date(), p = (n) => (n < 10 ? '0' + n : String(n)); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}`; };
 const isEditable = (el) => !!(el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName || '') || el.closest?.('input,textarea,select,[contenteditable],[contenteditable="true"]')));
@@ -557,7 +557,7 @@ export function createKlineHost(store, dataCache, opts) {
     const o = opt || {}, ov = addons.resolveOpen(o), cur = stNow(), code = String(o.code || cur.code || '').trim(); if (!code) return false;
     const initDays = ov.period === 't5' ? 5 : 1, nextPeriod = ov.period === 't5' ? 't' : ov.period;
     const nextList = Array.isArray(o.list) && o.list.length ? o.list : (cur.open && cur.list.length ? cur.list : []), nextMode = ov.viewMode || (cur.open && cur.viewMode === 'compare' ? 'single' : (cur.viewMode || 'single'));
-    if (!embedded) { chrome.root.style.display = 'flex'; win?.__v2Overlay?.push?.('kline'); }
+    if (!embedded) { chrome.root.hidden = false; chrome.root.style.display = 'flex'; win?.__v2Overlay?.push?.('kline'); }
     opening = true; try { store.openStock({ code, name: o.name || '', list: nextList, period: nextPeriod, intradayDate: o.intradayDate, viewMode: nextMode }); intradayChart.setDayCount(initDays, { silent: true }); } finally { opening = false; }
     if (!remoteLoaded) { remoteLoaded = true; store.loadRemoteSettings?.(); }
     chrome.syncAll(); if (stNow().leftListOpen) chrome.renderList(false); startLive(); loadCurrent({ force: false, keepDayCount: true }); scheduleResize(); return true;
@@ -567,7 +567,7 @@ export function createKlineHost(store, dataCache, opts) {
     repeatCoalescing = false; stepInFlight = false; lastStepTs = 0; stopLive(); abortScopes(['main', 'main_multi', 'prefetch_multi', 'step_multi', 'main_cal', 'main_base', 'main_aux', 'vol_profile', 'more']);
     chrome.setBusy(false); chrome.closeSearch(); chrome.closePopovers(); overlays.closeMenus(); indPanel.close(); helperDrag.cancel(); overlayDrag.cancelAll(); drawers?.order?.resetTempLedger?.(); addons.onClose(); drawings.setActiveTool(null); drawings.clearRange();
     if (cmpMounted) { cmpMounted = false; lastCmpListKey = ''; compareView.unmount(); }
-    klineReadyForCode = ''; clearScoreSignal(); store.close(); if (!embedded) { chrome.root.style.display = 'none'; win?.__v2Overlay?.pop?.('kline'); }
+    klineReadyForCode = ''; clearScoreSignal(); store.close(); if (!embedded) { chrome.root.style.display = 'none'; chrome.root.hidden = true; win?.__v2Overlay?.pop?.('kline'); }
   }
   function refresh(force) {
     const st = stNow(); if (!st.open) return Promise.resolve();

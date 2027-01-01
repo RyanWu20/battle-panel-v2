@@ -5,6 +5,7 @@ import { mlBadgeHtml } from './mainline_view.js';
 import { conceptMatchesFor, LV_TAG } from './detail_render.js';
 import { openConceptJump } from './board_ui.js';
 import { renderMigrationPlot, modeFields, STATE_META } from './migration_plot.js';
+import { ensureSectorV3Css, crowdBadgeEl, exTop1BadgesEl } from './sector_v3_cells.js';
 
 export const MIG_LEVELS = ['ALL', 'L2', 'L3', 'CONCEPT'];
 const LEVEL_TABS = [{ v: 'ALL', t: '全部层级' }, { v: 'L2', t: '二级行业' }, { v: 'L3', t: '三级行业' }, { v: 'CONCEPT', t: '概念' }];
@@ -91,6 +92,10 @@ function renderMiniCard(c, selRow, trailDates) {
     el('span', { class: `mig-st-pill st-${mf.tag}` }, st.cn),
   );
   if (mf.latent && mf.tag !== 'latent') hd.append(el('span', { class: 'mig-st-pill st-latent' }, '0AMV潜伏'));
+  const cwMini = crowdBadgeEl(selRow, false);
+  if (cwMini) hd.append(cwMini);
+  const exMini = exTop1BadgesEl(selRow);
+  if (exMini) hd.append(exMini);
   const cpHit = conceptMatchesFor(selRow.code, selRow.name)[0];
   if (cpHit) {
     hd.append(el('button', { type: 'button', class: 'sec-cp-pill', 'data-sec-concept': cpHit.slug, title: `直达题材图谱 · 产业链追踪：${cpHit.name}`, onclick: (ev) => { ev.stopPropagation(); openConceptJump({ slug: cpHit.slug, name: cpHit.name, sectorCode: selRow.code, sectorName: selRow.name, focusChain: true }); } }, '图谱 ›'));
@@ -245,6 +250,10 @@ function renderDetailTable(c, filteredRows, repaint) {
       nmBox.append(el('b', { title: r.code }, r.name || r.code));
       const mlHtml = mlBadgeHtml(mlMap[r.code]);
       if (mlHtml) nmBox.insertAdjacentHTML('beforeend', mlHtml);
+      const cwRow = crowdBadgeEl(r, true);
+      if (cwRow) nmBox.append(cwRow);
+      const exRow = exTop1BadgesEl(r, { showProxy: false });
+      if (exRow) nmBox.append(exRow);
       if (cpHit) {
         nmBox.append(el('button', {
           type: 'button',
@@ -294,6 +303,7 @@ function renderDetailTable(c, filteredRows, repaint) {
 }
 
 function paintMigrationDom(c, host, doc) {
+  ensureSectorV3Css(typeof document !== 'undefined' ? document : null);
   host.textContent = '';
   if (!doc || doc.ok === false || !Array.isArray(doc.rows)) {
     host.append(el('div', { class: 'rb-empty' }, doc?.error ? `分位迁移加载失败：${doc.error}` : '暂无分位迁移数据'));

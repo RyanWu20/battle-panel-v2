@@ -103,8 +103,10 @@ test('renderCampaignTabs, renderDerbyWorkspace, unified renderCampaignLaunchModa
     derby_brief: { seat_count: 2, active_replay_seats: 2, crossfire_count: 2, total_campaigns: 3 },
   };
   const tabsHtml = renderCampaignTabs(state, 'derby');
+  assert.match(tabsHtml, /实盘陪伴/);
   assert.match(tabsHtml, /实盘战绩/);
-  assert.match(tabsHtml, /副本训练战绩/);
+  assert.match(tabsHtml, /模拟副本与战绩/);
+  assert.doesNotMatch(tabsHtml, /data-aa-tab="campaign"/);
   assert.match(tabsHtml, /2宠参训中/);
 
   const derby = {
@@ -132,7 +134,7 @@ test('renderCampaignTabs, renderDerbyWorkspace, unified renderCampaignLaunchModa
   assert.match(html, /副本训练净值走势/);
   assert.match(html, /伙伴副本训练战绩榜与风控契约分野/);
   assert.match(html, /完赛 2 场/);
-  assert.match(html, /同副本同票交锋复盘/);
+  assert.match(html, /同票交锋决胜台/);
   assert.match(html, /自报契约 · 短线游资/);
   assert.match(html, /反手对狙 · 物理接盘/);
   assert.match(html, /弃子打脸 · 审美分歧/);
@@ -188,8 +190,10 @@ test('renderCampaignTabs, renderDerbyWorkspace, unified renderCampaignLaunchModa
   const soulHtml = renderPetSoulCard(state);
   assert.doesNotMatch(soulHtml, /data-aa-lifeline-form|师父锦囊/);
   const hwHtml = renderHomeworkCard(state, {});
-  assert.match(hwHtml, /data-aa-feed-form/);
-  assert.match(hwHtml, /轻投喂/);
+  assert.match(hwHtml, /盘中捎话与交易互动/);
+  assert.match(hwHtml, /data-aa-note-host/);
+  assert.match(hwHtml, /💌 捎句话/);
+  assert.doesNotMatch(hwHtml, /data-aa-feed-form|轻投喂|小鱼干绝学|敲木鱼错题/);
 
   const recLockHtml = renderModal({ kind: 'recruit', draftSkin: '' }, state);
   assert.match(recLockHtml, /猛虎猫已选/);

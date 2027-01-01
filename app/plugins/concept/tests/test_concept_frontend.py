@@ -24,9 +24,10 @@ MANIFEST = PLUGIN_DIR / "plugin.json"
 PROJECT = PLUGIN_DIR.parents[2]
 WEB_DIR = PROJECT / "app" / "web"
 NODE_TEST_FILE = PLUGIN_DIR / "tests" / "js" / "concept_frontend.test.mjs"
+NODE_WEEKLY_TEST_FILE = PLUGIN_DIR / "tests" / "js" / "concept_weekly.test.mjs"
 HARNESS_FILE = PLUGIN_DIR / "tests" / "harness_chip_click.mjs"
 
-EXPECTED_SUBMODULES = ("css.js", "detail.js", "helpers.js", "list.js")
+EXPECTED_SUBMODULES = ("css.js", "detail.js", "helpers.js", "list.js", "weekly.js")
 
 BANNED = (
     ".write_text(", ".write_bytes(", ".mkdir(", ".touch(", ".unlink(", ".rmdir(", ".symlink_to(",
@@ -166,7 +167,9 @@ def test_endpoints_are_absolute_old_names() -> None:
         assert not path.startswith("http"), "不得直连旧端：%s" % path
     assert "/api/concept.json" in calls
     assert any("?slug=" in c for c in calls), "详情端点必须带 slug 参数"
-    assert "api.post(" not in src, "本卡只读，不应有写端点"
+    assert "/api/concept.json?weekly=1" in calls, "运行态与定时配置必须走 /api/concept.json?weekly=1 直读"
+    post_calls = re.findall(r"""api\.post\(\s*['"]([^'"]+)['"]""", src)
+    assert set(post_calls) == {"/api/ops/tasks/concept_weekly/schedule", "/api/ops/tasks/concept_weekly/run"}
     assert "encodeURIComponent(slug)" in src, "slug 必须 encodeURIComponent（中文目录名）"
 
 
@@ -258,7 +261,7 @@ def test_manifest_and_card_match() -> None:
     assert data["data"]["text"] == ["concept_tracking", "event_ledger"]
     assert data["data"]["panel"] == ["amv_mainline_v3_latest", "amv_mainline_latest"]
     assert data["data"]["json"] == ["stock_names"]
-    assert data["data"]["read"] == ["ths_board.db"]
+    assert data["data"]["read"] == ["ths_board.db", "track_pool.db", "amv_board.db"]
     assert data["data"]["write"] == []
 
     src = _entry_src()
@@ -270,7 +273,7 @@ def test_js_syntax_valid_with_node() -> None:
     node_bin = shutil.which("node")
     if not node_bin:
         pytest.skip("Node.js 未安装，跳过 node --check")
-    for p in _all_js_files() + [NODE_TEST_FILE, HARNESS_FILE]:
+    for p in _all_js_files() + [NODE_TEST_FILE, NODE_WEEKLY_TEST_FILE, HARNESS_FILE]:
         res = subprocess.run([node_bin, "--check", str(p)], capture_output=True, text=True)
         assert res.returncode == 0, "%s 语法检查失败:\n%s" % (p.name, res.stderr)
 
@@ -279,6 +282,10 @@ def test_node_unit_tests_and_harness_pass() -> None:
     node_bin = shutil.which("node")
     if not node_bin:
         pytest.skip("Node.js 未安装，跳过 Node 单测")
-    for cmd in ([node_bin, "--test", str(NODE_TEST_FILE)], [node_bin, str(HARNESS_FILE)]):
+    for cmd in (
+        [node_bin, "--test", str(NODE_TEST_FILE)],
+        [node_bin, "--test", str(NODE_WEEKLY_TEST_FILE)],
+        [node_bin, str(HARNESS_FILE)],
+    ):
         res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
         assert res.returncode == 0, "Node 执行失败 (%s):\n%s\n%s" % (cmd, res.stdout, res.stderr)

@@ -1,9 +1,9 @@
 // K 线插件 · 多股并列对比 · 取数（共享 v2 data_cache）、HTML 模板与 canvas 渲染层
-import { CANDLE_LIMIT, CMP_PAD, GRID_MAX_COLS, GRID_MAX_ROWS, OVERLAY_KEY, PERIODS, SORTS, buildIntradayIndex, candlePct, comboLabel, comboOf, compatPeriod, esc, finite, formatDateLabel, tiUnsupportedReason, toChartBars } from './compare_model.js?v=0.9.79';
-import { ratioText, sharedCache } from './v2/data_cache.js?v=0.9.79';
-import { paintIntradayCanvas } from './v2/chart_intraday.js?v=0.9.79';
-import { paintMiniCandleCanvas } from './v2/compare_view.js?v=0.9.79';
-import { fmt, fmtPct } from './v2/theme.js?v=0.9.79';
+import { CANDLE_LIMIT, CMP_PAD, GRID_MAX_COLS, GRID_MAX_ROWS, OVERLAY_KEY, PERIODS, SORTS, buildIntradayIndex, candlePct, comboLabel, comboOf, compatPeriod, esc, finite, formatDateLabel, tiUnsupportedReason, toChartBars } from './compare_model.js?v=0.9.80';
+import { ratioText, sharedCache } from './v2/data_cache.js?v=0.9.80';
+import { paintIntradayCanvas } from './v2/chart_intraday.js?v=0.9.80';
+import { paintMiniCandleCanvas } from './v2/compare_view.js?v=0.9.80';
+import { fmt, fmtDateWeek, fmtPct, isDailyPlusPeriod } from './v2/theme.js?v=0.9.80';
 
 export const DEFAULT_VIEW_SPAN = 60;
 const COMBO_PRESETS = [[2, 2], [2, 3], [3, 3], [3, 4], [4, 4]];
@@ -44,7 +44,7 @@ export function renderQuoteAndReadout(cell, idx) {
   if (d.kind === 'daily') {
     const bars = cell.viewBars?.length ? cell.viewBars : d.bars;
     if (isCursor && (idx < 0 || idx >= bars.length)) { pxHtml = '<span class="kcmp-px">—</span><span class="kcmp-pct">超出区间</span>'; roHtml = '<span>该位置无 K 线数据</span>'; }
-    else { const at = isCursor ? idx : bars.length - 1, b = bars[at]; pxHtml = pxBadge(b.close, candlePct(bars, at)); roHtml = `<b>${esc(formatDateLabel(b.date))}</b><span>开 ${esc(fmt(b.open))}</span><span>高 ${esc(fmt(b.high))}</span><span>低 ${esc(fmt(b.low))}</span>`; }
+    else { const at = isCursor ? idx : bars.length - 1, b = bars[at], dtLbl = (isDailyPlusPeriod(d.period) && String(b.date || '').replace(/\D/g, '').length === 8) ? fmtDateWeek(b.date, true) : formatDateLabel(b.date); pxHtml = pxBadge(b.close, candlePct(bars, at)); roHtml = `<b>${esc(dtLbl)}</b><span>开 ${esc(fmt(b.open))}</span><span>高 ${esc(fmt(b.high))}</span><span>低 ${esc(fmt(b.low))}</span>`; }
   } else {
     const info = d.idx, pre = info.pre, vd = cell.volDiff || null;
     const pt = isCursor ? ((idx >= 0 && idx < info.bySlot.length) ? info.bySlot[idx] : null) : info.lastPoint, label = isCursor ? (info.slots[idx] || pt?.t || '—') : (pt?.t || '最新');

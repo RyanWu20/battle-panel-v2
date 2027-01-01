@@ -61,6 +61,7 @@ def _seed_isolated_ws(tmp_path: Path, monkeypatch) -> tuple[Path, Path, Path]:
         ),
         encoding="utf-8",
     )
+    real_ledger.init_clean_ledger(backup_existing_mirror=False)
     return ws, data, out
 
 
@@ -486,9 +487,8 @@ def test_real_ledger_local_ocr_and_non_exclusive_groups(tmp_path: Path, monkeypa
         r_mm = client.post("/api/real_ledger/batch_watchlist", json={"auto_mmdd": True, "items": [{"code": "603175.SH", "name": "超颖电子"}]}).json()
         mm_gid = r_mm["group"]
 
-        # 再入「追踪」→ 仅替换「趋势」，持仓与选股不受影响
+        # 全维度非互斥：再入「追踪」→ 与「趋势」、持仓、选股自由共存
         client.post("/api/real_ledger/batch_watchlist", json={"group": "g_beta", "items": [{"code": "603175.SH", "name": "超颖电子"}]})
         saved = json.loads(wl_path.read_text(encoding="utf-8"))
         hit = next(x for x in saved["items"] if x["code"] == "603175.SH")
-        assert set(hit["groups"]) == {"stock_holdings", "g_beta", mm_gid}
-        assert "g_alpha" not in hit["groups"]
+        assert set(hit["groups"]) == {"stock_holdings", "g_alpha", "g_beta", mm_gid}

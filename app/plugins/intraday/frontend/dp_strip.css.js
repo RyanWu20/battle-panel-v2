@@ -4,8 +4,8 @@ import { injectCss } from './css.js';
 export const DP_STRIP_CSS = `
 .it-card .it-sec-dps { padding:10px 12px; }
 .it-card .dps-grid { display:grid; grid-template-columns:minmax(272px,1.08fr) minmax(300px,1.24fr) minmax(244px,0.88fr); gap:12px; align-items:stretch; font-variant-numeric:tabular-nums; }
-.it-card .dps-col { display:flex; flex-direction:column; justify-content:space-between; gap:6px; min-width:0; }
-.it-card .dps-col-center { padding:0 12px; border-left:1px solid var(--line-soft); border-right:1px solid var(--line-soft); }
+.it-card .dps-col { display:flex; flex-direction:column; justify-content:space-between; gap:6px; min-width:0; min-height:0; }
+.it-card .dps-col-center { padding:0 12px; border-left:1px solid var(--line-soft); border-right:1px solid var(--line-soft); justify-content:flex-start; height:100%; }
 .it-card .dps-hd { display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; min-height:24px; }
 .it-card .dps-hd-l, .it-card .dps-hd-r { display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap; min-width:0; }
 .it-card .dps-title { font-size:0.9375rem; font-weight:700; color:var(--fg-strong); white-space:nowrap; }
@@ -56,8 +56,8 @@ export const DP_STRIP_CSS = `
 .it-card .dps-focus-ro .is-up, .it-card .dps-kpis .is-up, .it-card .dps-tip .is-up { color:var(--up); }
 .it-card .dps-focus-ro .is-dn, .it-card .dps-kpis .is-dn, .it-card .dps-tip .is-dn { color:var(--down); }
 .it-card .dps-focus-amt { color:var(--accent-ink,var(--accent)); font-weight:600; font-style:normal; }
-.it-card .dps-stage-wrap { position:relative; flex:1 1 auto; min-width:0; border-radius:var(--radius-md); background:color-mix(in srgb,var(--card2) 62%,var(--card)); border:1px solid var(--line-soft); padding:3px 4px 2px; cursor:crosshair; user-select:none; }
-.it-card .dps-stage-svg { display:block; width:100%; height:auto; min-height:166px; max-height:200px; }
+.it-card .dps-stage-wrap { position:relative; display:flex; flex-direction:column; flex:1 1 auto; min-width:0; min-height:208px; border-radius:var(--radius-md); background:color-mix(in srgb,var(--card2) 62%,var(--card)); border:1px solid var(--line-soft); padding:4px 6px 2px; cursor:crosshair; user-select:none; overflow:hidden; }
+.it-card .dps-stage-svg { display:block; width:100%; height:100%; flex:1 1 auto; min-height:198px; }
 .it-card .dps-band { fill:color-mix(in srgb,var(--warn) 14%,transparent); pointer-events:none; }
 .it-card .dps-band.is-up { fill:color-mix(in srgb,var(--up) 14%,transparent); }
 .it-card .dps-grid-line { stroke:var(--line-soft); stroke-width:1; opacity:0.6; vector-effect:non-scaling-stroke; }
@@ -76,7 +76,7 @@ export const DP_STRIP_CSS = `
 .it-card .dps-tip-t { font-weight:700; color:var(--fg-strong); margin-bottom:2px; display:flex; justify-content:space-between; gap:8px; }
 .it-card .dps-tip-r { display:flex; justify-content:space-between; gap:10px; white-space:nowrap; }
 .it-card .dps-tip-r span { color:var(--dim); }
-.it-card .dps-foot { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:0.75rem; color:var(--dim); font-family:var(--font-num); }
+.it-card .dps-foot { margin-top:auto; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:0.75rem; color:var(--dim); font-family:var(--font-num); }
 .it-card .dps-foot b { color:var(--fg-strong); font-weight:700; margin-left:3px; }
 .it-card .dps-foot b.is-warn { color:var(--warn-ink,var(--warn)); }
 

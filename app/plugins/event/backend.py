@@ -57,7 +57,14 @@ def _nodes(raw: Any, warnings: List[str], label: str) -> List[Dict[str, Any]]:
         rows.append({
             "date": _text(it.get("date")), "date_iso": d.isoformat(), "precision": precision, "type": kind,
             "title": _text(it.get("标题")), "fact": _text(it.get("事实")), "impact": _text(it.get("影响")),
-            "source": _text(it.get("来源")), "note": _text(it.get("备注")), "_d": d,
+            "source": _text(it.get("来源")), "note": _text(it.get("备注")),
+            "impact_domain": _text(it.get("影响维度") or it.get("impact_domain")),
+            "impact_level": _text(it.get("影响级别") or it.get("impact_level")).upper(),
+            "source_tier": _text(it.get("信源级别") or it.get("source_tier")),
+            "change_reason": _text(it.get("变更理由") or it.get("change_reason")),
+            "stage_after": _text(it.get("切换后阶段") or it.get("stage_after")),
+            "merged_flashes": [str(x).strip() for x in (it.get("同源快讯") or ()) if str(x or "").strip()],
+            "_d": d,
         })
     rows.sort(key=lambda n: (n["_d"], n["precision"] != "month"))
     prev: Optional[Dict[str, Any]] = None
@@ -84,6 +91,8 @@ def _load_one(path: Path, warnings: List[str]) -> Optional[Dict[str, Any]]:
         warnings.append(f"{label} 顶层不是对象，已跳过")
         return None
     nodes = _nodes(doc.get("节点"), warnings, label)
+    folded_warnings: List[str] = []
+    folded_nodes = _nodes(doc.get("折叠线索"), folded_warnings, f"{label}#折叠") if isinstance(doc.get("折叠线索"), list) else []
     if (status := _text(doc.get("状态"))) not in STATUSES:
         warnings.append(f"{label} 的状态 {status!r} 不在四值内")
     start_raw, last_raw = _text(doc.get("起始日")), _text(doc.get("最近进展日"))
@@ -106,6 +115,7 @@ def _load_one(path: Path, warnings: List[str]) -> Optional[Dict[str, Any]]:
     if in_rep:
         today_iso, had_nodes = today.isoformat(), bool(nodes)
         nodes = [n for n in nodes if str(n.get("date_iso") or "") <= today_iso]
+        folded_nodes = [n for n in folded_nodes if str(n.get("date_iso") or "") <= today_iso]
         if (start_d is not None and start_d > today) or (had_nodes and not nodes):
             return None
         if last_d > today:
@@ -120,8 +130,9 @@ def _load_one(path: Path, warnings: List[str]) -> Optional[Dict[str, Any]]:
         "topic": _text(doc.get("主题")), "concept_slug": _text(doc.get("concept_slug")), "status": eff_status,
         "start": start_raw, "start_precision": start_p, "last": last_raw, "last_precision": last_p,
         "span_days": (last_d - start_d).days if start_d else None, "days_ago": days_ago, "quiet": days_ago > QUIET_DAYS,
-        "node_count": len(nodes), "conclusion": eff_conclusion, "causal_masked": not revealed,
-        "targets": _targets(doc.get("关联标的")), "nodes": nodes,
+        "node_count": len(nodes), "folded_count": len(folded_nodes),
+        "conclusion": eff_conclusion, "causal_masked": not revealed,
+        "targets": _targets(doc.get("关联标的")), "nodes": nodes, "folded_nodes": folded_nodes,
     }
 
 def _sort_key(ev: Dict[str, Any]):

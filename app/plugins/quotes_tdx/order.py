@@ -37,7 +37,8 @@ _elapsed_minutes = elapsed_minutes
 def build_quote5_payload(ts_code: str, rec: Any, ticks: Any = None, aux: dict[str, Any] | None = None, asof: str | None = None) -> dict[str, Any]:
     aux = aux or {}
     out: dict[str, Any] = {
-        "code": str(ts_code or ""), "last": None, "pre_close": None, "change": None, "change_pct": None, "high": None, "low": None,
+        "code": str(ts_code or ""), "last": None, "pre_close": None, "open": None, "open_amount": None,
+        "change": None, "change_pct": None, "high": None, "low": None,
         "limit_up": round(float(aux["limit_up"]), 3) if aux.get("limit_up") else None,
         "limit_down": round(float(aux["limit_down"]), 3) if aux.get("limit_down") else None,
         "quote_time": None, "asks": [], "bids": [],
@@ -47,9 +48,11 @@ def build_quote5_payload(ts_code: str, rec: Any, ticks: Any = None, aux: dict[st
     if rec is None:
         return out
     try:
-        for k, a in (("last", "last_price"), ("pre_close", "last_close_price"), ("high", "high_price"), ("low", "low_price")):
+        for k, a in (("last", "last_price"), ("pre_close", "last_close_price"), ("open", "open_price"), ("high", "high_price"), ("low", "low_price")):
             if _finite(v := float(getattr(rec, a, 0) or 0)) and v > 0:
                 out[k] = round(v, 3)
+        if _finite(oa := float(getattr(rec, "open_amount_yuan", 0) or 0)) and oa > 0:
+            out["open_amount"] = round(oa, 2)
     except (TypeError, ValueError):
         return out
     if out["last"] is not None and out["pre_close"]:

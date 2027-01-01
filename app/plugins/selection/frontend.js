@@ -3,7 +3,7 @@ import { ROW_H, BUFFER, TOAST_MS, ARM_MS, SAVE_DEBOUNCE_MS, LS_MCAP, LS_MODE, LS
 import {
   esc, isNum, errText, now, hhmmss, code6Of, liveMetaOf, dispatchToast, mountAnchoredMenu,
   readLiveScope, readMode, readViewMode, dsTip, dsCell, readScore, readHints, attachScoreRows, stratKeyOfGroup,
-  hitBadges, roleBadge, zgTags, gapWarnBadge, sectorCell, hintCell, hintTip, numCell, sparkSvg,
+  hitBadges, roleBadge, zgTags, sectorCell, hintCell, hintTip, numCell, sparkSvg,
 } from './frontend/cells.js';
 import { paintCardGrid, syncKlinePools, stockCardHtml, etfCardHtml } from './frontend/cards.js';
 import { createPrefsAndFilter, normMcap } from './frontend/prefs.js';
@@ -60,7 +60,7 @@ export default {
         return `<div style="top:${top}px" class="sel-grid sel-r${vetoList.length ? ' veto' : ''}${trap ? ' is-trap' : ''}" data-ctx="stock" data-code="${esc(r.code)}" data-name="${esc(r.name || r.code)}"${vetoTip ? ` title="${esc(vetoTip)}"` : ''}>`
           + `<div class="c c-nm" title="${esc([r.code, r.zg_buy_hint, vetoTip].filter(Boolean).join(' · '))}"><span class="sel-nm is-link" data-open-kline="${esc(r.code)}" data-open-name="${esc(r.name || r.code)}">${esc(r.name || r.code)}</span>${roleBadge(r)}${hitBadges(r)}${zgTags(r)}${pcStampHtml(r, S)}</div>`
           + `<div class="c c-sec">${sectorCell(r.sector, r.mainline, r.concept, r.true_cluster)}</div>`
-          + `<div class="c num" data-k="pct"${pctTip ? ` title="${esc(pctTip)}"` : ''}>${numCell(pctVal, 2, true)}${gapWarnBadge(r, pctVal)}</div>`
+          + `<div class="c num" data-k="pct"${pctTip ? ` title="${esc(pctTip)}"` : ''}>${numCell(pctVal, 2, true)}</div>`
           + `<div class="c num" data-k="pct_5m"${p5Val != null ? ` title="近5分钟涨速${S.liveAt ? ` · ${esc(S.liveAt)}` : ''}"` : ''}>${numCell(p5Val, 2, true)}</div>`
           + `${entryCellHtml(r, S)}${sinceCellHtml(r, S)}`
           + `<div class="c num" data-k="vr"${vrTip ? ` title="${esc(vrTip)}"` : ''}>${numCell(vrVal, 2, false)}</div><div class="c num">${numCell(r.j, 1, false)}</div>`

@@ -1,78 +1,120 @@
-// 大霄观测视图 ①（底部区间看板 + 沙盘）与 ②（指数相对位置 + 沙盘表）
+// 大霄观测视图 ①（底部区间微舱英雄台 + 锁高零跳变双轴图谱 + 沙盘）与 ②（指数相对位置微舱台 + 晶格表）
 import {
   EMO, CAP, EMO_OPTS, CAP_OPTS, FLOW_OPTS, SIM_EMO_OPTS, esc, escAttr, clampPct, num, sgn,
-  fmt2, clsNum, zoneOf, pillClsOf, oneLiner, tempOf, levelColor, miniBar, detailsBox,
-  parseInputNumber, thermoBarHtml, sigBadgeHtml, indexCodeMeta,
+  fmt2, clsNum, zoneOf, pillClsOf, oneLiner, tempOf, miniBar, laserRailHtml, dxDropHtml,
+  syncDxDropDom, bindDxDrops, heroCabinHtml, parseInputNumber, thermoBarHtml, sigBadgeHtml, indexCodeMeta,
 } from './helpers.js';
 import { drawMainTempChart } from './charts.js';
 
 const SIM_FIELDS = [
-  ['pe', '沪深300 PE', '参考', null], ['pePct', 'PE 历史分位 %', '权重 50%', null], ['gdp', '估值占 GDP %', '巴菲特指标参考', null],
-  ['cap', '产业资本动向', '资金 1/3', CAP_OPTS], ['hj', '汇金动向', '资金 1/3', FLOW_OPTS], ['sb', '社保动向', '资金 1/3', FLOW_OPTS],
-  ['accounts', '新开户数热度', '情绪 1/4', SIM_EMO_OPTS], ['margin', '融资余额热度', '情绪 1/4', SIM_EMO_OPTS],
-  ['funds', '基金发行热度', '情绪 1/4', SIM_EMO_OPTS], ['turnover', '市场成交热度', '情绪 1/4', SIM_EMO_OPTS],
+  ['pe', '沪深300 PE', '估值锚', null], ['pePct', 'PE 历史分位 %', '权重 50%', null], ['gdp', '证券化率 %', '总量参考', null],
+  ['cap', '产业资本动向', '资金 1/3', CAP_OPTS], ['hj', '宽基托底资金', '资金 1/3', FLOW_OPTS], ['sb', '长线社保动向', '资金 1/3', FLOW_OPTS],
+  ['accounts', '新增开户热度', '情绪 1/4', SIM_EMO_OPTS], ['margin', '融资活跃热度', '情绪 1/4', SIM_EMO_OPTS],
+  ['funds', '公募发行热度', '情绪 1/4', SIM_EMO_OPTS], ['turnover', '全A换手热度', '情绪 1/4', SIM_EMO_OPTS],
 ];
 const B2_SIG_COLS = [['cap', CAP_OPTS], ['hj', FLOW_OPTS], ['sb', FLOW_OPTS], ['emo', EMO_OPTS]];
+const T1_SPAN_OPTS = [['1', '近1年'], ['2', '近2年'], ['3', '近3年']];
 const selHtml = (cls, attr, opts, cur) => `<select class="${cls}" ${attr}>${opts.map((o) => `<option${o === cur ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
 const b2Temp = (st) => tempOf(st.pct, EMO[st.emo], (CAP[st.cap] + CAP[st.hj] + CAP[st.sb]) / 3);
 const arrow = (v) => (v == null ? '—' : v > 0 ? '↑' : v < 0 ? '↓' : '→');
+const facTonePill = (v) => (v == null ? 'neutral' : (v <= 25 ? 'cool' : (v >= 70 ? 'hot' : 'neutral')));
 
 export function renderTab1(self) {
-  const b = self._data.branch1, [zone, act] = zoneOf(b.temp), val = b.valuation || {}, b2Rows = self._data.branch2?.rows || [];
+  const b = self._data.branch1, [zone, act] = zoneOf(b.temp), b2Rows = self._data.branch2?.rows || [];
   const dv = b.temp != null && b.temp_prev != null ? b.temp - b.temp_prev : null;
   const d20 = b.temp != null && b.temp_20d_ago != null ? b.temp - b.temp_20d_ago : null;
-  const deltas = [['较前一日', clsNum(dv), `${arrow(dv)} ${num(Math.abs(dv || 0), 1)}`], ['近 20 交易日', clsNum(d20), `${arrow(d20)} ${num(Math.abs(d20 || 0), 1)}`], ['指数近 20 日', clsNum(b.index_chg_20d), `${sgn(b.index_chg_20d, 2)}%`]];
+  const deltas = [
+    ['较前一日', clsNum(dv), dv == null ? '—' : `${arrow(dv)} ${num(Math.abs(dv), 1)}°`],
+    ['近20交易日', clsNum(d20), d20 == null ? '—' : `${arrow(d20)} ${num(Math.abs(d20), 1)}°`],
+    ['指数20D', clsNum(b.index_chg_20d), `${sgn(b.index_chg_20d, 2)}%`],
+  ];
   const factorsHtml = (b.factors || []).map((f) => {
-    const c = levelColor(f.value), stale = f.key === 'val' && b.pe_stale, st = stale ? `（PE 截至 ${esc(b.pe_as_of || '—')}）` : '';
-    return `<div class="dx-fac" title="${escAttr(f.hint + st)}"><div class="dx-fac-top"><span class="dx-fac-name">${esc(f.name)}${stale ? ' <span class="dx-warn">滞后</span>' : ''}</span><span class="dx-fac-w">权重 ${esc(f.weight)}%</span></div><div class="dx-fac-val-row"><span class="dx-fac-v" style="color:${c}">${num(f.value, 1)}</span><span class="dx-fac-contrib">贡献 ${num(f.contrib, 1)}</span></div><div class="dx-fac-track"><i class="dx-fac-fill" style="width:${clampPct(f.value)}%;background:${c}"></i></div><div class="dx-fac-desc">${esc(f.desc)}${st}</div></div>`;
+    const stale = f.key === 'val' && b.pe_stale, st = stale ? ` · PE截至 ${b.pe_as_of || '—'}` : '';
+    const zTag = zoneOf(f.value)[0];
+    return `<div class="dx-fac" title="${escAttr((f.hint || f.desc || '') + st)}">`
+      + `<div class="dx-fac-top"><span class="dx-fac-name">${esc(f.name)}${stale ? ' <span class="dx-warn">滞后</span>' : ''}</span><span class="dx-p10y-pill ${facTonePill(f.value)}">${esc(zTag)} · ${esc(f.weight)}%</span></div>`
+      + `<div class="dx-fac-val-row"><span class="dx-fac-v">${num(f.value, 1)}<small style="font-size:0.7rem;color:var(--dim);font-weight:600;margin-left:2px">分</small></span><span class="dx-fac-contrib">贡献 +${num(f.contrib, 1)}</span></div>`
+      + laserRailHtml(f.value, `${f.name}：${num(f.value, 1)} 分（权重 ${f.weight}%）`)
+      + `<div class="dx-fac-desc">${esc(f.desc || '')}${esc(st)}</div></div>`;
   }).join('');
+
   const peCards = b2Rows.map((r) => {
     const im = indexCodeMeta(r.code);
     const kAttrs = im.kline ? ` class="dx-pe-name dx-stock-name" data-open-kline="${escAttr(im.tsCode)}" data-open-name="${escAttr(r.name)}" title="点击打开 K 线"` : ' class="dx-pe-name"';
-    return `<div class="dx-pe-card" data-ctx="stock" data-code="${escAttr(im.tsCode)}" data-name="${escAttr(r.name)}"><div class="dx-pe-top"><span${kAttrs}>${esc(r.name)} <small class="dx-muted">${esc(r.code)}</small></span><span class="dx-pe-win">${esc(r.type || '宽基')} · ${esc(r.pe_window_type || '2012起')}</span></div><div class="dx-pe-val-row"><span class="dx-pe-val">${r.pe == null ? '—' : `PE ${num(r.pe, 2)}`}</span><span class="dx-pill ${pillClsOf(r.pe_pct)}">PE分位 ${num(r.pe_pct, 1)}%</span></div><div class="dx-pe-bar"><div class="dx-pe-fill" style="width:${clampPct(r.pe_pct).toFixed(1)}%;background:${levelColor(r.pe_pct)}"></div></div><div class="dx-pe-foot"><span>点位 <b>${r.close == null ? '—' : num(r.close, 2)}</b>${r.price_pct == null ? '' : `（3年位置 ${num(clampPct(r.price_pct), 0)}%）`}</span><span>${esc(zoneOf(r.pe_pct)[0])}</span></div></div>`;
+    const chgPill = r.chg_20d != null ? `<span class="dx-macro-mom-pill ${clsNum(r.chg_20d)}">20D ${sgn(r.chg_20d, 1)}%</span>` : '';
+    return `<div class="dx-pe-card" data-ctx="stock" data-code="${escAttr(im.tsCode)}" data-name="${escAttr(r.name)}">`
+      + `<div class="dx-pe-top"><span${kAttrs}>${esc(r.name)} <small class="dx-muted dx-mono">${esc(r.code)}</small></span><span class="dx-p10y-pill ${facTonePill(r.pe_pct)}">P${num(r.pe_pct, 0)}</span></div>`
+      + `<div class="dx-pe-val-row"><div class="dx-mcard-val-grp"><span class="dx-pe-val">${r.pe == null ? '—' : num(r.pe, 2)}<small style="font-size:0.7rem;color:var(--dim);font-weight:600;margin-left:2px">x PE</small></span>${chgPill}</div><span class="dx-pe-win">${esc(zoneOf(r.pe_pct)[0])}</span></div>`
+      + laserRailHtml(r.pe_pct, `PE历史分位 ${num(r.pe_pct, 1)}%（${r.pe_window_type || '2012起'}）`)
+      + `<div class="dx-pe-foot"><span>点位 <b class="dx-mono" style="color:var(--fg-strong)">${r.close == null ? '—' : num(r.close, 2)}</b></span><span>3Y点位 P${r.price_pct == null ? '—' : num(clampPct(r.price_pct), 0)}</span></div></div>`;
   }).join('');
 
   const s = self._sim || {}, simT = tempOf(s.pePct, (EMO[s.accounts] + EMO[s.margin] + EMO[s.funds] + EMO[s.turnover]) / 4, (CAP[s.cap] + CAP[s.hj] + CAP[s.sb]) / 3);
   const pane1 = self._pane('1');
-  pane1.innerHTML = `<div class="dx-card"><div class="dx-card-hd"><div class="dx-card-title"><h2>市场位置温度</h2><span class="dx-pill accent">真实行情驱动</span><span class="dx-card-sub">${esc(b.index_name || '沪深300')} 日线 + 5 个可复现因子加权</span></div><div class="dx-card-meta">点位 <b>${num(b.index_close, 2)}</b> ｜ 数据日 <b>${esc(b.as_of)}</b>${b.pe_stale ? ` · PE 滞后至 ${esc(b.pe_as_of)}` : ''}</div></div>
-    <div class="dx-mp-main"><div class="dx-mp-score"><div class="dx-mp-big"><b style="color:${levelColor(b.temp)}">${num(b.temp, 1)}</b><span>分 / 100</span></div><div class="dx-mp-zone-row"><span class="dx-pill ${pillClsOf(b.temp)}">${esc(zone)}</span><span class="dx-mp-act">${esc(act)}</span></div><div class="dx-delta-list">${deltas.map(([l, c, v]) => `<div class="dx-delta-item"><span>${l}</span><b class="${c}">${v}</b></div>`).join('')}</div></div>
-      <div class="dx-mp-right">${thermoBarHtml(b.temp, `当前位置 ${num(b.temp, 1)} 分`, false)}<div class="dx-callout"><span><b>策略结论：</b>${esc(act)} —— ${esc(oneLiner(b.temp))}。</span><span class="dx-muted">越冷越低估 · 越热越谨慎</span></div></div></div>
-    <div class="dx-facs">${factorsHtml}</div>
-    <div class="dx-chart-hd"><div class="dx-card-title"><b>市场位置温度 与 沪深300 走势对照</b><div class="dx-chart-legend"><span class="dx-lg-item"><i class="dx-lg-swatch" style="background:var(--chart-1)"></i>温度（左轴 0–100）</span><span class="dx-lg-item"><i class="dx-lg-swatch" style="background:var(--chart-2)"></i>沪深300（右轴）</span></div></div>
-      <div class="dx-span-seg" data-pv-glide="pill" data-spans="1">${[1, 2, 3].map((y) => `<button type="button" data-span="${y}"${self._spanYears === y ? ' class="on"' : ''}>近${y}年</button>`).join('')}</div></div>
-    <div class="dx-chart" data-chart="1"></div>
-    ${detailsBox('算法口径与数据来源说明（点击展开）', [
-      '<b>PE 分位窗口差异：</b>中证口径 2012 起，原站为乐咕 2005 起，窗口不同分位不可直接对比。',
-      `估值项：中证 index-perf 的 PE ${num(val.pe, 2)}，分位 ${num(val.pct, 2)}%（样本 ${esc(val.n || 0)} 个交易日，自 ${esc(val.first || '—')}）。`,
-      b.pe_stale && `<div class="dx-warn">PE 实际数据日 ${esc(b.pe_as_of || '—')}，点位日 ${esc(b.as_of || '—')}（中证当日 PE 尚未发布）。</div>`,
-      `${esc(b.method || '')}。价格位置/均线/动量/成交额均来自东财沪深300 日线，不使用未来数据。`,
-    ])}</div>
-    <div class="dx-card"><details class="dx-sim-fold"><summary class="dx-sim-fold-sum"><div class="dx-sim-fold-left"><h2 style="margin:0;font-size:0.95rem">🧪 底部温度 · 极端情景沙盘推演</h2><span class="dx-pill accent">已按今日实盘自动预填</span><span class="dx-pill ${pillClsOf(simT)}" data-sim-head="1">当前沪深300 推演 ${num(simT, 1)} 分 · ${esc(zoneOf(simT)[0])}</span></div><div class="dx-sim-fold-right"><span>仅作假定压力测试，日常无需手填 · 点击展开调整参数 ▾</span></div></summary>
-      <div style="display:flex;justify-content:flex-end;margin-bottom:10px"><button type="button" class="dx-btn mini" data-act="sim-reset">↺ 恢复今日自动实盘值</button></div><div class="dx-sim-grid" data-sim-box="1"></div></details></div>
-    <div class="dx-card"><div class="dx-card-hd"><div class="dx-card-title"><h2>📈 指数相对位置速览</h2><span class="dx-card-sub">宽基 · 双创 · 风格 ${b2Rows.length} 大指数实时估值与近3年点位位置</span></div><div style="display:flex;align-items:center;gap:8px"><span class="dx-card-meta">数据日 <b>${esc(self._data.branch2?.as_of || '—')}</b></span><button type="button" class="dx-btn mini" data-go-tab="2">详情与温度判定 →</button></div></div><div class="dx-pe-grid">${peCards}</div></div>`;
+  pane1.innerHTML = `<div class="dx-card"><div class="dx-card-hd"><div class="dx-card-title"><h2>市场位置温度</h2><span class="dx-pill ${pillClsOf(b.temp)}">${esc(zone)}</span><span class="dx-card-sub">${esc(b.index_name || '沪深300')} × 五维情绪估值共振</span></div><div class="dx-card-meta">点位 <b class="dx-mono">${num(b.index_close, 2)}</b> ｜ 截至 <b class="dx-mono">${esc(b.as_of)}</b>${b.pe_stale ? ` · PE ${esc(b.pe_as_of)}` : ''}</div></div>`
+    + `<div class="dx-mp-main"><div class="dx-mp-score"><div class="dx-mp-big"><b>${num(b.temp, 1)}</b><span>° / 100</span></div><div class="dx-mp-zone-row"><span class="dx-pill ${pillClsOf(b.temp)}">${esc(zone)}</span><span class="dx-mp-act">${esc(act)}</span></div>${laserRailHtml(b.temp, `当前市场温度 ${num(b.temp, 1)}°`)}<div class="dx-delta-list">${deltas.map(([l, c, v]) => `<div class="dx-delta-item"><span>${l}</span><span class="dx-macro-mom-pill ${c}">${v}</span></div>`).join('')}</div></div>`
+    + `<div class="dx-mp-right">${thermoBarHtml(b.temp, `当前温度 ${num(b.temp, 1)}°`, false)}<div class="dx-callout"><span><b>策略纪律：</b>${esc(act)} —— ${esc(oneLiner(b.temp))}。</span><span class="dx-muted">0°极冷播种 ↔ 100°极热兑现</span></div></div></div>`
+    + `<div class="dx-facs">${factorsHtml}</div>`
+    + `<div class="dx-tchart-bar"><div class="dx-tchart-readout dx-mono" data-tchart-readout="1">正在同步双轴序列…</div>`
+      + `<div class="dx-tchart-ctls"><div class="dx-chart-legend"><span class="dx-lg-item"><i class="dx-lg-swatch" style="background:var(--chart-1)"></i>温度</span><span class="dx-lg-item"><i class="dx-lg-swatch" style="background:var(--chart-2)"></i>沪深300</span></div>${dxDropHtml('t1span', '区间', T1_SPAN_OPTS, String(self._spanYears), { rightAlign: true })}</div></div>`
+    + `<div class="dx-chart" data-chart="1"></div></div>`
+    + `<div class="dx-card"><details class="dx-sim-fold"><summary class="dx-sim-fold-sum"><div class="dx-sim-fold-left"><h2 style="margin:0;font-size:0.9rem">🧪 底部温度 · 极端情景压力推演</h2><span class="dx-pill ${pillClsOf(simT)}" data-sim-head="1">推演 ${num(simT, 1)}° · ${esc(zoneOf(simT)[0])}</span></div><div class="dx-sim-fold-right"><span>展开 / 收起推演参数</span></div></summary>`
+      + `<div style="display:flex;justify-content:flex-end;margin-bottom:10px"><button type="button" class="dx-btn mini" data-act="sim-reset">↺ 恢复实盘基准</button></div><div class="dx-sim-grid" data-sim-box="1"></div></details></div>`
+    + `<div class="dx-card"><div class="dx-card-hd"><div class="dx-card-title"><h2>📈 核心指数估值晶格</h2><span class="dx-card-sub">宽基 · 双创 · 风格 ${b2Rows.length} 只核心指数 PE 分位与 3 年位置</span></div><div style="display:flex;align-items:center;gap:8px"><span class="dx-card-meta">截至 <b class="dx-mono">${esc(self._data.branch2?.as_of || '—')}</b></span><button type="button" class="dx-btn mini" data-go-tab="2">完整指数矩阵 →</button></div></div><div class="dx-pe-grid">${peCards}</div></div>`;
+
+  const readoutEl = pane1.querySelector('[data-tchart-readout="1"]');
+  self._onTempReadout = (r) => {
+    if (!readoutEl || !r) return;
+    const dtHtml = r.dt == null ? '<span class="dx-muted">—</span>' : `<span class="${clsNum(r.dt)}">${sgn(r.dt, 1)}°</span>`;
+    const dpHtml = r.dp == null ? '<span class="dx-muted">—</span>' : `<span class="${clsNum(r.dp)}">${sgn(r.dp, 2)}%</span>`;
+    readoutEl.innerHTML = `<span class="dx-muted">${esc(r.date || '—')}</span><i class="dx-mread-sep">|</i>`
+      + `<span>温度 <b>${num(r.temp, 1)}°</b> <span class="dx-muted">[${esc(r.zone)}]</span> ${dtHtml}</span><i class="dx-mread-sep">|</i>`
+      + `<span class="dx-mread-bench"><i class="dx-mread-dot"></i>沪深300 <b>${num(r.close, 2)}</b> ${dpHtml}</span>`;
+  };
+
+  bindDxDrops(pane1, self, (k) => {
+    if (k === 't1span') {
+      return {
+        opts: T1_SPAN_OPTS, cur: String(self._spanYears),
+        set: (v) => {
+          self._spanYears = Number(v) || 3;
+          syncDxDropDom(pane1, 't1span', '区间', T1_SPAN_OPTS, String(self._spanYears));
+          drawMainTempChart(self._root?.querySelector('[data-chart="1"]'), self._data.branch1, self._spanYears, self._onTempReadout);
+        },
+      };
+    }
+    const sf = SIM_FIELDS.find(([fk, , , fopts]) => `sim_${fk}` === k && fopts);
+    if (sf) {
+      const fk = sf[0], fopts = sf[3].map((o) => [o, o]);
+      return {
+        opts: fopts, cur: self._sim[fk],
+        set: (v) => {
+          self._sim[fk] = v;
+          syncDxDropDom(pane1, k, '', fopts, v);
+          paintSimOutput(self);
+        },
+      };
+    }
+    return null;
+  });
 
   pane1.onclick = (ev) => {
     if (ev.target.closest('[data-go-tab="2"]')) return self._switchTab('2');
     if (ev.target.closest('[data-act="sim-reset"]')) { self._resetSimState(); return renderSim(self); }
-    const sp = ev.target.closest('[data-span]');
-    if (!sp) return;
-    self._spanYears = Number(sp.getAttribute('data-span')) || 3;
-    pane1.querySelectorAll('[data-span]').forEach((x) => x.classList.toggle('on', Number(x.getAttribute('data-span')) === self._spanYears));
-    drawMainTempChart(self._root?.querySelector('[data-chart="1"]'), self._data.branch1, self._spanYears);
   };
   renderSim(self);
-  drawMainTempChart(self._root?.querySelector('[data-chart="1"]'), self._data.branch1, self._spanYears);
+  drawMainTempChart(self._root?.querySelector('[data-chart="1"]'), self._data.branch1, self._spanYears, self._onTempReadout);
 }
 
 export function renderSim(self) {
   const box = self._pane('1')?.querySelector('[data-sim-box="1"]');
   if (!box || !self._sim) return;
   const s = self._sim;
-  box.innerHTML = `<div class="dx-kv-list">${SIM_FIELDS.map(([k, lbl, sub, opts]) => `<div class="dx-kv"><label>${lbl} <small>${sub}</small></label>${opts ? selHtml('dx-kv-inp', `data-sim="${k}"`, opts, s[k]) : `<input class="dx-kv-inp" type="text" inputmode="decimal" data-sim="${k}" value="${fmt2(s[k])}">`}</div>`).join('')}</div><div class="dx-sim-out" data-sim-out="1"></div>`;
+  box.innerHTML = `<div class="dx-kv-list">${SIM_FIELDS.map(([k, lbl, sub, opts]) => `<div class="dx-kv"><label>${lbl} <small>${sub}</small></label>${opts ? dxDropHtml(`sim_${k}`, '', opts.map((o) => [o, o]), s[k], { rightAlign: true }) : `<input class="dx-kv-inp" type="text" inputmode="decimal" data-sim="${k}" value="${fmt2(s[k])}">`}</div>`).join('')}</div><div class="dx-sim-out" data-sim-out="1"></div>`;
   box.oninput = (ev) => {
     const el = ev.target, k = el?.getAttribute?.('data-sim');
     if (!k) return;
-    self._sim[k] = el.tagName === 'SELECT' ? el.value : parseInputNumber(el);
+    self._sim[k] = parseInputNumber(el);
     paintSimOutput(self);
   };
   paintSimOutput(self);
@@ -84,73 +126,82 @@ function paintSimOutput(self) {
   const s = self._sim, capTemp = Math.round(((CAP[s.cap] + CAP[s.hj] + CAP[s.sb]) / 3) * 10) / 10;
   const emoTemp = Math.round(((EMO[s.accounts] + EMO[s.margin] + EMO[s.funds] + EMO[s.turnover]) / 4) * 10) / 10;
   const valPct = s.pePct == null ? null : clampPct(s.pePct), total = tempOf(valPct, emoTemp, capTemp), [zone, act] = zoneOf(total), pCls = pillClsOf(total);
-  out.innerHTML = `<div class="dx-sim-hero"><b style="color:${levelColor(total)}">${total == null ? '缺失' : num(total, 1)}</b><div class="lbl">情景测算 · 大霄温度（0 冷 ~ 100 热）</div></div>${thermoBarHtml(total, `测算温度 ${total == null ? '—' : num(total, 1)}`, true)}`
+  out.innerHTML = `<div class="dx-sim-hero"><b style="color:var(--fg-strong);font-variant-numeric:tabular-nums">${total == null ? '缺失' : `${num(total, 1)}°`}</b><div class="lbl">压力推演综合温度（0°冷 ~ 100°热）</div></div>${thermoBarHtml(total, `推演 ${total == null ? '—' : `${num(total, 1)}°`}`, true)}`
     + `<div class="dx-sim-sub3"><div class="dx-sim-box"><span>估值分位(50%)</span><b>${valPct == null ? '—' : num(valPct, 1)}</b></div><div class="dx-sim-box"><span>情绪温度(30%)</span><b>${num(emoTemp, 1)}</b></div><div class="dx-sim-box"><span>资金温度(20%)</span><b>${num(capTemp, 1)}</b></div></div>`
     + `<div class="dx-callout"><span><span class="dx-pill ${pCls}">${esc(zone)}</span> <b>${esc(act)}</b></span><span class="dx-muted">${esc(oneLiner(total))}</span></div>`;
   const head = self._pane('1').querySelector('[data-sim-head="1"]');
-  if (head) { head.className = `dx-pill ${pCls}`; head.textContent = `当前推演 ${total == null ? '缺失' : `${num(total, 1)} 分`} · ${zone}`; }
+  if (head) { head.className = `dx-pill ${pCls}`; head.textContent = `推演 ${total == null ? '缺失' : `${num(total, 1)}°`} · ${zone}`; }
 }
 
 function calcB2Row(tr, st) {
   const t = b2Temp(st), [zone, act] = zoneOf(t);
-  tr.querySelector('[data-out="temp"]').innerHTML = miniBar(t);
+  tr.querySelector('[data-out="temp"]').innerHTML = miniBar(t, '°');
   tr.querySelector('[data-out="zone"]').innerHTML = `<span class="dx-pill ${pillClsOf(t)}">${esc(zone)}</span>`;
   tr.querySelector('[data-out="act"]').textContent = act;
-  tr.querySelector('[data-out="one"]').textContent = oneLiner(t);
 }
 
 function paintB2Summary(self) {
   const box = self._pane('2')?.querySelector('[data-b2-sum="1"]');
   if (!box) return;
-  const rows = self._data.branch2?.rows || [], buy = [], sell = [], temps = [], cnt = [0, 0, 0, 0];
+  const rows = self._data.branch2?.rows || [], temps = [], cnt = [0, 0, 0, 0];
+  let cheapest = null;
   rows.forEach((r, i) => {
-    const t = b2Temp(self._b2[i]);
+    const st = self._b2[i], t = b2Temp(st);
+    if (st?.pct != null && (!cheapest || st.pct < cheapest.pct)) cheapest = { name: r.name, pe: st.pe, pct: st.pct };
     if (t == null) return;
     temps.push(t);
-    if (t <= 25) { cnt[0]++; buy.push(r.name); } else if (t <= 45) { cnt[1]++; buy.push(r.name); } else if (t <= 65) cnt[2]++; else { cnt[3]++; sell.push(r.name); }
+    if (t <= 25) cnt[0]++; else if (t <= 45) cnt[1]++; else if (t <= 65) cnt[2]++; else cnt[3]++;
   });
-  let summary = buy.length && sell.length ? `多空并存：${buy.length} 个偏低估可分批入场（${buy.join('、')}），${sell.length} 个偏高可择机摘苹果（${sell.join('、')}）。`
-    : buy.length ? `整体偏冷：${buy.length} 个处于底部区间（${buy.join('、')}），按温度梯度分批收集。`
-    : sell.length ? `整体偏热：${sell.length} 个进入地球顶区（${sell.join('、')}），注意止盈控制回撤。`
-    : '当前多数宽基落在合理区间，持有优质核心资产耐心等待催化。';
-  if (temps.length) summary += ` 温度分布 ${num(Math.min(...temps), 1)} ~ ${num(Math.max(...temps), 1)}。`;
-  box.innerHTML = `<div class="dx-sum-top"><span class="dx-sum-total">指数相对位置总览（${rows.length} 个指数）</span><span class="dx-pill diamond">钻石底区 ${cnt[0]}</span><span class="dx-pill baby">婴儿底区 ${cnt[1]}</span><span class="dx-pill fair">合理区 ${cnt[2]}</span><span class="dx-pill top">地球顶区 ${cnt[3]}</span></div><div class="dx-sum-text">${esc(summary)}</div>`;
+  const sortedT = temps.slice().sort((a, b) => a - b);
+  const medT = sortedT.length ? sortedT[Math.floor(sortedT.length / 2)] : null;
+  const tot = Math.max(1, temps.length), lowCnt = cnt[0] + cnt[1];
+  box.innerHTML = `<div class="dx-hero-grid">`
+    + heroCabinHtml({ title: '指数中位温度', sub: `${rows.length} 只核心指数`, pill: zoneOf(medT)[0], pillCls: facTonePill(medT), valHtml: `${medT == null ? '—' : num(medT, 1)}<small>°</small>`, rightSub: temps.length ? `${num(sortedT[0], 0)}°~${num(sortedT[sortedT.length - 1], 0)}°` : '', railPct: medT ?? 50, railTip: '全指数中位温度位置' })
+    + heroCabinHtml({ title: '底部播种区', sub: `钻石底 ${cnt[0]} · 婴儿底 ${cnt[1]}`, pill: lowCnt > 0 ? '低估接筹' : '暂无', pillCls: lowCnt > 0 ? 'cool' : 'neutral', valHtml: `${lowCnt}<small>只</small>`, rightSub: `占比 ${Math.round(lowCnt / tot * 100)}%`, railPct: lowCnt / tot * 100, railTip: '温度 ≤45° 指数占比' })
+    + heroCabinHtml({ title: '合理持有区', sub: '温度 45°~65°', pill: '均衡配置', pillCls: 'neutral', valHtml: `${cnt[2]}<small>只</small>`, rightSub: `占比 ${Math.round(cnt[2] / tot * 100)}%`, railPct: cnt[2] / tot * 100, railTip: '合理估值区指数占比' })
+    + heroCabinHtml({ title: '地球顶预警', sub: '温度 >65°', pill: cnt[3] > 0 ? '分批止盈' : '零过热', pillCls: cnt[3] > 0 ? 'hot' : 'neutral', valHtml: `${cnt[3]}<small>只</small>`, rightSub: `占比 ${Math.round(cnt[3] / tot * 100)}%`, railPct: cnt[3] / tot * 100, railTip: '地球顶区指数占比' })
+    + heroCabinHtml({ title: '最低估值锚', sub: cheapest ? cheapest.name : '—', pill: cheapest ? `P${num(cheapest.pct, 0)}` : '—', pillCls: cheapest && cheapest.pct <= 25 ? 'cool' : 'neutral', valHtml: cheapest?.pe != null ? `${num(cheapest.pe, 2)}<small>x</small>` : '—', rightSub: cheapest ? `分位 ${num(cheapest.pct, 1)}%` : '', railPct: cheapest ? cheapest.pct : 0, railTip: '当前 PE 历史分位最低指数' })
+    + `</div>`;
 }
 
 export function renderTab2(self) {
   const b2 = self._data.branch2 || {}, rows = b2.rows || [], cats = ['宽基', '双创', '风格'];
   const catCounts = { all: rows.length, ...Object.fromEntries(cats.map((c) => [c, rows.filter((r) => (r.type || '宽基') === c).length])) };
   const activeCat = self._b2Cat || 'all', sandbox = !!self._b2Sandbox;
+  const catOpts = [['all', `全部 (${catCounts.all})`], ...cats.map((c) => [c, `${c} (${catCounts[c]})`])];
   const numCell = (f, val, viewHtml, titleAttr = '') => sandbox
     ? `<td class="n"><input class="dx-cell-inp" type="text" inputmode="decimal" data-f="${f}"${titleAttr} value="${fmt2(val)}"></td>` : `<td class="n"${titleAttr}>${viewHtml}</td>`;
   const body = rows.map((r, i) => {
     const cat = r.type || '宽基';
     if (activeCat !== 'all' && cat !== activeCat) return '';
     const st = self._b2[i], catCls = cat === '双创' ? 'sc' : (cat === '风格' ? 'st' : '');
-    const peAttr = ` title="${escAttr(`分位窗口：${r.pe_window_type || '2012起'}（${r.pe_window || ''} 起，${r.pe_n || 0} 个样本，来源：${r.pe_source || '中证指数'}${r.pe_as_of ? `，数据日：${r.pe_as_of}` : ''}）${r.note ? ` · ${r.note}` : ''}`)}"`;
-    const staleTag = r.stale_cache && r.pe_as_of ? ` <small class="dx-muted" title="${escAttr(r.note || '')}">(${esc(r.pe_as_of.slice(5))}缓存)</small>` : '';
+    const peAttr = ` title="${escAttr(`分位窗口：${r.pe_window_type || '2012起'}（样本 ${r.pe_n || 0} 交易日${r.pe_as_of ? `，截至 ${r.pe_as_of}` : ''}）`)}"`;
     const im = indexCodeMeta(r.code);
     const nmHtml = im.kline
       ? `<b class="dx-stock-name" data-open-kline="${escAttr(im.tsCode)}" data-open-name="${escAttr(r.name)}" title="点击打开 K 线">${esc(r.name)}</b>`
       : `<b>${esc(r.name)}</b>`;
-    return `<tr data-i="${i}" data-ctx="stock" data-code="${escAttr(im.tsCode)}" data-name="${escAttr(r.name)}"><td>${nmHtml} <span class="dx-muted dx-mono">${esc(r.code)}</span>${staleTag}</td><td class="c"><span class="dx-cat-pill ${catCls}">${esc(cat)}</span></td>`
-      + `<td class="n">${r.close == null ? '<span class="miss">缺失</span>' : `<b>${num(r.close, 2)}</b>${r.chg_20d != null ? ` <small class="${clsNum(r.chg_20d)}">${sgn(r.chg_20d, 1)}%</small>` : ''}`}</td><td class="n">${miniBar(r.price_pct, '%')}</td>`
-      + numCell('pe', st.pe, `<b>${st.pe == null ? '—' : num(st.pe, 2)}</b>`)
-      + numCell('pct', st.pct, `${miniBar(st.pct, '%')}${st.pct != null ? ` <small class="dx-muted">${esc(r.pe_window_type || '')}</small>` : ''}`, peAttr)
-      + numCell('gdp', st.gdp, st.gdp == null ? '<span class="dx-muted">—</span>' : `${num(st.gdp, 1)}%`)
+    const chgPill = r.chg_20d != null ? ` <span class="dx-macro-mom-pill ${clsNum(r.chg_20d)}">${sgn(r.chg_20d, 1)}%</span>` : '';
+    return `<tr data-i="${i}" data-ctx="stock" data-code="${escAttr(im.tsCode)}" data-name="${escAttr(r.name)}"><td>${nmHtml} <span class="dx-muted dx-mono">${esc(r.code)}</span></td><td class="c"><span class="dx-cat-pill ${catCls}">${esc(cat)}</span></td>`
+      + `<td class="n">${r.close == null ? '<span class="miss">缺失</span>' : `<b class="dx-mono" style="color:var(--fg-strong)">${num(r.close, 2)}</b>${chgPill}`}</td><td class="n">${miniBar(r.price_pct, '%')}</td>`
+      + numCell('pe', st.pe, `<b class="dx-mono" style="color:var(--fg-strong)">${st.pe == null ? '—' : num(st.pe, 2)}</b>`)
+      + numCell('pct', st.pct, `${miniBar(st.pct, '%')}`, peAttr)
+      + numCell('gdp', st.gdp, st.gdp == null ? '<span class="dx-muted">—</span>' : `<span class="dx-mono">${num(st.gdp, 1)}%</span>`)
       + B2_SIG_COLS.map(([f, opts]) => `<td class="c">${sandbox ? selHtml('dx-cell-sel', `data-f="${f}"`, opts, st[f]) : sigBadgeHtml(st[f])}</td>`).join('')
-      + '<td class="n" data-out="temp"></td><td class="c" data-out="zone"></td><td data-out="act"></td><td data-out="one"></td></tr>';
+      + '<td class="n" data-out="temp"></td><td class="c" data-out="zone"></td><td data-out="act"></td></tr>';
   }).join('');
 
   const pane = self._pane('2');
-  pane.innerHTML = `<div class="dx-card"><div class="dx-card-hd"><div class="dx-card-title"><h2>📈 指数相对位置</h2><span class="dx-pill accent">每日自动计算实盘数据</span><span class="dx-card-sub">覆盖宽基 · 双创 · 风格 ${rows.length} 只核心指数点位/估值相对位置与温度判定</span></div>
-    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">${sandbox ? '<button type="button" class="dx-btn mini" data-act="b2-reset">↺ 恢复自动实盘值</button>' : ''}<button type="button" class="dx-btn mini${sandbox ? ' primary' : ''}" data-act="b2-sandbox">${sandbox ? '🔒 退出沙盘试算' : '🧪 开启沙盘试算'}</button></div></div>
-    ${sandbox ? '<div class="dx-sandbox-banner"><span>🧪 当前处于<b>沙盘试算模式</b>：可直接修改 PE / 分位 / 资金情绪信号观察温度变化，退出或点击恢复即还原真实自动计算结果。</span></div>' : ''}
-    <div class="dx-sc-chips" style="margin-bottom:10px"><button type="button" class="dx-chip${activeCat === 'all' ? ' on' : ''}" data-b2cat="all">全部指数 ${catCounts.all}</button>${cats.map((c) => `<button type="button" class="dx-chip${activeCat === c ? ' on' : ''}" data-b2cat="${escAttr(c)}">${esc(c)} ${catCounts[c]}</button>`).join('')}</div>
-    <div class="dx-summary-strip" data-b2-sum="1" style="margin-bottom:12px"></div>
-    <div class="dx-tbl-wrap" style="max-height:none"><table class="dx-tbl"><thead><tr><th>指数</th><th class="c">分类</th><th class="n">最新点位 / 20日</th><th class="n">近3年点位位置</th><th class="n">当前PE</th><th class="n">PE分位%</th><th class="n">估值占GDP%</th><th class="c">产业资本</th><th class="c">汇金</th><th class="c">社保</th><th class="c">情绪信号</th><th class="n">大霄温度</th><th class="c">区间定位</th><th>操作判定</th><th>一句话</th></tr></thead><tbody>${body}</tbody></table></div>
-    ${detailsBox('公式、相对位置窗口与自动派生说明', ['大霄温度 = 0.5×PE分位 + 0.3×情绪温度 + 0.2×资金温度（0 冷 ~ 100 热；资金取产业资本/汇金/社保均值）。', esc(b2.window_note || ''), esc(b2.signal_note || ''), b2.source_note && `<div class="dx-warn">${esc(b2.source_note)}</div>`])}</div>`;
+  pane.innerHTML = `<div class="dx-card"><div class="dx-card-hd"><div class="dx-card-title"><h2>📈 指数相对位置</h2><span class="dx-card-sub">宽基 · 双创 · 风格 ${rows.length} 只核心指数估值分位与温度矩阵</span></div>`
+    + `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">${dxDropHtml('b2cat', '分类', catOpts, activeCat, { activeWhenNot: 'all', rightAlign: true })}${sandbox ? '<button type="button" class="dx-btn mini" data-act="b2-reset">↺ 恢复实盘值</button>' : ''}<button type="button" class="dx-btn mini${sandbox ? ' primary' : ''}" data-act="b2-sandbox">${sandbox ? '🔒 退出沙盘试算' : '🧪 沙盘试算'}</button></div></div>`
+    + `${sandbox ? '<div class="dx-sandbox-banner"><span>🧪 当前处于<b>沙盘试算模式</b>：可直接修改 PE / 分位 / 资金情绪信号观察温度变化，退出或恢复即还原实盘读数。</span></div>' : ''}`
+    + `<div class="dx-summary-strip" data-b2-sum="1" style="margin-bottom:10px"></div>`
+    + `<div class="dx-sc-chips" style="margin-bottom:10px"><button type="button" class="dx-chip${activeCat === 'all' ? ' on' : ''}" data-b2cat="all">全部指数 ${catCounts.all}</button>${cats.map((c) => `<button type="button" class="dx-chip${activeCat === c ? ' on' : ''}" data-b2cat="${escAttr(c)}">${esc(c)} ${catCounts[c]}</button>`).join('')}</div>`
+    + `<div class="dx-tbl-wrap" style="max-height:none"><table class="dx-tbl"><thead><tr><th>指数</th><th class="c">分类</th><th class="n">最新点位 / 20D</th><th class="n">近3Y点位分位</th><th class="n">当前PE</th><th class="n">PE分位%</th><th class="n">占GDP%</th><th class="c">产业资本</th><th class="c">托底资金</th><th class="c">社保长钱</th><th class="c">情绪信号</th><th class="n">大霄温度</th><th class="c">区间定位</th><th>操作纪律</th></tr></thead><tbody>${body}</tbody></table></div></div>`;
 
+  bindDxDrops(pane, self, (k) => {
+    if (k === 'b2cat') return { opts: catOpts, cur: activeCat, set: (v) => { self._b2Cat = v; renderTab2(self); } };
+    return null;
+  });
   pane.onclick = (ev) => {
     const cat = ev.target.closest('[data-b2cat]');
     if (cat) { self._b2Cat = cat.getAttribute('data-b2cat'); return renderTab2(self); }

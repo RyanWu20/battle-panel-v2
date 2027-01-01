@@ -82,9 +82,14 @@ export function normalize(h) {
     .replace(/ data-idle="[^"]*"/g, '')
     .replace(/ data-busy-txt="[^"]*"/g, '')
     .replace(/ aria-busy="(?:true|false)"/g, '')
-    // Wave B v2 视觉打磨：表格底部细微比例条与多空胶囊（不改数据口径与表格结构）
+    // Wave B v2 + c60cc2c 视觉降噪：单活跃列底条与小幅涨跌灰显（不改数据口径与表格结构）
+    .replace(/class="rs-contrib(?: rs-bar-on rs-bar-(?:up|down))?"/g, 'class="up"')
+    .replace(/class="rs-quiet(?: rs-bar-on rs-bar-(?:up|down))?"/g, 'class="up"')
+    .replace(/class="(up|down|) rs-bar-on rs-bar-(?:up|down)"/g, 'class="$1"')
     .replace(/class="rs-mbar ([^"]*)"/g, 'class="$1"')
     .replace(/ style="background-size:\d+% (?:100%|2px)"/g, '')
+    .replace(/<div class="rs-part zero">[\s\S]*?<\/div>/g, '')
+    .replace(/<td class="(?:up|down|)">([+-]?[0-9.]+[%‰]|—)<\/td>/g, '<td class="_NUM_">$1</td>')
     .replace(/<span class="rs-tone-pill[^"]*">全A AMV ([^<]*)<\/span><span class="src">([^<]*) ｜ 基准 ([^<]*) ｜ /g,
       '<span class="src">$2 ｜ 基准 $3 ｜ 全A AMV $1 ｜ ')
     .replace(/ data-kname="([^"]*)" title="/g, ' data-kname="$1" data-open-kline="$1" title="')

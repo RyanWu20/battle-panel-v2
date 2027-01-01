@@ -50,6 +50,10 @@ FACTOR_ZOO_CATALOG: Tuple[FactorSpec, ...] = (
                "twin_mae_ref.npz", "历史相似K线簇未来5日经验超额收益中位数"),
     FactorSpec("twin_mae_5d_guard", "历史孪生5日最大逆向波动", "A_NATIVE_STRUCTURAL", "twin_mae", -1, "size_only",
                "twin_mae_ref.npz::mae_5d_o", "T+1开盘入场后5日内最大回撤分位(赔率分母与风控止损锚)"),
+    FactorSpec("sp_skel_chip_res", "骨架筹码强共振", "A_NATIVE_STRUCTURAL", "spatial_resonance", 1, "none",
+               "kline_v0.9.79::skeleton_x_cyq120", "因果双轨/通道下沿与120日换手衰减筹码主峰静态共振度(支持打分/门槛)"),
+    FactorSpec("sp_anti_chase_brk", "防半空追高破轨", "A_NATIVE_STRUCTURAL", "spatial_guard", 1, "none",
+               "kline_v0.9.79::anti_midair_g4", "拦截半空悬空追高与当日放量跌穿骨架外轨/空头压制飞刀(默认排雷)"),
 
     # Tier B: Clean Price-Volume & 5m Microstructure (14 factors)
     FactorSpec("rev_ret_5d", "5日短期反转", "B_CLEAN_PV_5M", "reversal_short", -1, "ind_and_size",
@@ -112,6 +116,11 @@ EMOTION_REGIME_LABELS: Dict[str, str] = {
     "STATE_HEAT": "亢奋锁盈",
     "STATE_DIVERGE": "分歧回踩",
     "STATE_CHAOS": "逆风混沌",
+}
+
+
+DEFAULT_FACTOR_ROLES: Dict[str, str] = {
+    "sp_anti_chase_brk": "veto",
 }
 
 

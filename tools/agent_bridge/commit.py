@@ -2,12 +2,14 @@
 """tools/agent_bridge/commit.py · 乐观锁、BP-RUN 信封校验、结构熔断与原子提交闸门。"""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import re
 from pathlib import Path
 from typing import Any
 
+from app.core._file_io import exclusive_lock
 from tools.agent_bridge._common import (
     AgentBridgeError,
     atomic_write_json,
@@ -205,6 +207,105 @@ def _load_run(run_dir: Path) -> dict[str, Any]:
     return doc
 
 
+def _prepare_event_ledger_updates(
+    run_dir: Path,
+    eff_ws: Path,
+    eff_dd: Path,
+    eff_concept_dir: Path,
+    committed_master_md: str = "",
+) -> tuple[list[tuple[Path, dict[str, Any]]], dict[str, Any]]:
+    src = run_dir / "output" / "event_updates.json"
+    if not src.is_file():
+        return [], {}
+    try:
+        payload = json.loads(src.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as exc:
+        raise AgentBridgeError("CONTRACT_VIOLATION", f"event_updates.json 解析失败: {exc}") from exc
+    items = payload.get("updates") if isinstance(payload, dict) else payload
+    if not isinstance(items, list):
+        raise AgentBridgeError("CONTRACT_VIOLATION", "event_updates.json 须包含 updates 数组")
+
+    from app.plugins.concept import md_parse as _mp  # noqa: PLC0415
+    from tools.concept.event_gate import merge_and_gate_event_ledger  # noqa: PLC0415
+
+    stage_by_slug: dict[str, str] = {}
+    lc_path = eff_concept_dir / "_data" / "lifecycle_state.json"
+    if lc_path.is_file():
+        try:
+            lc_doc = json.loads(lc_path.read_text(encoding="utf-8-sig"))
+            for k, v in (lc_doc.get("items") or {}).items():
+                if isinstance(v, dict) and v.get("stage_enum"):
+                    stage_by_slug[str(k)] = str(v["stage_enum"])
+        except (OSError, ValueError):
+            pass
+    base_master = eff_concept_dir / "概念与催化总表.md"
+    if base_master.is_file():
+        with contextlib.suppress(OSError):
+            act_sec = _mp._pick_section(_mp._sections(base_master.read_text(encoding="utf-8-sig")), "活跃概念")
+            for row_d in (_mp._table_dicts(act_sec["lines"]) if act_sec else ()):
+                nm, sl = _mp._name_slug(_mp._field(row_d, "概念"))
+                st_enum, _, _, _ = _mp.parse_stage_state(_mp._field(row_d, "当前阶段"))
+                if st_enum:
+                    for key in (sl, nm):
+                        if key and str(key) not in stage_by_slug:
+                            stage_by_slug[str(key)] = st_enum
+
+    ev_root = (eff_ws / "knowledge" / "事件台账").resolve()
+    news_db = (eff_dd / "news" / "news.db").resolve()
+    staged_map: dict[Path, dict[str, Any]] = {}
+    agg = {"admitted_hard": 0, "folded_secondary": 0, "merged_duplicates": 0, "dropped_noise": 0, "files": []}
+
+    for entry in items:
+        if not isinstance(entry, dict):
+            continue
+        ev_id = re.sub(r"[^A-Za-z0-9\u4e00-\u9fff_-]+", "_", str(entry.get("event_id") or entry.get("id") or "").strip()).strip("_")
+        if not ev_id:
+            raise AgentBridgeError("CONTRACT_VIOLATION", "event_updates 条目缺少合法 event_id")
+        dst = (ev_root / f"{ev_id}.json").resolve()
+        if ev_root not in dst.parents:
+            raise AgentBridgeError("WRITE_FORBIDDEN", f"非法事件台账路径: {ev_id}")
+        existing: dict[str, Any] = dict(staged_map[dst]) if dst in staged_map else {}
+        if not existing and dst.is_file():
+            try:
+                raw_ex = json.loads(dst.read_text(encoding="utf-8-sig"))
+                if isinstance(raw_ex, dict):
+                    existing = raw_ex
+            except (OSError, ValueError):
+                existing = {}
+        cslug = str(entry.get("concept_slug") or existing.get("concept_slug") or entry.get("主题") or "").strip()
+        base_doc = {
+            "id": ev_id,
+            "名称": str(entry.get("名称") or existing.get("名称") or ev_id),
+            "主题": str(entry.get("主题") or existing.get("主题") or cslug),
+            "concept_slug": cslug,
+            "状态": str(entry.get("状态") or existing.get("状态") or "发酵中"),
+            "起始日": str(existing.get("起始日") or entry.get("起始日") or ""),
+            "最近进展日": str(existing.get("最近进展日") or entry.get("最近进展日") or ""),
+            "一句话结论": str(entry.get("一句话结论") or existing.get("一句话结论") or ""),
+            "关联标的": entry.get("关联标的") if isinstance(entry.get("关联标的"), list) else (existing.get("关联标的") or []),
+            "节点": existing.get("节点") or [],
+            **({"折叠线索": existing["折叠线索"]} if isinstance(existing.get("折叠线索"), list) else {}),
+        }
+        cands = entry.get("候选节点") if isinstance(entry.get("候选节点"), list) else (entry.get("nodes") or [])
+        res = merge_and_gate_event_ledger(
+            base_doc,
+            [c for c in cands if isinstance(c, dict)],
+            expected_stage_enum=stage_by_slug.get(cslug, ""),
+            news_db_path=(news_db if news_db.is_file() else None),
+            strict=True,
+        )
+        new_doc = res["doc"]
+        if not new_doc.get("起始日") and new_doc.get("节点"):
+            new_doc["起始日"] = str(new_doc["节点"][0].get("date") or "")
+        staged_map[dst] = new_doc
+        s = res["summary"]
+        for k in ("admitted_hard", "folded_secondary", "merged_duplicates", "dropped_noise"):
+            agg[k] += int(s.get(k) or 0)
+        if ev_id not in agg["files"]:
+            agg["files"].append(ev_id)
+    return list(staged_map.items()), agg
+
+
 def _commit_sidecar_alerts(run_dir: Path, run: dict[str, Any]) -> str:
     sidecar_raw = str(run.get("sidecar_path") or "").strip()
     if run.get("task_type") != "daily_review" or not sidecar_raw:
@@ -225,6 +326,18 @@ def _commit_sidecar_alerts(run_dir: Path, run: dict[str, Any]) -> str:
     return to_posix_path(dst)
 
 
+def _conflict_response(run_dir: Path, run: dict[str, Any], target_path: Path, cleaned: str, base_sha: str, current_sha: str, code: str, msg: str) -> dict[str, Any]:
+    cand_file = run_dir / "output" / "candidate.md"
+    atomic_write_text(cand_file, cleaned)
+    run.update({"status": "CONFLICT", "conflict_sha256": current_sha, "updated_at": now_iso(), "error_code": code, "error": msg})
+    atomic_write_json(run_dir / "run.json", run)
+    return {
+        "ok": False, "run_id": str(run.get("run_id") or run_dir.name), "status": "CONFLICT",
+        "error_code": code, "error": msg, "target_path": to_posix_path(target_path),
+        "base_sha256": base_sha, "current_sha256": current_sha, "candidate_path": to_posix_path(cand_file),
+    }
+
+
 def commit_run_output(
     run_id: str,
     *,
@@ -240,10 +353,37 @@ def commit_run_output(
     run_dir = (r_root / str(run_id or "").strip()).resolve()
     if r_root not in run_dir.parents:
         raise AgentBridgeError("INVALID_RUN_ID", f"非法工单 ID: {run_id!r}")
-    run = _load_run(run_dir)
-    run_status = str(run.get("status") or "").upper()
-    if run_status in ("CANCELLED", "EXPIRED", "FAILED"):
-        raise AgentBridgeError("RUN_TERMINAL", f"工单已处于终态 {run_status}，已拒绝落盘", details={"status": run_status})
+    run_pre = _load_run(run_dir)
+    with exclusive_lock(run_dir / ".commit.lock", timeout_s=10.0):
+        run = _load_run(run_dir)
+        run_status = str(run.get("status") or "").upper()
+        if run_status == "COMMITTED" and pasted_text is None and not force_overwrite:
+            return {
+                "ok": True, "run_id": run_id, "status": "COMMITTED",
+                "task_type": str(run.get("task_type") or ""), "target_id": str(run.get("target_id") or ""),
+                "committed_path": run.get("committed_path"), "committed_sha256": run.get("committed_sha256", ""),
+                "snapshot_id": run.get("snapshot_id", ""), "sidecar_committed": run.get("sidecar_committed", ""),
+                "event_gate_summary": run.get("event_gate_summary") or {},
+            }
+        if run_status in ("CANCELLED", "EXPIRED", "FAILED"):
+            raise AgentBridgeError("RUN_TERMINAL", f"工单已处于终态 {run_status}，已拒绝落盘", details={"status": run_status})
+        return _commit_run_locked(
+            run_id, run_dir, run, pasted_text=pasted_text, force_overwrite=force_overwrite,
+            allow_formal_overwrite=allow_formal_overwrite, workspace_dir=workspace_dir, data_dir=data_dir or run_pre.get("data_dir"),
+        )
+
+
+def _commit_run_locked(
+    run_id: str,
+    run_dir: Path,
+    run: dict[str, Any],
+    *,
+    pasted_text: str | None,
+    force_overwrite: bool,
+    allow_formal_overwrite: bool,
+    workspace_dir: Path | None,
+    data_dir: Path | str | None,
+) -> dict[str, Any]:
     task_type = str(run.get("task_type") or "")
     target_id = str(run.get("target_id") or "")
     policy = get_task_policy(task_type)
@@ -342,67 +482,40 @@ def commit_run_output(
     assert_commit_path_allowed(task_type, target_path, eff_ws)
     assert target_path is not None
     base_sha = str(run.get("base_sha256") or "")
-    current_sha = compute_file_sha256(target_path)
     already_committed = str(run.get("status") or "").upper() == "COMMITTED"
-    if current_sha != base_sha and not force_overwrite:
-        cand_file = run_dir / "output" / "candidate.md"
-        atomic_write_text(cand_file, cleaned)
-        run.update({
-            "status": "CONFLICT",
-            "conflict_sha256": current_sha,
-            "updated_at": now_iso(),
-            "error_code": "CONFLICT",
-            "error": "目标文件在任务运行期间已被修改，已暂停覆盖等待用户确认",
-        })
-        atomic_write_json(run_dir / "run.json", run)
-        return {
-            "ok": False,
-            "run_id": run_id,
-            "status": "CONFLICT",
-            "error_code": "CONFLICT",
-            "error": run["error"],
-            "target_path": to_posix_path(target_path),
-            "base_sha256": base_sha,
-            "current_sha256": current_sha,
-            "candidate_path": to_posix_path(cand_file),
-        }
-    if task_type == "daily_review" and not already_committed and not (force_overwrite or allow_formal_overwrite) and _is_formal_existing_review(target_path):
-        cand_file = run_dir / "output" / "candidate.md"
-        atomic_write_text(cand_file, cleaned)
-        run.update({
-            "status": "CONFLICT",
-            "conflict_sha256": current_sha,
-            "updated_at": now_iso(),
-            "error_code": "FORMAL_REVIEW_EXISTS",
-            "error": "同日已存在正式复盘稿，已暂停覆盖等待用户三选一确认（保留/备份重写/强制覆盖）",
-        })
-        atomic_write_json(run_dir / "run.json", run)
-        return {
-            "ok": False,
-            "run_id": run_id,
-            "status": "CONFLICT",
-            "error_code": "FORMAL_REVIEW_EXISTS",
-            "error": run["error"],
-            "target_path": to_posix_path(target_path),
-            "base_sha256": base_sha,
-            "current_sha256": current_sha,
-            "candidate_path": to_posix_path(cand_file),
-        }
-
     snapshot_id = ""
+    ev_gate_summary: dict[str, Any] = {}
+    eff_dd = resolve_data_dir(data_dir, workspace_dir=eff_ws)
+
     if task_type in ("concept_master", "concept_card"):
         from tools.concept.concept_io import concept_process_lock, create_concept_snapshot  # noqa: PLC0415
         with concept_process_lock(eff_concept_dir / "_data", name="concept_commit", timeout_s=12.0):
+            current_sha = compute_file_sha256(target_path)
+            if current_sha != base_sha and not force_overwrite:
+                return _conflict_response(run_dir, run, target_path, cleaned, base_sha, current_sha, "CONFLICT", "目标文件在任务运行期间已被修改，已暂停覆盖等待用户确认")
+            ev_staged, ev_gate_summary = _prepare_event_ledger_updates(
+                run_dir, eff_ws, eff_dd, eff_concept_dir, committed_master_md=(cleaned if task_type == "concept_master" else ""),
+            )
+            snap_targets = [target_path, *[p for p, _ in ev_staged]]
             snap = create_concept_snapshot(
-                [target_path],
+                snap_targets,
                 eff_concept_dir / "_data" / "snapshots",
                 reason=f"commit:{task_type}:{run_id}",
-                base_root=eff_concept_dir,
+                base_root=eff_ws,
             )
             snapshot_id = str(snap.get("snapshot_id") or "")
             atomic_write_text(target_path, cleaned)
+            for ev_dst, ev_doc in ev_staged:
+                atomic_write_json(ev_dst, ev_doc)
     else:
-        atomic_write_text(target_path, cleaned)
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        with exclusive_lock(target_path.parent / f".{target_path.name}.commit.lock", timeout_s=10.0):
+            current_sha = compute_file_sha256(target_path)
+            if current_sha != base_sha and not force_overwrite:
+                return _conflict_response(run_dir, run, target_path, cleaned, base_sha, current_sha, "CONFLICT", "目标文件在任务运行期间已被修改，已暂停覆盖等待用户确认")
+            if task_type == "daily_review" and not already_committed and not (force_overwrite or allow_formal_overwrite) and _is_formal_existing_review(target_path):
+                return _conflict_response(run_dir, run, target_path, cleaned, base_sha, current_sha, "FORMAL_REVIEW_EXISTS", "同日已存在正式复盘稿，已暂停覆盖等待用户三选一确认（保留/备份重写/强制覆盖）")
+            atomic_write_text(target_path, cleaned)
     new_sha = compute_file_sha256(target_path)
     sidecar_committed = _commit_sidecar_alerts(run_dir, run)
     run.update({
@@ -412,6 +525,7 @@ def commit_run_output(
         "committed_sha256": new_sha,
         "snapshot_id": snapshot_id,
         "sidecar_committed": sidecar_committed,
+        "event_gate_summary": ev_gate_summary,
         "error_code": "",
         "error": "",
         "finished_at": now_iso(),
@@ -428,4 +542,5 @@ def commit_run_output(
         "committed_sha256": new_sha,
         "snapshot_id": snapshot_id,
         "sidecar_committed": sidecar_committed,
+        "event_gate_summary": ev_gate_summary,
     }

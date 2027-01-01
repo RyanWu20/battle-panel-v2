@@ -1,31 +1,99 @@
 # -*- coding: utf-8 -*-
-"""sector 资金流向、双轨多空、结构标签与贡献分解实现。"""
+"""sector 资金流向、去首位排雷列、双轨多空、结构标签与贡献分解实现（v3.0）。"""
 from __future__ import annotations
 
 import contextlib
+import math
 from typing import Any, Dict, Iterable, List, Optional
 
 from app.shared.live_overlay import lookup_quote
 from app.shared.plugin_kit import load_sibling_module
 
-_store, _members, _live_pct = (load_sibling_module(__file__, __package__ or "", "sector", n) for n in ("store", "members", "live_pct"))
+_store, _members, _live_pct, _crowding, _migration = (
+    load_sibling_module(__file__, __package__ or "", "sector", n)
+    for n in ("store", "members", "live_pct", "crowding_v3", "migration")
+)
 _STRUCT_CACHE: Dict[tuple, Dict[str, Any]] = {}
 _BULL_MEM: Dict[tuple, Dict[str, bool]] = {}
+
+
+def _compound_pct_map(conn: Any, d0: str, d1: str, allow: Optional[set], owner: Any = None) -> Dict[str, float]:
+    """跨 2025-08-27 close 基数跳变窗口严格用 board_flow.pct 复利算区间真实涨幅。"""
+    acc: Dict[str, float] = {}
+    has_row: Dict[str, bool] = {}
+    for r in _store._fetch(conn, "SELECT board_code, pct FROM board_flow WHERE date>? AND date<=? ORDER BY date", (d0, d1), owner=owner):
+        bc, p = r["board_code"], r["pct"]
+        if (allow is None or bc in allow) and p is not None and math.isfinite(float(p)):
+            acc[bc] = acc.get(bc, 1.0) * (1.0 + float(p) / 100.0)
+            has_row[bc] = True
+    return {bc: round((prod - 1.0) * 100.0, 2) for bc, prod in acc.items() if has_row.get(bc)}
+
 
 def _pair_maps(conn: Any, d0: str, d1: str, level: Optional[str], owner: Any = None) -> tuple:
     q = "SELECT code, amv FROM sector_daily WHERE date=?" + (" AND level=?" if level else "")
     p = lambda d: (d, level) if level else (d,)  # noqa: E731
+    has_cl = "close" in _crowding._table_cols(conn, "board_flow")
     return (
         {r["code"]: r["amv"] for r in _store._fetch(conn, q, p(d0), owner=owner)},
         {r["code"]: r["amv"] for r in _store._fetch(conn, q, p(d1), owner=owner)},
-        {r["board_code"]: r["close"] for r in _store._fetch(conn, "SELECT board_code, close FROM board_flow WHERE date=?", (d0,), owner=owner)},
-        {r["board_code"]: r["close"] for r in _store._fetch(conn, "SELECT board_code, close FROM board_flow WHERE date=?", (d1,), owner=owner)},
+        {r["board_code"]: r["close"] for r in _store._fetch(conn, "SELECT board_code, close FROM board_flow WHERE date=?", (d0,), owner=owner)} if has_cl else {},
+        {r["board_code"]: r["close"] for r in _store._fetch(conn, "SELECT board_code, close FROM board_flow WHERE date=?", (d1,), owner=owner)} if has_cl else {},
     )
+
+
+def _ex_top1_maps(conn: Any, ds: str, allow: Optional[set], owner: Any = None) -> Dict[str, Dict[str, Any]]:
+    bf_cols = _crowding._table_cols(conn, "board_flow")
+    if "flow_main_ex_top1" not in bf_cols and "flow_calc_ex_top1" not in bf_cols:
+        return {
+            "flow_main_ex_top1": {}, "flow_ex_top1_yi": {}, "flow_ex_top1_3d_yi": {},
+            "inflow_breadth_pct": {}, "flow_source_map": {}, "is_single_leader_trap": {}, "top1_share_pct": {},
+        }
+    d3 = _store._window_dates(conn, ds, 3, owner=owner)
+    lo3 = min(d3) if d3 else ds
+    want = ("flow_main", "flow_main_ex_top1", "flow_main_inflow_ratio", "flow_calc", "flow_calc_ex_top1", "flow_calc_inflow_ratio")
+    sel = ", ".join(f"{c} AS {c}" if c in bf_cols else f"NULL AS {c}" for c in want)
+    cur_map: Dict[str, Dict[str, Any]] = {}
+    fm3: Dict[str, List[float]] = {}
+    fc3: Dict[str, List[float]] = {}
+    for r in _store._fetch(conn, f"SELECT date, board_code, {sel} FROM board_flow WHERE date>=? AND date<=?", (lo3, ds), owner=owner):
+        bc = r["board_code"]
+        if allow is not None and bc not in allow:
+            continue
+        if r["flow_main_ex_top1"] is not None:
+            fm3.setdefault(bc, []).append(float(r["flow_main_ex_top1"]))
+        if r["flow_calc_ex_top1"] is not None:
+            fc3.setdefault(bc, []).append(float(r["flow_calc_ex_top1"]))
+        if r["date"] == ds:
+            cur_map[bc] = r
+
+    ex_wan, ex_yi, ex3_yi, br_pct, src_m, trap_m, t1_sh = {}, {}, {}, {}, {}, {}, {}
+    for bc, r in cur_map.items():
+        g = _crowding.evaluate_ex_top1_gate(
+            flow_main_1d=r["flow_main"], flow_main_ex_top1_1d=r["flow_main_ex_top1"],
+            flow_main_inflow_ratio=r["flow_main_inflow_ratio"],
+            flow_main_ex_top1_3d=sum(fm3[bc]) if bc in fm3 else None,
+            flow_calc_1d=r["flow_calc"], flow_calc_ex_top1_1d=r["flow_calc_ex_top1"],
+            flow_calc_inflow_ratio=r["flow_calc_inflow_ratio"],
+            flow_calc_ex_top1_3d=sum(fc3[bc]) if bc in fc3 else None,
+        )
+        if g["flow_source"]:
+            ex_wan[bc], ex_yi[bc], ex3_yi[bc] = g["ex_top1_wan"], g["ex_top1_yi"], g["ex_top1_3d_yi"]
+            br_pct[bc], src_m[bc] = g["inflow_breadth_pct"], g["flow_source"]
+            trap_m[bc], t1_sh[bc] = g["is_single_leader_trap"], g["top1_share_pct"]
+    return {
+        "flow_main_ex_top1": ex_wan, "flow_ex_top1_yi": ex_yi, "flow_ex_top1_3d_yi": ex3_yi,
+        "inflow_breadth_pct": br_pct, "flow_source_map": src_m, "is_single_leader_trap": trap_m, "top1_share_pct": t1_sh,
+    }
+
 
 def _board_flow(conn: Any, ds: str, period: int, level: Optional[str],
                 allowed: Optional[Iterable[str]], owner: Any = None) -> Dict[str, Any]:
     if not (dates := _store._window_dates(conn, ds, period + 1, owner=owner)):
-        return {"flow_calc": {}, "flow_main": {}, "real_pct": {}, "amv_pct": {}, "diverge": {}, "from_date": None}
+        return {
+            "flow_calc": {}, "flow_main": {}, "real_pct": {}, "amv_pct": {}, "diverge": {}, "from_date": None,
+            "flow_main_ex_top1": {}, "flow_ex_top1_yi": {}, "flow_ex_top1_3d_yi": {},
+            "inflow_breadth_pct": {}, "flow_source_map": {}, "is_single_leader_trap": {}, "top1_share_pct": {},
+        }
     lo, flow_lo, allow = min(dates), (dates[-2] if len(dates) > 1 else ds), (None if allowed is None else set(allowed))
     flow_calc, flow_main = {}, {}
     for r in _store._fetch(conn, "SELECT board_code, SUM(flow_calc) AS fc, SUM(flow_main) AS fm FROM board_flow WHERE date>=? AND date<=? GROUP BY board_code", (flow_lo, ds), owner=owner):
@@ -33,10 +101,15 @@ def _board_flow(conn: Any, ds: str, period: int, level: Optional[str],
             flow_calc[r["board_code"]] = None if r["fc"] is None else round(r["fc"] / 1e8, 2)
             flow_main[r["board_code"]] = None if r["fm"] is None else round(r["fm"], 1)
     amv_lo, amv_ds, close_lo, close_ds = _pair_maps(conn, lo, ds, level, owner=owner)
-    real_pct = {c: v for c in (close_ds if allow is None else allow & close_ds.keys()) if (v := _store._pct(close_ds.get(c), close_lo.get(c))) is not None}
+    if lo < "2025-08-27" <= ds or not close_ds:
+        real_pct = _compound_pct_map(conn, lo, ds, allow, owner=owner)
+    else:
+        real_pct = {c: v for c in (close_ds if allow is None else allow & close_ds.keys()) if (v := _store._pct(close_ds.get(c), close_lo.get(c))) is not None}
     amv_pct = {c: v for c in (amv_ds if allow is None else allow & amv_ds.keys()) if (v := _store._pct(amv_ds.get(c), amv_lo.get(c))) is not None}
     diverge = {c: round(amv_pct[c] - real_pct[c], 2) for c in amv_pct.keys() & real_pct.keys()}
-    return {"flow_calc": flow_calc, "flow_main": flow_main, "real_pct": real_pct, "amv_pct": amv_pct, "diverge": diverge, "from_date": lo}
+    ex_info = _ex_top1_maps(conn, ds, allow, owner=owner)
+    return {"flow_calc": flow_calc, "flow_main": flow_main, "real_pct": real_pct, "amv_pct": amv_pct, "diverge": diverge, "from_date": lo, **ex_info}
+
 
 def _struct_tags(ctx: Any, ds: str, level: Optional[str], codes: Iterable[str], period: int = 1, owner: Any = None) -> Dict[str, Dict[str, Any]]:
     if not (codes := set(codes)):
@@ -50,17 +123,21 @@ def _struct_tags(ctx: Any, ds: str, level: Optional[str], codes: Iterable[str], 
         dates = _store._window_dates(conn, ds, period + 1, owner=owner)
         if len(dates) < 2 or dates[0] != ds:
             _store._cache_put(cache, ck, {}, lock, cmax); return {}
-        amv0, amv1, close0, close1 = _pair_maps(conn, dates[-1], dates[0], level, owner=owner)
+        d0, d1 = dates[-1], dates[0]
+        amv0, amv1, close0, close1 = _pair_maps(conn, d0, d1, level, owner=owner)
+        use_comp = (d0 < "2025-08-27" <= d1) or not close1
+        comp_map = _compound_pct_map(conn, d0, d1, codes, owner=owner) if use_comp else {}
     out: Dict[str, Dict[str, Any]] = {}
     for c in codes:
         a0, a1, c0, c1 = amv0.get(c), amv1.get(c), close0.get(c), close1.get(c)
         ap = ((a1 / a0 - 1) * 100) if (a0 and a1 and a0 > 0) else None
-        pp = ((c1 / c0 - 1) * 100) if (c0 and c1 and c0 > 0) else None
+        pp = comp_map.get(c) if use_comp else (((c1 / c0 - 1) * 100) if (c0 and c1 and c0 > 0) else None)
         if ap is not None or pp is not None:
             with contextlib.suppress(Exception):
                 out[c] = lib.compute_row(ap, pp)
     _store._cache_put(cache, ck, out, lock, cmax)
     return out
+
 
 def _dual_bull(ctx: Any, ds: str, level: Optional[str], cur: Iterable[str], owner: Any = None) -> Dict[str, bool]:
     lib = ctx.lib(_store.REGIME_LIB)
@@ -92,6 +169,7 @@ def _dual_bull(ctx: Any, ds: str, level: Optional[str], cur: Iterable[str], owne
     _store._cache_put(cache, bck, full_out, lock, cmax)
     return {c: full_out[c] for c in codes if c in full_out}
 
+
 def _contrib_struct(conn: Any, codes: List[str], d0: str, d1: str) -> Dict[str, Any]:
     if not codes: return {}
     with contextlib.suppress(Exception):
@@ -105,6 +183,7 @@ def _contrib_struct(conn: Any, codes: List[str], d0: str, d1: str) -> Dict[str, 
             out.update(eff_n=round(1 / hhi, 1) if hhi else None, top1=round(max(abs(x) for x in deltas) / absum * 100, 1))
         return out
     return {}
+
 
 def _contrib_top(ctx: Any, conn: Any, code: str, ds: str, d0: str, top_n: int = 5, owner: Any = None) -> List[Dict[str, Any]]:
     with contextlib.suppress(Exception):
@@ -120,26 +199,34 @@ def _contrib_top(ctx: Any, conn: Any, code: str, ds: str, d0: str, top_n: int = 
                  "amv_pct": _store._pct(v1, v0), "driver": (st_tags.get(sc) or {}).get("tag"), "dir": (st_tags.get(sc) or {}).get("dir")} for sc, dv, v1, v0 in cand]
     return []
 
+
 def build_contrib(ctx: Any, code: str, date: Optional[str], period: int, owner: Any = None) -> Dict[str, Any]:
     lib = ctx.lib(_store.CONTRIB_LIB)
     with _store._db_conn(ctx, _store.AMV_DB, owner=owner) as conn:
         lv, code = _store._resolve_level(conn, code, None, owner=owner)
-        ds, is_latest = _store._resolve_date_latest(conn, date, owner=owner)
+        ds, is_latest = _migration._resolve_pit_date_latest(ctx, conn, date, owner=owner)
         if not ds: return {"ok": False, "reason": "no data"}
         if len(dates := _store._window_dates(conn, ds, period + 1, owner=owner)) < 2: return {"ok": False, "reason": "交易日不足"}
         d1, d0 = dates[0], dates[-1]
         meta = _store._fetch(conn, "SELECT name FROM sector_meta WHERE level=? AND code=?", (lv, code), owner=owner)
         name = meta[0]["name"] if meta else None
     if not (codes := _members._member_codes(ctx, lv, code, owner=owner)): return {"ok": False, "reason": "无成分股"}
+    v3_info: Dict[str, Any] = {}
     with _store._db_conn(ctx, _store.AMV_DB, owner=owner) as conn:
         try: r = lib.board_parts(conn, codes, d0, d1)
         except Exception as exc: return {"ok": False, "reason": f"{type(exc).__name__}: {exc}"}
         if not r: return {"ok": False, "reason": "缺基准（daily_total 缺日）"}
         struct, top = _contrib_struct(conn, codes, d0, d1), _contrib_top(ctx, conn, code, d1, d0, owner=owner)
-        bf_map = {x["date"]: x["close"] for x in _store._fetch(conn, "SELECT date, close FROM board_flow WHERE board_code=? AND date IN (?,?)", (code, d0, d1), owner=owner)}
+        if d0 < "2025-08-27" <= d1 or "close" not in _crowding._table_cols(conn, "board_flow"):
+            px_pct = _compound_pct_map(conn, d0, d1, {code}, owner=owner).get(code)
+        else:
+            bf_map = {x["date"]: x["close"] for x in _store._fetch(conn, "SELECT date, close FROM board_flow WHERE board_code=? AND date IN (?,?)", (code, d0, d1), owner=owner)}
+            c0, c1 = bf_map.get(d0), bf_map.get(d1)
+            px_pct = ((c1 / c0 - 1) * 100) if (c0 and c1) else None
+        with contextlib.suppress(Exception):
+            v3_info = _crowding.build_board_v3_map(ctx, conn, d1, [code], owner=owner).get(code) or {}
     amv_pct = ((r["amv1"] / r["amv0"] - 1) * 100) if (r.get("amv0") and r["amv1"]) else None
-    c0, c1 = bf_map.get(d0), bf_map.get(d1)
-    px_pct, cmp_tag, px_live_meta, px_live_phase = (((c1 / c0 - 1) * 100) if (c0 and c1) else None), None, None, None
+    cmp_tag, px_live_meta, px_live_phase = None, None, None
     with contextlib.suppress(Exception): cmp_tag = ctx.lib(_store.STRUCT_LIB).compute_row(amv_pct, px_pct)
     if is_latest and period == 1:
         board_pct, phase, live_meta = _live_pct.get_board_live_pct(ctx, d1, extra_codes=[code], owner=owner)
@@ -155,6 +242,7 @@ def build_contrib(ctx: Any, code: str, date: Optional[str], period: int, owner: 
         "ok": True, "code": code, "level": lv, "d0": d0, "d1": d1, "period": period, "name": name,
         "n": r["n"], "n_bj": r["n_bj"], "amv0": r["amv0"], "amv1": r["amv1"], "all_pct": r["all_pct"],
         "amv_pct": round(amv_pct, 2) if amv_pct is not None else None, "px_pct": round(px_pct, 2) if px_pct is not None else None,
-        "cmp": cmp_tag, "struct": struct, "top": top, "parts": {k: round(r[k], 4) for k in ("px", "sh", "act", "new", "susp", "den", "total", "cover")},
+        "cmp": cmp_tag, "struct": struct, "top": top, "v3": v3_info,
+        "parts": {k: round(r[k], 4) for k in ("px", "sh", "act", "new", "susp", "den", "total", "cover")},
     }
     return {**res, "px_pct_live": True, "px_pct_date": px_live_meta["date"], "live_phase": px_live_phase} if px_live_meta else res

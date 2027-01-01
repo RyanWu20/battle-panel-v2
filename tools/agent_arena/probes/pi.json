@@ -1,0 +1,17 @@
+{
+  "host": "pi",
+  "host_label": "PI",
+  "priority": 60,
+  "env_keys": ["PI_SESSION_ID"],
+  "jsonl_scan": {
+    "root": "~/.pi/agent/sessions",
+    "glob": "*.jsonl",
+    "max_files": 20
+  },
+  "transport": {
+    "mode": "cli",
+    "driver_id": "pi",
+    "bin": "pi",
+    "args_template": ["-p", "--session", "{session_id}", "{prompt}"]
+  }
+}

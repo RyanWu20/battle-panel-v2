@@ -1,21 +1,17 @@
 # -*- coding: utf-8 -*-
-"""实盘只读账本存储与自选持仓同步（完全隔离纸面账本）。"""
+"""实盘只读账本唯一写入 SSOT（ledger.json）、兼容镜像原子派生（real_account.json）与自选同步。"""
 from __future__ import annotations
 
-import contextlib, datetime as dt, json, os, threading, time
+import contextlib, datetime as dt, json, math, os, shutil, threading, time
 from pathlib import Path
 from typing import Any
-
 from app.core import _file_io, paths, stock_extract
 from app.core.contract import get_hook
 
-_LEDGER_LOCK = threading.Lock()
-_WATCHLIST_LOCK = threading.Lock()
-
+_LEDGER_LOCK, _WATCHLIST_LOCK = threading.Lock(), threading.Lock()
 HOLDINGS_GROUP_ID, HOLDINGS_GROUP_NAME = "stock_holdings", "持仓"
 DEFAULT_STOCK_GROUP_ID, DEFAULT_STOCK_GROUP_NAME = "stock_default", "自选"
 DEFAULT_SECTOR_GROUP_ID, DEFAULT_SECTOR_GROUP_NAME = "sector_default", "板块"
-
 
 def _now_str() -> str: return time.strftime("%Y-%m-%d %H:%M:%S")
 def _env_path(key: str, default: Path) -> Path: return Path(v).expanduser().resolve() if (v := os.environ.get(key)) else default
@@ -23,6 +19,7 @@ def _ws_dir() -> Path: return _env_path("PANEL_V2_WS", paths.WS)
 def _data_dir() -> Path: return _env_path("PANEL_V2_DATA_DIR", paths.DATA_DIR)
 def _out_dir() -> Path: return _env_path("PANEL_V2_OUT_DIR", paths.OUT_DIR)
 def _ledger_path() -> Path: return _out_dir() / "real_ledger" / "ledger.json"
+def _mirror_account_path() -> Path: return _data_dir() / "panel" / "real_account.json"
 def _watchlist_path() -> Path: return _data_dir() / "panel" / "watchlist.json"
 def _watchlist_backup_dir() -> Path: return _out_dir() / "backups" / "watchlist"
 def _contract_ref_path() -> Path: return paths.PANEL_V2_DIR / "examples" / "agent_skills" / "battle-panel" / "references" / "real-ledger-import.md"
@@ -32,88 +29,110 @@ def _build_agent_import_prompt(ledger_path: Path) -> str:
     sample_json = json.dumps({
         "schema_version": "1.0.0", "read_only_for_trading": True, "updated_at": _now_str(),
         "positions": [{"code": "603175.SH", "code6": "603175", "name": "超颖电子", "qty": 1000, "cost_price": 42.50}],
-        "trades": [{
-            "trade_id": "tr_demo_20261214_603175_buy", "date": "20261214", "time": "09:35",
-            "code": "603175.SH", "code6": "603175", "name": "超颖电子", "side": "BUY",
-            "price": 42.50, "qty": 1000, "amount": 42500.0,
-        }],
+        "trades": [{"trade_id": "tr_demo_20261214_603175_buy", "date": "20261214", "time": "09:35", "code": "603175.SH", "code6": "603175", "name": "超颖电子", "side": "BUY", "price": 42.50, "qty": 1000, "amount": 42500.0}],
     }, ensure_ascii=False, indent=2)
     return (
         "请帮我识别我发送的券商持仓/交割单截图（或表格文本），并直接写入 BattlePanel 实盘只读账本：\n"
         f"- 工作区目录：{_ws_dir()}\n- 数据目录：{_data_dir()}\n"
-        f"- 目标账本路径（严格路径，UTF-8 无 BOM，原子合并写入）：{ledger_path}\n"
+        f"- 目标账本路径（唯一写入 SSOT，UTF-8 无 BOM，原子合并写入）：{ledger_path}\n"
         f"- 唯一导入契约（references/real-ledger-import.md）：{_contract_ref_path()}\n"
-        "- 硬约束：\n"
-        "  1. 顶层必须保留 `\"read_only_for_trading\": true`，严禁触碰 `data/panel_v2/paper/` 纸面账本；\n"
+        "- 硬约束：\n  1. 顶层必须保留 `\"read_only_for_trading\": true`，严禁触碰 `data/panel_v2/paper/` 纸面账本；\n"
         "  2. 股票代码统一规整为 6 位 + `.SH/.SZ/.BJ`，自动剔除国债逆回购（888880/204*/1318*）与银证转账/利息/红利税等非成交行；\n"
         "  3. `trades` 按确定性 `trade_id` 幂等去重追加（不覆盖历史记录），`date` 为 `YYYYMMDD`，`time` 为 `HH:MM`，`side` 为 `BUY` 或 `SELL`；\n"
-        "  4. 若无法直接写本地文件，请严格输出下方 JSON 格式代码块，我粘贴回面板即可一键导入。\n\n"
-        f"【标准 JSON 样例】\n```json\n{sample_json}\n```"
+        f"  4. 若无法直接写本地文件，请严格输出下方 JSON 格式代码块，我粘贴回面板即可一键导入。\n\n【标准 JSON 样例】\n```json\n{sample_json}\n```"
     )
 
 
 def _empty_ledger_doc() -> dict[str, Any]:
-    return {"schema_version": "1.0.0", "read_only_for_trading": True, "updated_at": "", "positions": [], "trades": []}
+    return {"schema_version": "1.0.0", "read_only_for_trading": True, "updated_at": "", "positions": [], "trades": [], "closed": []}
 
+def _valid_num(v: Any, *, allow_none: bool = False) -> bool:
+    if v is None: return allow_none
+    if isinstance(v, bool): return False
+    try: return math.isfinite(f := float(v)) and f >= 0
+    except (TypeError, ValueError): return False
 
-def _read_ledger_doc() -> dict[str, Any]:
+def _inspect_ledger_doc() -> tuple[dict[str, Any], str, str]:
     if not (p := _ledger_path()).is_file():
-        return _empty_ledger_doc()
-    try:
-        doc = json.loads(p.read_text(encoding="utf-8-sig"))
-    except Exception:  # noqa: BLE001
-        return _empty_ledger_doc()
-    if not isinstance(doc, dict):
-        return _empty_ledger_doc()
-    return {
-        "schema_version": str(doc.get("schema_version") or "1.0.0"), "read_only_for_trading": True,
-        "updated_at": str(doc.get("updated_at") or ""),
-        "positions": [x for x in (doc.get("positions") or ()) if isinstance(x, dict)],
-        "trades": [x for x in (doc.get("trades") or ()) if isinstance(x, dict)],
-    }
+        return _empty_ledger_doc(), "MISSING", f"MISSING: 实盘账本 SSOT 文件缺失 ({p})，严禁静默当空仓"
+    try: doc = json.loads(p.read_text(encoding="utf-8-sig"))
+    except Exception as exc: return _empty_ledger_doc(), "CORRUPT", f"CORRUPT: 实盘账本 SSOT 解析失败 ({type(exc).__name__}: {p})"  # noqa: BLE001
+    if not isinstance(doc, dict) or not isinstance(doc.get("positions"), list) or not isinstance(doc.get("trades"), list) or ("closed" in doc and not isinstance(doc.get("closed"), list)):
+        return _empty_ledger_doc(), "CORRUPT", f"CORRUPT: 实盘账本 SSOT 缺少合法 positions/trades 列表结构 ({p})"
+    for pos in doc["positions"]:
+        if not isinstance(pos, dict) or not str(pos.get("code") or pos.get("code6") or "").strip() or "qty" not in pos or not _valid_num(pos.get("qty")) or not _valid_num(pos.get("cost_price"), allow_none=True):
+            return _empty_ledger_doc(), "CORRUPT", f"CORRUPT: 实盘账本 SSOT 持仓条目字段非法 ({p})"
+    if any(not isinstance(t, dict) for t in doc["trades"]) or any(not isinstance(c, dict) for c in (doc.get("closed") or ())):
+        return _empty_ledger_doc(), "CORRUPT", f"CORRUPT: 实盘账本 SSOT 交割/平仓条目非对象 ({p})"
+    out = {"schema_version": str(doc.get("schema_version") or "1.0.0"), "read_only_for_trading": True, "updated_at": str(doc.get("updated_at") or ""), "positions": list(doc["positions"]), "trades": list(doc["trades"]), "closed": list(doc.get("closed") or ())}
+    if isinstance(doc.get("account"), dict): out["account"] = dict(doc["account"])
+    return out, "CONFIRMED", ""
 
+def _build_real_account_mirror(payload: dict[str, Any], *, note: str = "") -> dict[str, Any]:
+    ts = str(payload.get("updated_at") or _now_str())
+    active = [{"code": str(p.get("code") or ""), "code6": str(p.get("code6") or _code_key(p.get("code"))), "name": str(p.get("name") or ""), "qty": int(float(p.get("qty") or 0)), "cost_price": p.get("cost_price"), "updated_at": str(p.get("updated_at") or ts)} for p in (payload.get("positions") or ()) if isinstance(p, dict) and float(p.get("qty") or 0) > 0]
+    acct = {**(dict(payload["account"]) if isinstance(payload.get("account"), dict) else {"cash": None, "frozen_cash": None, "market_value": None, "total_asset": None}), "as_of": ts}
+    return {"meta": {"schema_version": "1.0.0", "document_type": "real_account", "is_ledger": True, "producer": "panel-v2 real_ledger SSOT mirror", "ssot_path": str(_ledger_path()), "write_rule": "由 data/panel_v2/real_ledger/ledger.json 唯一 SSOT 原子派生只读镜像；严禁手工改写。", "updated_at": ts, "confirmed_at": ts, "status": "CONFIRMED", "note": note or "由 panel-v2 real_ledger SSOT 原子同步派生"}, "account": acct, "positions": active, "closed": list(payload.get("closed") or ()), "trades": list(payload.get("trades") or ())}
 
-def _write_ledger_doc(doc: dict[str, Any]) -> dict[str, Any]:
-    payload = {
-        "schema_version": str(doc.get("schema_version") or "1.0.0"), "read_only_for_trading": True,
-        "updated_at": _now_str(), "positions": list(doc.get("positions") or ()), "trades": list(doc.get("trades") or ()),
-    }
-    _file_io.atomic_write_json_file(_ledger_path(), payload, indent=2)
+def _write_ledger_doc(doc: dict[str, Any], *, note: str = "") -> dict[str, Any]:
+    lp, mp = _ledger_path(), _mirror_account_path()
+    payload: dict[str, Any] = {"schema_version": str(doc.get("schema_version") or "1.0.0"), "read_only_for_trading": True, "updated_at": _now_str(), "positions": list(doc.get("positions") or ()), "trades": list(doc.get("trades") or ()), "closed": list(doc.get("closed") or ())}
+    if isinstance(doc.get("account"), dict): payload["account"] = dict(doc["account"])
+    prev_ssot = lp.read_bytes() if lp.is_file() else None
+    _file_io.atomic_write_json_file(lp, payload, indent=2)
+    try: _file_io.atomic_write_json_file(mp, _build_real_account_mirror(payload, note=note), indent=2)
+    except Exception:
+        with contextlib.suppress(OSError):
+            if prev_ssot is not None: rb = lp.with_suffix(".rb.tmp"); rb.write_bytes(prev_ssot); _file_io._replace_retry(rb, lp)
+            else: lp.unlink(missing_ok=True)
+        raise
     return payload
 
+def init_clean_ledger(*, backup_existing_mirror: bool = True, allow_nonempty_reset: bool = False, note: str = "实盘账本清零初始化（唯一写入 SSOT）") -> dict[str, Any]:
+    with _LEDGER_LOCK:
+        lp, mpath, bdir, stamp = _ledger_path(), _mirror_account_path(), _out_dir() / "backups" / "real_ledger", dt.datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        if lp.is_file() and not allow_nonempty_reset:
+            cur_doc, cur_st, _ = _inspect_ledger_doc()
+            if cur_st != "CONFIRMED" or cur_doc["positions"] or cur_doc["trades"]: raise PermissionError("拒绝无授权覆盖非空或损坏的实盘 SSOT，请显式传 allow_nonempty_reset=True")
+        ssot_bak = _file_io.backup_file_to_dir(lp, bdir, tag="init_clean_ssot", stamp=stamp) if lp.is_file() else None
+        mir_ts_bak = _file_io.backup_file_to_dir(mpath, bdir, tag="init_clean_mirror", stamp=stamp) if (backup_existing_mirror and mpath.is_file()) else None
+        bak, backed_up = mpath.with_name(mpath.name + ".bak"), bool(mir_ts_bak or ssot_bak)
+        if backup_existing_mirror and mpath.is_file() and not bak.is_file(): bak.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(mpath, bak); backed_up = True
+        saved = _write_ledger_doc(_empty_ledger_doc(), note=note)
+    return {**_format_ledger_response(saved, status="CONFIRMED"), "backed_up": backed_up, "backup_path": str(bak) if bak.is_file() else (str(mir_ts_bak) if mir_ts_bak else None), "ssot_backup_path": str(ssot_bak) if ssot_bak else None}
 
-def _trade_sort_key(tr: dict[str, Any]) -> tuple[str, str, str]:
-    return (str(tr.get("date") or ""), str(tr.get("time") or ""), str(tr.get("trade_id") or ""))
+def _trade_sort_key(tr: dict[str, Any]) -> tuple[str, str, str]: return (str(tr.get("date") or ""), str(tr.get("time") or ""), str(tr.get("trade_id") or ""))
+def _code_key(code: Any) -> str: return str(code or "").strip().upper().split(".", 1)[0]
 
 
-def _code_key(code: Any) -> str:
-    s = str(code or "").strip().upper()
-    return s.split(".", 1)[0] if "." in s else s
-
-
-def _format_ledger_response(doc: dict[str, Any]) -> dict[str, Any]:
-    p, positions, trades = _ledger_path(), list(doc.get("positions") or ()), list(doc.get("trades") or ())
-    return {
-        "ok": True, "read_only_for_trading": True, "ledger_path": str(p),
+def _format_ledger_response(doc: dict[str, Any], *, status: str = "CONFIRMED", error: str = "") -> dict[str, Any]:
+    p, m, positions, trades, ok = _ledger_path(), _mirror_account_path(), list(doc.get("positions") or ()), list(doc.get("trades") or ()), (status == "CONFIRMED")
+    resp: dict[str, Any] = {
+        "ok": ok, "status": status, "ledger_status": status, "ledger_missing": (status == "MISSING"), "ledger_corrupt": (status == "CORRUPT"),
+        "read_only_for_trading": True, "ledger_path": str(p), "mirror_path": str(m),
         "updated_at": str(doc.get("updated_at") or ""), "positions": positions, "trades": trades,
         "counts": {"positions": len(positions), "trades": len(trades)},
         "agent_import_prompt": _build_agent_import_prompt(p),
     }
+    if not ok:
+        resp["error"], resp["detail"] = status, (error or f"{status}: 实盘账本不可用 ({p})")
+    return resp
 
 
-def get_ledger() -> dict[str, Any]:
+def get_ledger(*, strict: bool = False) -> dict[str, Any]:
     with _LEDGER_LOCK:
-        doc = _read_ledger_doc()
-    return _format_ledger_response(doc)
+        doc, status, err = _inspect_ledger_doc()
+    if strict and status != "CONFIRMED":
+        raise FileNotFoundError(err) if status == "MISSING" else ValueError(err)
+    return _format_ledger_response(doc, status=status, error=err)
 
 
 def get_code_snapshot(ts_code: str) -> dict[str, Any]:
-    if not (raw := str(ts_code or "").strip().upper()):
-        return {"trades": [], "cost_price": None}
+    if not (raw := str(ts_code or "").strip().upper()): return {"trades": [], "cost_price": None, "status": "EMPTY_CODE"}
     norm_ts, c6 = stock_extract.normalize_ts_code(raw)
     want_c6 = c6 or _code_key(raw)
-    with _LEDGER_LOCK:
-        doc = _read_ledger_doc()
+    with _LEDGER_LOCK: doc, status, _err = _inspect_ledger_doc()
+    if status != "CONFIRMED": return {"trades": [], "cost_price": None, "status": status}
 
     def _matches(rec: dict[str, Any]) -> tuple[bool, str]:
         rc = str(rec.get("code") or "").strip().upper()
@@ -121,32 +140,23 @@ def get_code_snapshot(ts_code: str) -> dict[str, Any]:
         return bool((want_c6 and rc6 == want_c6) or (norm_ts and rc == norm_ts) or (rc == raw)), rc6
 
     matched_trades = sorted((
-        {
-            "date": str(tr.get("date") or ""), "time": str(tr.get("time") or ""),
-            "side": str(tr.get("side") or "").upper(), "price": float(tr.get("price") or 0.0),
-            "qty": int(tr.get("qty") or 0), "amount": float(tr.get("amount") or 0.0),
-            "name": str(tr.get("name") or ""), "trade_id": str(tr.get("trade_id") or ""),
-            "code": str(tr.get("code") or norm_ts), "code6": tc6,
-        }
+        {"date": str(tr.get("date") or ""), "time": str(tr.get("time") or ""), "side": str(tr.get("side") or "").upper(), "price": float(tr.get("price") or 0.0), "qty": int(tr.get("qty") or 0), "amount": float(tr.get("amount") or 0.0), "name": str(tr.get("name") or ""), "trade_id": str(tr.get("trade_id") or ""), "code": str(tr.get("code") or norm_ts), "code6": tc6}
         for tr in doc["trades"] if (m := _matches(tr))[0] and (tc6 := m[1]) is not None
     ), key=_trade_sort_key)
-
     cost_price: float | None = None
     for pos in doc["positions"]:
         if _matches(pos)[0]:
             if int(pos.get("qty") or 0) > 0 and pos.get("cost_price") is not None:
                 with contextlib.suppress(TypeError, ValueError):
-                    if (cp_f := float(pos["cost_price"])) > 0:
-                        cost_price = round(cp_f, 4)
+                    if (cp_f := float(pos["cost_price"])) > 0: cost_price = round(cp_f, 4)
             break
-    return {"trades": matched_trades, "cost_price": cost_price}
+    return {"trades": matched_trades, "cost_price": cost_price, "status": "CONFIRMED"}
 
 
 def _read_watchlist_doc() -> dict[str, Any]:
     if (wpath := _watchlist_path()).is_file():
         with contextlib.suppress(Exception):
-            if isinstance(doc := json.loads(wpath.read_text(encoding="utf-8-sig")), dict):
-                return doc
+            if isinstance(doc := json.loads(wpath.read_text(encoding="utf-8-sig")), dict): return doc
     return {"meta": {"schema_version": "1.0.0", "document_type": "watchlist", "updated_at": _now_str(), "source": "real_ledger"}, "groups": [], "items": []}
 
 
@@ -161,15 +171,13 @@ def _ensure_locked_stock_groups(groups: list[dict[str, Any]]) -> list[dict[str, 
             by_id[gid] = g
         else:
             by_id[gid]["kind"], by_id[gid]["locked"] = "stock", True
-            if not by_id[gid].get("name"):
-                by_id[gid]["name"] = gname
+            if not by_id[gid].get("name"): by_id[gid]["name"] = gname
     return out
 
 
 def _invalidate_watchlist_cache() -> None:
     with contextlib.suppress(Exception):
-        if callable(inv := get_hook("watchlist.invalidate")):
-            inv()
+        if callable(inv := get_hook("watchlist.invalidate")): inv()
 
 
 def _save_watchlist_doc(doc: dict[str, Any], *, tag: str = "real_ledger") -> None:
@@ -295,63 +303,52 @@ def import_ledger(body: dict[str, Any]) -> dict[str, Any]:
     in_positions.extend(np for p in (body.get("positions") if isinstance(body.get("positions"), list) else ()) if (np := stock_extract._normalize_position_dict(p, cat)) is not None)
     in_trades.extend(nt for t in (body.get("trades") if isinstance(body.get("trades"), list) else ()) if (nt := stock_extract._normalize_trade_dict(t, cat)) is not None)
 
-    now_s, added_trades, skipped_trades = _now_str(), 0, 0
+    now_s, added_trades, skipped_trades, allow_create = _now_str(), 0, 0, bool(body.get("allow_create", False))
     with _LEDGER_LOCK:
-        doc = _read_ledger_doc()
+        doc, status, err = _inspect_ledger_doc()
+        if status == "CORRUPT": raise ValueError(err)
+        if status == "MISSING" and not allow_create: raise FileNotFoundError(err)
         trades_by_id = {tid: t for t in doc["trades"] if (tid := str(t.get("trade_id") or "").strip())}
         for nt in in_trades:
-            if nt["trade_id"] in trades_by_id:
-                skipped_trades += 1
-            else:
-                trades_by_id[nt["trade_id"]] = nt
-                added_trades += 1
+            if nt["trade_id"] in trades_by_id: skipped_trades += 1
+            else: trades_by_id[nt["trade_id"]], added_trades = nt, added_trades + 1
         merged_trades = sorted(trades_by_id.values(), key=_trade_sort_key)
         pos_by_c6 = {} if replace_positions else {c6: dict(p) for p in doc["positions"] if (c6 := str(p.get("code6") or _code_key(p.get("code"))))}
         explicit_c6s: set[str] = set()
         for np in in_positions:
             explicit_c6s.add(c6 := np["code6"])
-            if int(np.get("qty") or 0) <= 0:
-                pos_by_c6.pop(c6, None)
-            else:
-                pos_by_c6[c6] = {**{k: v for k, v in np.items() if k != "derived"}, "updated_at": now_s}
-        if in_trades:
-            _derive_positions_from_trades(merged_trades, pos_by_c6, explicit_c6s)
+            if int(np.get("qty") or 0) <= 0: pos_by_c6.pop(c6, None)
+            else: pos_by_c6[c6] = {**{k: v for k, v in np.items() if k != "derived"}, "updated_at": now_s}
+        if in_trades: _derive_positions_from_trades(merged_trades, pos_by_c6, explicit_c6s)
         doc["positions"], doc["trades"] = sorted(pos_by_c6.values(), key=lambda x: str(x.get("code6") or "")), merged_trades
         saved = _write_ledger_doc(doc)
-
     synced = _sync_positions_to_holdings_group(saved["positions"]) if sync_holdings else 0
-    return {**_format_ledger_response(saved), "added_trades": added_trades, "skipped_trades": skipped_trades, "synced_holdings": synced}
+    return {**_format_ledger_response(saved, status="CONFIRMED"), "prev_status": status, "created_from_missing": (status == "MISSING"), "added_trades": added_trades, "skipped_trades": skipped_trades, "synced_holdings": synced}
 
 
 def delete_entry(body: dict[str, Any]) -> dict[str, Any]:
-    if not isinstance(body, dict):
-        raise ValueError("删除参数必须是 JSON 对象")
+    if not isinstance(body, dict): raise ValueError("删除参数必须是 JSON 对象")
     if (scope := str(body.get("scope") or "").strip().lower()) not in ("trade", "position", "all_trades", "all_positions", "all"):
         raise ValueError(f"不支持的删除 scope：{scope!r}")
     target_id, target_c6 = str(body.get("id") or body.get("trade_id") or "").strip(), _code_key(body.get("code") or body.get("code6") or "")
-
     with _LEDGER_LOCK:
-        doc = _read_ledger_doc()
+        doc, status, err = _inspect_ledger_doc()
+        if status != "CONFIRMED": raise FileNotFoundError(err) if status == "MISSING" else ValueError(err)
         positions, trades = list(doc["positions"]), list(doc["trades"])
         if scope == "trade":
-            if not target_id:
-                raise ValueError("删除单条交割单必须提供 id")
+            if not target_id: raise ValueError("删除单条交割单必须提供 id")
             kept = [t for t in trades if str(t.get("trade_id") or "") != target_id]
             deleted, trades = len(trades) - len(kept), kept
         elif scope == "position":
-            if not target_c6:
-                raise ValueError("删除单条持仓必须提供 code")
+            if not target_c6: raise ValueError("删除单条持仓必须提供 code")
             kept = [p for p in positions if _code_key(p.get("code6") or p.get("code")) != target_c6]
             deleted, positions = len(positions) - len(kept), kept
-        elif scope == "all_trades":
-            deleted, trades = len(trades), []
-        elif scope == "all_positions":
-            deleted, positions = len(positions), []
-        else:
-            deleted, trades, positions = len(trades) + len(positions), [], []
+        elif scope == "all_trades": deleted, trades = len(trades), []
+        elif scope == "all_positions": deleted, positions = len(positions), []
+        else: deleted, trades, positions = len(trades) + len(positions), [], []
         doc["positions"], doc["trades"] = positions, trades
         saved = _write_ledger_doc(doc)
-    return {**_format_ledger_response(saved), "deleted": deleted}
+    return {**_format_ledger_response(saved, status="CONFIRMED"), "deleted": deleted}
 
 
 def batch_add_watchlist(body: dict[str, Any]) -> dict[str, Any]:
@@ -367,12 +364,8 @@ def batch_add_watchlist(body: dict[str, Any]) -> dict[str, Any]:
             raw_items.append(stk)
 
     for it in body.get("items") if isinstance(body.get("items"), list) else ():
-        if isinstance(it, str):
-            _collect(it)
-        elif isinstance(it, dict):
-            _collect(it.get("code") or it.get("ts_code") or it.get("code6"), it.get("name"))
-    for c in body.get("codes") if isinstance(body.get("codes"), list) else ():
-        _collect(c)
+        _collect(it) if isinstance(it, str) else (_collect(it.get("code") or it.get("ts_code") or it.get("code6"), it.get("name")) if isinstance(it, dict) else None)
+    for c in body.get("codes") if isinstance(body.get("codes"), list) else (): _collect(c)
 
     want_group, auto_mmdd = str(body.get("group") or "").strip(), bool(body.get("auto_mmdd", False))
     counts = {"added": 0, "moved": 0, "skipped": 0}
@@ -408,10 +401,8 @@ def batch_add_watchlist(body: dict[str, Any]) -> dict[str, Any]:
             gname = str(gmap[gid].get("name") or mmdd)
         else:
             gid = want_group or DEFAULT_STOCK_GROUP_ID
-            if gid not in gmap:
-                raise ValueError(f"未知分组：{gid}")
-            if str(gmap[gid].get("kind") or "stock") != "stock":
-                raise ValueError(f"分组类型不匹配：{gid} 不是个股分组")
+            if gid not in gmap: raise ValueError(f"未知分组：{gid}")
+            if str(gmap[gid].get("kind") or "stock") != "stock": raise ValueError(f"分组类型不匹配：{gid} 不是个股分组")
             gname = str(gmap[gid].get("name") or gid)
 
         valid_gids, now_s = list(gmap.keys()), _now_str()

@@ -1,6 +1,7 @@
 // 板块卡片 · 0AMV 主线雷达 v3 主题赛道视图（Master-Detail 左榜联动，零裸色，全部走 themes.css token）
 import { el, esc } from './board.js';
 import { getPerfectChartState } from './detail_render.js';
+import { crowdBadgeEl, exTop1BadgesEl } from './sector_v3_cells.js';
 
 const ML_V3_STYLE_ID = 'sector-mainline-v3-css';
 export const ML_V3_CSS = `
@@ -131,10 +132,16 @@ function buildThemeCard(th, c, onSelect) {
   const hd = el('div', { class: 'ml-th-hd' });
   hd.append(el('span', { class: 'ml-th-rank' }, String(th.rank || '')), el('span', { class: 'ml-th-nm' }, th.theme_name || th.theme_id || '未命名赛道'),
     el('span', { class: 'ml-gr' }, (th.theme_grade || 'B') + '级'), el('span', { class: 'ml-lc-pill ' + lc.cls, title: '五段因果生命周期：' + (th.lifecycle_cn || lc.cn) }, th.lifecycle_cn || lc.cn));
-  if (th.crowd_score != null) {
+  const v3Sub = th.l2_sectors?.[0] || th.l3_sectors?.[0] || th.core_concepts?.[0] || null;
+  if (v3Sub?.crowd_state || v3Sub?.s_dual != null) {
+    const cwEl = crowdBadgeEl(v3Sub, false);
+    if (cwEl) hd.append(cwEl);
+  } else if (th.crowd_score != null) {
     const cs = Number(th.crowd_score);
     hd.append(el('span', { class: 'ml-cw-inline' + (th.crowd_warn ? ' is-warn' : ''), title: th.crowd_warn ? `4因子拥挤灯已亮（拥挤分 ${cs.toFixed(1)}）：高位拥挤切忌追高` : `4因子拥挤分 ${cs.toFixed(1)}（处于健康区间）` }, (th.crowd_warn ? '拥挤预警 ' : '拥挤 ') + cs.toFixed(0)));
   }
+  const thV3Tag = exTop1BadgesEl({ is_golden_zone: th.has_golden_zone, single_leader_trap: th.has_single_leader_trap, flow_source: v3Sub?.flow_source });
+  if (thV3Tag) hd.append(thV3Tag);
   if (th.echelon_label && th.echelon_label !== '无梯队') hd.append(el('span', { class: 'ml-ech-chip', title: `梯队健康度 ${th.echelon_health != null ? Number(th.echelon_health).toFixed(1) : '—'}（纯描述参考，不参与排序与评分）` }, th.echelon_label));
   const pcSeen = new Set([...(th.u40_leaders || []), ...(th.micro_cap_leaders || []), ...(th.core_mids || [])].map((x) => (x?.code6 ? String(x.code6) : '')).filter((c6) => c6 && Array.isArray(pcBadges[c6]) && Number(pcBadges[c6][1]) >= 75));
   if (pcSeen.size > 0) hd.append(el('span', { class: 'ml-th-pc-chip', title: '该主线龙头/中军中命中纯量价完美图（形态匹配度≥75%）的标的数' }, '✦ 完美图 ' + pcSeen.size));

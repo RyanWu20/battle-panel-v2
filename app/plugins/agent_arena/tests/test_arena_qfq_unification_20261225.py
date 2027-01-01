@@ -182,7 +182,8 @@ def test_evolution_discipline_marks_and_campaign_unified_qfq(tmp_path: Path) -> 
     assert ep["entry_price"] == pytest.approx(7.87)
     assert ep["exit_price"] == pytest.approx(7.805)
     assert ep["stop_loss_1r"] == pytest.approx(7.59)
-    assert ep["mae_pct"] == pytest.approx(-2.80, abs=0.02)
+    # 2026-12-28 防前视修复：纯日线回退以 d0_close=7.68（非入场前全天低点 7.65）为锚 -> -2.41%
+    assert ep["mae_pct"] == pytest.approx(-2.41, abs=0.02)
     assert ep["post_exit_mfe_pct"] == pytest.approx(6.60, abs=0.02)
 
     # B. 次日预判硬判卷：自动按前复权仿射偏移 -0.21 对齐（8.11->7.90, 8.22->8.01; 8.24->8.03, 8.46->8.25），涨跌=-0.61%，绝不误判破证伪强买

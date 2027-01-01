@@ -362,9 +362,40 @@ def check_script(name: str) -> tuple[list[str], str, int]:
     if must_exist:
         _require_file(must_exist)
     return cmd, cwd, timeout_s
-def run_script(name: str, *, synchronous: bool = False) -> dict[str, Any]:
+def _sanitize_concept_weekly_extra(extra_args: Sequence[str]) -> list[str]:
+    out: list[str] = []
+    it = iter(extra_args)
+    for tok in it:
+        s = str(tok or "").strip()
+        if s in ("--force-agent", "--prep-only"):
+            out.append(s)
+        elif s == "--host":
+            val = str(next(it, "") or "").strip().lower()
+            if not val or val == "alma::alma" or not re.fullmatch(r"[a-z0-9\u4e00-\u9fff_:-]{1,64}", val):
+                raise ValueError(f"非法 --host 参数：{val!r}")
+            out.extend(["--host", val])
+        elif s == "--trigger":
+            val = str(next(it, "") or "").strip().lower()
+            if val not in ("manual", "scheduled"):
+                raise ValueError(f"非法 --trigger 参数：{val!r}")
+            out.extend(["--trigger", val])
+        elif s == "--date":
+            val = str(next(it, "") or "").strip()
+            if not re.fullmatch(r"\d{8}", val):
+                raise ValueError(f"非法 --date 参数：{val!r}")
+            out.extend(["--date", val])
+        else:
+            raise ValueError(f"不允许的脚本附加参数：{s!r}")
+    return out
+
+
+def run_script(name: str, *, synchronous: bool = False, extra_args: Sequence[str] = ()) -> dict[str, Any]:
     key = str(name or "").strip()
     cmd, cwd, timeout_s = check_script(key)
+    if extra_args:
+        if key not in ("concept_weekly_update", "concept_prep_refresh"):
+            raise ValueError(f"脚本 {key} 不支持附加参数")
+        cmd = [*cmd, *_sanitize_concept_weekly_extra(extra_args)]
     with _SCRIPT_GUARD:
         lock = _SCRIPT_LOCKS.setdefault(key, threading.Lock())
     if not lock.acquire(blocking=False):
@@ -397,7 +428,7 @@ def dispatch(argv: Sequence[str]) -> dict[str, Any]:
     op = args[0]
     handlers = {"manual": lambda: run(args[1], timeout_s=float(args[3]) if (len(args) >= 4 and args[2] == "--timeout") else 30.0),
                 "action": lambda: run_action(args[1]), "script-check": lambda: (check_script(args[1]), {"ok": True, "name": args[1].strip()})[1],
-                "script": lambda: run_script(args[1], synchronous=True),
+                "script": lambda: run_script(args[1], synchronous=True, extra_args=args[2:]),
                 "ths": lambda: __import__("tools.ths_sync.cli", fromlist=["cli_dispatch"]).cli_dispatch(args[1:])}
     try:
         if op not in handlers or len(args) < 2:

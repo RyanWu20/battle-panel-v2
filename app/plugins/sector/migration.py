@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""sector 插件 v2.0：0-100 同层分位跃迁面板与 PIT 零穿越近 60 日信号效度引擎（纯只读）。"""
+"""sector 插件 v3.0：0-100 同层分位跃迁、双锚水位尺与 PIT 零穿越近 60 日效度引擎（纯只读）。"""
 from __future__ import annotations
 
 import contextlib
@@ -12,12 +12,16 @@ from fastapi import HTTPException
 from app.core.contract import get_sim_context
 from app.shared.plugin_kit import load_sibling_module
 
-_store, _live_pct = (load_sibling_module(__file__, __package__ or "", "sector", n) for n in ("store", "live_pct"))
+_store, _live_pct, _crowding = (
+    load_sibling_module(__file__, __package__ or "", "sector", n)
+    for n in ("store", "live_pct", "crowding_v3")
+)
 
 MIG_LEVELS = ("ALL", "L2", "L3", "CONCEPT")
 BOARD_LEVELS = ("L2", "L3", "CONCEPT")
 VAL_LEVELS = ("IND", "L2", "L3")
 HORIZONS = (1, 3, 5)
+GOLDEN_HORIZONS = (5, 10)
 SCORE_WINS: Tuple[Tuple[int, float], ...] = ((1, 0.15), (3, 0.20), (5, 0.25), (10, 0.25), (20, 0.15))
 BUCKETS_4 = ("0-25", "25-50", "50-75", "75-100")
 VALIDITY_DISCLAIMER = (
@@ -29,27 +33,43 @@ _MIG_CACHE: Dict[tuple, Dict[str, Any]] = {}
 _VAL_CACHE: Dict[tuple, Dict[str, Any]] = {}
 _CACHE_MAX = 48
 
+
 def clear_caches() -> None:
-    with _store._CACHE_LOCK: _MIG_CACHE.clear(); _VAL_CACHE.clear()
+    with _store._CACHE_LOCK:
+        _MIG_CACHE.clear()
+        _VAL_CACHE.clear()
+        _crowding._V3_SNAP_CACHE.clear()
+
 
 def _bucket4(p: Optional[float]) -> Optional[int]:
-    if p is None or not math.isfinite(p): return None
+    if p is None or not math.isfinite(p):
+        return None
     return 0 if p < 25.0 else (1 if p < 50.0 else (2 if p < 75.0 else 3))
 
+
 def _norm_req_date(date: Optional[str]) -> Optional[str]:
-    if date is None or str(date).strip() == "": return None
+    if date is None or str(date).strip() == "":
+        return None
     if not (d8 := _live_pct.norm_date8(date)):
         raise HTTPException(status_code=400, detail="date 格式无效，需 YYYY-MM-DD 或 YYYYMMDD")
     return _live_pct.fmt_date_dash(d8)
 
 
 def _pit_ceiling_dash(ctx: Any) -> Tuple[Optional[str], bool]:
-    if not _store._is_sim_replay(ctx): return None, False
+    if not _store._is_sim_replay(ctx):
+        return None, False
     dw_raw = _store._sim_call(ctx, "daily_watermark") or getattr(get_sim_context(), "daily_watermark", "")
-    if dw_d8 := _live_pct.norm_date8(dw_raw): return _live_pct.fmt_date_dash(dw_d8), False
-    sim_dt = _store._sim_now(ctx)
-    rev = bool(_store._sim_call(ctx, "is_revealed") or getattr(get_sim_context(), "reveal", False))
-    return sim_dt.strftime("%Y-%m-%d"), ((sim_dt.hour, sim_dt.minute) < (15, 0) and not rev)
+    if dw_d8 := _live_pct.norm_date8(dw_raw):
+        return _live_pct.fmt_date_dash(dw_d8), False
+    eff_dt = _store._sim_call(ctx, "effective_now")
+    if eff_dt is not None and hasattr(eff_dt, "strftime"):
+        rev = bool(_store._sim_call(ctx, "is_revealed") or getattr(get_sim_context(), "reveal", False))
+        return eff_dt.strftime("%Y-%m-%d"), ((eff_dt.hour, eff_dt.minute) < (15, 0) and not rev)
+    if ctx_d8 := _live_pct.norm_date8(getattr(get_sim_context(), "as_of_date", "")):
+        sim_dt = _store._sim_now(ctx)
+        rev = bool(_store._sim_call(ctx, "is_revealed") or getattr(get_sim_context(), "reveal", False))
+        return _live_pct.fmt_date_dash(ctx_d8), ((sim_dt.hour, sim_dt.minute) < (15, 0) and not rev)
+    raise HTTPException(status_code=503, detail="SimReplay 回放水位未就绪（fail-closed）")
 
 
 def _resolve_pit_date_latest(ctx: Any, conn: Any, date: Optional[str], owner: Any = None) -> Tuple[Optional[str], bool]:
@@ -75,19 +95,23 @@ def _resolve_pit_date_latest(ctx: Any, conn: Any, date: Optional[str], owner: An
 
 def _peer_percentiles(val_map: Dict[str, float]) -> Dict[str, float]:
     items = sorted(((k, float(v)) for k, v in val_map.items() if v is not None and math.isfinite(float(v))), key=lambda x: x[1])
-    if not (n := len(items)): return {}
-    if n == 1: return {items[0][0]: 50.0}
+    if not (n := len(items)):
+        return {}
+    if n == 1:
+        return {items[0][0]: 50.0}
     out, i, denom = {}, 0, float(n - 1)
     while i < n:
         j, vi = i, items[i][1]
-        while j + 1 < n and items[j + 1][1] == vi: j += 1
+        while j + 1 < n and items[j + 1][1] == vi:
+            j += 1
         pct = round((0.5 * (i + j)) / denom * 100.0, 1)
-        for idx in range(i, j + 1): out[items[idx][0]] = pct
+        for idx in range(i, j + 1):
+            out[items[idx][0]] = pct
         i = j + 1
     return out
 
 
-def _load_board_matrices(conn: Any, dates: Sequence[str], levels: Sequence[str], owner: Any = None) -> Tuple[Dict[str, Dict[str, Dict[str, Any]]], Dict[str, Dict[str, Dict[str, float]]], Dict[str, Dict[str, Dict[str, float]]]]:
+def _load_board_matrices(conn: Any, dates: Sequence[str], levels: Sequence[str], owner: Any = None):
     meta_by_lv: Dict[str, Dict[str, Dict[str, Any]]] = {k: {} for k in levels}
     ph = ",".join("?" for _ in levels)
     for m in _store._fetch(conn, f"SELECT level, code, name, l1, exclude, is_unmap, ord FROM sector_meta WHERE level IN ({ph}) ORDER BY ord", levels, owner=owner):
@@ -193,6 +217,18 @@ def _summarize_rows(rows: Sequence[Dict[str, Any]], mode: str = "amv") -> Tuple[
     }, mat
 
 
+def _summarize_v3(rows: Sequence[Dict[str, Any]]) -> Dict[str, int]:
+    c = {"TRUE_HOT": 0, "HIGH_COOLING": 0, "TRUE_COLD": 0, "NORMAL": 0, "golden_zone": 0, "single_leader_trap": 0}
+    for r in rows:
+        st = str(r.get("crowd_state") or "NORMAL")
+        c[st] = c.get(st, 0) + 1
+        if r.get("is_golden_zone"):
+            c["golden_zone"] += 1
+        if r.get("single_leader_trap"):
+            c["single_leader_trap"] += 1
+    return c
+
+
 def _pack_panel(base_doc: Dict[str, Any], lv: str) -> Dict[str, Any]:
     rows = [dict(r) for r in base_doc["rows"] if lv == "ALL" or r["level"] == lv]
     ac, ab, am = _summarize_rows(rows, "amv")
@@ -200,7 +236,9 @@ def _pack_panel(base_doc: Dict[str, Any], lv: str) -> Dict[str, Any]:
     return {
         "ok": True, "date": base_doc["date"], "prev_dates": list(base_doc["prev_dates"]),
         "trail_dates": list(base_doc["trail_dates"]), "level": lv, "win": base_doc["win"], "n": len(rows),
-        "state_counts": ac, "flow_state_counts": fc, "switch_banner": ab, "flow_switch_banner": fb,
+        "flow_metric_source": base_doc.get("flow_metric_source") or "L2",
+        "state_counts": ac, "flow_state_counts": fc, "crowding_counts": _summarize_v3(rows),
+        "switch_banner": ab, "flow_switch_banner": fb,
         "matrix_4x4": {"buckets": list(BUCKETS_4), "amv": am, "flow": fm}, "rows": rows,
     }
 
@@ -248,7 +286,7 @@ def build_migration_panel(ctx: Any, date: Optional[str] = None, level: str = "AL
         ds, is_latest = _resolve_pit_date_latest(ctx, conn, date, owner=owner)
         if not ds:
             return {"ok": False, "error": "no data", "rows": []}
-        ck = _store._cache_key(ctx, ("mig_all", ds, win_n, _store._db_stamp(conn, owner=owner)))
+        ck = _store._cache_key(ctx, ("mig_all_v3", ds, win_n, _store._db_stamp(conn, owner=owner)))
         base_doc = _store._cache_get(_MIG_CACHE, ck, lock)
         if base_doc is None:
             dates = list(reversed(_store._window_dates(conn, ds, max(5, prev_k + 1) + 20, owner=owner)))
@@ -256,19 +294,26 @@ def build_migration_panel(ctx: Any, date: Optional[str] = None, level: str = "AL
                 return {"ok": False, "error": "no data", "date": ds, "rows": []}
             meta_by_lv, share_by_lv, amv_by_lv = _load_board_matrices(conn, dates, BOARD_LEVELS, owner=owner)
             bf_lo = max(0, len(dates) - max(5, prev_k + 1) - 3)
-            flow_by_day: Dict[str, Dict[str, float]] = {d: {} for d in dates[bf_lo:]}
+            l2_by_day: Dict[str, Dict[str, float]] = {d: {} for d in dates[bf_lo:]}
+            calc_by_day: Dict[str, Dict[str, float]] = {d: {} for d in dates[bf_lo:]}
             pct_ds: Dict[str, float] = {}
-            for r in _store._fetch(conn, "SELECT date, board_code, pct, flow_main FROM board_flow WHERE date>=? AND date<=?", (dates[bf_lo], ds), owner=owner):
+            bf_cols = _crowding._table_cols(conn, "board_flow")
+            fc_sel = "flow_calc" if "flow_calc" in bf_cols else "NULL AS flow_calc"
+            for r in _store._fetch(conn, f"SELECT date, board_code, pct, flow_main, {fc_sel} FROM board_flow WHERE date>=? AND date<=?", (dates[bf_lo], ds), owner=owner):
                 d_r, bc = r["date"], r["board_code"]
-                if d_r in flow_by_day and r["flow_main"] is not None:
-                    flow_by_day[d_r][bc] = float(r["flow_main"])
+                if d_r in l2_by_day:
+                    if r["flow_main"] is not None: l2_by_day[d_r][bc] = float(r["flow_main"])
+                    if r["flow_calc"] is not None: calc_by_day[d_r][bc] = float(r["flow_calc"]) / 10000.0
                 if d_r == ds and r["pct"] is not None:
                     pct_ds[bc] = round(float(r["pct"]), 2)
+            flow_by_day = {d_r: (l2_m if len(l2_m) >= 20 else calc_by_day[d_r]) for d_r, l2_m in l2_by_day.items()}
+            flow_src_ds = "L2" if len(l2_by_day.get(ds) or ()) >= 20 else ("OHLCV代理" if (calc_by_day.get(ds) or {}) else "")
             t_last = len(dates) - 1
             eval_start = max(0, t_last - max(4, prev_k))
             prev_idx, trail_idx = list(range(max(0, t_last - prev_k), t_last)), [t_last - k for k in range(4, -1, -1)]
             d_prev1 = dates[t_last - 1] if t_last >= 1 else None
             all_rows: List[Dict[str, Any]] = []
+            peer_map: Dict[str, Optional[float]] = {}
             for lv_cur in BOARD_LEVELS:
                 if not (m_map := meta_by_lv[lv_cur]):
                     continue
@@ -281,6 +326,7 @@ def build_migration_panel(ctx: Any, date: Optional[str] = None, level: str = "AL
                     if c_code not in amv_c and c_code not in sh_c:
                         continue
                     cur_p = (amv_ser.get(t_last) or {}).get(c_code)
+                    peer_map[c_code] = cur_p
                     p_vals = [v for idx in prev_idx if (v := (amv_ser.get(idx) or {}).get(c_code)) is not None]
                     prev_p = round(sum(p_vals) / len(p_vals), 1) if p_vals else None
                     delta_p = round(cur_p - prev_p, 1) if (cur_p is not None and prev_p is not None) else None
@@ -311,7 +357,11 @@ def build_migration_panel(ctx: Any, date: Optional[str] = None, level: str = "AL
                         "flow_prev_bucket": _bucket4(f_prev), "flow_cur_bucket": _bucket4(f_cur),
                         "state_tag": st_tag, "flow_state_tag": fl_tag, **flags,
                     })
-            base_doc = {"date": ds, "prev_dates": [dates[idx] for idx in prev_idx], "trail_dates": [dates[idx] if idx >= 0 else None for idx in trail_idx], "win": win_n, "rows": all_rows}
+            v3_map = _crowding.build_board_v3_map(ctx, conn, ds, peer_map.keys(), amv_peer_map=peer_map, owner=owner)
+            for row in all_rows:
+                if v3 := v3_map.get(row["code"]):
+                    row.update(v3)
+            base_doc = {"date": ds, "prev_dates": [dates[idx] for idx in prev_idx], "trail_dates": [dates[idx] if idx >= 0 else None for idx in trail_idx], "win": win_n, "flow_metric_source": flow_src_ds, "rows": all_rows}
             _store._cache_put(_MIG_CACHE, ck, base_doc, lock, _CACHE_MAX)
     panel = _pack_panel(copy.deepcopy(base_doc), lv)
     return _overlay_live_migration(ctx, panel, ds, owner=owner) if (is_latest and win_n <= 3) else panel
@@ -329,6 +379,80 @@ def _market_non_bear_map(ctx: Any, conn: Any, ds: str, owner: Any = None) -> Dic
     return {d: (v >= m) for d, v, m in zip(dts, vals, _store._rolling_ma(vals, _store.MA_N))}
 
 
+def _build_golden_compare(
+    conn: Any, ds: str, dates: Sequence[str], sig_start: int, t_last: int,
+    meta_by_lv: Dict[str, List[str]], pct_ser: Dict[str, Dict[int, Dict[str, float]]],
+    fwd_ret: Dict[int, Dict[int, Dict[Tuple[str, str], float]]], bench_by_lv: Dict[int, Dict[int, Dict[str, float]]],
+    owner: Any = None,
+) -> Dict[str, Any]:
+    """严格 PIT 闭合计算近 60 日「主升黄金区」对比「原始 0AMV>=75 基准」的 5d/10d 超额、胜率与大跌率（<=-5%）。"""
+    all_codes = sorted({c for ks in meta_by_lv.values() for c in ks})
+    n_win = t_last - sig_start + 1
+    mats = _crowding.compute_v3_matrices(conn, ds, all_codes, trail_eval_days=n_win, owner=owner)
+    m_dates = mats["dates"]
+    m_d2i = {d: i for i, d in enumerate(m_dates)}
+    c2j = mats.get("c_to_j") or {}
+    eval_m, fl_m = mats.get("eval") or {}, mats.get("flow") or {}
+
+    base_hits: List[Tuple[int, str, str]] = []
+    gold_hits: List[Tuple[int, str, str]] = []
+    l2_cnt, proxy_cnt = 0, 0
+
+    for ti in range(sig_start, t_last + 1):
+        mi = m_d2i.get(dates[ti])
+        ev_row = eval_m.get(mi) if mi is not None else None
+        states = ev_row[5] if ev_row is not None else None
+        f_cur_map = (fl_m.get(mi) or {}) if mi is not None else {}
+        for lv_k, codes_k in meta_by_lv.items():
+            cur_m = pct_ser[lv_k].get(ti) or {}
+            for c_code in codes_k:
+                cur_v = cur_m.get(c_code)
+                if cur_v is None or cur_v < 75.0:
+                    continue
+                base_hits.append((ti, lv_k, c_code))
+                sj = c2j.get(c_code)
+                st = states[sj] if (states is not None and sj is not None) else "NORMAL"
+                fc = f_cur_map.get(c_code) or {}
+                gate = _crowding.evaluate_ex_top1_gate(
+                    amv_peer_pct=cur_v, crowd_state=st,
+                    flow_main_1d=fc.get("flow_main"), flow_main_ex_top1_1d=fc.get("flow_main_ex_top1"),
+                    flow_main_inflow_ratio=fc.get("flow_main_inflow_ratio"),
+                    flow_calc_1d=fc.get("flow_calc"), flow_calc_ex_top1_1d=fc.get("flow_calc_ex_top1"),
+                    flow_calc_inflow_ratio=fc.get("flow_calc_inflow_ratio"),
+                )
+                if gate["flow_source"] == "L2": l2_cnt += 1
+                elif gate["flow_source"] == "OHLCV代理": proxy_cnt += 1
+                if gate["is_golden_zone"]:
+                    gold_hits.append((ti, lv_k, c_code))
+
+    def _agg(hits: List[Tuple[int, str, str]], title: str) -> Dict[str, Any]:
+        out_g: Dict[str, Any] = {"name": title, "signal_n": len(hits)}
+        for h in GOLDEN_HORIZONS:
+            abs_r, ex_r = [], []
+            for ti, lv_k, c_code in hits:
+                if ti + h > t_last:
+                    continue
+                rv = (fwd_ret[h].get(ti) or {}).get((lv_k, c_code))
+                bv = (bench_by_lv[h].get(ti) or {}).get(lv_k)
+                if rv is not None and bv is not None:
+                    abs_r.append(rv)
+                    ex_r.append(rv - bv)
+            n_h = len(ex_r)
+            out_g[f"n_{h}d"] = n_h
+            out_g[f"ex{h}_pp"] = round(sum(ex_r) / n_h, 2) if n_h else None
+            out_g[f"win{h}_pct"] = round(sum(1 for x in ex_r if x > 0) / n_h * 100.0, 1) if n_h else None
+            out_g[f"crash{h}_pct"] = round(sum(1 for r in abs_r if r <= -5.0) / n_h * 100.0, 1) if n_h else None
+        return out_g
+
+    tot_src = l2_cnt + proxy_cnt
+    fl_src = "L2" if (l2_cnt > 0 and proxy_cnt == 0) else ("OHLCV代理" if (l2_cnt == 0 and proxy_cnt > 0) else ("L2+OHLCV混合" if tot_src > 0 else ""))
+    return {
+        "available": tot_src > 0, "flow_source": fl_src, "l2_coverage_pct": round(l2_cnt / tot_src * 100.0, 1) if tot_src > 0 else 0.0,
+        "golden_zone": _agg(gold_hits, "主升黄金区 (0AMV≥75×未过热×去首位>0)"),
+        "baseline_75": _agg(base_hits, "原始 0AMV≥75 基准"),
+    }
+
+
 def build_validity_60d(ctx: Any, date: Optional[str] = None, days: int = 60, level: str = "IND", owner: Any = None) -> Dict[str, Any]:
     lv = str(level or "IND").strip().upper()
     if lv not in VAL_LEVELS:
@@ -339,7 +463,7 @@ def build_validity_60d(ctx: Any, date: Optional[str] = None, days: int = 60, lev
         ds, _ = _resolve_pit_date_latest(ctx, conn, date, owner=owner)
         if not ds:
             return {"ok": False, "error": "no data", "rules": [], "disclaimer": VALIDITY_DISCLAIMER}
-        ck = _store._cache_key(ctx, ("val60", ds, win_days, lv, _store._db_stamp(conn, owner=owner)))
+        ck = _store._cache_key(ctx, ("val60_v3", ds, win_days, lv, _store._db_stamp(conn, owner=owner)))
         if (cached := _store._cache_get(_VAL_CACHE, ck, lock)) is not None:
             return copy.deepcopy(cached)
         dates = list(reversed(_store._window_dates(conn, ds, win_days + 25, owner=owner)))
@@ -355,8 +479,41 @@ def build_validity_60d(ctx: Any, date: Optional[str] = None, days: int = 60, lev
                 pct_by_day[d_r][bc] = float(r["pct"])
         non_bear_map = _market_non_bear_map(ctx, conn, ds, owner=owner)
 
-    t_last, sig_start = len(dates) - 1, max(2, len(dates) - win_days)
-    pct_ser = {lv_k: _compute_amv_pct_series(dates, codes_k, share_by_lv[lv_k], max(1, sig_start - 2)) for lv_k, codes_k in meta_by_lv.items()}
+        t_last, sig_start = len(dates) - 1, max(2, len(dates) - win_days)
+        pct_ser = {lv_k: _compute_amv_pct_series(dates, codes_k, share_by_lv[lv_k], max(1, sig_start - 2)) for lv_k, codes_k in meta_by_lv.items()}
+
+        all_hz = tuple(dict.fromkeys((*HORIZONS, *GOLDEN_HORIZONS)))
+        fwd_ret: Dict[int, Dict[int, Dict[Tuple[str, str], float]]] = {h: {} for h in all_hz}
+        bench_ret: Dict[int, Dict[int, float]] = {h: {} for h in all_hz}
+        bench_by_lv: Dict[int, Dict[int, Dict[str, float]]] = {h: {} for h in all_hz}
+        for h in all_hz:
+            for ti in range(sig_start, t_last + 1):
+                if ti + h > t_last:
+                    continue
+                day_rets: Dict[Tuple[str, str], float] = {}
+                lv_bm: Dict[str, float] = {}
+                for lv_k, codes_k in meta_by_lv.items():
+                    lv_vals = []
+                    for c_code in codes_k:
+                        prod, ok_all = 1.0, True
+                        for step in range(1, h + 1):
+                            if (p_step := pct_by_day[dates[ti + step]].get(c_code)) is None:
+                                ok_all = False
+                                break
+                            prod *= 1.0 + p_step / 100.0
+                        if ok_all:
+                            rv = (prod - 1.0) * 100.0
+                            day_rets[(lv_k, c_code)] = rv
+                            lv_vals.append(rv)
+                    if lv_vals:
+                        lv_bm[lv_k] = sum(lv_vals) / len(lv_vals)
+                if day_rets:
+                    fwd_ret[h][ti] = day_rets
+                    bench_ret[h][ti] = sum(day_rets.values()) / len(day_rets)
+                    bench_by_lv[h][ti] = lv_bm
+
+        golden_cmp = _build_golden_compare(conn, ds, dates, sig_start, t_last, meta_by_lv, pct_ser, fwd_ret, bench_by_lv, owner=owner)
+
     rule_defs = (
         ("keep_strong_top5", "0AMV 持续强势·前五", "prev >= 75 且 cur >= 75（每日取强度 Top 5 等权）", False),
         ("new_breakout_top5", "0AMV 新晋突围·前五", "prev < 75 且 cur >= 75（每日取强度 Top 5 等权）", False),
@@ -390,25 +547,6 @@ def build_validity_60d(ctx: Any, date: Optional[str] = None, days: int = 60, lev
                 items.sort(key=lambda x: (-x[0], x[1], x[2]))
                 picks_by_rule[r_id][ti] = [(lv_k, c_code) for _, lv_k, c_code in items[:5]]
 
-    # 严格 PIT 因果复利：仅统计 ti + h <= t_last（前向 h 日均 <= ds）的闭合样本，严禁使用 board_flow.close
-    fwd_ret: Dict[int, Dict[int, Dict[Tuple[str, str], float]]] = {h: {} for h in HORIZONS}
-    bench_ret: Dict[int, Dict[int, float]] = {h: {} for h in HORIZONS}
-    for h in HORIZONS:
-        for ti in range(sig_start, t_last + 1):
-            if ti + h > t_last: continue
-            day_rets: Dict[Tuple[str, str], float] = {}
-            for lv_k, codes_k in meta_by_lv.items():
-                for c_code in codes_k:
-                    prod, ok_all = 1.0, True
-                    for step in range(1, h + 1):
-                        if (p_step := pct_by_day[dates[ti + step]].get(c_code)) is None:
-                            ok_all = False; break
-                        prod *= 1.0 + p_step / 100.0
-                    if ok_all: day_rets[(lv_k, c_code)] = (prod - 1.0) * 100.0
-            if day_rets:
-                fwd_ret[h][ti] = day_rets
-                bench_ret[h][ti] = sum(day_rets.values()) / len(day_rets)
-
     rules_out: List[Dict[str, Any]] = []
     for r_id, r_name, r_desc, is_inv in rule_defs:
         day_picks, hz_map = picks_by_rule[r_id], {}
@@ -422,10 +560,7 @@ def build_validity_60d(ctx: Any, date: Optional[str] = None, days: int = 60, lev
                 if not d_map or b_val is None or not (p_vals := [d_map[k] for k in day_picks[ti] if k in d_map]):
                     continue
                 p_mean = sum(p_vals) / len(p_vals)
-                ports.append(p_mean)
-                benchs.append(b_val)
-                excesses.append(p_mean - b_val)
-                last_closed = dates[ti]
+                ports.append(p_mean); benchs.append(b_val); excesses.append(p_mean - b_val); last_closed = dates[ti]
             n_eval = len(excesses)
             pos_cnt = sum(1 for ex in excesses if ex > 0)
             win_cnt = sum(1 for ex in excesses if (ex < 0 if is_inv else ex > 0))
@@ -443,7 +578,7 @@ def build_validity_60d(ctx: Any, date: Optional[str] = None, days: int = 60, lev
     res = {
         "ok": True, "date": ds, "from_date": dates[sig_start], "days": win_days,
         "actual_window_days": t_last - sig_start + 1, "level": lv, "horizons": list(HORIZONS),
-        "pit_closed_through": ds, "rules": rules_out, "disclaimer": VALIDITY_DISCLAIMER,
+        "pit_closed_through": ds, "rules": rules_out, "golden_zone_compare": golden_cmp, "disclaimer": VALIDITY_DISCLAIMER,
     }
     _store._cache_put(_VAL_CACHE, ck, res, lock, _CACHE_MAX)
     return copy.deepcopy(res)

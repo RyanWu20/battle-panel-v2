@@ -52,6 +52,7 @@ def load_external_config(concept_dir: str | Path | None = None) -> dict[str, Any
     cfg_path = root / CONFIG_REL_PATH
     slug_map = dict(_SLUG_SECTOR_MAP)
     aliases: dict[str, str] = {}
+    extra_sectors: dict[str, list[str]] = {}
     if raw := _read(cfg_path):
         try:
             doc = json.loads(raw)
@@ -63,12 +64,17 @@ def load_external_config(concept_dir: str | Path | None = None) -> dict[str, Any
                     ks, vs = str(k or "").strip(), str(v or "").strip()
                     if ks and vs:
                         slug_map[ks] = vs
+            if isinstance(ses := doc.get("slug_extra_sectors"), Mapping):
+                for k, v in ses.items():
+                    ks = str(k or "").strip()
+                    if ks and isinstance(v, list):
+                        extra_sectors[ks] = [str(x).strip() for x in v if str(x or "").strip()]
             if isinstance(nca := doc.get("name_code_aliases"), Mapping):
                 for k, v in nca.items():
                     ks, vs = str(k or "").strip(), str(v or "").strip()
                     if ks and vs:
                         aliases[ks] = vs
-    return {"slug_sector_map": slug_map, "name_code_aliases": aliases}
+    return {"slug_sector_map": slug_map, "slug_extra_sectors": extra_sectors, "name_code_aliases": aliases}
 
 
 def _parse_active(sec, name_to_code: NameResolver | None = None) -> list[dict]:

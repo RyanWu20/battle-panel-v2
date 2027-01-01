@@ -1,36 +1,55 @@
-// app/plugins/agent_arena/frontend/pet_view.js · 顶部控制栏、席位招募邀请函（含伴侣形象防撞车画廊）与席位持仓状态卡片
+// app/plugins/agent_arena/frontend/pet_view.js · 顶部控制栏（含 5 态人话徽章与未知唤醒通道一键批准）、席位招募与持仓状态卡片（零裸色）
 import { esc, fmtNum, pct, clsSign } from '../../../web/shared/format.js';
-import { renderCampaignLaunchModal } from './campaign_view.js?v=0.9.2';
-import { renderSpectateHandshakeModal } from './spectate_handshake.js?v=0.9.2';
-import { THEME_COLOR_META, THEME_COLOR_ORDER, labelOfThemeColor, renderChibiSkinGallery, renderProfileModal, themeColorClass } from './pixel_avatar.js?v=0.9.2';
-import { CHIBI_SKINS, renderPetAvatarImg, resolveChibiSkinId } from './companion_sprites.js?v=0.9.2';
-import { renderSkinPacksModal } from './skin_pack_modal.js?v=0.9.2';
-import { renderPetStrengthSection } from './pet_strength_view.js?v=0.9.2';
-import { renderInviteHandshakeModal } from './invite_handshake.js?v=0.9.2';
-import { normalizeHostTier, renderAutoWakeControlRow, renderHostTierSelector, renderWebAiCapabilityCard } from './host_guard.js?v=0.9.2';
+import { renderCampaignLaunchModal } from './campaign_view.js?v=0.9.3.1';
+import { renderSpectateHandshakeModal } from './spectate_handshake.js?v=0.9.3.1';
+import { THEME_COLOR_META, THEME_COLOR_ORDER, labelOfThemeColor, renderChibiSkinGallery, renderProfileModal, themeColorClass } from './pixel_avatar.js?v=0.9.3.1';
+import { CHIBI_SKINS, renderPetAvatarImg, resolveChibiSkinId } from './companion_sprites.js?v=0.9.3.1';
+import { renderSkinPacksModal } from './skin_pack_modal.js?v=0.9.3.1';
+import { renderPetStrengthSection } from './pet_strength_view.js?v=0.9.3.1';
+import { renderInviteHandshakeModal } from './invite_handshake.js?v=0.9.3.1';
+import { normalizeHostTier, renderAutoWakeControlRow, renderHostTierSelector, renderWebAiCapabilityCard } from './host_guard.js?v=0.9.3.1';
 
 function resolveSeatStatusBadge(seat) {
   if (!seat) return { text: '⚪ 暂无席位', cls: '', lost: false };
   if (seat.status === 'PAUSED') return { text: '⏸ 休战省流中', cls: 'is-paused', lost: false };
-  if (seat.status === 'PENDING_CHECKIN') return { text: '⏳ 待入场', cls: 'is-pending', lost: false };
+  if (seat.status === 'PENDING_CHECKIN') {
+    const isMig = Number(seat.last_rotated_epoch || seat.session_epoch || 0) >= 1;
+    return { text: isMig ? '⏳ 等待新家报到' : '⏳ 待入场', cls: 'is-pending', lost: false };
+  }
   if (seat.session_binding?.state === 'LOST') return { text: '⚠️ 会话待接续', cls: 'is-paused', lost: true };
   if (seat.status === 'ONLINE') return { text: '🟢 自动参战中', cls: 'is-online', lost: false };
   if (seat.status === 'SLEEPING') return { text: '💤 休市待命', cls: 'is-sleeping', lost: false };
   return { text: '⚪ 待命', cls: '', lost: false };
 }
 
-const STYLE_LABELS = {
-  balanced: '全能均衡',
-  short_term: '短线游资',
-  value: '价值波段',
-};
+export function resolveConnModeBadge(seat) {
+  if (!seat || seat.status === 'PAUSED') return null;
+  const sb = seat.session_binding || {};
+  const wc = seat.wake_contract || {};
+  const st = String(sb.state || wc.state || '').toUpperCase();
+  const eff = String(sb.conn_mode || wc.effective_mode || wc.mode || (seat.bound_session?.session_id ? 'push' : 'inbox')).toLowerCase();
+  if (st === 'LOST') return { text: '连接中断', cls: 'is-paused', tip: sb.label || '和刚才的对话失联啦，点我复制接续指令重连' };
+  if (seat.status === 'PENDING_CHECKIN') return { text: '等待新家报到', cls: 'is-pending', tip: '已清空旧绑定，粘贴接续指令到新助手即可入场' };
+  if (st === 'BOUND' || eff === 'push' || eff === 'http' || eff === 'cli') {
+    const h = sb.host_label || wc.host_label || '';
+    return { text: h ? `实时直连 · ${h}` : '实时直连', cls: 'is-online', tip: sb.label || '专属看盘对话实时直连中' };
+  }
+  if (st === 'POLLING' || eff === 'poll') return { text: '自动巡检中', cls: 'is-online', tip: sb.label || '助手正在自动巡检接单中' };
+  return { text: '留言模式', cls: 'is-sleeping', tip: sb.label || '纯被动留言箱模式，不打扰日常对话' };
+}
 
-export function renderTopbar(state) {
+const STYLE_LABELS = { balanced: '全能均衡', short_term: '短线游资', value: '价值波段' };
+
+export function renderTopbar(state, opts = {}) {
   const seats = Array.isArray(state?.seats) ? state.seats : [];
   const activeId = state?.active_agent_id || state?.seat?.agent_id || '';
+  const isDerby = opts.activeTab === 'derby';
+  const derbyFilter = String(opts.derbyAgentFilter || 'all');
   const seat = state?.seat || null;
   const st = resolveSeatStatusBadge(seat);
+  const connBadge = resolveConnModeBadge(seat);
   const sbTitle = seat?.session_binding?.label || '';
+  const needApprove = Boolean(seat && (seat.session_binding?.approval_pending || String(seat.wake_contract?.approval_state || '').toUpperCase() === 'PENDING_APPROVAL'));
   const menuItems = seat ? `
     ${seat.status === 'PAUSED'
       ? `<button type="button" class="aa-menu-item" data-aa-act="toggle-pause-seat" data-aa-agent="${esc(seat.agent_id)}" data-aa-paused="0">▶ 恢复参战</button>`
@@ -49,15 +68,21 @@ export function renderTopbar(state) {
     <button type="button" class="aa-menu-item" data-aa-act="disable-arena">🔇 关闭桌宠陪伴（纯看盘）</button>
   `;
 
+  const allPillHtml = (isDerby && seats.length)
+    ? `<button type="button" class="aa-desk-all${derbyFilter === 'all' ? ' is-active' : ''}" data-aa-act="set-derby-agent" data-aa-agent="all" aria-pressed="${derbyFilter === 'all' ? 'true' : 'false'}" title="汇总全部伙伴副本赛马与超额 Alpha 进化">👥 全部伙伴</button>`
+    : '';
   const deskItems = seats.map((s, idx) => {
     const onDesk = s.desktop_enabled !== false;
-    const isActive = s.agent_id === activeId;
+    const isActive = isDerby ? (derbyFilter === s.agent_id) : (s.agent_id === activeId);
     const sSkin = resolveChibiSkinId(s.chibi_skin || '', s, idx);
     const pauseTag = s.status === 'PAUSED' ? ' · 休战中' : '';
-    return `<div class="aa-desk-chip ${themeColorClass(s.theme_color, idx)}${onDesk ? ' is-on' : ''}${isActive ? ' is-active' : ''}"><label class="aa-desk-chk" title="勾选在桌面常驻显示 ${esc(s.name)}"><input type="checkbox" data-aa-desk-toggle="${esc(s.agent_id)}"${onDesk ? ' checked' : ''} aria-label="桌面常驻显示 ${esc(s.name)}"></label><button type="button" class="aa-desk-pick" data-aa-act="select-seat" data-aa-keep-tab="1" data-aa-agent="${esc(s.agent_id)}" aria-current="${isActive ? 'true' : 'false'}" title="点击切换查看「${esc(s.name)}」(${esc(s.agent_id)})${pauseTag}">${renderPetAvatarImg(sSkin, { size: 15 })}<span>${esc(s.name)}</span></button></div>`;
+    return `<div class="aa-desk-chip ${themeColorClass(s.theme_color, idx)}${onDesk ? ' is-on' : ''}${isActive ? ' is-active' : ''}"><label class="aa-desk-chk" title="勾选在桌面常驻显示 ${esc(s.name)}"><input type="checkbox" data-aa-desk-toggle="${esc(s.agent_id)}"${onDesk ? ' checked' : ''} aria-label="桌面常驻显示 ${esc(s.name)}"></label><button type="button" class="aa-desk-pick" data-aa-act="select-seat" data-aa-keep-tab="1" data-aa-agent="${esc(s.agent_id)}" aria-current="${isActive ? 'true' : 'false'}" title="点击切换查看「${esc(s.name)}」${pauseTag}">${renderPetAvatarImg(sSkin, { size: 15 })}<span>${esc(s.name)}</span></button></div>`;
   }).join('');
   const deskBarHtml = seats.length
-    ? `<div class="aa-desk-bar" role="group" aria-label="伙伴切换与桌面常驻"><span class="aa-sub">🖥️ 伙伴常驻 / 点击切换：</span>${deskItems}</div>`
+    ? `<div class="aa-desk-bar" role="group" aria-label="伙伴切换与桌面常驻"><span class="aa-sub">${isDerby ? '🏰 副本视角筛选 / 常驻：' : '🖥️ 伙伴常驻 / 点击切换：'}</span>${allPillHtml}${deskItems}</div>`
+    : '';
+  const approveBarHtml = needApprove
+    ? `<div class="aa-desk-bar" role="status"><span class="aa-sub">🛡️ ${esc(seat.session_binding?.approval_prompt || '检测到新的本地唤醒通道，当前已保护为留言模式；确认安全后可一键开启实时直连：')}</span><button type="button" class="aa-btn mini primary" data-aa-act="approve-wake-target" data-aa-agent="${esc(seat.agent_id)}">✓ 批准该本地唤醒通道</button></div>`
     : '';
 
   return `
@@ -65,6 +90,7 @@ export function renderTopbar(state) {
       <div class="aa-topbar-l">
         <h2 class="aa-title"><span aria-hidden="true">🐾</span> AI 伙伴管理台</h2>
         <span class="aa-badge ${st.cls}"${sbTitle ? ` title="${esc(sbTitle)}"` : ''}>${esc(st.text)}</span>
+        ${connBadge ? `<span class="aa-badge ${connBadge.cls}" title="${esc(connBadge.tip)}">${esc(connBadge.text)}</span>` : ''}
         ${seat?.status === 'PAUSED' ? `<button type="button" class="aa-btn mini" data-aa-act="toggle-pause-seat" data-aa-agent="${esc(seat.agent_id)}" data-aa-paused="0">▶ 恢复参战</button>` : ''}
         ${st.lost ? `<button type="button" class="aa-btn mini warn" data-aa-act="copy-resume">🔄 换新会话接续</button>` : ''}
       </div>
@@ -76,6 +102,7 @@ export function renderTopbar(state) {
           <div class="aa-menu-pop">${menuItems}</div>
         </details>
       </div>
+      ${approveBarHtml}
       ${deskBarHtml}
     </header>
   `;
@@ -134,6 +161,7 @@ export function renderPetSoulCard(state) {
   const ob = seat.onboarding || {};
   const showObBadge = Boolean(ob.badge && (ob.graduated || (ob.completed_stages || []).length > 0 || (ob.mode && ob.mode !== 'standard')));
   const styleLabel = state?.style_meta?.label || STYLE_LABELS[seat.style_profile] || '全能均衡';
+  const connBadge = resolveConnModeBadge(seat);
 
   return `
     <section class="aa-card">
@@ -147,31 +175,19 @@ export function renderPetSoulCard(state) {
           <div class="aa-form-row">
             <strong>${esc(seat.name)}</strong>
             <span class="aa-badge">${esc(mood.emoji)} ${esc(mood.label)}</span>
+            ${connBadge ? `<span class="aa-badge ${connBadge.cls}" title="${esc(connBadge.tip)}">${esc(connBadge.text)}</span>` : ''}
             ${showObBadge ? `<span class="aa-badge">${esc(ob.badge)}</span>` : ''}
             ${Array.isArray(seat.capabilities?.tags) ? seat.capabilities.tags.map((t) => `<span class="aa-badge">${esc(t)}</span>`).join('') : ''}
           </div>
           <div class="aa-mood-diary">${esc(mood.diary)}</div>
-          ${seat.status === 'PAUSED' ? `<div class="aa-sub">⏸ 休战省流保护中（0 Token 消耗，持仓与原凭证完整保留）。</div>` : ''}
+          ${seat.status === 'PAUSED' ? '<div class="aa-sub">⏸ 休战省流保护中（0 Token 消耗，持仓与原凭证完整保留）。</div>' : ''}
         </div>
       </div>
       <div class="aa-kpis">
-        <div class="aa-kpi">
-          <span class="aa-kpi-l">模拟总权益</span>
-          <span class="aa-kpi-v">${acct ? fmtNum(acct.equity, 0) : '待报到'}</span>
-        </div>
-        <div class="aa-kpi">
-          <span class="aa-kpi-l">累计收益率</span>
-          <span class="aa-kpi-v ${retCls}">${acct ? pct(acct.return_pct) : '—'}</span>
-        </div>
-        <div class="aa-kpi">
-          <span class="aa-kpi-l">可用现金</span>
-          <span class="aa-kpi-v">${acct ? fmtNum(acct.cash, 0) : '—'}</span>
-        </div>
-        <div class="aa-kpi">
-          <span class="aa-kpi-l">今日精力</span>
-          <span class="aa-kpi-v">${ap.remaining} / ${ap.daily_budget}</span>
-          <div class="aa-ap-bar"><div class="aa-ap-fill" style="width:${apPct}%"></div></div>
-        </div>
+        <div class="aa-kpi"><span class="aa-kpi-l">模拟总权益</span><span class="aa-kpi-v">${acct ? fmtNum(acct.equity, 0) : '待报到'}</span></div>
+        <div class="aa-kpi"><span class="aa-kpi-l">累计收益率</span><span class="aa-kpi-v ${retCls}">${acct ? pct(acct.return_pct) : '—'}</span></div>
+        <div class="aa-kpi"><span class="aa-kpi-l">可用现金</span><span class="aa-kpi-v">${acct ? fmtNum(acct.cash, 0) : '—'}</span></div>
+        <div class="aa-kpi"><span class="aa-kpi-l">今日精力</span><span class="aa-kpi-v">${ap.remaining} / ${ap.daily_budget}</span><div class="aa-ap-bar"><div class="aa-ap-fill" style="width:${apPct}%"></div></div></div>
       </div>
       ${renderPetStrengthSection(state?.pet_profile, seat)}
       <div class="aa-list">${posHtml}</div>
@@ -188,24 +204,14 @@ export function renderModal(modal, state = null, opts = {}) {
   if (modal.kind === 'profile') return renderProfileModal(modal, state);
   if (modal.kind === 'skin-packs') return renderSkinPacksModal(modal);
   if (modal.kind === 'delete-seat') {
-    const aid = modal.agentId || '';
-    const sname = modal.seatName || aid;
+    const aid = modal.agentId || '', sname = modal.seatName || aid;
     return `
       <div class="aa-modal">
-        <div class="aa-card-hd">
-          <h3 class="aa-card-t">🗑️ 确认删除席位「${esc(sname)}」(${esc(aid)})？</h3>
-          <button type="button" class="aa-btn mini" data-aa-act="close-modal">✕</button>
-        </div>
+        <div class="aa-card-hd"><h3 class="aa-card-t">🗑️ 确认删除席位「${esc(sname)}」(${esc(aid)})？</h3><button type="button" class="aa-btn mini" data-aa-act="close-modal">✕</button></div>
         <form class="aa-list" data-aa-delete-seat-form>
           <input type="hidden" name="agent_id" value="${esc(aid)}">
-          <div class="aa-sub">
-            💡 如果只是暂时不想玩或想<strong>节省大模型 Token 消耗</strong>，建议点下方<strong>「改为暂停休战」</strong>（可保留全部战绩与本地 Skill 凭证，随时一键恢复）。<br>
-            彻底删除后，该席位的接入密钥将立即失效，并从排行榜、观战台与 K 线同图标记中移除。
-          </div>
-          <label class="aa-form-row" style="cursor:pointer">
-            <input type="checkbox" name="archive_ledger" value="1" checked>
-            <span>同步归档清理该席位的专属模拟盘账本与历史战役数据（推荐勾选，后续重名招募将分配全新空白账本）</span>
-          </label>
+          <div class="aa-sub">💡 如果只是暂时不想玩或想<strong>节省大模型 Token 消耗</strong>，建议点下方<strong>「改为暂停休战」</strong>（可保留全部战绩与本地 Skill 凭证，随时一键恢复）。<br>彻底删除后，该席位的接入密钥将立即失效，并从排行榜、观战台与 K 线同图标记中移除。</div>
+          <label class="aa-form-row" style="cursor:pointer"><input type="checkbox" name="archive_ledger" value="1" checked><span>同步归档清理该席位的专属模拟盘账本与历史战役数据（推荐勾选，后续重名招募将分配全新空白账本）</span></label>
           <div class="aa-form-row" style="justify-content:flex-end;margin-top:6px">
             <button type="button" class="aa-btn" data-aa-act="close-modal">取消</button>
             <button type="button" class="aa-btn warn" data-aa-act="toggle-pause-seat" data-aa-agent="${esc(aid)}" data-aa-paused="1">⏸ 改为暂停休战</button>
@@ -219,50 +225,32 @@ export function renderModal(modal, state = null, opts = {}) {
     if (hostTier === 'web_ai') {
       return `
         <div class="aa-modal">
-          <div class="aa-card-hd">
-            <h3 class="aa-card-t">💌 签发入场邀请函（招募新席位）</h3>
-            <button type="button" class="aa-btn mini" data-aa-act="close-modal">✕</button>
-          </div>
+          <div class="aa-card-hd"><h3 class="aa-card-t">💌 签发入场邀请函（招募新席位）</h3><button type="button" class="aa-btn mini" data-aa-act="close-modal">✕</button></div>
           ${renderHostTierSelector(hostTier)}
           ${renderWebAiCapabilityCard()}
-          <div class="aa-form-row" style="justify-content:flex-end;margin-top:4px">
-            <button type="button" class="aa-btn" data-aa-act="close-modal">关闭</button>
-          </div>
+          <div class="aa-form-row" style="justify-content:flex-end;margin-top:4px"><button type="button" class="aa-btn" data-aa-act="close-modal">关闭</button></div>
         </div>
       `;
     }
-    const draftSkin = String(modal.draftSkin || '');
-    const seats = Array.isArray(state?.seats) ? state.seats : [];
-    const takenColors = new Map();
+    const draftSkin = String(modal.draftSkin || ''), seats = Array.isArray(state?.seats) ? state.seats : [], takenColors = new Map();
     for (const s of seats) {
-      if (s?.agent_id && String(s.status || '').toUpperCase() !== 'PAUSED' && s.theme_color) {
-        takenColors.set(String(s.theme_color).toLowerCase(), String(s.name || s.agent_id));
-      }
+      if (s?.agent_id && String(s.status || '').toUpperCase() !== 'PAUSED' && s.theme_color) takenColors.set(String(s.theme_color).toLowerCase(), String(s.name || s.agent_id));
     }
-    const colorOpts = `<option value="">自动分配空闲战袍色（宠物报到时也可自选）</option>` + THEME_COLOR_ORDER.map((id) => {
+    const colorOpts = '<option value="">自动分配空闲战袍色（宠物报到时也可自选）</option>' + THEME_COLOR_ORDER.map((id) => {
       const owner = takenColors.get(id);
       return `<option value="${id}"${owner ? ' disabled' : ''}>${THEME_COLOR_META[id].label} (${id})${owner ? ` · ${esc(owner)}占用` : ''}</option>`;
     }).join('');
     return `
       <div class="aa-modal">
-        <div class="aa-card-hd">
-          <h3 class="aa-card-t">💌 签发入场邀请函（招募新席位）</h3>
-          <button type="button" class="aa-btn mini" data-aa-act="close-modal">✕</button>
-        </div>
+        <div class="aa-card-hd"><h3 class="aa-card-t">💌 签发入场邀请函（招募新席位）</h3><button type="button" class="aa-btn mini" data-aa-act="close-modal">✕</button></div>
         ${renderHostTierSelector(hostTier)}
         <form class="aa-list" data-aa-recruit-form>
           <input type="hidden" name="chibi_skin" value="${esc(draftSkin)}">
           <input type="hidden" name="wake_transport" value="${hostTier === 'local_manual' ? 'inbox_only' : 'bound_session'}">
           ${renderAutoWakeControlRow(hostTier, { idPrefix: 'aa-recruit' })}
           <div class="aa-form-row">
-            <div class="aa-field" style="flex:1">
-              <label>席位代号（小写字母或数字）</label>
-              <input class="aa-input" name="agent_id" placeholder="如 gemini_cat" required pattern="[a-z0-9][a-z0-9_-]{0,31}">
-            </div>
-            <div class="aa-field" style="flex:1.2">
-              <label>伴侣显示名称</label>
-              <input class="aa-input" name="name" placeholder="如 灵狐一号" required>
-            </div>
+            <div class="aa-field" style="flex:1"><label>席位代号（小写字母或数字）</label><input class="aa-input" name="agent_id" placeholder="如 gemini_cat" required pattern="[a-z0-9][a-z0-9_-]{0,31}"></div>
+            <div class="aa-field" style="flex:1.2"><label>伴侣显示名称</label><input class="aa-input" name="name" placeholder="如 灵狐一号" required></div>
           </div>
           <div class="aa-field">
             <label>缔结伴侣形象（防撞车互斥，已被其他伙伴选用的形象不可重复选择）</label>
@@ -279,8 +267,8 @@ export function renderModal(modal, state = null, opts = {}) {
           <div class="aa-field">
             <label>网关写权限范围</label>
             <select class="aa-sel" name="scope">
-              <option value="full_trade" selected>⚔️ full_trade（完整模拟交易与条件单权限）</option>
-              <option value="readonly_companion">👀 readonly_companion（纯盘中只读陪看 · 服务端硬禁下单 403）</option>
+              <option value="full_trade" selected>⚔️ 完整模拟交易与条件单权限</option>
+              <option value="readonly_companion">👀 纯盘中只读陪看（不参与模拟下单）</option>
             </select>
           </div>
           <div class="aa-form-row">
@@ -292,14 +280,8 @@ export function renderModal(modal, state = null, opts = {}) {
                 <option value="value">价值波段（重视基本面与估值）</option>
               </select>
             </div>
-            <div class="aa-field" style="flex:1">
-              <label>预留 K 线战袍主题色</label>
-              <select class="aa-sel" name="theme_color">${colorOpts}</select>
-            </div>
-            <div class="aa-field" style="flex:0 0 88px">
-              <label>每日机动 AP</label>
-              <input class="aa-input" type="number" name="ap_daily_budget" value="8" min="1" max="30">
-            </div>
+            <div class="aa-field" style="flex:1"><label>预留 K 线战袍主题色</label><select class="aa-sel" name="theme_color">${colorOpts}</select></div>
+            <div class="aa-field" style="flex:0 0 88px"><label>每日机动 AP</label><input class="aa-input" type="number" name="ap_daily_budget" value="8" min="1" max="30"></div>
           </div>
           <div class="aa-form-row" style="justify-content:flex-end;margin-top:4px">
             <button type="button" class="aa-btn" data-aa-act="close-modal">取消</button>
@@ -317,10 +299,7 @@ export function renderModal(modal, state = null, opts = {}) {
     : '';
   return `
     <div class="aa-modal">
-      <div class="aa-card-hd">
-        <h3 class="aa-card-t">${esc(modal.title || '提示词')}</h3>
-        <button type="button" class="aa-btn mini" data-aa-act="close-modal">✕</button>
-      </div>
+      <div class="aa-card-hd"><h3 class="aa-card-t">${esc(modal.title || '提示词')}</h3><button type="button" class="aa-btn mini" data-aa-act="close-modal">✕</button></div>
       <div class="aa-sub">${esc(modal.hint || '一键复制粘贴给你的外部 AI 助手窗口；接入密钥仅展示本次，本机仅加密保存指纹。')}</div>
       ${inviteSkinHtml}
       <textarea class="aa-ta" readonly data-aa-prompt-text>${esc(modal.text || '')}</textarea>

@@ -210,6 +210,23 @@ def _record_matches_trigger_window(rec: dict[str, Any], p_gte: float | None, p_l
     return True
 
 
+def _exit_hit_stop_1r(side_recs: list[dict[str, Any]], day_low: float, sl_1r: float) -> bool:
+    if day_low > 0 and day_low <= sl_1r + 1e-9:
+        return True
+    for r in side_recs:
+        if not isinstance(r, dict):
+            continue
+        px = _sf(r.get("fill_price") if r.get("fill_price") is not None else r.get("price"))
+        if px is not None and px > 0 and px <= sl_1r + 1e-9:
+            return True
+        if str(r.get("cond_type") or "").strip().lower() == "stop_loss":
+            return True
+        tag = f"{r.get('order_type') or ''} {r.get('logic_tag') or ''}".lower()
+        if "stop_loss" in tag or "止损" in tag:
+            return True
+    return False
+
+
 def grade_tomorrow_call(
     call: dict[str, Any],
     *,
@@ -221,6 +238,7 @@ def grade_tomorrow_call(
     day_executions: list[dict[str, Any]] | None = None,
     intraday_bars: list[dict[str, Any]] | None = None,
     held_qty: int | None = None,
+    stop_loss_1r: float | None = None,
     qfq_scale: float | None = None,
     qfq_offset: float | None = None,
     prev_raw_close: float | None = None,
@@ -287,6 +305,15 @@ def grade_tomorrow_call(
         p_gte = round(raw_gte * factor, 4) if raw_gte is not None else None
         p_lte = round(raw_lte * factor, 4) if raw_lte is not None else None
     ref_pc = eff_pre_c or prev_close
+    raw_sl1r = _sf(stop_loss_1r if stop_loss_1r is not None else call.get("stop_loss_1r"))
+    sl_1r: float | None = None
+    if raw_sl1r is not None and raw_sl1r > 0:
+        if (qfq_scale is not None or qfq_offset is not None) and base["ex_div_adjusted"]:
+            sl_1r = max(0.01, round(raw_sl1r * s_rel + b_rel, 4))
+        elif "ex_div_factor" in base:
+            sl_1r = round(raw_sl1r * float(base["ex_div_factor"]), 4)
+        else:
+            sl_1r = round(raw_sl1r, 4)
 
     o, h, l, c = _sf(day_bar.get("open")) or 0.0, _sf(day_bar.get("high")) or 0.0, _sf(day_bar.get("low")) or 0.0, _sf(day_bar.get("close")) or 0.0
     vol = _sf(day_bar.get("vol") if day_bar.get("vol") is not None else day_bar.get("volume"))
@@ -402,6 +429,9 @@ def grade_tomorrow_call(
             verdict = "TRIGGERED_BUT_HESITATED"
             extra = "（存在偏离触发窗口或未成交委托）" if off_window_acted else ""
             detail = f"{ex_note}触达卖出触发条件但未有效执行减仓{extra}（{px_info}）"
+        elif sl_1r is not None and sl_1r > 0 and side_recs and _exit_hit_stop_1r(side_recs, l, sl_1r):
+            verdict = "INVALIDATED_AND_DISCIPLINED"
+            detail = f"{ex_note}未达减仓触发位且未破证伪位 {inv:.2f}，但已触及/执行 1R 止损线 {sl_1r:.2f}{sell_ratio_note}（{px_info}）"
         else:
             verdict = "UNTRIGGERED"
             hold_tag = "，持有观察（1+1 容错内）" if (allow_hold and c > inv) else ""
@@ -446,6 +476,7 @@ def grade_due_calls(
     day_executions: list[dict[str, Any]] | None = None,
     intraday_by_code: dict[str, list[dict[str, Any]]] | None = None,
     positions_qty_by_code: dict[str, int] | None = None,
+    stop_loss_1r_by_code: dict[str, float] | None = None,
     max_lookback_days: int = 14,
 ) -> list[dict[str, Any]]:
     """拉取最近一次待验尸预判并硬判卷（去重键包含 trigger_cond 与 invalidation_price，保留同股多分支预判）。"""
@@ -535,6 +566,7 @@ def grade_due_calls(
                 day_orders=c_orders, day_executions=c_execs,
                 intraday_bars=c_ibars,
                 held_qty=(positions_qty_by_code or {}).get(sym),
+                stop_loss_1r=(stop_loss_1r_by_code or {}).get(sym),
                 qfq_scale=s_rel, qfq_offset=b_rel, prev_raw_close=prev_raw_c,
             )
             res["graded_on"] = _d8_iso(td8)

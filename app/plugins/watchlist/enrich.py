@@ -2,9 +2,12 @@
 """watchlist 日更库富化：多空四态 / 板块归属 / 背离 / 主力资金 / 买点徽标与批量预热。"""
 from __future__ import annotations
 
-import contextlib
+import bisect, contextlib
+from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from app.core.contract import get_hook
+from app.shared.arena_qfq import load_qfq_bars_from_track_pool, norm_d8
 from app.shared.plugin_kit import load_sibling_module
 
 _store = load_sibling_module(__file__, __package__ or "", "watchlist", "store")
@@ -145,6 +148,55 @@ def _stock_badges(ctx: Any, ts_code: str, code6: str, owner: Any = None) -> List
         return []
     return _db_cached(ctx, owner, "badges:" + ts_code, build)
 
+_DAILY_SIG_TO_STRAT = {"B1_W": "B1", "B1_Y": "B1", "TOP_RES": "B1", "B2": "B2", "ZHU_P": "砖形图"}
+
+
+def _stock_daily_hint_entry(ctx: Any, ts_code: str, code6: str, owner: Any = None) -> Dict[str, Any]:
+    """仅取同股纯日线 daily_sigs 与 daily_date（绝不混 weekly_sigs/周线标签）。"""
+    def build() -> Dict[str, Any]:
+        with _store._db(ctx, "buy_signal.db") as conn:
+            keys = [ts_code] + ([code6] if code6 != ts_code else [])
+            for sql in ("SELECT daily_date,daily_sigs FROM stock_signal WHERE stock=?", "SELECT daily_date,daily_sigs FROM etf_signal WHERE etf=?") if conn is not None else ():
+                with contextlib.suppress(Exception):
+                    for k in keys:
+                        for r in _store._rows(conn, sql, (k,)) or []:
+                            if r and (d8 := norm_d8(r[0])) and (r[1] or "") and d8 != "":
+                                strats = list(dict.fromkeys(_DAILY_SIG_TO_STRAT[s] for s in str(r[1]).split(",") if s in _DAILY_SIG_TO_STRAT))
+                                if strats:
+                                    return {"date": d8, "strats": strats}
+        return {}
+    return _db_cached(ctx, owner, "daily_hint:" + ts_code, build)
+
+
+def _sp_cache_key(ctx: Any, ts_code: str) -> str:
+    scope = "live"
+    with contextlib.suppress(Exception):
+        sim = getattr(ctx, "sim", None)
+        if sim is not None and callable(getattr(sim, "is_replay", None)) and sim.is_replay():
+            cur = sim.current() if callable(getattr(sim, "current", None)) else None
+            scope = f"sim:{getattr(cur, 'session_id', '')}:{getattr(cur, 'as_of_date', '')}:{getattr(cur, 'daily_watermark', '')}"
+    return f"sp_bd:{scope}:{ts_code}"
+
+def _spatial_hook(ctx: Any) -> Optional[Callable[..., Any]]:
+    if callable(gh := getattr(ctx, "get_hook", None)):
+        with contextlib.suppress(Exception):
+            if callable(fn := gh("kline.spatial_badges")):
+                return fn
+    fn = get_hook("kline.spatial_badges")
+    return fn if callable(fn) else None
+
+def _stock_spatial_badge(ctx: Any, ts_code: str, code6: str, owner: Any = None) -> Optional[Dict[str, Any]]:
+    if not callable(hook := _spatial_hook(ctx)):
+        return None
+    def build() -> Optional[Dict[str, Any]]:
+        entry = _stock_daily_hint_entry(ctx, ts_code, code6, owner=owner)
+        with contextlib.suppress(Exception):
+            res = hook([ts_code], signal_map={ts_code: entry} if entry.get("strats") else None)
+            if isinstance(res, dict) and isinstance(bd := res.get(ts_code), dict) and bd.get("active"):
+                return bd
+        return None
+    return _store._cached(_sp_cache_key(ctx, ts_code), build, _store.CACHE_TTL_S, persist=False, ctx=ctx)
+
 def _warm_ths_and_signals(ctx: Any, stock_pairs: List[Tuple[str, str]], stock_c6: List[str], ttl: float) -> None:
     if need_sec := [c6 for c6 in stock_c6 if not _store._is_cached("sec_of:" + c6, ttl=ttl, ctx=ctx)]:
         with _store._db(ctx, "ths_board.db") as conn, contextlib.suppress(Exception):
@@ -167,6 +219,19 @@ def _warm_ths_and_signals(ctx: Any, stock_pairs: List[Tuple[str, str]], stock_c6
                             etf.setdefault(str(k), (ds, None))
                 for ts, c6 in need_b:
                     _store._store_cached("badges:" + ts, _parse_badges(stk.get(ts) or stk.get(c6) or etf.get(ts) or etf.get(c6)), persist=True, ctx=ctx)
+    if (need_sp := [ts for ts, c6 in dict(stock_pairs).items() if not _store._is_cached(_sp_cache_key(ctx, ts), ttl=_store.CACHE_TTL_S, ctx=ctx)]) and callable(hook := _spatial_hook(ctx)):
+        c6_map = dict(stock_pairs)
+        sig_hints: Dict[str, Dict[str, Any]] = {}
+        for ts in need_sp:
+            entry = _stock_daily_hint_entry(ctx, ts, c6_map.get(ts, ts.split(".")[0]), owner=None)
+            if entry.get("strats"):
+                sig_hints[ts] = entry
+        with contextlib.suppress(Exception):
+            sp_map = hook(need_sp, signal_map=sig_hints or None) or {}
+            if isinstance(sp_map, dict):
+                for ts in need_sp:
+                    bd = sp_map.get(ts)
+                    _store._store_cached(_sp_cache_key(ctx, ts), bd if (isinstance(bd, dict) and bd.get("active")) else None, persist=False, ctx=ctx)
 
 def _warm_amv_batch(conn: Any, lib: Any, need_meta: List[str], need_sq: List[str], need_sreg: List[Tuple[str, str]], need_reg: List[str], need_flow: List[str], need_div: List[str], c30: Optional[str], c60: Optional[str], c500: Optional[str], ctx: Any) -> None:
     put = lambda k, v: _store._store_cached(k, v, persist=True, ctx=ctx)  # noqa: E731
@@ -252,3 +317,62 @@ def _warm_enrich_batch(ctx: Any, stocks: List[Dict[str, Any]], sectors: List[Dic
                 sec_levels.add((str(m["level"]), c))
         need_sreg = [(lv, c) for lv, c in sorted(sec_levels) if not _store._is_cached(f"sec_regime:{lv}:{c}", ttl=ttl, ctx=ctx)]
         _warm_amv_batch(conn, _amv_lib(ctx, owner) if (need_sreg or need_reg) else None, [], [], need_sreg, need_reg, need_flow, need_div, c30, None, c500, ctx)
+
+
+def _since_added_bases(ctx: Any, a_stocks: List[Dict[str, Any]], cutoff_d8: str, owner: Any = None) -> Dict[str, Optional[Dict[str, Any]]]:
+    """批量从 track_pool.db 按统一前复权（QFQ，严格锚定 cutoff_d8 防未来函数）提取各股入池基准价。"""
+    cap8 = norm_d8(cutoff_d8)
+    if not cap8 or not a_stocks or not callable(getattr(ctx, "db_read", None)):
+        return {}
+    ttl, out, need = _db_ttl(owner), {}, []
+    for it in a_stocks:
+        ts = str(it.get("code") or "").strip()
+        add8 = norm_d8(it.get("added_at"))
+        if not ts or not add8 or add8 > cap8:
+            continue
+        ck = f"sa_base:{ts}:{add8}:{cap8}"
+        ok, hit = _store._cache_get(ck, ttl, ctx=ctx)
+        if ok:
+            out[ts] = hit
+        else:
+            need.append((ts, add8, ck))
+    if not need:
+        return out
+    min_d8 = min(a8 for _, a8, _ in need)
+    with contextlib.suppress(ValueError):
+        min_d8 = (datetime.strptime(min_d8, "%Y%m%d") - timedelta(days=12)).strftime("%Y%m%d")
+    bars_map = load_qfq_bars_from_track_pool(
+        ctx, [ts for ts, _, _ in need], min_date=min_d8, max_date=cap8, anchor_date=cap8, decimals=3,
+    )
+    for ts, add8, ck in need:
+        bars = bars_map.get(ts.upper()) or []
+        val: Optional[Dict[str, Any]] = None
+        if bars:
+            dates = [norm_d8(b.get("trade_date") or b.get("date")) for b in bars]
+            idx = bisect.bisect_right(dates, add8) - 1
+            if idx >= 0:
+                eb, cb = bars[idx], bars[-1]
+                ep, cp = float(eb.get("close") or 0.0), float(cb.get("close") or 0.0)
+                ed8, cd8 = dates[idx], dates[-1]
+                if ep > 0 and len(ed8) == 8:
+                    val = {
+                        "entry_date": f"{ed8[:4]}-{ed8[4:6]}-{ed8[6:8]}",
+                        "entry_price": round(ep, 3),
+                        "eod_price": round(cp, 3) if cp > 0 else None,
+                        "eod_date": f"{cd8[:4]}-{cd8[4:6]}-{cd8[6:8]}" if len(cd8) == 8 else "",
+                    }
+        _store._cache_put(ck, val, ctx=ctx)
+        out[ts] = val
+    return out
+
+
+def _resolve_since_added(base: Optional[Dict[str, Any]], quote: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not isinstance(base, dict):
+        return None
+    ep = base.get("entry_price")
+    if not isinstance(ep, (int, float)) or ep <= 0:
+        return None
+    q_px = quote.get("price") if isinstance(quote, dict) else None
+    cp: Optional[float] = round(float(q_px), 3) if (isinstance(q_px, (int, float)) and q_px > 0) else base.get("eod_price")
+    pct_val = round((float(cp) / float(ep) - 1.0) * 100.0, 2) if (cp is not None and cp > 0) else None
+    return {"entry_date": base["entry_date"], "entry_price": round(float(ep), 3), "curr_price": cp, "pct": pct_val}

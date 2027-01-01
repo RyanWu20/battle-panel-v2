@@ -24,7 +24,7 @@ export default {
         ctx, root, api, alive: true, loading: false, pendingLoad: false,
         ledger: null, dash: null, gates: null, activeTab: 'positions', histSub: 'all',
         pages: { positions: 0, active: 0, history: 0 },
-        statusText: '账本加载中…（/api/ledger）', isErr: false,
+        statusText: '账本加载中…', isErr: false,
         html: Object.create(null), text: Object.create(null), toastTimer: null, el: {},
       };
       this._db = S;
@@ -34,7 +34,7 @@ export default {
       const wbCard = mkDiv('dash-card db-workbench'), wbHead = mkDiv('db-wb-head'), wbBody = mkDiv('db-wb-body');
       wbCard.append(wbHead, wbBody);
       const toast = mkDiv('db-toast', ''); toast.hidden = true;
-      const src = mkDiv('db-src', '数据源：/api/ledger?mode=paper（模拟盘账本）· /api/p/dashboard/gates（三道门风控） · /api/p/dashboard/dashboard（看门狗与环境状态）。点击个股可打开 K 线并透传当前持仓股池。');
+      const src = Object.assign(mkDiv('db-src', ''), { hidden: true });
       wrap.append(extSlot, hero, kpis, wbCard, toast, src);
       root.append(wrap);
       S.el = { wrap, extSlot, hero, kpis, wbCard, wbHead, wbBody, toast };
@@ -131,6 +131,12 @@ export default {
         if (btn && !btn.disabled) {
           const isCond = btn.hasAttribute('data-ccancel'), id = btn.getAttribute(isCond ? 'data-ccancel' : 'data-cancel') || '';
           if (!id) return;
+          if (btn.dataset.confirmCancel !== '1') {
+            btn.dataset.confirmCancel = '1'; btn.textContent = '确认';
+            setTimeout(() => { if (btn.isConnected && btn.dataset.confirmCancel === '1') { delete btn.dataset.confirmCancel; btn.textContent = '撤'; } }, 3500);
+            return;
+          }
+          delete btn.dataset.confirmCancel;
           btn.disabled = true; btn.textContent = '…';
           try {
             await api.post(isCond ? '/api/condition/cancel' : '/api/order/cancel', isCond ? { cond_id: id } : { order_id: id });

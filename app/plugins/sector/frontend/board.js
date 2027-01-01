@@ -1,15 +1,17 @@
 // 板块卡片 · 双榜对照表与共用微数据条/快筛工具（v2.1 保留 8002 DOM 类名契约，注入动态标题映射与微数据条）
 import { LEVEL_NAME } from './compute.js';
 import { mlBadgeEl } from './mainline_view.js';
+import { crowdBadgeEl, exTop1BadgesEl } from './sector_v3_cells.js';
 
 const HIT_WIN = 30;
 export const SCORE_TIP = '迁移强度 = 1/3/5/10/20 日权重变化的横截面排名百分位加权（0.15/0.20/0.25/0.25/0.15），数值越高＝份额迁移越强；越高≠越好，不能当买入排序，正确用法是剔末档';
 export const SORT_TITLE_CN = {
   d: '权重变化', score: '迁移强度', weight: '活跃权重',
   amv_pct: '活跃涨跌', real_pct: '真实涨跌', main: '主力净流入', rank: '名次跃升',
+  s_dual: '双锚水位', ex_top1: '去首主力净额',
 };
 const SORT_CN = SORT_TITLE_CN;
-const FILTER_CN = { active: '仅主线', bull_only: '双轨多头', diverge_in: '暗中吸筹', no_broken: '剔走坏' };
+const FILTER_CN = { active: '仅主线', bull_only: '双轨多头', diverge_in: '暗中吸筹', no_broken: '剔走坏', golden_zone: '主升黄金区' };
 const COLS = [
   ['rank', '↕', 'ch-mv', '按名次跃升排序'],
   [null, '板块', 'ch-nm', null],
@@ -18,7 +20,7 @@ const COLS = [
   ['d', '权重变化', 'ch-dl', '权重变化 = 当前日权重 − 基准日权重（单位 pp=百分点）；点此排序'],
   ['amv_pct', '活跃涨跌', 'ch-ap', '活跃涨跌 = 0AMV 活跃市值区间涨跌幅（%）；点此排序'],
   ['real_pct', '真实涨跌', 'ch-rl', '真实涨跌 = 同花顺板块指数涨跌幅（%）；点此排序'],
-  ['main', '主力净流入', 'ch-mn', '主力动向（eltdx L2_AMO复刻，区间累加，亿元）；点此排序'],
+  ['main', '主力净流入', 'ch-mn', '主力资金净流入（区间累加，亿元）；点此排序'],
   [null, '在榜', 'th-hits', '近 30 个交易日进入「当前周期 + 当前排序键」同侧榜（前10% / 后10%）的天数；悬停看逐日排名轨迹'],
   [null, '', '', null],
 ];
@@ -49,7 +51,8 @@ export function seg(items, cur, onPick) {
 export function passRkQuery(r, rawQuery) {
   const q = String(rawQuery || '').trim().toLowerCase();
   if (!q) return true;
-  return String(r.name || '').toLowerCase().includes(q) || String(r.code || '').toLowerCase().includes(q) || String(r.l1 || '').toLowerCase().includes(q);
+  const hay = `${r.name || ''}\t${r.code || ''}\t${r.l1 || ''}`.toLowerCase();
+  return q.split(/[|｜]/).map((s) => s.trim()).filter(Boolean).some((t) => hay.includes(t));
 }
 
 export function passRkFilter(r, filterKey, mainlineMap, flowMap, rawQuery) {
@@ -60,6 +63,7 @@ export function passRkFilter(r, filterKey, mainlineMap, flowMap, rawQuery) {
   if (filterKey === 'bull_only') return fm.bull === true;
   if (filterKey === 'diverge_in') return fm.amv_pct != null && fm.real_pct != null && Number(fm.amv_pct) > 0 && (Number(fm.amv_pct) - Number(fm.real_pct)) >= 1.2;
   if (filterKey === 'no_broken') return bk !== 'broken';
+  if (filterKey === 'golden_zone') return !!fm.v3?.is_golden_zone;
   return true;
 }
 
@@ -189,7 +193,16 @@ export function buildPanel(o) {
     const nmT = el('span', { class: 'nm-t', title: idxMode ? `${r.code} · 点击开详情卡` : `${r.name || r.code} (${r.code})${r.l1 ? ' · ' + r.l1 : ''}` }, r.name || r.code);
     if (idxMode) { nmT.style.cursor = 'pointer'; nmT.addEventListener('click', (ev) => { ev.stopPropagation(); onOpen(r.code, r.name); }); }
     nm.append(nmT);
-    if (!idxMode) { const mlEl = mlBadgeEl(mainlineMap[r.code]); if (mlEl) nm.append(mlEl); }
+    if (!idxMode) {
+      const mlEl = mlBadgeEl(mainlineMap[r.code]);
+      if (mlEl) nm.append(mlEl);
+      if (fm.v3) {
+        const cwEl = crowdBadgeEl(fm.v3, true);
+        if (cwEl) nm.append(cwEl);
+        const exEl = exTop1BadgesEl(fm.v3, { showProxy: false });
+        if (exEl) nm.append(exEl);
+      }
+    }
 
     const st = el('span', { class: 'streak' }), bd = el('span', { class: 'badge' });
     if (!isExit && !r.noBadge) {
@@ -221,7 +234,7 @@ export function buildPanel(o) {
       el('span', { class: 'delta ' + (isExit ? 'flat' : clsNum(r.d)) + dlBar.cls, style: dlBar.style }, fmtPp(r.d)),
       el('span', { class: 'amvp ' + clsNum(ap) + apBar.cls, style: apBar.style }, fmtPctNum(ap)),
       el('span', { class: 'realp ' + clsNum(rp) + rpBar.cls, style: rpBar.style }, fmtPctNum(rp)),
-      el('span', { class: 'mainp ' + (mn == null ? 'flat' : (mn > 0 ? 'flow-pos' : (mn < 0 ? 'flow-neg' : 'flat'))) + mnBar.cls, style: mnBar.style, title: `主力动向（L2_AMO复刻，${wn}日累加，${fm.main_days || 0}日有效，亿元）` }, mn == null ? '—' : `${mn > 0 ? '+' : ''}${(mn / 10000).toFixed(2)}亿`),
+      el('span', { class: 'mainp ' + (mn == null ? 'flat' : (mn > 0 ? 'flow-pos' : (mn < 0 ? 'flow-neg' : 'flat'))) + mnBar.cls, style: mnBar.style, title: `主力资金净流入（${wn}日累加，${fm.main_days || 0}日有效，亿元）` }, mn == null ? '—' : `${mn > 0 ? '+' : ''}${(mn / 10000).toFixed(2)}亿`),
       htEl, el('span', { class: 'chev' }, '›'),
     );
     li.append(row, el('div', { class: 'row-body' }));

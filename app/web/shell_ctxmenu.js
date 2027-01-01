@@ -1,9 +1,9 @@
 // 壳层全局右键菜单与弹窗叠加桥：DOM 解析、自选分组查询/增删、弹窗调起、剪贴板复制
 import { esc } from './shared/format.js';
 import { copyText } from './shared/dom.js';
+import { createWatchCtxClient, handleCtxMenuKeydown } from './v2_ctx_watch.js';
 
 const CTX_TTL = 60000;
-const EMPTY_WATCH = { watched: false, groups: [], in_holdings: false, in_watchlist: false, in_mmdd: false, mmdd_group: '', mmdd_name: '' };
 const crossSign = (p1, p2, p3) => (p1.x - p3.x) * (p2.y - p3.y) - (p2.x - p3.x) * (p1.y - p3.y);
 function inTriangle(p, a, b, c) { const d1 = crossSign(p, a, b), d2 = crossSign(p, b, c), d3 = crossSign(p, c, a); return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0)); }
 
@@ -79,6 +79,7 @@ export function createCtxController({ toast, makeCtx, loadModule, selectCard, kl
     });
     node.addEventListener('mouseleave', () => { clearSubTimer(); closeTimer = setTimeout(closeAllSub, 160); });
     ctxState.closeSub = closeAllSub;
+    ctxState.openSubOf = positionSub;
     return (ctxState.node = node);
   }
 
@@ -97,33 +98,13 @@ export function createCtxController({ toast, makeCtx, loadModule, selectCard, kl
     }
     return ctxState[field] || fallback;
   }
-  const ctxGroups = async (kind) => (await cachedGet('groups', 'groupsAt', '/api/p/watchlist/groups', (d) => d?.groups, [])).filter((g) => g?.kind === kind && !(kind === 'stock' && /^\d{4}$/.test(String(g.name || '').trim())));
-  async function ctxWatchState(kind, code) {
-    try {
-      const d = await (await fetch(`/api/p/watchlist/state?kind=${encodeURIComponent(kind)}&code=${encodeURIComponent(code)}`, { cache: 'no-store' })).json();
-      if (!d || typeof d !== 'object') return { ...EMPTY_WATCH };
-      return { watched: !!d.watched, groups: Array.isArray(d.groups) ? d.groups : [], in_holdings: !!d.in_holdings, in_watchlist: !!d.in_watchlist, in_mmdd: !!d.in_mmdd, mmdd_group: String(d.mmdd_group || ''), mmdd_name: String(d.mmdd_name || '') };
-    } catch { return { ...EMPTY_WATCH }; }
-  }
+  const { ctxGroups, ctxWatchState, ctxAddWatch, ctxRemoveWatch } = createWatchCtxClient({ ctxState, cachedGet, toast });
   async function ctxEtfSectorOf(code) {
     const key = String(code || '').trim().toUpperCase();
     if (!key) return null;
     const hit = (await cachedGet('etf', 'etfAt', '/api/etf_sector_map.json', (d) => d?.map, {}))[key];
     return hit?.sector_code ? hit : null;
   }
-  async function postWatch(url, payload, okMsg, failPrefix) {
-    try {
-      const data = await (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })).json();
-      if (data?.ok !== false) { toast(okMsg(data)); try { document.dispatchEvent(new CustomEvent('panel:watchlist-updated')); } catch {} }
-      else toast(failPrefix === '移出失败' ? '移出失败' : `${failPrefix}：${data?.detail || '未知错误'}`);
-    } catch (err) { toast(`${failPrefix}：${err.message}`); }
-  }
-  const ctxAddWatch = (kind, code, name, group, opts) => {
-    const o = opts && typeof opts === 'object' ? opts : {};
-    return postWatch('/api/p/watchlist/add', o.autoMmdd ? { code, name, kind, autoMmdd: true } : { code, name, kind, group: group || '' },
-      (d) => (o.autoMmdd ? `已加入选股${d.group_name ? `「${d.group_name}」` : ''}：${name || code}` : `已加入${d.group_name ? `「${d.group_name}」` : '自选'}：${name || code}`), '加入失败');
-  };
-  const ctxRemoveWatch = (code, name, group, groupName) => postWatch('/api/p/watchlist/remove', group ? { code, group } : { code }, () => `已从${groupName ? `「${groupName}」` : '自选'}移出：${name || code}`, '移出失败');
 
   function openKlineOverlay(meta, code, name, list, opts) {
     loadModule(meta.plugin).then((mod) => {
@@ -186,12 +167,21 @@ export function createCtxController({ toast, makeCtx, loadModule, selectCard, kl
       if (nr) ctxState.lastNewsUid = attr(nr, 'data-uid');
       if (!ctxState.node || ctxState.node.hidden) return;
       const item = t?.closest?.('.ctx-item[data-act]');
-      if (!item) { if (!t?.closest?.('#ctx-menu')) ctxClose(); return; }
+      if (!item) {
+        const sub = !t?.closest?.('.ctx-submenu') && t?.closest?.('.ctx-sub');
+        if (sub) { ctxState.openSubOf?.(sub); return; }
+        if (!t?.closest?.('#ctx-menu')) ctxClose();
+        return;
+      }
       onRunAction(item);
     });
-    document.addEventListener('panel:watchlist-updated', () => { ctxState.groupsAt = 0; });
-    document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') ctxClose(); });
-    for (const [evt, cap] of [['scroll', true], ['resize', false], ['blur', false]]) window.addEventListener(evt, ctxClose, cap);
+    const resetGroups = () => { ctxState.groupsAt = 0; };
+    document.addEventListener('panel:watchlist-updated', resetGroups);
+    document.addEventListener('panel:watchlist-changed', resetGroups);
+    document.addEventListener('keydown', (ev) => {
+      handleCtxMenuKeydown(ev, ctxState.node, { openSubOf: (sub) => ctxState.openSubOf?.(sub), closeAllSub: () => ctxState.closeSub?.(), ctxClose, onRunAction });
+    });
+    for (const [evt, cap] of [['scroll', true], ['resize', false], ['blur', false]]) window.addEventListener(evt, (ev) => { if (evt !== 'scroll' || !ev?.target?.closest?.('#ctx-menu')) ctxClose(); }, cap);
   }
   return { state: ctxState, ctxClose, ctxAddWatch, ctxRemoveWatch, openKlineOverlay, openSectorOverlay, ctxCopy, bindCtxMenu };
 }

@@ -12,10 +12,12 @@
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import shutil
 import sqlite3
 import sys
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -196,6 +198,24 @@ class FakeCtx:
         self.misc_writes.append(payload)
         return self.enrich_cache_path
 
+    @contextlib.contextmanager
+    def panel_lock(self, name: str, timeout_s: float = 15.0):
+        if not self._allow_write:
+            raise PermissionError("插件未在 manifest.data.write 声明 %s" % name)
+        if name != "watchlist":
+            raise PermissionError("%s 不在可写白名单内" % name)
+        lock = getattr(self, "_wl_file_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            self._wl_file_lock = lock
+        if not lock.acquire(timeout=max(0.01, float(timeout_s))):
+            raise TimeoutError(f"文件锁超时：{name}")
+        try:
+            self.panel_lock_calls = getattr(self, "panel_lock_calls", 0) + 1
+            yield str(self.wl_path) + ".lock"
+        finally:
+            lock.release()
+
     def panel_write(self, name: str, payload: Dict[str, Any]) -> Path:
         if not self._allow_write:
             raise PermissionError("插件未在 manifest.data.write 声明 %s" % name)
@@ -351,7 +371,7 @@ def test_manifest_mounts_at_root_and_declares_write() -> None:
     assert m.backend.root_entry == "register_root", "旧前端请求 /api/watchlist*，必须经 root_entry 挂到 /api"
     assert m.data_write == ("watchlist",), "写白名单必须正好是 watchlist"
     assert "watchlist" in core_paths.WRITABLE_PANEL
-    assert sorted(m.data_read) == ["amv_board.db", "buy_signal.db", "ths_board.db"]
+    assert sorted(m.data_read) == ["amv_board.db", "buy_signal.db", "ths_board.db", "track_pool.db"]
     assert sorted(m.panel_read) == ["amv_mainline_latest", "focus_levels", "risk_badges_latest", "watchlist", "watchlist_quotes"]
     assert m.json_read == ("stock_names", "watchlist_enrich_cache")
     assert m.lib_read == ("amv_regime",)
@@ -364,7 +384,7 @@ def test_manifest_json_data_block_shape() -> None:
     # 读白名单：watchlist（条目）+ watchlist_quotes（行情拼接）+ focus_levels；写白名单只有 watchlist。
     assert sorted(blk["panel"]) == ["amv_mainline_latest", "focus_levels", "risk_badges_latest", "watchlist", "watchlist_quotes"]
     assert blk["write"] == ["watchlist"]
-    assert blk["read"] == ["amv_board.db", "ths_board.db", "buy_signal.db"]
+    assert blk["read"] == ["amv_board.db", "ths_board.db", "buy_signal.db", "track_pool.db"]
     assert sorted(blk["json"]) == ["stock_names", "watchlist_enrich_cache"]
     assert blk["misc"] == ["watchlist_enrich_cache"]
 
@@ -1059,8 +1079,8 @@ def test_add_auto_mmdd_at_9_creates_today_group(tmp_path, monkeypatch) -> None:
     assert body["created_group"] == "1112"
 
 
-def test_three_category_non_exclusive_and_custom_exclusive(tmp_path, monkeypatch) -> None:
-    """自选与自建分组独立不互斥、自建分组不自动归入自选；按组移出互不误伤。"""
+def test_all_stock_groups_non_exclusive_and_isolated_removal(tmp_path, monkeypatch) -> None:
+    """持仓、自选、全部自建分组与每日选股均独立共存不互斥；按组移出互不误伤。"""
     doc = _base_doc()
     doc["groups"].append({"id": "g_trend", "name": "趋势", "kind": "stock", "order": 2})
     ctx = _ctx(tmp_path, doc=doc)
@@ -1080,11 +1100,11 @@ def test_three_category_non_exclusive_and_custom_exclusive(tmp_path, monkeypatch
     assert st["in_mmdd"] is True
     assert st["mmdd_group"] == "sel_1214"
 
-    # 2) 再加入另一自建分组「趋势」替换原自建「追踪」，再加入「自选」→ 与自建独立共存不互斥
+    # 2) 再加入另一自建分组「趋势」与「自选」→ 与原自建「追踪」并存，不互斥覆盖
     client.post("/api/p/watchlist/add", json={"code": "600519", "name": "贵州茅台", "group": "g_trend"})
     client.post("/api/p/watchlist/add", json={"code": "600519", "name": "贵州茅台", "group": "stock_default"})
     st2 = client.get("/api/p/watchlist/state?kind=stock&code=600519").json()
-    assert set(st2["groups"]) == {"stock_holdings", "g_trend", "sel_1214", "stock_default"}
+    assert set(st2["groups"]) == {"stock_holdings", "3169210f", "g_trend", "sel_1214", "stock_default"}
     assert st2["in_watchlist"] is True
 
     # 3) 自选组计数仅包含明确加入 stock_default 的票：603629 + 600519 = 2 只（不含只在追踪的 300750）
@@ -1092,21 +1112,22 @@ def test_three_category_non_exclusive_and_custom_exclusive(tmp_path, monkeypatch
     gcounts = {g["id"]: g["count"] for g in en["groups"]}
     assert gcounts["stock_default"] == 2
     assert gcounts["stock_holdings"] == 1
+    assert gcounts["3169210f"] == 2
     assert gcounts["g_trend"] == 1
     assert gcounts["sel_1214"] == 1
 
-    # 4) 从「自选」移出 → 仅移出 stock_default，不误伤趋势/持仓/1214
+    # 4) 从「自选」移出 → 仅移出 stock_default，不误伤追踪/趋势/持仓/1214
     rm0 = client.post("/api/p/watchlist/remove", json={"code": "600519.SH", "group": "stock_default"}).json()
     assert rm0["removed"] == 1
     st3 = client.get("/api/p/watchlist/state?kind=stock&code=600519").json()
-    assert set(st3["groups"]) == {"stock_holdings", "g_trend", "sel_1214"}
+    assert set(st3["groups"]) == {"stock_holdings", "3169210f", "g_trend", "sel_1214"}
     assert st3["in_watchlist"] is False and st3["in_holdings"] is True and st3["in_mmdd"] is True
 
-    # 5) 从「趋势」移出 → 仅移出 g_trend，其余分组完好
+    # 5) 从「趋势」移出 → 仅移出 g_trend，追踪与其余分组完好
     rm1 = client.post("/api/p/watchlist/remove", json={"code": "600519.SH", "group": "g_trend"}).json()
     assert rm1["removed"] == 1
     st4 = client.get("/api/p/watchlist/state?kind=stock&code=600519").json()
-    assert set(st4["groups"]) == {"stock_holdings", "sel_1214"}
+    assert set(st4["groups"]) == {"stock_holdings", "3169210f", "sel_1214"}
 
 
 # ---------------------------------------------------------------- 8. 名称占位兜底（2026-11-18）
@@ -1589,3 +1610,132 @@ def test_legacy_custom_holdings_group_merged_losslessly(tmp_path) -> None:
     saved_item = next(x for x in saved["items"] if x["code"] == "600519.SH")
     assert saved_item["group"] == "stock_holdings"
     assert saved_item["note"] == "旧持仓备注"
+
+
+def test_non_exclusive_multi_custom_pools_and_code_name_backfill(tmp_path) -> None:
+    """自建分组全面取消互斥（如「长期池子」与「观察」「追踪」自由共存），单池移出/换组不误伤其它池，且裸代码名称自动回填中文名。"""
+    doc = _base_doc()
+    doc["groups"].extend([
+        {"id": "g_long", "name": "长期池子", "kind": "stock", "order": 10},
+        {"id": "g_obs", "name": "观察", "kind": "stock", "order": 11},
+        {"id": "g_bad", "name": "走坏", "kind": "stock", "order": 12},
+    ])
+    doc["items"].append({
+        "kind": "stock", "code": "600516.SH", "name": "600516",
+        "added_at": "2026-12-16 22:50:21", "order": 5, "group": "g_obs", "groups": ["g_obs"],
+    })
+    ctx = _ctx(tmp_path, doc=doc)
+    ctx._names["600516"] = "方大炭素"
+    client = _client(ctx)
+
+    # 1) 裸代码名称自动回填中文名
+    enriched = client.get("/api/p/watchlist/enriched").json()
+    fangda = next(x for x in enriched["items"] if x["code"] == "600516.SH")
+    assert fangda["name"] == "方大炭素"
+
+    # 2) 多自建池自由共存：先已在 g_obs，再加入 g_long 与 stock_default → 3 个分组全部保留
+    client.post("/api/p/watchlist/add", json={"code": "600516.SH", "group": "g_long"})
+    client.post("/api/p/watchlist/add", json={"code": "600516.SH", "group": "stock_default"})
+    st = client.get("/api/p/watchlist/state?code=600516.SH").json()
+    assert set(st["groups"]) == {"g_obs", "g_long", "stock_default"}
+
+    # 3) 在「观察」组内拖拽换组到「走坏」（from_group='g_obs'）→ 仅把 g_obs 换成 g_bad，长期池子与默认自选完好保留
+    client.post("/api/p/watchlist/move", json={"code": "600516.SH", "group": "g_bad", "from_group": "g_obs"})
+    st2 = client.get("/api/p/watchlist/state?code=600516.SH").json()
+    assert set(st2["groups"]) == {"g_bad", "g_long", "stock_default"}
+
+    # 4) 从「全部」视图拖入「观察」（from_group='__all__'）→ 仅追加 g_obs，不删任何已有分组
+    client.post("/api/p/watchlist/move", json={"code": "600516.SH", "group": "g_obs", "from_group": "__all__"})
+    st3 = client.get("/api/p/watchlist/state?code=600516.SH").json()
+    assert set(st3["groups"]) == {"g_bad", "g_long", "stock_default", "g_obs"}
+
+    # 5) 单分组移出：从 g_bad 移出 → 其它池子全部保留
+    client.post("/api/p/watchlist/remove", json={"code": "600516.SH", "group": "g_bad"})
+    st4 = client.get("/api/p/watchlist/state?code=600516.SH").json()
+    assert set(st4["groups"]) == {"g_long", "stock_default", "g_obs"}
+
+
+def test_group_rename_and_add_reject_reserved_duplicate_and_mmdd_names(tmp_path) -> None:
+    """自建组严禁改名或新建为「持仓」「全部」、已存在同名组、或 4 位数字名（防吞并进持仓池或被 MMDD 清理），失败时磁盘零写入。"""
+    doc = _base_doc()
+    doc["groups"].extend([
+        {"id": "g_a", "name": "观察", "kind": "stock", "order": 10},
+        {"id": "g_b", "name": "长期池子", "kind": "stock", "order": 11},
+    ])
+    doc["items"].append({
+        "kind": "stock", "code": "002223.SZ", "name": "鱼跃医疗",
+        "added_at": "2026-12-20 10:00:00", "order": 5, "group": "g_a", "groups": ["g_a"],
+    })
+    ctx = _ctx(tmp_path, doc=doc)
+    client = _client(ctx)
+    snap_before = ctx.wl_path.read_text(encoding="utf-8")
+    writes_before = len(ctx.panel_write_calls)
+
+    # 改名拦截：持仓 / 全部 / 同名组 / 4位数字
+    for bad_name in ("持仓", "全部", "长期池子", "自选", "1225", "9999"):
+        r = client.post("/api/p/watchlist/group/rename", json={"id": "g_a", "name": bad_name})
+        assert r.status_code == 422, f"rename to {bad_name!r} must fail with 422, got {r.status_code}"
+
+    # 新建拦截：全部 / 4位数字 / 伪造自定义 id 的持仓组
+    for bad_new in ("全部", "1225", "9999"):
+        r2 = client.post("/api/p/watchlist/group/add", json={"name": bad_new, "kind": "stock"})
+        assert r2.status_code == 422, f"group/add {bad_new!r} must fail with 422, got {r2.status_code}"
+    assert client.post("/api/p/watchlist/group/add", json={"name": "持仓", "id": "fake_hold", "kind": "stock"}).status_code == 422
+
+    assert len(ctx.panel_write_calls) == writes_before
+    assert ctx.wl_path.read_text(encoding="utf-8") == snap_before
+    st = client.get("/api/p/watchlist/state?code=002223.SZ").json()
+    assert st["in_holdings"] is False and st["groups"] == ["g_a"]
+
+
+def test_cross_pool_scoped_reorder_preserves_other_group_order_and_uses_panel_lock(tmp_path) -> None:
+    """A/B 两组有交集时重排 A 组，B 组内成员相对顺序必须 100% 保持不变；写操作统一走 ctx.panel_lock。"""
+    doc = {
+        "meta": {"schema_version": "1.0.0", "document_type": "watchlist"},
+        "groups": [
+            {"id": "stock_default", "name": "自选", "kind": "stock", "order": 0},
+            {"id": "g_a", "name": "A组", "kind": "stock", "order": 1},
+            {"id": "g_b", "name": "B组", "kind": "stock", "order": 2},
+        ],
+        "items": [
+            {"kind": "stock", "code": "000001.SZ", "name": "平安银行", "added_at": "2026-12-20 09:00:00", "order": 0, "group": "g_b", "groups": ["g_b"]},
+            {"kind": "stock", "code": "600519.SH", "name": "贵州茅台", "added_at": "2026-12-20 09:01:00", "order": 1, "group": "g_a", "groups": ["g_a", "g_b"]},
+            {"kind": "stock", "code": "300750.SZ", "name": "宁德时代", "added_at": "2026-12-20 09:02:00", "order": 2, "group": "g_a", "groups": ["g_a"]},
+        ],
+    }
+    ctx = _ctx(tmp_path, doc=doc)
+    lock_Enters: list[str] = []
+    import contextlib as _cl
+
+    @_cl.contextmanager
+    def _track_lock(name: str):
+        lock_Enters.append(name)
+        yield "ok"
+
+    ctx.panel_lock = _track_lock  # type: ignore[attr-defined]
+    client = _client(ctx)
+
+    # 初始：B组顺序 = [000001.SZ, 600519.SH]，A组顺序 = [600519.SH, 300750.SZ]
+    # 在 A 组内把 300750.SZ 拖到 600519.SH 前面：[300750.SZ, 600519.SH]
+    res = client.post("/api/p/watchlist/reorder", json={"codes": ["300750.SZ", "600519.SH"], "group": "g_a"})
+    assert res.status_code == 200 and res.json()["ok"] is True
+    assert "watchlist" in lock_Enters, "watchlist 写操作必须走 ctx.panel_lock('watchlist')"
+
+    enriched = client.get("/api/p/watchlist/enriched").json()
+    g_by_id = {g["id"]: g for g in enriched["groups"]}
+    assert g_by_id["g_a"]["item_order"] == ["300750.SZ", "600519.SH"]
+    assert g_by_id["g_b"]["item_order"] == ["000001.SZ", "600519.SH"], "重排 A 组不得污染 B 组既有顺序"
+
+    # 生产同构 panel_lock 回归：锁内抛出的 422 / 404 绝不得被 _panel_file_lock 误捕改写为 503；真取锁超时才返 503
+    assert client.post("/api/p/watchlist/add", json={"code": "000001.SZ", "group": "no_such_grp"}).status_code == 422
+    assert client.post("/api/p/watchlist/move", json={"code": "600999.SH", "group": "g_a"}).status_code == 404
+    assert client.post("/api/p/watchlist/group/rename", json={"id": "g_a", "name": "持仓"}).status_code == 422
+
+    @_cl.contextmanager
+    def _timeout_lock(name: str):
+        raise RuntimeError(f"文件锁超时（15s）：{name}")
+        yield  # pragma: no cover
+
+    ctx.panel_lock = _timeout_lock  # type: ignore[attr-defined]
+    r_lock = client.post("/api/p/watchlist/add", json={"code": "000001.SZ", "group": "g_a"})
+    assert r_lock.status_code == 503 and "文件锁获取失败" in r_lock.json()["detail"]

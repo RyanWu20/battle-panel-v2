@@ -1,8 +1,9 @@
 /** K线 v2 分时 1~10 日连续滚轮缩放/切日状态机、视窗数学算子与副图/背景绘制。 */
-import { d8Of, fmt, num, volDiffAlphas, withCanvasAlpha } from './theme.js?v=0.9.79';
-import { clamp, roundRectPath, strokeLine } from './candle_trend_render.js?v=0.9.79';
-import { calcIntradayKDJ, calcMACD } from './indicators_calc.js?v=0.9.79';
-export { paintIntradayTradeMarkers as drawIntradayTrades } from './overlay_lines.js?v=0.9.79';
+import { d8Of, fmt, num, volDiffAlphas, withCanvasAlpha } from './theme.js?v=0.9.80';
+import { clamp, roundRectPath, strokeLine } from './candle_trend_render.js?v=0.9.80';
+import { calcIntradayKDJ, calcMACD } from './indicators_calc.js?v=0.9.80';
+import { drawSteadyVolPane } from './intraday_anchors.js?v=0.9.80';
+export { paintIntradayTradeMarkers as drawIntradayTrades } from './overlay_lines.js?v=0.9.80';
 
 export const WHEEL_DAY_STEP_ACC = 70;
 const fmtMD = (d8) => { const s = d8Of(d8); return s.length === 8 ? `${s.slice(4, 6)}-${s.slice(6, 8)}` : String(d8 || ''); };
@@ -252,7 +253,7 @@ export function drawCallAuction(ctx, layout, auction, preClose, pal) {
     if (u > 0) { const uh = Math.max(1, (u / maxSum) * vb.h); fillRectA(ctx, x - bw * 0.5, vb.y, bw, uh, col, 0.72); }
   });
 }
-export function drawSubBands(ctx, layout, series, pal, hoverSlot) {
+export function drawSubBands(ctx, layout, series, pal, hoverSlot, subOpts) {
   const { subRects, totalSlots, isZoomed } = layout, vStart = isZoomed ? layout.viewStart : 0, vEnd = isZoomed ? layout.viewEnd : (totalSlots - 1), bw = clamp((layout.mainRect.w / Math.max(1, vEnd - vStart + 1)) * 0.64, 1, 14);
   const subHead = (r, a, minH = 10) => { const topH = (!layout.compact && r.h >= 28) ? 13 : 0; withCanvasAlpha(ctx, a, () => { ctx.lineWidth = 1; strokeLine(ctx, layout.priceRect.x, r.y - 2, r.x + r.w, r.y - 2, pal.line); }); return { py: r.y + topH, ph: Math.max(minH, r.h - topH) }; };
   const drawLeg = (key, r, items) => withCanvasAlpha(ctx, 0.88, () => {
@@ -260,14 +261,18 @@ export function drawSubBands(ctx, layout, series, pal, hoverSlot) {
     ctx.font = '10px sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; let cx = r.x + 4;
     list.forEach(([txt, col]) => { if (!txt) return; ctx.fillStyle = col; ctx.fillText(txt, cx, r.y + 1); cx += (ctx.measureText ? ctx.measureText(txt).width : txt.length * 6) + 7; });
   });
-  let fb = series.lastIdx; if (isZoomed && (fb < vStart || fb > vEnd)) for (let i = vEnd; i >= vStart; i -= 1) if (series.close[i] != null) { fb = i; break; }
+  let fb = series.lastIdx, volToggleRect = null; if (isZoomed && (fb < vStart || fb > vEnd)) for (let i = vEnd; i >= vStart; i -= 1) if (series.close[i] != null) { fb = i; break; }
   const atSlot = (hoverSlot != null && series.close[hoverSlot] != null) ? hoverSlot : fb;
   if (subRects.vol) {
-    const r = subRects.vol, { py, ph } = subHead(r, 0.7, 8), src = series.maxAmt > 0 ? series.amt : series.vol, winSlice = isZoomed ? src.slice(vStart, vEnd + 1).filter((v) => v > 0) : null;
-    const pos = (winSlice?.length ? winSlice : src.filter((v) => v > 0)).sort((a, b) => a - b), norm = Math.max(pos.length ? pos[Math.min(pos.length - 1, Math.floor(pos.length * 0.95))] : 0, (pos[pos.length - 1] || 0) * 0.25) || 1;
-    let prevC = series.preClose, atCol = pal.dim; for (let i = 0; i < vStart; i += 1) if (series.close[i] != null) prevC = series.close[i];
-    withClip(ctx, isZoomed, r.x, r.y, r.w, r.h, () => { for (let i = vStart; i <= vEnd; i += 1) { const c = series.close[i]; if (c == null) continue; const col = c >= prevC ? pal.up : pal.down; if (i === atSlot) atCol = col; if (src[i] > 0) { const bh = clamp((src[i] / norm) * ph, 1, ph); fillRectA(ctx, layout.slotToX(i) - bw * 0.5, py + ph - bh, bw, bh, col, 0.82); } prevC = c; } });
-    if (!layout.compact && r.w >= 140) { const av = atSlot >= 0 ? num(src[atSlot]) : null, vt = av == null ? '' : (series.maxAmt > 0 ? (av >= 1e8 ? `${(av / 1e8).toFixed(2)}亿` : (av >= 1e4 ? `${(av / 1e4).toFixed(1)}万` : `${Math.round(av)}`)) : `${Math.round(av / 100)}手`); drawLeg('vol', r, [['成交量', pal.dim], [vt, atCol]]); }
+    const r = subRects.vol, { py, ph } = subHead(r, 0.7, 8);
+    if (subOpts?.volMode === 'steady') volToggleRect = drawSteadyVolPane(ctx, layout, series, pal, atSlot, { py, ph, bw, vStart, vEnd, withClip, drawLeg });
+    else {
+      const src = series.maxAmt > 0 ? series.amt : series.vol, winSlice = isZoomed ? src.slice(vStart, vEnd + 1).filter((v) => v > 0) : null;
+      const pos = (winSlice?.length ? winSlice : src.filter((v) => v > 0)).sort((a, b) => a - b), norm = Math.max(pos.length ? pos[Math.min(pos.length - 1, Math.floor(pos.length * 0.95))] : 0, (pos[pos.length - 1] || 0) * 0.25) || 1;
+      let prevC = series.preClose, atCol = pal.dim; for (let i = 0; i < vStart; i += 1) if (series.close[i] != null) prevC = series.close[i];
+      withClip(ctx, isZoomed, r.x, r.y, r.w, r.h, () => { for (let i = vStart; i <= vEnd; i += 1) { const c = series.close[i]; if (c == null) continue; const col = c >= prevC ? pal.up : pal.down; if (i === atSlot) atCol = col; if (src[i] > 0) { const bh = clamp((src[i] / norm) * ph, 1, ph); fillRectA(ctx, layout.slotToX(i) - bw * 0.5, py + ph - bh, bw, bh, col, 0.82); } prevC = c; } });
+      if (!layout.compact && r.w >= 140) { const av = atSlot >= 0 ? num(src[atSlot]) : null, vt = av == null ? '' : (series.maxAmt > 0 ? (av >= 1e8 ? `${(av / 1e8).toFixed(2)}亿` : (av >= 1e4 ? `${(av / 1e4).toFixed(1)}万` : `${Math.round(av)}`)) : `${Math.round(av / 100)}手`); drawLeg('vol', r, [['成交量 ⇄', pal.dim], [vt, atCol]]); volToggleRect = { x: r.x, y: r.y - 2, w: 76, h: 16 }; }
+    }
   }
   const contBars = [], contIdx = []; for (let i = 0; i < totalSlots; i += 1) if (series.close[i] != null) { const c = series.close[i]; contBars.push({ open: c, high: num(series.high?.[i]) ?? c, low: num(series.low?.[i]) ?? c, close: c, time: i }); contIdx.push(i); }
   const atK = contIdx.indexOf(atSlot) >= 0 ? contIdx.indexOf(atSlot) : (contIdx.length - 1);
@@ -300,6 +305,7 @@ export function drawSubBands(ctx, layout, series, pal, hoverSlot) {
     withClip(ctx, isZoomed, r.x, r.y, r.w, r.h, () => { oscLine(kd.k, yK, pal.fg, 1.1); oscLine(kd.d, yK, pal.warn, 1.1); oscLine(kd.j, yK, pal.signalMain, 1.2); });
     if (!layout.compact && atK >= 0) drawLeg('kdj', r, [['KDJ(9,3,3)', pal.dim], [`K ${fmt(kd.k[atK], 1)}`, pal.fg], [`D ${fmt(kd.d[atK], 1)}`, pal.warn], [`J ${fmt(kd.j[atK], 1)}`, pal.signalMain]]);
   }
+  return { volToggleRect };
 }
 export function drawEmptyState(ctx, W, H, pal, o) {
   const title = String(o.emptyTitle || '').trim(), body = String(o.emptyText || (title ? '' : '暂无分时数据')).trim(), cx = W * 0.5, cy = Math.max((num(o.padT) || (o.compact ? 8 : 44)) + 28, H * 0.5);

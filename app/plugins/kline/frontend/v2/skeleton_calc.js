@@ -2,7 +2,7 @@
 import {
   calcMaArr, calcNecklineAnchors, clamp, dedupColinear, distinctPivots,
   fin, fmtPx, isEtfLike, limitPctOf, numSort, quantileSorted, roundN, selectBalancedRailWins,
-} from './anchor_math.js?v=0.9.79';
+} from './anchor_math.js?v=0.9.80';
 
 export { isEtfLike, limitPctOf, quantileSorted };
 
@@ -23,9 +23,9 @@ export const MA_CANDIDATES = Object.freeze([...FAST_CANDIDATES, ...SLOW_CANDIDAT
 const SLOW_COLINEAR_PAIRS = [];
 const FAST_COLINEAR_PAIRS = [];
 
-export const REGIME_CN = Object.freeze({ TREND_MA: '趋势双轨', BOLL_BAND: '布林包络', SLOPE_CHANNEL: '斜率通道', BOX_RANGE: '水平箱体', NOISY: '股性散乱', INSUFFICIENT: '样本不足' });
+export const REGIME_CN = Object.freeze({ TREND_MA: '趋势双轨', SLOPE_CHANNEL: '斜率通道', BOX_RANGE: '水平箱体', NOISY: '股性散乱', INSUFFICIENT: '样本不足' });
 export const PAIR_STATE_CN = Object.freeze({ BULL_RESONANCE: '多头共振', BULL_PULLBACK: '多头回档', BEAR_REBOUND: '空头反抽', BEAR_SUPPRESS: '空头压制', RANGE_OSC: '箱体/通道往返', NOISY_WAIT: '散乱观望', INSUFFICIENT: '样本不足' });
-export const FAMILY_CN = Object.freeze({ MA: '经典均线', BOLL: '布林波动', CHANNEL: '平行通道', BOX: '箱体震荡', NONE: '无显著骨架' });
+export const FAMILY_CN = Object.freeze({ MA: '经典均线', CHANNEL: '平行通道', BOX: '箱体震荡', NONE: '无显著骨架' });
 
 export function classifyPairState(closePx, fastPx, slowPx, slowPrev3, atrV = 0) {
   const slowUp = slowPrev3 == null || slowPx >= slowPrev3 * 0.9985;
@@ -187,13 +187,6 @@ export function calcSkeleton(rawBars, opts) {
 
   const smap = { ma5: calcMaArr(cs, 5), ma10: calcMaArr(cs, 10), ma20: calcMaArr(cs, 20), ma30: calcMaArr(cs, 30), ma60: calcMaArr(cs, 60), ma120: calcMaArr(cs, 120), ma250: calcMaArr(cs, 250) };
 
-  const m20 = smap.ma20, bollUp = new Array(n).fill(null), bollDn = new Array(n).fill(null);
-  for (let i = 19; i < n; i += 1) {
-    const mu = m20[i]; let s = 0;
-    for (let j = i - 19; j <= i; j += 1) s += (cs[j] - mu) ** 2;
-    const sd = Math.sqrt(s / 20); bollUp[i] = mu + 2 * sd; bollDn[i] = mu - 2 * sd;
-  }
-
   const K = CONFIRM_BARS, maEvents = {}, crossPref = {}, abovePref = {}, distPref = {}, firstValid = {};
   MA_CANDIDATES.forEach(([key]) => {
     const ln = smap[key], fv = ln.findIndex((v) => v != null); firstValid[key] = fv;
@@ -227,25 +220,6 @@ export function calcSkeleton(rawBars, opts) {
     }
     maEvents[key] = evs;
   });
-
-  const bollEvs = [];
-  let lBu = -99;
-  for (let u = 22; u < n - K; u += 1) {
-    if (locked[u]) continue;
-    const au = atr[u];
-    if (u - lBu >= TOUCH_COOLDOWN && bollUp[u] != null && bollUp[u + K] != null) {
-      const buV = bollUp[u], bdV = bollDn[u];
-      if (ls[u] <= bdV + 0.35 * au) {
-        let rb = -Infinity, bk = Infinity;
-        for (let j = u + 1; j <= u + K; j += 1) { rb = Math.max(rb, hs[j] - ls[u]); bk = Math.min(bk, cs[j] - bollDn[j]); }
-        bollEvs.push([u, (rb >= 0.85 * au && bk >= -0.65 * au) ? 1 : (bk < -0.75 * au ? -1 : 0), 'sup', ls[u], bdV]); lBu = u;
-      } else if (hs[u] >= buV - 0.35 * au) {
-        let dpV = -Infinity, bk = -Infinity;
-        for (let j = u + 1; j <= u + K; j += 1) { dpV = Math.max(dpV, hs[u] - ls[j]); bk = Math.max(bk, cs[j] - bollUp[j]); }
-        bollEvs.push([u, (dpV >= 0.85 * au && bk <= 0.65 * au) ? 1 : (bk > 0.75 * au ? -1 : 0), 'res', hs[u], buV]); lBu = u;
-      }
-    }
-  }
 
   const t = n - 1, lastI = t, lastC = cs[t], lastAtr = atr[t];
   const W = Math.min(lb, t), w0 = t - W, ern = Math.min(30, t), ps = pathPref[t + 1] - pathPref[t - ern + 1];
@@ -307,15 +281,6 @@ export function calcSkeleton(rawBars, opts) {
     if (chanFit) {
       const { bMid: mp, rawScore: chSc, winCnt: cwins, tests: ctot, span, mflips, slope } = chanFit;
       envRows.push({ key: 'channel', label: slope >= 0 ? '上升通道' : '下降通道', family: 'CHANNEL', familyCn: FAMILY_CN.CHANNEL, effPeriod: span, regime: 'SLOPE_CHANNEL', role: 'rail', score: roundN(chSc, 1), rawScore: chSc, wins: cwins, tests: ctot, winRatePct: ctot ? roundN((cwins / ctot) * 100, 1) : 0, whipRatePct: roundN((mflips / Math.max(1, span)) * 100, 1), price: roundN(mp, dec), distPct: roundN(((cs[t] - mp) / mp) * 100, 2) });
-    }
-    if (bollUp[t] != null && m20[t] != null) {
-      const bollBrk = t >= 1 && bollUp[t - 1] != null && bollDn[t - 1] != null && (cs[t] > bollUp[t - 1] + 1.15 * atr[t - 1] || cs[t] < bollDn[t - 1] - 1.15 * atr[t - 1]);
-      const bLoIdx = Math.max(19, w0), blevs = bollEvs.filter((e) => e[0] >= bLoIdx && e[0] <= t - K), bltot = blevs.length, blwins = blevs.filter((e) => e[1] === 1).length, blfails = blevs.filter((e) => e[1] === -1).length;
-      const bsup = blevs.filter((e) => e[1] === 1 && e[2] === 'sup').length, bres = blevs.filter((e) => e[1] === 1 && e[2] === 'res').length;
-      const m20Whip = (crossPref.ma20[t + 1] - crossPref.ma20[w0 + 1]) / Math.max(1, W);
-      const blSc = (!bollBrk && bltot >= 3 && bsup >= 1 && bres >= 1 && er30 <= 0.34)
-        ? clamp(((blwins + 1.6 * 0.35) / (bltot + 1.6)) * 50 + Math.min(1, blwins / 3.2) * 18 + Math.min(8, m20Whip * 45) - blfails * 5, 0, 97) : 0;
-      if (blSc > 0) envRows.push({ key: 'boll20', label: 'BOLL布林带', family: 'BOLL', familyCn: FAMILY_CN.BOLL, effPeriod: 20, regime: 'BOLL_BAND', role: 'rail', score: roundN(blSc, 1), rawScore: blSc, wins: blwins, tests: bltot, winRatePct: roundN((blwins / bltot) * 100, 1), whipRatePct: roundN(m20Whip * 100, 1), price: roundN(m20[t], dec), distPct: roundN(((cs[t] - m20[t]) / m20[t]) * 100, 2) });
     }
   }
   envRows.sort((a, b) => b.rawScore - a.rawScore);
@@ -400,15 +365,6 @@ export function calcSkeleton(rawBars, opts) {
     const uwPx = (chanFit.upWickOff >= 0.35 * lastAtr && (uwC - up[lastI]) >= 0.35 * lastAtr - 1e-9) ? uwC : null;
     const lwPx = (chanFit.dnWickOff >= 0.35 * lastAtr && (dn[lastI] - lwC) >= 0.35 * lastAtr - 1e-9) ? lwC : null;
     envelope = { kind: 'channel', startIdx: bars[c0].rawIdx, endIdx: bars[lastI].rawIdx, upper: mapRaw(up), mid: mdM, lower: mapRaw(dn), upperPrice: up[lastI], midPrice: md[lastI], lowerPrice: dn[lastI], upperWickPrice: uwPx, lowerWickPrice: lwPx, widthPct: roundN(chanFit.widthPct * 100, 2), slopePctPerBar: roundN(chanFit.slopePct * 100, 3), r2: roundN(chanFit.r2, 3) };
-  } else if (curReg === 'BOLL_BAND' && bollUp[lastI] != null && m20[lastI] != null) {
-    pairState = 'RANGE_OSC';
-    const b0 = Math.max(19, lastI - lb), buL = bollUp[lastI], mdL = m20[lastI], bdL = bollDn[lastI], pv3 = m20[Math.max(0, lastI - 3)];
-    direction = (lastC >= mdL && (pv3 == null || mdL >= pv3 * 0.998)) ? 'bull' : (lastC < mdL ? 'bear' : 'neutral');
-    const up = mapRaw(cs.map((_, k) => (k >= b0 && bollUp[k] != null ? roundN(bollUp[k], dec) : null)));
-    const md = mapRaw(cs.map((_, k) => (k >= b0 && m20[k] != null ? roundN(m20[k], dec) : null)));
-    const dn = mapRaw(cs.map((_, k) => (k >= b0 && bollDn[k] != null ? roundN(bollDn[k], dec) : null)));
-    dynRaw = md.slice(); biasPct = mdL > 0 ? ((lastC - mdL) / mdL) * 100 : 0;
-    envelope = { kind: 'boll', startIdx: bars[b0].rawIdx, endIdx: bars[lastI].rawIdx, upper: up, mid: md, lower: dn, upperPrice: roundN(buL, dec), midPrice: roundN(mdL, dec), lowerPrice: roundN(bdL, dec), upperWickPrice: null, lowerWickPrice: null, widthPct: roundN(((buL - bdL) / Math.max(1e-6, mdL)) * 100, 2), slopePctPerBar: 0, r2: 0 };
   }
 
   const winLo = Math.max(0, lastI - lb), winHi = lastI - K;
@@ -427,10 +383,6 @@ export function calcSkeleton(rawBars, opts) {
   } else if (curReg === 'SLOPE_CHANNEL' && chanFit) {
     winTotal = chanFit.wins.length;
     rawAnc = selectBalancedRailWins(chanFit.wins, 5).map((e) => [e[0], e[2], e[3], e[4], 'rail', curKey]);
-  } else if (curReg === 'BOLL_BAND') {
-    const bLoIdx = Math.max(19, lastI - lb), eWins = bollEvs.filter((e) => e[0] >= bLoIdx && e[0] <= winHi && e[1] === 1);
-    winTotal = eWins.length;
-    rawAnc = selectBalancedRailWins(eWins, 5).map((e) => [e[0], e[2], e[3], e[4], 'rail', curKey]);
   }
 
   const prefCnt = {};
@@ -451,9 +403,9 @@ export function calcSkeleton(rawBars, opts) {
   });
 
   let levels = null;
-  if ((curReg === 'BOX_RANGE' || curReg === 'SLOPE_CHANNEL' || curReg === 'BOLL_BAND') && envelope) {
+  if ((curReg === 'BOX_RANGE' || curReg === 'SLOPE_CHANNEL') && envelope) {
     const { upperPrice: upP, midPrice: mdP, lowerPrice: dnP } = envelope, defP = roundN(direction !== 'bear' ? (dnP - 0.55 * lastAtr) : (upP + 0.55 * lastAtr), dec);
-    const tu = curReg === 'BOX_RANGE' ? '箱顶' : (curReg === 'SLOPE_CHANNEL' ? '通道上轨' : '布林上轨'), td = curReg === 'BOX_RANGE' ? '箱底' : (curReg === 'SLOPE_CHANNEL' ? '通道下轨' : '布林下轨');
+    const tu = curReg === 'BOX_RANGE' ? '箱顶' : '通道上轨', td = curReg === 'BOX_RANGE' ? '箱底' : '通道下轨';
     levels = { primaryPrice: mdP, primaryLabel: curLbl, distPct: mdP ? roundN(((lastC - mdP) / mdP) * 100, 2) : 0, fastPrice: null, fastLabel: '', slowPrice: null, slowLabel: '', upperPrice: upP, upperLabel: tu, lowerPrice: dnP, lowerLabel: td, defensePrice: defP, defenseLabel: direction !== 'bear' ? '破轨防守' : '反抽止损' };
   } else if (curReg === 'TREND_MA' && fastLine && slowLine) {
     const fpV = fastLine.price, spV = slowLine.price, fHi = fpV >= spV;
@@ -470,7 +422,6 @@ export function calcSkeleton(rawBars, opts) {
   if (curReg === 'NOISY') verdict = `近期均线穿轴频繁且无有效包络边界（最高契合 ${fScInt}/100），属股性散乱期，主图不强画均线，宜少动观望等结构收敛。`;
   else if (curReg === 'BOX_RANGE' && envelope && levels) verdict = `识别为水平箱体骨性（契合 ${fScInt}/100，箱宽 ${fmtPx(envelope.widthPct, 1)}%）：箱底 ${fmtPx(envelope.lowerPrice, dec)} 看承接低吸、箱顶 ${fmtPx(envelope.upperPrice, dec)} 防受阻，失守 ${fmtPx(levels.defensePrice, dec)} 防破箱。`;
   else if (curReg === 'SLOPE_CHANNEL' && envelope) verdict = `沿${curLbl}平行往返（契合 ${fScInt}/100，R²=${fmtPx(envelope.r2, 2)}）：上轨 ${fmtPx(envelope.upperPrice, dec)} 防回落，下轨 ${fmtPx(envelope.lowerPrice, dec)} 看承接。`;
-  else if (curReg === 'BOLL_BAND' && envelope) verdict = `受布林波动带主导（契合 ${fScInt}/100，带宽 ${fmtPx(envelope.widthPct, 1)}%）：中轨 ${fmtPx(envelope.midPrice, dec)} 定强弱，上下轨（${fmtPx(envelope.upperPrice, dec)}/${fmtPx(envelope.lowerPrice, dec)}）高抛低吸。`;
   else if (fastLine && slowLine) {
     const fl = fastLine.label, fpS = fmtPx(fastLine.price, dec), sl = slowLine.label, spS = fmtPx(slowLine.price, dec), dpS = fmtPx(slowLine.defensePrice, dec);
     if (pairState === 'BULL_RESONANCE') verdict = `双轨多头共振（契合 ${fScInt}/100）：快线${fl}(${fpS})卡进攻节奏，回踩快线低吸、有效跌破减半仓；慢线${sl}(${spS})定多空底盘，失守 ${dpS} 清仓防守。`;

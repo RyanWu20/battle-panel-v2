@@ -19,6 +19,10 @@ _gate = _load_sibling(__file__, __package__ or "", "factor", "pet_evolution_gate
 _store = _load_sibling(__file__, __package__ or "", "factor", "tensor_store")
 _gates = _load_sibling(__file__, __package__ or "", "factor", "market_gates")
 _arena = _load_sibling(__file__, __package__ or "", "factor", "strategy_arena")
+_styles = _load_sibling(__file__, __package__ or "", "factor", "style_pools")
+_usr = _load_sibling(__file__, __package__ or "", "factor", "user_strategies")
+_rm = _load_sibling(__file__, __package__ or "", "factor", "reaction_metrics")
+_exits = _load_sibling(__file__, __package__ or "", "factor", "exit_rules")
 
 DojoCampaignRecord, PET_PERSONA_REGISTRY = _gate.DojoCampaignRecord, _gate.PET_PERSONA_REGISTRY
 PetEvolutionLedger, TacticalGeneCard = _gate.PetEvolutionLedger, _gate.TacticalGeneCard
@@ -158,22 +162,80 @@ def run_blind_dojo_graduation(ctx: Any, ledger: PetEvolutionLedger, card_id: str
     )
     saved_roles = {str(k): str(v) for k, v in raw_roles.items() if v in ("filter", "veto")}
     saved_gates = [str(g) for g in raw_gates if g in _gates.MARKET_GATE_IDS]
+    raw_exits = rules.get("selected_exits") if isinstance(rules.get("selected_exits"), list) else (
+        (manifest.get("target") or {}).get("exit_rules") or p_metrics.get("selected_exits") or []
+    )
+    saved_exits = _exits.normalize_exit_rules(raw_exits)
+    s_slice = str(rules.get("style_slice") or manifest.get("universe", {}).get("style_slice") or p_metrics.get("style_slice") or "all")
+    s_norm = str(rules.get("style_norm") or manifest.get("universe", {}).get("style_norm") or p_metrics.get("style_norm") or "size_neutral")
+    ml_only = bool(rules.get("mainline_only") or manifest.get("universe", {}).get("mainline_only") or p_metrics.get("mainline_only") or False)
+    raw_bs_obj = rules.get("base_strategy") or manifest.get("universe", {}).get("base_strategy") or p_metrics.get("base_strategy")
+    base_st = _io.normalize_base_strategy(raw_bs_obj)
+    bs_pins = _io.extract_pinned_signals(raw_bs_obj if isinstance(raw_bs_obj, dict) else None)
+    f_neut_map = rules.get("factor_neutralize") if isinstance(rules.get("factor_neutralize"), dict) else {}
     neut = str(rules.get("neutralize_mode") or "ind_and_size")
+    saved_tight = str(rules.get("tightness") or p_metrics.get("tightness") or "standard")
     horizon = int(rules.get("horizon_days") or manifest.get("target", {}).get("horizon_days") or 5)
+    h_eff = horizon if horizon in (5, 10, 20) else 20
 
-    cube = _store.get_or_build_cube(ctx, asof=cutoff_d8 or eff_d8)
-    clean_mats = {fid: _store.get_clean_factor_matrix(cube, fid, neut) for fid in weights if fid in cube["factor_idx"]}
-    if not clean_mats:
+    eval_d = 680 if base_st is not None else _store.DEFAULT_EVAL_DAYS
+    cube = _store.get_or_build_cube(ctx, asof=cutoff_d8 or eff_d8, eval_days=eval_d)
+    if s_slice != "all" or ml_only:
+        style_data = _styles.get_or_build_style_pools(ctx, cube)
+        eff_univ, s_slice, s_norm = _styles.resolve_effective_universe(cube, style_data, mainline_only=ml_only, style_slice=s_slice, style_norm=s_norm)
+        ctag = f"{s_slice}:{s_norm}:{int(ml_only)}"
+        clean_mats = {
+            fid: _store.get_clean_factor_matrix(cube, fid, str(f_neut_map.get(fid) or neut), mainline_only=ml_only, custom_univ=eff_univ, cache_tag=ctag)
+            for fid in weights if fid in cube["factor_idx"]
+        }
+    else:
+        eff_univ = cube["universe_mask"]
+        clean_mats = {
+            fid: _store.get_clean_factor_matrix(cube, fid, str(f_neut_map.get(fid) or neut))
+            for fid in weights if fid in cube["factor_idx"]
+        }
+    if not clean_mats and base_st is None:
         raise ValueError("因子包内无当前张量可用因子，无法执行盲测道场考核")
 
-    if saved_roles:
-        comp_sig, _ = _arena.apply_factor_roles(clean_mats, cube["universe_mask"], saved_roles, custom_weights=weights, horizon_days=horizon)
-    else:
-        comp_sig, _ = _math.combine_factors(clean_mats, cube["universe_mask"], mode="equal", custom_weights=weights, horizon_days=horizon)
-    mkt_mask = _gates.build_combined_gate_mask(_gates.get_or_build_market_tape(ctx, cube), saved_gates) if saved_gates else None
+    tape = _gates.get_or_build_market_tape(ctx, cube) if (saved_gates or saved_exits) else None
+    mkt_mask = _gates.build_combined_gate_mask(tape, saved_gates) if (saved_gates and tape is not None) else None
     card = ledger.cards[card_id]
     enabled_set = set(card.enabled_regimes)
-    min_stks = 15 if len(cube["codes"]) < 60 else 30
+
+    if base_st is not None:
+        bs_res = _usr.resolve_user_strategy(ctx, cube, base_st["strategy_id"], pinned_signals=bs_pins)
+        if bs_res["mode"] == "HISTORICAL_STREAM":
+            pre = _rm.precompute_trade_outcomes(cube)
+            base_buy = bs_res["signal_mask"] & pre["tradable_by_h"][h_eff]
+            all_roles = {fid: saved_roles.get(fid, "score") for fid in clean_mats}
+            keep_c = eff_univ & _rm.build_factor_keep_mask(clean_mats, eff_univ, all_roles, mkt_gate_mask=mkt_mask, tightness=saved_tight)
+            kept_buy = base_buy & keep_c
+            u_out_eq: Optional[np.ndarray] = None
+            if saved_exits and tape is not None:
+                exit_ctx = _exits.get_or_build_exit_context(ctx, cube, tape)
+                u_out_eq, _ = _exits.build_exit_u_out_matrix(exit_ctx, kept_buy, pre, h_eff, saved_exits)
+            t_len = len(cube["dates"])
+            campaigns_bs: List[DojoCampaignRecord] = []
+            for camp_id, sl in _select_three_blind_windows(cube["regimes"], h_eff):
+                w_mask = np.zeros(t_len, dtype=bool)
+                w_mask[sl] = np.array([r in enabled_set for r in cube["regimes"][sl]], dtype=bool)
+                dd_eq, nav_eq = _rm.compute_1x_mtm_max_dd(kept_buy, w_mask, pre, t_len, horizon_days=h_eff, u_out_mat=u_out_eq)
+                dd_bs, nav_bs = _rm.compute_1x_mtm_max_dd(base_buy, w_mask, pre, t_len, horizon_days=h_eff)
+                eq_s = np.diff(np.insert(nav_eq, 0, 1.0))[sl] / np.maximum(np.insert(nav_eq, 0, 1.0)[:-1][sl], 1e-8)
+                bs_s = np.diff(np.insert(nav_bs, 0, 1.0))[sl] / np.maximum(np.insert(nav_bs, 0, 1.0)[:-1][sl], 1e-8)
+                campaigns_bs.append(DojoCampaignRecord(
+                    campaign_id=camp_id, blind_verified=True,
+                    equipped_net_exp_bps=round(float(np.mean(eq_s) * 1e4), 2),
+                    baseline_net_exp_bps=round(float(np.mean(bs_s) * 1e4), 2),
+                    equipped_max_dd=round(float(dd_eq), 5), baseline_max_dd=round(float(dd_bs), 5),
+                ))
+            return ledger.record_dojo_exam(card_id, campaigns_bs, min_campaigns=3)
+
+    if saved_roles:
+        comp_sig, _ = _arena.apply_factor_roles(clean_mats, eff_univ, saved_roles, custom_weights=weights, horizon_days=horizon)
+    else:
+        comp_sig, _ = _math.combine_factors(clean_mats, eff_univ, mode="equal", custom_weights=weights, horizon_days=horizon)
+    min_stks = 10 if (s_slice != "all" or len(cube["codes"]) < 60) else 30
     base_fee = (_math.CostConfig().round_trip_bps * 1e-4) / max(1, horizon)
     campaigns: List[DojoCampaignRecord] = []
 
@@ -182,11 +244,11 @@ def run_blind_dojo_graduation(ctx: Any, ledger: PetEvolutionLedger, card_id: str
         if mkt_mask is not None:
             gate_mask = gate_mask & mkt_mask[sl]
         bt_eq = _math.simulate_quantile_backtest(
-            comp_sig[sl], cube["open_prices"][sl], cube["universe_mask"][sl],
+            comp_sig[sl], cube["open_prices"][sl], eff_univ[sl],
             cube["can_buy_open"][sl], cube["can_sell_open"][sl],
             horizon_days=horizon, active_regime_mask=gate_mask, min_stocks=min_stks,
         )
-        op_s, um_s = cube["open_prices"][sl], cube["universe_mask"][sl]
+        op_s, um_s = cube["open_prices"][sl], eff_univ[sl]
         ok_o = (op_s[:-1] > 0) & (op_s[1:] > 0)
         oo = np.zeros_like(op_s[:-1], dtype=np.float64)
         oo[ok_o] = op_s[1:][ok_o] / op_s[:-1][ok_o] - 1.0
@@ -266,7 +328,10 @@ def get_equipped_pet_cards_markdown(agent_id: str, asof_date: str = "", *, ctx: 
     blocks, used = [], 0
     for c in proj["cards"]:
         if c["owner_pet"] != pet_name or c["status"] not in ("EQUIPPED_LIVE", "WATCH"): continue
-        pdir, c_d8 = d_dir / "fpacks" / f"{c['pack_id']}.fpack", c.get("cutoff_d8", "")
+        pdir = d_dir / "fpacks" / f"{c['pack_id']}.fpack"
+        if not (pdir / "manifest.json").is_file() and (d_dir / "packs" / f"{c['pack_id']}.fpack" / "manifest.json").is_file():
+            pdir = d_dir / "packs" / f"{c['pack_id']}.fpack"
+        c_d8 = c.get("cutoff_d8", "")
         if (pdir / "manifest.json").is_file():
             mf = json.loads((pdir / "manifest.json").read_text(encoding="utf-8"))
             pit = mf.get("pit_fingerprint", {})

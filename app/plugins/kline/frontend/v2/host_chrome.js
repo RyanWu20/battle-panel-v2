@@ -1,9 +1,10 @@
 /** K线 v2 工作台 DOM 骨架、顶栏、左侧栏、内联 HUD、键盘精灵搜股与 Toast。 */
-import { DRAW_TOOLS } from './drawings.js?v=0.9.79';
-import { DRAW_ACT_SVGS } from './drawings_ui.js?v=0.9.79';
-import { formatTplCycleHint, isIntradayPeriod, isStockCode, MINUTE_PERIODS, TPL_GLYPHS } from './store.js?v=0.9.79';
-import { ratioText } from './data_cache.js?v=0.9.79';
-import { clampPop, esc, fmt as fmtPx, fmtPct, lsGet, num } from './theme.js?v=0.9.79';
+import { DRAW_TOOLS } from './drawings.js?v=0.9.80';
+import { DRAW_ACT_SVGS } from './drawings_ui.js?v=0.9.80';
+import { formatTplCycleHint, isIntradayPeriod, isStockCode, MINUTE_PERIODS, TPL_GLYPHS } from './store.js?v=0.9.80';
+import { ratioText } from './data_cache.js?v=0.9.80';
+import { getStoreOverhangAt } from './intraday_anchors.js?v=0.9.80';
+import { clampPop, esc, fmt as fmtPx, fmtDateWeek, fmtPct, isDailyPlusPeriod, lsGet, num } from './theme.js?v=0.9.80';
 
 const POP_ID = 'klv2-popover', SEARCH_ID = 'klv2-search', TOAST_ID = 'klv2-toast', LS_RECENT = 'shell_recent_v1';
 const MIN_LABELS = Object.freeze({ m60: '60分', m30: '30分', m15: '15分', m5: '5分', m1: '1分' });
@@ -17,7 +18,7 @@ export function fmtDate8(d8) { const s = String(d8 || '').replace(/\D/g, ''); re
 export function describeIntradayEmpty(data, intradayDate) {
   const d8 = String(intradayDate || data?.date || '').replace(/\D/g, '').slice(0, 8), dTxt = d8.length === 8 ? fmtDate8(d8) : '', isHist = !!intradayDate;
   const title = isHist && dTxt ? `暂无历史分时（${dTxt}）` : '暂无分时数据';
-  const body = (data?.reason && String(data.reason).trim()) || (isHist ? `${dTxt ? `${dTxt} ` : ''}未获取到历史分时数据（eltdx 服务器未收录该日分钟数据，或当日停牌/非交易日）` : '当前标的暂无分时数据（可能休市、停牌或行情源暂不可用）');
+  const body = (data?.reason && String(data.reason).trim()) || (isHist ? `${dTxt ? `${dTxt} ` : ''}未获取到历史分时数据（历史行情未收录该日分钟数据，或当日停牌/非交易日）` : '当前标的暂无分时数据（可能休市、停牌或行情源暂不可用）');
   return { title, body, isHist, dTxt };
 }
 export function fmtHudAmt(v) { const n = num(v); if (n == null) return '—'; const a = Math.abs(n); return a >= 1e8 ? `${(n / 1e8).toFixed(2)}亿` : (a >= 1e4 ? `${(n / 1e4).toFixed(1)}万` : n.toFixed(0)); }
@@ -42,16 +43,16 @@ export function createHostChrome(store, dataCache, handlers) {
   const h = handlers || {}, doc = h.doc || (typeof document !== 'undefined' ? document : null);
   if (!doc) {
     const noop = () => {}, rFalse = () => false;
-    return { root: null, els: {}, syncAll: noop, updateQuote: noop, setWatchActive: noop, setDrawState: noop, setBusy: noop, pulsePane: noop, renderCandleHud: noop, renderIntradayHud: noop, setFootNote: noop, setNotice: noop, renderList: noop, syncListActive: noop, openSearch: noop, closeSearch: noop, isSearchOpen: rFalse, openMinutePopover: noop, openIntradayPopover: noop, closePopovers: noop, isMinutePopOpen: rFalse, setHeaderMeta: noop, setBlindMask: noop, getChromePolicy: () => ({}), getHeaderName: () => '', showToast: noop, destroy: noop };
+    return { root: null, els: {}, syncAll: noop, updateQuote: noop, setWatchActive: noop, setDrawState: noop, setBusy: noop, pulsePane: noop, renderCandleHud: noop, renderIntradayHud: noop, setFootNote: noop, setNotice: noop, renderList: noop, syncListActive: noop, openSearch: noop, closeSearch: noop, isSearchOpen: rFalse, openMinutePopover: noop, openIntradayPopover: noop, closePopovers: noop, isMinutePopOpen: rFalse, setHeaderMeta: noop, setSpatialBadge: noop, setBlindMask: noop, getChromePolicy: () => ({}), getHeaderName: () => '', showToast: noop, destroy: noop };
   }
   const win = doc.defaultView || (typeof window !== 'undefined' ? window : null), embedded = !!h.embedded, customD = h.customDrawer || null;
-  let policy = { hideWatch: false, hideCompare: false, hideSplit: false, hideBack: embedded, hideSearch: false, blindMask: false, ...(h.chromePolicy || {}) }, headerMeta = null;
+  let policy = { hideWatch: false, hideCompare: false, hideSplit: false, hideBack: embedded, hideSearch: false, blindMask: false, ...(h.chromePolicy || {}) }, headerMeta = null, spatialBadge = null;
   const cleanups = [], on = (el, ev, fn, opt) => { if (!el) return; el.addEventListener(ev, fn, opt); cleanups.push(() => el.removeEventListener(ev, fn, opt)); };
 
   const root = doc.createElement('div'); if (!embedded) root.id = 'klineModal';
   root.className = `${embedded ? 'klv2 is-embedded' : 'klv2'}${customD ? ' is-custom-drawer' : ''}${customD && customD.keepInSplit !== false ? ' is-keep-split' : ''} notranslate`;
   if (customD && Number(customD.width) > 0) root.style.setProperty('--klv2-rdrawer-w', `${Math.round(Number(customD.width))}px`);
-  root.setAttribute('translate', 'no'); root.setAttribute('data-mode', 'single'); root.style.display = embedded ? 'flex' : 'none';
+  root.setAttribute('translate', 'no'); root.setAttribute('data-mode', 'single'); root.style.display = embedded ? 'flex' : 'none'; root.hidden = !embedded;
   const drawHtml = DRAW_TOOLS.map((t, i) => `${i > 0 && t.group !== DRAW_TOOLS[i - 1].group ? '<span class="klv2-draw-sep"></span>' : ''}<button type="button" class="klv2-draw-btn" data-draw-tool="${esc(t.id)}" title="${esc(t.label)}">${t.icon}</button>`).join('');
   const rtabsHtml = RIGHT_TABS.map(([k, lb]) => `<button type="button" class="klv2-rtab" role="tab" data-rtab="${k}" aria-selected="false">${lb}</button>`).join('');
   const rpanelsHtml = RIGHT_TABS.map(([k]) => `<div class="klv2-rbody" data-rpanel="${k}"${k === 'score' ? '' : ' hidden'}></div>`).join('');
@@ -71,7 +72,7 @@ export function createHostChrome(store, dataCache, handlers) {
     + `<section class="klv2-stage" data-el="stage" data-mode="single">`
     + `<div${embedded ? '' : ' id="klv2CandlePane"'} class="klv2-pane klv2-candle-pane"><div class="klv2-hud" data-el="candleHud"><div class="klv2-hud-row is-top"><div class="klv2-hud-ohlc" data-el="candleHudLine1" hidden></div><div class="klv2-hud-ind" data-el="candleHudLine2" hidden></div></div><div class="klv2-hud-row is-meta"><button type="button" class="klv2-hud-score" data-el="candleHudScore" hidden></button><div class="klv2-hud-boards" data-el="candleBoards" hidden></div></div></div><button type="button" class="klv2-chips-fab" data-act="toggle-chips" aria-pressed="false" title="筹码分布（点击开关）" hidden><i class="klv2-chips-dot"></i><span>筹码</span></button></div>`
     + `<div class="klv2-split-resizer" data-el="resizer" hidden></div><div class="klv2-split-right" data-el="splitRight" hidden><div class="klv2-split-info" data-el="splitInfo" hidden></div><div class="klv2-split-vresizer" data-el="vResizer" hidden></div>`
-    + `<div${embedded ? '' : ' id="klv2IntradayPane"'} class="klv2-pane klv2-intraday-pane" hidden><div class="klv2-split-intra-hd" data-el="splitIntraHd" hidden><span class="klv2-si-title" data-el="splitIntraTitle">今日分时</span><span class="klv2-si-acts"><button type="button" class="klv2-mini-btn" data-act="split-intra-ind" title="分时指标设置">分时指标 ▾</button><button type="button" class="klv2-mini-btn" data-act="split-today" hidden>回今日</button><button type="button" class="klv2-mini-btn" data-act="split-lock" title="锁定复盘日期：切股保留同一日分时">🔓 锁日期</button></span></div><div class="klv2-hud" data-el="intraHud"><div class="klv2-hud-ohlc" data-el="intraHudLine1" hidden></div><div class="klv2-hud-boards" data-el="intraBoards" hidden></div><button type="button" class="klv2-hud-score" data-el="intraHudScore" hidden></button></div></div></div>`
+    + `<div${embedded ? '' : ' id="klv2IntradayPane"'} class="klv2-pane klv2-intraday-pane" hidden><div class="klv2-split-intra-hd" data-el="splitIntraHd" hidden><span class="klv2-si-title" data-el="splitIntraTitle">今日分时</span><span class="klv2-si-acts"><button type="button" class="klv2-mini-btn" data-act="split-intra-ind" title="分时指标设置">分时指标 ▾</button><button type="button" class="klv2-mini-btn" data-act="split-today" hidden>回今日</button><button type="button" class="klv2-mini-btn" data-act="split-lock" title="锁定复盘日期：切股保留同一日分时">🔓 锁日期</button></span></div><div class="klv2-hud" data-el="intraHud"><div class="klv2-hud-ohlc" data-el="intraHudLine1" hidden></div><div class="klv2-hud-boards" data-el="intraBoards" hidden></div><button type="button" class="klv2-hud-score" data-el="intraHudScore" hidden></button></div><button type="button" class="klv2-chips-fab" data-act="toggle-intra-chips" aria-pressed="false" title="分时筹码峰（点击开关）" hidden><i class="klv2-chips-dot"></i><span>筹码</span></button></div></div>`
     + `<div${embedded ? '' : ' id="klv2ComparePane"'} class="klv2-pane klv2-compare-pane" hidden></div><div class="klv2-foot-note" data-el="footNote" hidden></div><div class="klv2-notice" data-el="notice" hidden></div><button type="button" class="klv2-focus-exit" data-act="exit-focus">退出专注 (F / Esc)</button></section>`
     + `<aside class="klv2-right-drawer" data-el="rightDrawer" aria-label="右侧检查器"><div class="klv2-rtabs" role="tablist">${rtabsHtml}</div>${rpanelsHtml}<div class="klv2-custom-drawer-body" data-el="customDrawerBody"${customD ? '' : ' hidden'}></div></aside></div>`;
 
@@ -82,7 +83,7 @@ export function createHostChrome(store, dataCache, handlers) {
     indBtn: q('[data-act="ind"]'), layersBtn: q('[data-act="layers"]'), aiBtn: q('[data-act="ai-diag"]'), watchBtn: q('[data-act="watch"]'), refreshBtn: q('[data-act="refresh"]'),
     listBtn: q('[data-act="toggle-list"]'), rightBtn: q('[data-act="toggle-right"]'), focusBtn: q('[data-act="toggle-focus"]'), focusExitBtn: q('[data-act="exit-focus"]'),
     listSortBtn: q('[data-list-act="sort"]'), intradayPane: q('.klv2-intraday-pane'), candlePane: q('.klv2-candle-pane'), comparePane: q('.klv2-compare-pane'),
-    splitTodayBtn: q('[data-act="split-today"]'), splitLockBtn: q('[data-act="split-lock"]'), chipsFab: q('[data-act="toggle-chips"]'),
+    splitTodayBtn: q('[data-act="split-today"]'), splitLockBtn: q('[data-act="split-lock"]'), chipsFab: q('[data-act="toggle-chips"]'), intraChipsFab: q('[data-act="toggle-intra-chips"]'),
     panels: Object.fromEntries(RIGHT_TABS.map(([k]) => [k, q(`[data-rpanel="${k}"]`)])),
   };
   root.querySelectorAll('[data-el]').forEach((el) => { els[el.dataset.el] = el; }); els.hudScore = els.candleHudScore;
@@ -135,7 +136,11 @@ export function createHostChrome(store, dataCache, handlers) {
     if (els.rightBtn && customD && customD.lockOpen !== false) els.rightBtn.hidden = true;
     els.nameEl.textContent = masked ? (headerMeta?.name || '盲测标的') : (headerMeta?.name || st.name || st.code || '—');
     els.codeEl.textContent = masked ? (headerMeta?.code || '') : (headerMeta?.code ?? st.code ?? '');
-    if (els.metaBadge) { const b = headerMeta?.badge ? String(headerMeta.badge) : ''; els.metaBadge.textContent = b; els.metaBadge.hidden = !b; }
+    if (els.metaBadge) {
+      const hb = headerMeta?.badge ? String(headerMeta.badge) : '', sb = (!hb && !masked && spatialBadge?.active && spatialBadge.label) ? spatialBadge : null, b = hb || sb?.label || '', tip = sb?.tip ? String(sb.tip) : '', tone = sb?.tone ? String(sb.tone) : '';
+      els.metaBadge.textContent = b; els.metaBadge.hidden = !b; els.metaBadge.title = tip;
+      if (tone) { els.metaBadge.dataset.tone = tone; els.metaBadge.setAttribute?.('data-tone', tone); } else { delete els.metaBadge.dataset.tone; els.metaBadge.removeAttribute?.('data-tone'); delete els.metaBadge.attributes?.['data-tone']; }
+    }
     const hasHist = !!st.intradayDate && (isIntra || st.viewMode === 'split'); els.histPill.hidden = !hasHist; if (hasHist) els.histTxt.textContent = `历史分时 ${fmtDate8(st.intradayDate)} · `;
     els.intraBtn.textContent = '分时'; els.intraBtn.title = h.isSpaceDelegated?.() ? '分时 (T / Shift+Space · 滚轮切1-10日/放大详情 · ←→切日期)' : '分时 (Space · 滚轮切1-10日/放大详情 · ←→切日期)';
     els.intraBtn.disabled = els.minBtn.disabled = !!st.isTi; els.minLbl.textContent = MIN_LABELS[isMin ? st.period : (st.minutePick || 'm15')] || '15分';
@@ -165,14 +170,18 @@ export function createHostChrome(store, dataCache, handlers) {
       els.splitTodayBtn.hidden = !st.intradayDate; els.splitLockBtn.classList.toggle('is-on', locked); els.splitLockBtn.textContent = locked ? '🔒 已锁日期' : '🔓 锁日期';
     }
     const cPer = isIntra ? (st.lastCandlePeriod || 'd') : st.period, canChips = !inCmp && (inSplit || !isIntra) && (cPer === 'd' || cPer === 'w') && !st.isTi && !st.isIndex && !st.isMarketIndex, chipsOn = !!st.settings?.tools?.chips;
+    const canIntraChips = !inCmp && isIntra && !inSplit && (h.getIntraDayCount?.() || 1) === 1 && !st.isTi && !st.isIndex && !st.isMarketIndex && !st.isGlobal, intraChipsOn = !!st.settings?.tools?.intradayChips;
     if (els.chipsFab) { els.chipsFab.hidden = !canChips; els.chipsFab.classList.toggle('is-on', chipsOn); els.chipsFab.setAttribute('aria-pressed', String(chipsOn)); }
-    els.footNote.classList.toggle('has-chips-fab', canChips && !inSplit); if (inCmp) els.footNote.hidden = els.notice.hidden = true;
+    if (els.intraChipsFab) { els.intraChipsFab.hidden = !canIntraChips; els.intraChipsFab.classList.toggle('is-on', intraChipsOn); els.intraChipsFab.setAttribute('aria-pressed', String(intraChipsOn)); }
+    els.footNote.classList.toggle('has-chips-fab', (canChips && !inSplit) || canIntraChips); if (inCmp) els.footNote.hidden = els.notice.hidden = true;
     syncListCount();
   }
   function renderCandleHud(bar, prevBar, indicators, settings) {
     if (!bar) { els.candleHudLine1.hidden = els.candleHudLine2.hidden = true; return; }
     const pre = num(prevBar?.close) > 0 ? Number(prevBar.close) : num(bar.open), pct = (pre > 0 && num(bar.close) != null) ? ((bar.close / pre - 1) * 100) : null;
-    const dtTxt = h.formatBarDate?.(bar) || (policy.blindMask ? '盲测' : (bar.t8 ? fmtDate8(bar.t8) : (bar.t || '')));
+    const st = stNow(), cPer = isIntradayPeriod(st.period) ? (st.lastCandlePeriod || 'd') : (st.period || 'd'), rawT = bar.t8 || bar.t || '';
+    const useWk = isDailyPlusPeriod(cPer) && String(rawT).replace(/\D/g, '').length === 8;
+    const dtTxt = h.formatBarDate?.(bar) || (policy.blindMask ? '盲测' : (useWk ? fmtDateWeek(rawT) : (bar.t8 ? fmtDate8(bar.t8) : (bar.t || ''))));
     els.candleHudLine1.innerHTML = `<span class="klv2-hud-k">${esc(dtTxt)}</span>${kv('开', fmtPx(bar.open))}${kv('高', fmtPx(bar.high))}${kv('低', fmtPx(bar.low))}${kv('收', fmtPx(bar.close) + (pct != null ? ` (${fmtPct(pct)})` : ''), toneCls(pct))}${num(bar.amount) > 0 ? kv('额', fmtHudAmt(bar.amount)) : ''}${num(bar.turnover) != null ? kv('换', `${Number(bar.turnover).toFixed(2)}%`) : ''}`;
     els.candleHudLine1.hidden = false;
     const main = settings?.main || {}, skOn = Boolean(main.skeleton?.enabled), items = [], dot = (tok, lb, val) => `<span class="klv2-ind-item"><i class="klv2-ind-dot" style="background:${tok}"></i><span>${esc(lb)}</span><span class="klv2-hud-v">${val}</span></span>`;
@@ -215,11 +224,21 @@ export function createHostChrome(store, dataCache, handlers) {
       const dl = (td != null && bs != null) ? (td - bs) : volDiff?.lastDiff, rt = ratioText(td, bs); let pill = '';
       if (!info.isMultiDay && volDiff?.valid && rt !== '—') { const up = dl != null && dl >= 0, baseLbl = s.volDiffBase === 'ma5' ? '较5日' : (up ? '放量' : '缩量'), dTxt = fmtSignedAmt(dl, volDiff.unit); pill = `<button type="button" class="klv2-voldiff-pill ${up ? 'is-up' : 'is-down'}${s.volDiffOn ? '' : ' is-off'}" title="左键开关成交量对比背景 · 右键切较昨日/较5日均">${baseLbl} ${rt}${dTxt ? ` ${dTxt}` : ''}</button>`; }
       const d8 = String(info.date || s.intradayDate || '').replace(/\D/g, ''), md = (!policy.blindMask && (info.isMultiDay || s.intradayDate || s.period === 't5') && d8.length >= 8) ? `${d8.slice(4, 6)}-${d8.slice(6, 8)} ` : '';
-      els.intraHudLine1.innerHTML = `<span class="klv2-hud-k">${esc(md + (info.time || '最新'))}</span>${kv('价', fmtPx(info.price) + (info.pct != null ? ` (${fmtPct(info.pct)})` : ''), tc)}${num(info.avg) != null ? kv('均', fmtPx(info.avg)) : ''}${num(info.cumAmt) > 0 ? kv('累额', fmtHudAmt(info.cumAmt)) : ''}${pill}`;
+      const biasPct = (num(info.price) > 0 && num(info.avg) > 0) ? ((Number(info.price) / Number(info.avg) - 1) * 100) : null;
+      const ovRaw = !info.isMultiDay && !s.isTi && !s.isIndex && !s.isMarketIndex && !s.isGlobal ? (num(info.overhangPct) ?? getStoreOverhangAt(store, info.slotIdx)) : null;
+      const ovHtml = ovRaw != null ? kv('浮套', ovRaw <= 0.05 ? '0%' : `${ovRaw.toFixed(1)}%`, ovRaw <= 0.05 ? 'is-up' : (ovRaw >= 35 ? 'is-down' : '')) : '';
+      els.intraHudLine1.innerHTML = `<span class="klv2-hud-k">${esc(md + (info.time || '最新'))}</span>${kv('价', fmtPx(info.price) + (info.pct != null ? ` (${fmtPct(info.pct)})` : ''), tc)}${num(info.avg) != null ? kv('均', fmtPx(info.avg)) : ''}${biasPct != null ? kv('偏均', fmtPct(biasPct), toneCls(biasPct)) : ''}${ovHtml}${num(info.cumAmt) > 0 ? kv('累额', fmtHudAmt(info.cumAmt)) : ''}${pill}`;
     }
     els.intraHudLine1.hidden = false;
   }
-  const setFootNote = (txt) => { els.footNote.textContent = txt || ''; els.footNote.hidden = !txt; };
+  const setFootNote = (txt) => {
+    els.footNote.textContent = txt || ''; els.footNote.hidden = !txt;
+    const st = stNow(), isIntra = isIntradayPeriod(st.period), inSplit = st.viewMode === 'split', inCmp = st.viewMode === 'compare';
+    if (isIntra && !inSplit && !inCmp && els.intraChipsFab) {
+      const can = (h.getIntraDayCount?.() || 1) === 1 && !st.isTi && !st.isIndex && !st.isMarketIndex && !st.isGlobal;
+      els.intraChipsFab.hidden = !can; els.footNote.classList.toggle('has-chips-fab', can);
+    }
+  };
   function setNotice(title, body, actLabel, onAct, act2Label, onAct2) {
     if (!title && !body) { els.notice.hidden = true; els.notice.innerHTML = ''; return; }
     const acts = (actLabel ? `<button type="button" class="klv2-hbtn is-on" data-notice-act="1">${esc(actLabel)}</button>` : '') + (act2Label ? `<button type="button" class="klv2-hbtn" data-notice-act="2">${esc(act2Label)}</button>` : '');
@@ -290,6 +309,7 @@ export function createHostChrome(store, dataCache, handlers) {
   const pickSearch = (item) => { if (!item?.code) return; pushRecent(item); closeSearch(); h.onPickSearch?.(item); };
   function openSearch(initialText) { if (policy.hideSearch || policy.blindMask) return; const el = ensureSearchEl(); closePopovers(); el.hidden = false; searchIn.value = initialText ? String(initialText) : ''; searchIn.focus(); if (initialText) runSearch(searchIn.value.trim()); else { searchItems = readRecent(); searchIdx = 0; paintSearchRows(); } }
   const setHeaderMeta = (meta) => { headerMeta = meta && typeof meta === 'object' ? { ...meta } : null; if (headerMeta && (headerMeta.price != null || headerMeta.pct != null)) updateQuote(headerMeta.price, headerMeta.pct); syncAll(); };
+  const setSpatialBadge = (info) => { spatialBadge = (info && info.active && info.label) ? { ...info } : null; syncAll(); };
   const setBlindMask = (onFlag, meta) => { policy.blindMask = !!onFlag; if (meta !== undefined) headerMeta = meta && typeof meta === 'object' ? { ...meta } : null; if (policy.blindMask) closeSearch(); syncAll(); };
   const closeSearch = () => { if (searchTimer) { clearTimeout(searchTimer); searchTimer = 0; } if (searchEl) searchEl.hidden = true; };
   const isSearchOpen = () => !!(searchEl && !searchEl.hidden);
@@ -327,12 +347,13 @@ export function createHostChrome(store, dataCache, handlers) {
   on(els.intraHudLine1, 'click', (ev) => { if (ev.target?.closest?.('.klv2-voldiff-pill')) { ev.stopPropagation(); h.onToggleVolDiff?.(); } });
   on(els.intraHudLine1, 'contextmenu', (ev) => { if (ev.target?.closest?.('.klv2-voldiff-pill')) { ev.preventDefault(); ev.stopPropagation(); h.onToggleVolDiffBase?.(); } });
   on(els.chipsFab, 'click', (ev) => { ev.stopPropagation(); store?.applySettings?.({ tools: { chips: !stNow().settings?.tools?.chips } }); });
+  on(els.intraChipsFab, 'click', (ev) => { ev.stopPropagation(); store?.applySettings?.({ tools: { intradayChips: !stNow().settings?.tools?.intradayChips } }); });
   on(els.focusExitBtn, 'click', () => h.onToggleFocus?.(false));
   on(doc, 'pointerdown', (ev) => { const t = ev.target; if (isSearchOpen() && t && !searchEl.contains(t) && !t.closest?.('[data-act="search"]')) closeSearch(); if (isMinutePopOpen()) { const pop = doc.getElementById(POP_ID); if (pop && t && !pop.contains(t) && !popAnchor?.contains(t)) closePopovers(); } }, true);
 
   return {
     root, els, syncAll, updateQuote, setWatchActive, setDrawState, setBusy, pulsePane, renderCandleHud, renderIntradayHud, setFootNote, setNotice, renderList, syncListActive,
-    openSearch, closeSearch, isSearchOpen, openMinutePopover, openIntradayPopover: () => {}, closePopovers, isMinutePopOpen, setHeaderMeta, setBlindMask,
+    openSearch, closeSearch, isSearchOpen, openMinutePopover, openIntradayPopover: () => {}, closePopovers, isMinutePopOpen, setHeaderMeta, setSpatialBadge, setBlindMask,
     getChromePolicy: () => ({ ...policy }), getHeaderName: () => els.nameEl?.textContent || '', showToast,
     destroy() { if (busyTimer) { clearTimeout(busyTimer); busyTimer = 0; } if (toastTimer) { clearTimeout(toastTimer); toastTimer = 0; } closePopovers(); closeSearch(); cleanups.splice(0).forEach((fn) => { try { fn(); } catch {} }); [root, searchEl, toastEl].forEach((n) => n?.parentNode?.removeChild(n)); searchEl = toastEl = null; },
   };

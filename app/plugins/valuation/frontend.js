@@ -1,4 +1,4 @@
-// 估值卡 · 原生三页前端（成长低估池 / 行业估值走廊 / 预期修正雷达 + 大霄九维交叉印章）
+// 估值卡 · 原生三页前端（成长低估池 / 行业估值走廊 / 预期修正雷达 · 统一估值页面微舱晶格风格）
 import { STYLE_ID_CSS, VALUATION_CSS } from './frontend/css.js';
 import { TABS, buildDaxiaoCrossMap, buildIndustryOpenDetail, buildMarketLineText, collectFrameStockList, computeDerived, describeArtifactStatus, esc, normCode6 } from './frontend/helpers.js';
 import { renderPoolPage, renderScatterSvg } from './frontend/view_pool.js';
@@ -11,12 +11,12 @@ const SHELL_HTML =
   '<div class="val-bar card pv-card"><div class="val-bar-left"><span class="val-title">估值雷达</span>'
   + '<span class="val-fresh-pill" data-fresh="loading"><span class="val-dot" aria-hidden="true"></span><b>产物状态</b><span> · 读取中…</span></span>'
   + '<div class="val-tabs" data-pv-glide="pill" role="tablist"></div></div><div class="val-bar-right">'
-  + '<button type="button" class="val-btn val-refresh is-primary" title="调用 ELTDX 重新生成最新估值数据（约 30~50 秒）">刷新数据</button>'
+  + '<button type="button" class="val-btn val-refresh is-primary" title="重新生成最新估值数据（约 30~50 秒）">刷新数据</button>'
   + '<button type="button" class="val-btn val-reload" title="重新读取最新估值快照">重新载入</button></div></div>'
   + '<div class="val-frame-box card pv-card"><div class="val-stage"><div class="val-market-bar" hidden></div><div class="val-view-host"></div></div>'
   + '<div class="val-loading is-gone"><i class="val-spin" aria-hidden="true"></i><span>正在加载估值雷达数据…</span></div></div><div class="val-tip"></div>'
   + '<div class="val-modal-mask"><div class="val-modal" role="dialog" aria-modal="true"><div class="val-modal-hd"><div><div class="val-title" data-m="title"></div><div class="val-tone-dim" style="font-size:0.7rem" data-m="sub"></div></div>'
-  + '<button type="button" class="val-btn" data-m="close">关闭 ✕</button></div><div class="val-modal-body" data-m="body"></div><div class="val-modal-ft" data-m="foot"></div></div></div>';
+  + '<button type="button" class="val-btn" data-m="close">关闭 ✕</button></div><div class="val-modal-body" data-m="body"></div><div class="val-modal-ft" data-m="foot" hidden></div></div></div>';
 
 const injectStyle = () => {
   if (typeof document !== 'undefined' && !document.getElementById(STYLE_ID_CSS)) {
@@ -49,6 +49,18 @@ export default {
         scColorMode: 'peg', scLogAxis: false, scCollapsed: false, pinned: {}, corrMinN: 3, corrSort: 'med',
       };
 
+      const closeValMenus = () => {
+        let closed = false;
+        root.querySelectorAll('[data-valdrop].open').forEach((w) => {
+          closed = true;
+          w.classList.remove('open');
+          w.querySelector('[data-valtrig]')?.setAttribute('aria-expanded', 'false');
+          const m = w.querySelector('[data-valmenu]');
+          if (m) m.hidden = true;
+        });
+        return closed;
+      };
+
       const tipApi = {
         show(x, y, html) {
           tipEl.innerHTML = html; tipEl.style.display = 'block';
@@ -63,7 +75,8 @@ export default {
         open(t, sub, html, foot) {
           const set = (k, v, isH) => { modalMask.querySelector(`[data-m="${k}"]`)[isH ? 'innerHTML' : 'textContent'] = v; };
           set('title', t || ''); set('sub', sub || ''); set('body', html || '', 1);
-          set('foot', foot || 'ELTDX 与本地权威源只读统计 · 仅作估值研究，不构成投资建议');
+          const ftEl = modalMask.querySelector('[data-m="foot"]');
+          ftEl.textContent = foot || ''; ftEl.hidden = !foot;
           modalMask.classList.add('show');
         },
         close() { modalMask.classList.remove('show'); },
@@ -77,10 +90,10 @@ export default {
       };
 
       function renderActiveView() {
-        tipApi.hide(); renderTabs(); marketBar.hidden = !currentData;
+        tipApi.hide(); closeValMenus(); renderTabs(); marketBar.hidden = !currentData;
         if (!currentData) return;
         const indChip = state.indFilter ? `<button type="button" class="val-ind-pill" data-clear-ind="1">行业过滤：${esc(state.indFilter)} ✕</button>` : '';
-        marketBar.innerHTML = `<span><b>市场背景</b> · ${esc(buildMarketLineText(currentData.market))}</span>${indChip}`;
+        marketBar.innerHTML = `<span><b>市场截面</b> · ${esc(buildMarketLineText(currentData.market))}</span>${indChip}`;
         currentDerived = computeDerived(currentData, state.indFilter, currentDxMap);
 
         const act = document.activeElement;
@@ -90,7 +103,7 @@ export default {
         viewHostRef.replaceWith(nextHost); viewHostRef = nextHost;
 
         TAB_RENDERERS[state.tab]?.(nextHost, {
-          data: currentData, derived: currentDerived, state, tipApi, onStateChange: renderActiveView,
+          data: currentData, derived: currentDerived, state, tipApi, closeValMenus, onStateChange: renderActiveView,
           onOpenKpi: (id) => openKpiModal(modalApi, id, currentDerived, currentData),
           onOpenCalc: (code) => openCalcModal(modalApi, (currentData.pool || []).find((x) => x.code === code), currentData, currentDxMap[normCode6(code)]),
           onOpenStockList: (t, sub, list, foot) => modalApi.open(t, sub, buildStockListTableHtml(list), foot),
@@ -146,7 +159,7 @@ export default {
             silentGet(ctx.api, '/api/p/daxiao/latest'),
           ]);
           currentDxMap = buildDaxiaoCrossMap(dxDoc);
-          if (meta?._err) { setFreshPill('error', '读取失败', meta._err.message || String(meta._err), ''); return showMissing('读取产物元信息失败：' + (meta._err.message || meta._err)); }
+          if (meta?._err) { setFreshPill('error', '读取失败', meta._err.message || String(meta._err), ''); return showMissing('读取状态失败：' + (meta._err.message || meta._err)); }
           currentMeta = meta;
           const st = describeArtifactStatus(meta);
           setFreshPill(st.state, st.badge, st.detail, st.title);
@@ -170,8 +183,8 @@ export default {
         const elapsed = Math.round((Date.now() - startedAt) / 1000);
         let meta = null;
         try { meta = await ctx.api.get('/meta'); } catch { return; }
-        if (meta?.available && meta.mtime && meta.mtime !== baseMtime) { stopPoll(); setRefresh('idle', '刷新数据'); await loadData(); return dispatch('panel:toast', { text: '✓ 最新 ELTDX 估值数据已就绪' }); }
-        if (elapsed > REFRESH_TIMEOUT_S) return failRefresh('刷新超时', '刷新超时', `超过 ${REFRESH_TIMEOUT_S}s 未出新产物`);
+        if (meta?.available && meta.mtime && meta.mtime !== baseMtime) { stopPoll(); setRefresh('idle', '刷新数据'); await loadData(); return dispatch('panel:toast', { text: '✓ 最新估值数据已就绪' }); }
+        if (elapsed > REFRESH_TIMEOUT_S) return failRefresh('刷新超时', '刷新超时', `超过 ${REFRESH_TIMEOUT_S}s 未出新快照`);
         setRefresh('running', `生成中 ${elapsed}s`);
       }
 
@@ -185,10 +198,18 @@ export default {
         stopPoll(); pollTimer = setInterval(pollRefresh, 3000);
       };
 
-      const onKeyDown = (ev) => { if (!el.hidden && ev.key === 'Escape') modalApi.close(); };
+      const onKeyDown = (ev) => {
+        if (!el.hidden && ev.key === 'Escape') {
+          if (closeValMenus()) return;
+          modalApi.close();
+        }
+      };
+      const onDocClick = (ev) => {
+        if (!ev.target?.closest?.('[data-valdrop]')) closeValMenus();
+      };
       const redrawCharts = () => {
         if (!currentDerived) return;
-        if (state.tab === 'pool' && !state.scCollapsed) renderScatterSvg(viewHostRef.querySelector('#valScatterBox'), currentDerived, state, tipApi);
+        if (state.tab === 'pool' && !state.scCollapsed) renderScatterSvg(viewHostRef.querySelector('#valScatterBox'), currentDerived, state, tipApi, undefined, viewHostRef.querySelector('#valScatterReadout'));
         else if (state.tab === 'industry') drawCrossCharts(viewHostRef, currentDerived, tipApi);
       };
       const stage = el.parentElement;
@@ -196,13 +217,16 @@ export default {
       const ro = stage && typeof ResizeObserver === 'function' ? new ResizeObserver(() => { clearTimeout(resizeTimer); resizeTimer = setTimeout(redrawCharts, 160); }) : null;
       ro?.observe(stage);
       document.addEventListener('keydown', onKeyDown);
+      document.addEventListener('click', onDocClick);
       document.addEventListener('panel:theme-change', redrawCharts);
       await loadData();
 
       activeCleanup = () => {
         stopPoll(); clearTimeout(resizeTimer);
-        document.removeEventListener('keydown', onKeyDown); document.removeEventListener('panel:theme-change', redrawCharts);
-        ro?.disconnect(); tipApi.hide(); modalApi.close();
+        document.removeEventListener('keydown', onKeyDown);
+        document.removeEventListener('click', onDocClick);
+        document.removeEventListener('panel:theme-change', redrawCharts);
+        ro?.disconnect(); tipApi.hide(); closeValMenus(); modalApi.close();
       };
     },
     async refresh() { if (typeof this._valReload === 'function') await this._valReload(); },

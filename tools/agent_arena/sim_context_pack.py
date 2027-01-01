@@ -231,6 +231,7 @@ def build_replay_step_pulse(
             "amv_regime": ml.get("amv_regime"),
             "trend_baseline_ref_pct": ml.get("trend_baseline_ref_pct"),
             "emotion_score": ml.get("emotion_score"),
+            "emotion_band": ml.get("emotion_band"),
             "emotion_stage": ml.get("emotion_stage"),
             "panic_state": ml.get("panic_state"),
             "intraday_breadth_mood": ml.get("intraday_breadth_mood"),

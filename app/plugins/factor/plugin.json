@@ -38,7 +38,11 @@
     "panel": [
       "amv_regime_latest",
       "amv_mainline_v3_latest",
-      "panic_breadth"
+      "panic_breadth",
+      "watchlist",
+      "selection_latest",
+      "selection_live",
+      "selection_pool"
     ],
     "json": [
       "stock_names"
@@ -50,7 +54,10 @@
     "write": [],
     "outputs": [
       "sim",
-      "agent_arena"
+      "agent_arena",
+      "selection",
+      "kline",
+      "perfect_chart"
     ]
   },
   "config": {},

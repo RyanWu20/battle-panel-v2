@@ -1,8 +1,8 @@
 // app/plugins/agent_arena/frontend/campaign_view.js · 全景模拟战役实时战况、历史战报与多宠统一勾选开考弹窗（全自然中文）
 import { esc, fmtNum, pct, clsSign } from '../../../web/shared/format.js';
-import { renderPetAvatarImg, resolveChibiSkinId } from './companion_sprites.js?v=0.9.2';
-import { labelOfThemeColor, themeColorClass } from './pixel_avatar.js?v=0.9.2';
-import { renderCampaignDetailWorkspace } from './campaign_detail_view.js?v=0.9.2';
+import { renderPetAvatarImg, resolveChibiSkinId } from './companion_sprites.js?v=0.9.3';
+import { labelOfThemeColor, themeColorClass } from './pixel_avatar.js?v=0.9.3';
+import { renderCampaignDetailWorkspace } from './campaign_detail_view.js?v=0.9.3';
 
 function calcDayProgressPct(hhmm) {
   const parts = String(hhmm || '08:30').split(':').map(Number);
@@ -15,17 +15,13 @@ function calcDayProgressPct(hhmm) {
 }
 
 export function renderCampaignTabs(state, activeTab) {
-  if (!state?.seat && activeTab !== 'derby') return '';
-  const act = state?.active_replay;
-  const stats = state?.campaign_stats || {};
+  const curTab = activeTab === 'campaign' ? 'derby' : activeTab;
+  if (!state?.seat && curTab !== 'derby') return '';
   const dRate = state?.discipline_summary?.discipline_1r_rate_pct;
   const db = state?.derby_brief || {};
   const seatCnt = Number(db.seat_count ?? (Array.isArray(state?.seats) ? state.seats.length : 0));
-  const actRepCnt = Number(db.active_replay_seats || 0);
-  const totalCamps = Number(db.total_campaigns || 0);
-  const campBadge = act
-    ? `<span class="aa-badge is-up">进行中 · 第${esc(act.day_index)}/${esc(act.campaign_days)}日</span>`
-    : (stats.finished_count ? `<span class="aa-badge">已训 ${esc(stats.finished_count)} 场</span>` : '');
+  const actRepCnt = Number(db.active_replay_seats || (state?.active_replay ? 1 : 0));
+  const totalCamps = Number(db.total_campaigns || state?.campaign_stats?.finished_count || 0);
   const perfBadge = dRate != null
     ? `<span class="aa-badge ${dRate >= 80 ? 'is-online' : (dRate < 60 ? 'is-paused' : 'is-pending')}">1R守纪 ${esc(fmtNum(dRate, 1))}%</span>`
     : '';
@@ -34,10 +30,9 @@ export function renderCampaignTabs(state, activeTab) {
     : (totalCamps > 0 ? `<span class="aa-badge">累计 ${totalCamps} 场</span>` : (seatCnt > 0 ? `<span class="aa-badge">${seatCnt}宠就位</span>` : ''));
   return `
     <nav class="aa-tabs" aria-label="观战视图切换">
-      <button type="button" class="aa-tab${activeTab === 'live' ? ' is-active' : ''}" data-aa-act="switch-tab" data-aa-tab="live">📡 实盘观战与改作业</button>
-      <button type="button" class="aa-tab${activeTab === 'campaign' ? ' is-active' : ''}" data-aa-act="switch-tab" data-aa-tab="campaign">🕰️ 全景模拟战役 ${campBadge}</button>
-      <button type="button" class="aa-tab${activeTab === 'perf' ? ' is-active' : ''}" data-aa-act="switch-tab" data-aa-tab="perf">📊 实盘战绩 ${perfBadge}</button>
-      <button type="button" class="aa-tab${activeTab === 'derby' ? ' is-active' : ''}" data-aa-act="switch-tab" data-aa-tab="derby">🏰 副本训练战绩 ${derbyBadge}</button>
+      <button type="button" class="aa-tab${curTab === 'live' ? ' is-active' : ''}" data-aa-act="switch-tab" data-aa-tab="live">📡 实盘陪伴</button>
+      <button type="button" class="aa-tab${curTab === 'perf' ? ' is-active' : ''}" data-aa-act="switch-tab" data-aa-tab="perf">📊 实盘战绩 ${perfBadge}</button>
+      <button type="button" class="aa-tab${curTab === 'derby' ? ' is-active' : ''}" data-aa-act="switch-tab" data-aa-tab="derby">🏰 模拟副本与战绩 ${derbyBadge}</button>
     </nav>
   `;
 }
@@ -47,20 +42,70 @@ export function renderActiveCampaignBanner(state, spectateUid = '') {
   if (!act) return '';
   const retCls = clsSign(act.return_pct, 'aa-up', 'aa-down');
   const watching = Boolean(spectateUid && spectateUid === act.replay_uid);
+  const sealed = Boolean(act.blind_mode && (act.is_random_dungeon || String(act.preset_id || '').startsWith('rnd_') || String(act.name || '').includes('随机')));
+  const dispTitle = sealed ? (String(act.name || '').startsWith('神秘随机副本') ? act.name : '神秘随机副本（盲测中）') : (act.name || '全景模拟战役');
+  const rawTd = String(act.trade_date || '');
+  const dispDate = act.blind_mode ? (rawTd.startsWith('Day-') ? rawTd : '盲测保密中') : rawTd;
   return `
     <div class="aa-camp-banner">
       <div class="aa-form-row" style="min-width:0;flex:1 1 260px">
-        <span class="aa-badge is-up">🕰️ 全景战役进行中</span>
-        <strong>${esc(act.name || '全景模拟战役')}</strong>
+        <span class="aa-badge is-up">🏰 模拟副本进行中</span>
+        <strong>${esc(dispTitle)}</strong>
         ${act.blind_mode ? '<span class="aa-badge is-sleeping">🕶️ 防背题盲测</span>' : ''}
-        <span class="aa-sub aa-num">第 ${esc(act.day_index)}/${esc(act.campaign_days)} 日 · ${esc(act.trade_date || '')} ${esc(act.sim_time || '')} · ${esc(act.phase_label || '')}</span>
+        <span class="aa-sub aa-num">第 ${esc(act.day_index)}/${esc(act.campaign_days)} 日 · ${esc(dispDate)} ${esc(act.sim_time || '')} · ${esc(act.phase_label || '')}</span>
         <span class="aa-num ${retCls}"><strong>${act.return_pct != null ? pct(act.return_pct) : '—'}</strong></span>
       </div>
       <div class="aa-form-row">
         <button type="button" class="aa-btn ${watching ? 'down' : 'up'} mini" data-aa-act="enter-spectate" data-aa-replay-uid="${esc(act.replay_uid)}">${watching ? '🎥 正在全屏观战（切至盘中）' : '🎥 切入全站全景跟看'}</button>
-        <button type="button" class="aa-btn primary mini" data-aa-act="switch-tab" data-aa-tab="campaign">战况面板 →</button>
+        <button type="button" class="aa-btn primary mini" data-aa-act="switch-tab" data-aa-tab="derby">副本实况 →</button>
       </div>
     </div>
+  `;
+}
+
+export function renderInlineActiveCampaignsCard(activeCampaigns, currentActiveDetail = null, spectateUid = '') {
+  const list = Array.isArray(activeCampaigns) ? activeCampaigns : [];
+  if (!list.length) return '';
+  const rowsHtml = list.map((ac, idx) => {
+    const retCls = clsSign(ac.return_pct, 'aa-up', 'aa-down');
+    const skin = resolveChibiSkinId(ac.chibi_skin || '', ac, Number(ac.slot_idx ?? idx));
+    const watching = Boolean(spectateUid && spectateUid === ac.replay_uid);
+    return `
+      <div class="aa-row">
+        <div class="aa-form-row">
+          ${renderPetAvatarImg(skin, { size: 20 })}
+          <strong>${esc(ac.agent_name || ac.agent_id)}</strong>
+          <span class="aa-badge is-online">${esc(ac.display_title || ac.title || '进行中副本')}</span>
+          ${ac.blind_mode ? '<span class="aa-badge is-sleeping">🕶️ 盲测</span>' : ''}
+          <span class="aa-sub aa-num">第 ${esc(ac.day_index || 1)}/${esc(ac.campaign_days || 5)} 日 · ${esc(ac.display_date || '')} ${esc(ac.sim_time || '')}</span>
+        </div>
+        <div class="aa-form-row aa-num">
+          <span>权益 <strong>${fmtNum(ac.equity, 0)}</strong></span>
+          <span class="${retCls}"><strong>${ac.return_pct != null ? pct(ac.return_pct) : '—'}</strong></span>
+          <button type="button" class="aa-btn ${watching ? 'down' : 'up'} mini" data-aa-act="spectate-seat" data-aa-agent="${esc(ac.agent_id)}" data-aa-replay-uid="${esc(ac.replay_uid)}">${watching ? '🎥 观战中' : '🎥 全站跟看'}</button>
+          <button type="button" class="aa-btn primary mini" data-aa-act="open-campaign-detail" data-aa-agent="${esc(ac.agent_id)}" data-aa-replay-uid="${esc(ac.replay_uid)}">📼 实时战报</button>
+          <button type="button" class="aa-btn danger mini" data-aa-act="archive-campaign" data-aa-agent="${esc(ac.agent_id)}" data-aa-replay-uid="${esc(ac.replay_uid)}">⏹ 结束归档</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  const detailFold = currentActiveDetail
+    ? `<details class="aa-hs-fold"><summary>展开当前选中伙伴盘中持仓与实时决策流（${esc(currentActiveDetail.name || '实况')}）</summary>${renderActiveCampaignCard(currentActiveDetail, spectateUid)}</details>`
+    : '';
+
+  return `
+    <section class="aa-card" aria-label="进行中模拟副本实时战况">
+      <div class="aa-card-hd">
+        <div class="aa-form-row">
+          <h3 class="aa-card-t">⚡ 进行中模拟副本实况（${list.length} 宠在场）</h3>
+          <span class="aa-sub">盲测副本在完赛归档前自动隐藏真实历史日期与行情体制标签</span>
+        </div>
+        <button type="button" class="aa-btn mini" data-aa-act="refresh">↻ 同步实况</button>
+      </div>
+      <div class="aa-list">${rowsHtml}</div>
+      ${detailFold}
+    </section>
   `;
 }
 
@@ -92,11 +137,15 @@ function renderActiveCampaignCard(act, spectateUid = '') {
     ? positions.map((p) => {
         const pCls = clsSign(p.pnl_pct, 'aa-up', 'aa-down');
         const t1Tag = p.t1_locked_qty > 0 ? `<span class="aa-badge is-pending">今日锁仓 ${p.t1_locked_qty}</span>` : '';
-        const aliasTag = p.blind_alias ? `<span class="aa-badge is-sleeping">盲测代号 ${esc(p.blind_alias)}</span>` : '';
+        const isMaskedCode = Boolean(act.blind_mode || String(p.ts_code || '').startsWith('STK-'));
+        const codeNode = isMaskedCode
+          ? `<strong class="aa-mono">${esc(p.blind_alias || p.ts_code || p.name)}</strong>`
+          : `<button type="button" class="aa-code-btn" data-aa-kline="${esc(p.ts_code)}" data-aa-kname="${esc(p.name)}" data-open-kline="${esc(p.ts_code)}" data-open-name="${esc(p.name)}">${esc(p.name)} ${esc(p.ts_code)}</button>`;
+        const aliasTag = (!isMaskedCode && p.blind_alias) ? `<span class="aa-badge is-sleeping">盲测代号 ${esc(p.blind_alias)}</span>` : '';
         return `
           <div class="aa-row">
             <div class="aa-form-row">
-              <button type="button" class="aa-code-btn" data-aa-kline="${esc(p.ts_code)}" data-aa-kname="${esc(p.name)}" data-open-kline="${esc(p.ts_code)}" data-open-name="${esc(p.name)}">${esc(p.name)} ${esc(p.ts_code)}</button>
+              ${codeNode}
               ${aliasTag}
               <span class="aa-sub aa-num">持 ${p.qty} / 可卖 ${p.available_qty}</span>
               ${t1Tag}
@@ -117,7 +166,7 @@ function renderActiveCampaignCard(act, spectateUid = '') {
           <div class="aa-form-row">
             <span class="aa-badge is-pending">${esc(b.kind_label || '异动')}</span>
             <span class="aa-sub aa-mono">${esc(b.time || '')}</span>
-            ${b.ts_code ? `<button type="button" class="aa-code-btn" data-aa-kline="${esc(b.ts_code)}" data-aa-kname="${esc(b.name)}" data-open-kline="${esc(b.ts_code)}" data-open-name="${esc(b.name)}">${esc(b.name || b.ts_code)}</button>` : ''}
+            ${b.ts_code ? ((act.blind_mode || String(b.ts_code).startsWith('STK-')) ? `<strong class="aa-mono">${esc(b.ts_code)}</strong>` : `<button type="button" class="aa-code-btn" data-aa-kline="${esc(b.ts_code)}" data-aa-kname="${esc(b.name)}" data-open-kline="${esc(b.ts_code)}" data-open-name="${esc(b.name)}">${esc(b.name || b.ts_code)}</button>`) : ''}
           </div>
           <div class="aa-sub">${esc(b.detail || '')}</div>
         </div>
@@ -141,7 +190,7 @@ function renderActiveCampaignCard(act, spectateUid = '') {
             <div class="aa-form-row">
               <span class="aa-badge ${cls}">${esc(t.kind || '推演')}</span>
               <span class="aa-sub aa-mono">${esc(t.at || '')}</span>
-              ${t.ts_code ? `<button type="button" class="aa-code-btn" data-aa-kline="${esc(t.ts_code)}" data-aa-kname="${esc(t.name)}" data-open-kline="${esc(t.ts_code)}" data-open-name="${esc(t.name)}">${esc(t.name || t.ts_code)}</button>` : ''}
+              ${t.ts_code ? ((act.blind_mode || String(t.ts_code).startsWith('STK-')) ? `<strong class="aa-mono">${esc(t.ts_code)}</strong>` : `<button type="button" class="aa-code-btn" data-aa-kline="${esc(t.ts_code)}" data-aa-kname="${esc(t.name)}" data-open-kline="${esc(t.ts_code)}" data-open-name="${esc(t.name)}">${esc(t.name || t.ts_code)}</button>`) : ''}
             </div>
             <div class="aa-sub">${esc(t.detail || '')}</div>
           </div>
@@ -155,7 +204,7 @@ function renderActiveCampaignCard(act, spectateUid = '') {
         <div class="aa-form-row">
           <h3 class="aa-card-t">🕰️ ${esc(act.name || '全景模拟战役')}</h3>
           <span class="aa-badge is-online">${esc(act.phase_label || '推演中')}</span>
-          ${act.blind_mode ? '<span class="aa-badge is-sleeping" title="宠物端看到的是匿名日期与代号（真实股价与50万本金不变）；本页主人监考视角展示真实标的">🕶️ 防背题盲测中（主人监考视角）</span>' : '<span class="aa-badge">👁️ 全要素明牌</span>'}
+          ${act.blind_mode ? '<span class="aa-badge is-sleeping">🕶️ 防背题盲测保密中（完赛揭晓真实日期与标的）</span>' : '<span class="aa-badge">👁️ 全要素明牌</span>'}
         </div>
         <div class="aa-form-row">
           <button type="button" class="aa-btn ${spectateUid === act.replay_uid ? 'down' : 'up'} mini" data-aa-act="enter-spectate" data-aa-replay-uid="${esc(act.replay_uid)}">${spectateUid === act.replay_uid ? '🎥 全屏观战中（跳转盘面）' : '🎥 切入全站全景跟看'}</button>
@@ -168,8 +217,8 @@ function renderActiveCampaignCard(act, spectateUid = '') {
       <div class="aa-row">
         <div class="aa-form-row">
           <strong>第 ${esc(act.day_index)} / ${esc(act.campaign_days)} 个交易日</strong>
-          <span class="aa-sub aa-mono">${esc(act.trade_date || '')} · ${esc(act.sim_time || '')}</span>
-          <span class="aa-sub">起始日 ${esc(act.start_date || '—')}</span>
+          <span class="aa-sub aa-mono">${esc(act.blind_mode ? (String(act.trade_date || '').startsWith('Day-') ? act.trade_date : '盲测保密中') : (act.trade_date || ''))} · ${esc(act.sim_time || '')}</span>
+          <span class="aa-sub">${act.blind_mode && !act.start_date ? '起始日 完赛揭晓' : `起始日 ${esc(act.start_date || '—')}`}</span>
         </div>
         <span class="aa-sub aa-num">当日盘中进度 ${progPct}%</span>
       </div>

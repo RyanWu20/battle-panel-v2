@@ -436,7 +436,7 @@ def create_app(plugins_dir: Path | str | None = None, web_dir: Path | str | None
 
     @app.get("/api/real_ledger")
     def real_ledger_get() -> JSONResponse:
-        try: return JSONResponse(real_ledger.get_ledger())
+        try: return JSONResponse(d := real_ledger.get_ledger(), status_code=200 if d.get("ok") else 503)
         except Exception as exc: return _err_resp(str(exc))  # noqa: BLE001
 
     @app.post("/api/real_ledger/parse")

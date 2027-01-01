@@ -1,10 +1,12 @@
 /** K线 v2 顶栏「指标 ▾」与「图层 ▾」双浮层面板（含三套指标模板任选禁用/恢复，纯 ESM，零裸色值）。 */
-import { clampPop, esc, lsGet, lsSet, readCssToken, readPalette } from './theme.js?v=0.9.79';
-import { enabledTplIndices, INTRA_SUB_KEYS, isTplEnabled, MAIN_KEYS, SUB_KEYS, TPL_COUNT, TPL_GLYPHS } from './store.js?v=0.9.79';
+import { clampPop, esc, lsGet, lsSet, readCssToken, readPalette } from './theme.js?v=0.9.80';
+import { enabledTplIndices, INTRA_SUB_KEYS, isTplEnabled, MAIN_KEYS, normalizeChartStyle, SUB_KEYS, TPL_COUNT, TPL_GLYPHS } from './store.js?v=0.9.80';
+import { getSharedCustomIndStore } from './custom_ind_store.js?v=0.9.80';
+import { formatBuyReplaySummary } from './buy_replay_calc.js?v=0.9.80';
 
 const POP_ID = 'klv2-popover', KBD_LS_KEY = 'v2.kline.kbdWizard';
 const MA_TOKENS = ['var(--accent)', 'var(--signal-main)', 'var(--mf-orange)', 'var(--purple-300)', 'var(--down)', 'var(--cyan-300)'];
-const MAIN_META = { defaultTrend: '黄白线', skeleton: '自适应骨架（均线/箱体/结构）', ma: 'MA 均线组 A', ma2: 'MA 均线组 B', boll: 'BOLL 布林带', supertrend: '超级趋势', chanlun: '缠论全层', struct: '结构划线（撑压/缺口）' };
+const MAIN_META = { defaultTrend: '黄白线', skeleton: '自适应骨架（均线/箱体/结构）', ma: 'MA 均线组 A', ma2: 'MA 均线组 B', boll: 'BOLL 布林带', supertrend: '超级趋势', chanlun: '缠论全层', struct: '结构划线（撑压/缺口）', buyReplay: '历史买点（B1/B2）' };
 const SUB_META = { amount: '成交额（五色）', amv: 'AMV 活跃市值', kdj: 'KDJ 指标', brick: '砖形图', macd: 'MACD 指标', rsi: 'RSI 指标', tianyan: '天眼（主力/量价）' };
 const INTRA_SUB_META = { vol: '成交量', macd: 'MACD 指标', kdj: 'KDJ 指标' }, TY_MODES = [['auto', '自动'], ['l2', 'L2紫线'], ['kline', 'K线红线']];
 const CHAN_FLAGS = [['showPens', '笔', true], ['showSegs', '线段', true], ['showMerge', '合并K', false], ['showFractal', '分型', false], ['boxPen', '笔中枢', true], ['boxSeg', '线段中枢', true], ['showSegBSP', '线段买卖', false], ['showPenBSP', '笔买卖', false], ['showTrend', '趋势读数', false], ['penValue', '笔价值区', false]];
@@ -15,7 +17,7 @@ const seg = (act, items, curV) => `<div class="klv2-seg">${items.map(([v, lb]) =
 const ck = (act, label, on, extra = '') => `<label class="klv2-pop-row"><span>${esc(label)}</span><input type="checkbox" data-act="${act}"${extra}${on ? ' checked' : ''}></label>`;
 const popRow = (label, body) => `<div class="klv2-pop-row"><span>${label}</span>${body}</div>`;
 const dragRow = (grp, i, act, k, on, label, tail = '') => `<div class="klv2-pop-row" draggable="true" data-drag-grp="${grp}" data-drag-idx="${i}"><span class="klv2-drag-handle" title="拖拽排序">⠿</span><label style="flex:1;min-width:0;display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" data-act="${act}" data-k="${k}"${on ? ' checked' : ''}><span>${esc(label)}</span></label>${tail}</div>`;
-const volDiffHtml = (s, t) => `<div class="klv2-pop-row"><label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" data-act="voldiff"${s.volDiffOn ? ' checked' : ''}><span>同刻量比背景</span></label>${seg('volbase', [['prev', '较昨日'], ['ma5', '较5日均']], s.volDiffBase)}</div>${ck('tool', '分时筹码峰', !!t.intradayChips, ' data-tk="intradayChips"')}`;
+const volDiffHtml = (s, t) => popRow('量能标尺', seg('ivmode', [['steady', '稳态量比'], ['raw', '原始量']], t.intraVolMode === 'raw' ? 'raw' : 'steady')) + `<div class="klv2-pop-row"><label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" data-act="voldiff"${s.volDiffOn ? ' checked' : ''}><span>同刻量比背景</span></label>${seg('volbase', [['prev', '较昨日'], ['ma5', '较5日均']], s.volDiffBase)}</div>${ck('tool', '共识锚线（早盘颈线 · 尾盘时钟带）', t.intraAnchors !== false, ' data-tk="intraAnchors"')}${ck('tool', '分时筹码峰', !!t.intradayChips, ' data-tk="intradayChips"')}`;
 
 function resolveHex(val, fallback) {
   const s = String(val || '').trim(); if (s.charCodeAt(0) === 35 && s.length === 7) return s;
@@ -24,7 +26,7 @@ function resolveHex(val, fallback) {
   return fallback || readPalette().accent;
 }
 const moveOrder = (arr, from, to) => { const out = arr.slice(); if (from >= 0 && from < out.length && to >= 0 && to < out.length && from !== to) out.splice(to, 0, out.splice(from, 1)[0]); return out; };
-const TOOL_BTNS = { cstyle: (v) => ({ chartStyle: v || 'glass' }), cbg: (v) => ({ canvasBg: v || 'horz' }), density: (v) => ({ infoDensity: v || 'standard' }), tpslop: (v) => ({ tpslOp: Number(v) || 0.35 }), chipbasis: (v) => ({ chipBasis: v === 'total' ? 'total' : 'free' }), chipdecay: (v) => ({ chipDecay: Number(v) || 1 }), chipdist: (v) => ({ chipDist: v === 'triangle' ? 'triangle' : 'hybrid' }) };
+const TOOL_BTNS = { ivmode: (v) => ({ intraVolMode: v === 'raw' ? 'raw' : 'steady' }), cstyle: (v) => ({ chartStyle: normalizeChartStyle(v) }), cbg: (v) => ({ canvasBg: v || 'horz' }), density: (v) => ({ infoDensity: v || 'standard' }), tpslop: (v) => ({ tpslOp: Number(v) || 0.35 }), chipbasis: (v) => ({ chipBasis: v === 'total' ? 'total' : 'free' }), chipdecay: (v) => ({ chipDecay: Number(v) || 1 }), chipdist: (v) => ({ chipDist: v === 'triangle' ? 'triangle' : 'hybrid' }) };
 const PARAM_SETTERS = {
   vis: (c, t, i) => { if (c.lines?.[i]) c.lines[i].visible = t.checked; }, col: (c, t, i) => { if (c.lines?.[i]) c.lines[i].color = t.value; },
   per: (c, t, i) => { if (c.lines?.[i]) { const n = clampInt(t.value, 1, 250, 5); c.lines[i].period = n; c.lines[i].label = 'MA' + n; } },
@@ -40,11 +42,31 @@ const PARAM_SETTERS = {
   skck: (c, t, _i, f) => { if (f) { c[f] = t.checked; if (f === 'showStruct') c.showLines = c.showLevels = t.checked; } },
   sksel: (c, t) => { c.mode = (t.value === 'ma_only' || t.value === 'box_channel') ? t.value : 'auto'; },
   sknum: (c, t) => { c.lookback = clampInt(t.value, 30, 120, 60); },
+  brck: (c, t, _i, f) => { if (f) c[f] = t.checked; },
 };
 
 export function createIndPanel(store) {
-  let kind = null, anchorEl = null, openParamKey = null, dragFrom = -1, renderedTpl = -1, docBound = false;
+  let kind = null, anchorEl = null, openParamKey = null, dragFrom = -1, renderedTpl = -1, docBound = false, ciEditorOpen = false, ciDraft = '', ciErr = '', lastCiHtml = '';
+  const ciStore = getSharedCustomIndStore();
+  const ciHtml = () => {
+    const st = ciStore.getState(), rows = (st.items || []).map((it) => {
+      const err = it.status === 'error' ? it.error : (st.runtimeErrors?.[it.id] || ''), on = it.status === 'ok' && !!st.enabledMap?.[it.id];
+      const badge = err ? `<span style="font-size:10px;color:var(--down)" title="${esc(err)}">错误</span>` : `<span style="font-size:10px;color:var(--dim)">${it.spec?.pane === 'main' ? '主' : '副'}</span>`;
+      return `<div class="klv2-pop-row"><label style="flex:1;min-width:0;display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" data-act="ci_on" data-id="${esc(it.id)}"${on ? ' checked' : ''}${it.status !== 'ok' ? ' disabled' : ''}><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(it.name || it.id)}</span></label>${badge}<button type="button" class="klv2-mini-btn" data-act="ci_del" data-id="${esc(it.id)}" title="删除">×</button></div>`;
+    }).join('') || `<div style="font-size:11px;color:var(--dim);padding:3px 6px">${st.loading ? '加载中…' : (st.loadError ? esc(st.loadError) : '暂无自定义指标')}</div>`;
+    const editor = ciEditorOpen ? `<div style="padding:4px 4px 6px"><textarea class="klv2-input" data-ci-json rows="6" style="width:100%;height:auto;padding:6px;font-size:11px;resize:vertical" placeholder="粘贴声明式指标 JSON">${esc(ciDraft)}</textarea>${ciErr ? `<div style="font-size:11px;color:var(--down);margin-top:3px">${esc(ciErr)}</div>` : ''}<div style="display:flex;gap:4px;margin-top:4px"><button type="button" class="klv2-mini-btn" data-act="ci_fill">填充示例</button><button type="button" class="klv2-mini-btn is-on" data-act="ci_save">保存</button><button type="button" class="klv2-mini-btn" data-act="ci_cancel">取消</button></div></div>` : '';
+    return `<div class="klv2-pop-sec" style="display:flex;align-items:center;justify-content:space-between"><span>自定义指标</span><span style="display:flex;gap:4px"><button type="button" class="klv2-mini-btn" data-act="ci_refresh" title="刷新">↻</button><button type="button" class="klv2-mini-btn${ciEditorOpen ? ' is-on' : ''}" data-act="ci_new">+ 新建</button></span></div>${rows}${editor}`;
+  };
   const getPop = () => (typeof document !== 'undefined' ? document.getElementById(POP_ID) : null);
+  const updateCiBox = () => {
+    if (!isOpen() || kind !== 'indicators') return;
+    const box = getPop()?.querySelector?.('[data-ci-box]');
+    if (!box) return;
+    const nextHtml = ciHtml();
+    if (nextHtml === lastCiHtml) return;
+    lastCiHtml = nextHtml;
+    box.innerHTML = nextHtml;
+  };
   const stNow = () => (store?.get?.() || { settings: { tpl: { active: 0, saved: [] }, main: {}, sub: {}, tools: {} }, visibleBars: 60, volDiffOn: true, volDiffBase: 'prev' });
   const curTplIdx = () => { const n = Number(stNow().activeTpl); return Number.isInteger(n) && n >= 0 && n < TPL_COUNT ? n : 0; };
   const commitTpl = (mutator) => { const st = stNow().settings, idx = curTplIdx(), saved = clone(st.tpl.saved); mutator(saved[idx].main, saved[idx].sub); store?.applySettings?.({ tpl: { active: idx, saved } }); };
@@ -73,6 +95,12 @@ export function createIndPanel(store) {
       return `<div class="klv2-pop-grid">${STRUCT_FLAGS.map(([f, lb]) => `<label class="klv2-pop-row" style="padding:2px 4px"><span>${lb}</span><input type="checkbox" data-p="srck" data-k="struct" data-f="${f}"${cfg[f] !== false ? ' checked' : ''}></label>`).join('')}</div>`
         + popRow('最少触点 / 分形确认', `${nIn('data-p="srnum" data-k="struct" data-f="minTouches"', cfg.minTouches || 3, 2, 5)}${nIn('data-p="srnum" data-k="struct" data-f="pivotSpan"', cfg.pivotSpan || 3, 2, 6)}`)
         + popRow('前高跨度门槛（日）', nIn('data-p="srnum" data-k="struct" data-f="minBreak"', cfg.minBreak || 20, 8, 250));
+    }
+    if (k === 'buyReplay') {
+      const sum = stNow().buyReplaySummary, sumTxt = (cfg.enabled && sum) ? formatBuyReplaySummary(sum, cfg.horizon) : '开启后在日/周线归并历史 B1/B2 机会与胜率（分时/分钟/指数静默）';
+      return `<div data-br-sum="1" style="font-size:11px;color:var(--dim);padding:2px 4px 4px;line-height:1.45">${sumTxt.split(' · ').map((p) => `<span style="white-space:nowrap">${esc(p)}</span>`).join(' · ')}</div>`
+        + popRow('前瞻窗口', seg('br_h', [[5, 'T+5'], [10, 'T+10'], [20, 'T+20']], [5, 10, 20].includes(Number(cfg.horizon)) ? Number(cfg.horizon) : 10))
+        + `<label class="klv2-pop-row"><span>显示失败留痕（B1✗）</span><input type="checkbox" data-p="brck" data-k="buyReplay" data-f="showFailed"${cfg.showFailed !== false ? ' checked' : ''}></label>`;
     }
     return '';
   }
@@ -112,7 +140,8 @@ export function createIndPanel(store) {
         return dragRow('sub', i, 's_on', k, on, SUB_META[k], `<button type="button" class="klv2-mini-btn${openParamKey === 'tianyan' ? ' is-on' : ''}" data-act="param" data-k="tianyan" title="版本切换">⚙</button>`) + ((on || openParamKey === 'tianyan') ? subBox(`${popRow('版本', seg('ty_mode', TY_MODES, su.tianyanP?.mode || 'auto'))}<div style="font-size:11px;color:var(--dim);padding:2px 2px 0">自动：日线优先L2紫线，周线/无L2切K线红线 · 图层面板可开主图底图</div>`) : '');
       }).join('');
       renderedTpl = idx;
-      pop.innerHTML = `<div class="klv2-pop-hd"><span>K线指标</span>${tplSeg}</div><div class="klv2-pop-sec">主图指标（拖拽排序）</div>${mainRows}<div class="klv2-pop-sec">副图指标（拖拽排序）</div>${subRows}`;
+      lastCiHtml = ciHtml();
+      pop.innerHTML = `<div class="klv2-pop-hd"><span>K线指标</span>${tplSeg}</div><div class="klv2-pop-sec">主图指标（拖拽排序）</div>${mainRows}<div class="klv2-pop-sec">副图指标（拖拽排序）</div>${subRows}<div data-ci-box="1">${lastCiHtml}</div>`;
       bindDragGroups(pop);
     },
     intraday(pop) {
@@ -123,7 +152,7 @@ export function createIndPanel(store) {
     layers(pop) {
       const s = stNow(), st = s.settings || {}, t = st.tools || {}, vb = Number(s.visibleBars) || 60;
       const toolCks = [['adjust', '复权事件', t.adjust !== false], ['bs', '买卖点', t.bs !== false], ['cost', '持仓成本线', !!t.cost], ['alerts', '预警线', t.alerts !== false], ['dn', '动能K染色', !!t.dn], ['dna', '恶庄案发现场', !!t.dna], ['tianyanFloor', '天眼底图（主图底部）', !!t.tianyanFloor]].map(([tk, lb, on]) => ck('tool', lb, on, ` data-tk="${tk}"`)).join('');
-      const viewRows = [['图表质感', 'cstyle', [['glass', '琉璃丝带'], ['vol', '量能色温'], ['classic', '经典']], t.chartStyle || 'glass'], ['画布背景', 'cbg', [['horz', '极简'], ['dots', '点阵'], ['none', '纯净'], ['grid', '网格']], t.canvasBg || 'horz'], ['信息密度', 'density', [['minimal', '极简'], ['standard', '标准'], ['rich', '丰富']], t.infoDensity || 'standard']].map(([lb, a, items, cur]) => popRow(lb, seg(a, items, cur))).join('');
+      const viewRows = [['图表质感', 'cstyle', [['glass', '琉璃丝带'], ['obsidian', '曜石刀锋'], ['classic', '经典']], normalizeChartStyle(t.chartStyle)], ['画布背景', 'cbg', [['horz', '极简'], ['dots', '点阵'], ['none', '纯净'], ['grid', '网格']], t.canvasBg || 'horz'], ['信息密度', 'density', [['minimal', '极简'], ['standard', '标准'], ['rich', '丰富']], t.infoDensity || 'standard']].map(([lb, a, items, cur]) => popRow(lb, seg(a, items, cur))).join('');
       pop.innerHTML = `<div class="klv2-pop-hd"><span>图层与视图</span><button type="button" class="klv2-mini-btn" data-act="close">✕</button></div><div class="klv2-pop-sec">分时图层</div>${volDiffHtml(s, t)}<div class="klv2-pop-sec">主图叠加</div><div class="klv2-pop-grid">${toolCks}</div>`
         + (t.tianyanFloor ? popRow('天眼底图版本', seg('ty_mode', TY_MODES, st.sub?.tianyanP?.mode || 'auto')) : '')
         + (t.chips ? popRow('筹码口径', seg('chipbasis', [['free', '自由流通'], ['total', '总流通']], t.chipBasis || 'free')) + popRow('衰减 / 分布', seg('chipdecay', [[0.8, '慢'], [1, '标'], [1.2, '快']], Number(t.chipDecay) || 1) + seg('chipdist', [['hybrid', '混合'], ['triangle', '三角']], t.chipDist || 'hybrid')) : '')
@@ -142,18 +171,32 @@ export function createIndPanel(store) {
       store?.switchTpl?.(ti);
     } else if (act === 'param') openParamKey = openParamKey === btn.dataset.k ? null : btn.dataset.k;
     else if (act === 'ty_mode') commitTpl((_m, su) => { su.tianyanP = Object.assign({ window: 60, period: 26 }, su.tianyanP || {}, { mode: (v === 'l2' || v === 'kline') ? v : 'auto' }); });
+    else if (act === 'br_h') commitTpl((m) => { if (m.buyReplay) m.buyReplay.horizon = [5, 10, 20].includes(Number(v)) ? Number(v) : 10; });
     else if (act === 'delma') commitTpl((m) => { m[btn.dataset.k]?.lines?.splice(Number(btn.dataset.i), 1); });
     else if (act === 'addma') { const k = btn.dataset.k, inp = pop.querySelector(`input[data-addma-in="${k}"]`), p = Math.round(Number(inp?.value)); if (!(p >= 1 && p <= 250)) { inp?.focus(); return; } commitTpl((m) => { const ls = m[k]?.lines; if (ls && !ls.some((l) => Number(l.period) === p)) ls.push({ label: 'MA' + p, period: p, color: MA_TOKENS[ls.length % MA_TOKENS.length], width: 1, visible: true }); }); }
     else if (act === 'volbase') store?.setVolDiff?.(undefined, v);
     else if (act === 'vb') store?.setVisibleBars?.(Number(v));
     else if (TOOL_BTNS[act]) store?.applySettings?.({ tools: TOOL_BTNS[act](v) });
-    else return;
+    else if (act === 'ci_refresh') { ciStore.load({ force: true }).catch(() => {}); return; }
+    else if (act === 'ci_new') { ciEditorOpen = !ciEditorOpen; ciErr = ''; updateCiBox(); return; }
+    else if (act === 'ci_cancel') { ciEditorOpen = false; ciErr = ''; updateCiBox(); return; }
+    else if (act === 'ci_fill') { const ex = ciStore.getState().config?.example; ciDraft = ex ? JSON.stringify(ex, null, 2) : '{"id":"bias_ma20","name":"BIAS20","schema_version":1,"pane":"sub","params":{"n":20},"outputs":[{"key":"bias","label":"乖离%","expr":"(C-MA(C,n))/MA(C,n)*100","type":"hist","colorToken":"accent"}]}'; ciErr = ''; updateCiBox(); return; }
+    else if (act === 'ci_save') {
+      const ta = pop.querySelector('textarea[data-ci-json]'); ciDraft = ta ? ta.value : ciDraft;
+      try { const obj = JSON.parse(ciDraft); ciErr = ''; ciStore.save(obj).then(() => { ciEditorOpen = false; ciDraft = ''; updateCiBox(); }).catch((err) => { ciErr = err?.detail || err?.message || '保存失败'; updateCiBox(); }); } catch { ciErr = 'JSON 格式错误'; updateCiBox(); }
+      return;
+    } else if (act === 'ci_del') {
+      const id = btn.dataset.id; if (!id || (typeof confirm === 'function' && !confirm(`确认删除自定义指标「${id}」？`))) return;
+      ciStore.remove(id).catch((err) => { ciErr = err?.detail || err?.message || '删除失败'; updateCiBox(); });
+      return;
+    } else return;
     render();
   }
   function onPopChange(e) {
     const pop = getPop(), t = e.target; if (pop?.dataset.owner !== 'ind_panel' || !t) return;
     const act = t.dataset.act, p = t.dataset.p;
     if (act === 'm_on') commitTpl((m) => { if (m[t.dataset.k]) m[t.dataset.k].enabled = t.checked; });
+    else if (act === 'ci_on') { ciStore.setEnabled(t.dataset.id, t.checked); return; }
     else if (act === 's_on') commitTpl((_m, su) => { if (t.dataset.k === 'rsi') su.rsi.enabled = t.checked; else su[t.dataset.k] = t.checked; });
     else if (act === 'is_on') { const tools = stNow().settings?.tools || {}, ord = Array.isArray(tools.intradaySubOrder) ? tools.intradaySubOrder : INTRA_SUB_KEYS, set = new Set(Array.isArray(tools.intradaySub) ? tools.intradaySub : ['vol']); if (t.checked) set.add(t.dataset.k); else set.delete(t.dataset.k); store?.applySettings?.({ tools: { intradaySub: ord.filter((k) => set.has(k)) } }); }
     else if (act === 'voldiff') store?.setVolDiff?.(t.checked);
@@ -179,12 +222,19 @@ export function createIndPanel(store) {
   function openKind(nextKind, anchor) {
     if (isOpen() && kind === nextKind) { close(); return false; }
     if (!docBound && typeof document !== 'undefined') { docBound = true; document.addEventListener('pointerdown', onDocDown, true); document.addEventListener('keydown', onDocKey, true); }
-    kind = nextKind; anchorEl = anchor || null; render(); return true;
+    kind = nextKind; anchorEl = anchor || null; render();
+    if (nextKind === 'indicators') {
+      const cs = ciStore.getState();
+      if (!cs.loaded && !cs.loading && !cs.loadError) ciStore.load().catch(() => {});
+    }
+    return true;
   }
-  function close() { kind = null; anchorEl = null; openParamKey = null; renderedTpl = -1; const pop = getPop(); if (pop?.dataset.owner === 'ind_panel') { pop.hidden = true; pop.innerHTML = ''; pop.dataset.owner = ''; pop.onclick = null; pop.onchange = null; pop.oncontextmenu = null; } }
+  function close() { kind = null; anchorEl = null; openParamKey = null; renderedTpl = -1; lastCiHtml = ''; const pop = getPop(); if (pop?.dataset.owner === 'ind_panel') { pop.hidden = true; pop.innerHTML = ''; pop.dataset.owner = ''; pop.onclick = null; pop.onchange = null; pop.oncontextmenu = null; } }
   const isOpen = () => !!(kind && getPop() && !getPop().hidden && getPop().dataset.owner === 'ind_panel');
   const unsubTpl = store?.on?.('activeTpl', () => { if (isOpen() && kind === 'indicators' && renderedTpl !== curTplIdx()) render(); }) || (() => {});
+  const unsubCi = ciStore.subscribe(() => { if (isOpen() && kind === 'indicators' && !ciEditorOpen) updateCiBox(); });
+  const unsubBr = store?.on?.('buyReplaySummary', (sum) => { const el = (isOpen() && kind === 'indicators') ? getPop()?.querySelector?.('[data-br-sum]') : null; if (el) { const cfg = stNow().settings?.main?.buyReplay || {}, txt = (cfg.enabled && sum) ? formatBuyReplaySummary(sum, cfg.horizon) : '开启后在日/周线归并历史 B1/B2 机会与胜率（分时/分钟/指数静默）'; el.innerHTML = txt.split(' · ').map((p) => `<span style="white-space:nowrap">${esc(p)}</span>`).join(' · '); } }) || (() => {});
   const hasActiveLayers = () => { const t = stNow().settings?.tools || {}; return !!(t.intradayChips || t.cost || t.tpsl || t.dn || t.dna || t.tianyanFloor); };
-  function destroy() { unsubTpl(); close(); if (docBound && typeof document !== 'undefined') { document.removeEventListener('pointerdown', onDocDown, true); document.removeEventListener('keydown', onDocKey, true); docBound = false; } }
+  function destroy() { unsubTpl(); unsubCi(); unsubBr(); close(); if (docBound && typeof document !== 'undefined') { document.removeEventListener('pointerdown', onDocDown, true); document.removeEventListener('keydown', onDocKey, true); docBound = false; } }
   return { openIndicators: (el) => openKind('indicators', el), openIntradayIndicators: (el) => openKind('intraday', el), openLayers: (el) => openKind('layers', el), close, isOpen, activeKind: () => (isOpen() ? kind : null), hasActiveLayers, destroy };
 }

@@ -47,7 +47,7 @@ def test_all_32_factors_use_clean_plain_chinese_with_zero_food_spam_and_zero_bar
             assert bad_word not in enriched["ingredient_name"], f"Food name pollution in {enriched['ingredient_name']}"
             assert bad_word not in enriched["flavor_note"], f"Food name pollution in {enriched['flavor_note']}"
         seen_names.add(enriched["ingredient_name"])
-    assert len(seen_names) == 32
+    assert len(seen_names) == 34
 
 
 def test_guardrail2_never_promotes_thin_sample_or_low_dsr_or_nan_to_signature():
@@ -284,7 +284,7 @@ def test_v16_market_gates_factor_roles_arena_and_replay_isolation(
 
     # 2. Catalog exposes 32 stock factors (with unlock_guide on unavailable) + 10 market_gates + 5 peers
     cat = client.get("/api/p/factor/catalog").json()
-    assert len(cat["factors"]) == 32
+    assert len(cat["factors"]) == 34
     assert len(cat["market_gates"]) == 10
     assert cat["gate_stall"]["id"] == "market_gate"
     assert len(cat["peers_catalog"]) == 5

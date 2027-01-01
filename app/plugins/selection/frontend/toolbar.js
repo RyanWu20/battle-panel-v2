@@ -1,15 +1,15 @@
 // 选股卡顶栏、多期快照切换、策略分组标签、单层摊平筛选抽屉、大盘防御横幅与活跃条件统计条
 import { POOLS, COLS, COLS_ETF } from './css.js';
-import { esc } from './cells.js';
+import { esc, normalizeStockCode } from './cells.js';
 import { ZG_CLEAN_GROUPS, mcapLabel } from './prefs.js';
 import { gradeBtnSummary } from './grade_slider.js';
 import { buildPeriodTopControl, activePeriodDateOf, isHistoricalPeriod } from './history.js';
 import { liveBadgeHtml } from './live.js';
 import { buildSlotTopControl } from './slots.js';
 
-const STOCK_SRC = '数据源：GET /api/selection（盘后/多期快照与入选涨幅追踪；窗口化渲染）· GET|POST /api/selection_prefs（筛选偏好）· GET /api/selection_pool（选股池）· POST /api/p/watchlist/add|remove。口径：信号=selectionsnap · 入选至今=(最新现价/入选基准价-1)×100%（缺价或停牌显—；回放态严格截断至回放日） · 要点提示=/api/p/score/hints_map · 右上角可切换多期历史快照或接入自定义公式插槽，仅供研究参考。';
-const PC_SRC = '数据源：GET /api/p/perfect_chart/meta|rows（全市场纯量价双塔形态匹配快照）· 阶段二外置择时与排雷参考：GET /api/panic · GET /api/p/amv/regime|breadth · GET /api/p/score/map|hints_map（绝不篡改阶段一纯量价匹配度）。';
-const ETF_SRC = '数据源：GET /api/selection_etf（etf_snapshot_latest.json）· 只做筛选排序，不重算指标 · 分类=engine/tools/etf_taxonomy.py · 量比=成交额/20日均额。';
+const STOCK_SRC = '';
+const PC_SRC = '';
+const ETF_SRC = '';
 const isReplayNow = () => { try { return !!(typeof window !== 'undefined' && window.__v2SimShell && typeof window.__v2SimShell.isReplay === 'function' && window.__v2SimShell.isReplay()); } catch (e) { return false; } };
 
 export function buildCardShell(root, S, div, btn) {
@@ -23,7 +23,7 @@ export function buildCardShell(root, S, div, btn) {
   const badgeFresh = div('sel-badge', '盘后快照 —'), sub = div('sel-sub', ''), topActs = div('sel-top-acts'), viewWrap = div('sel-viewwrap');
   viewWrap.setAttribute('role', 'group'); viewWrap.setAttribute('aria-label', '视图切换'); viewWrap.setAttribute('data-pv-glide', 'pill');
   const btnViewCard = btn('sel-modebtn', '卡片', { 'data-viewmode': 'card', title: '玻璃 Bento 卡片网格视图' });
-  const btnViewList = btn('sel-modebtn', '紧凑列表', { 'data-viewmode': 'list', title: '高密度虚拟滚动紧凑列表' });
+  const btnViewList = btn('sel-modebtn', '紧凑列表', { 'data-viewmode': 'list', title: '高密度紧凑列表视图' });
   viewWrap.append(btnViewCard, btnViewList);
   const btnPool = btn('sel-btn sel-pool-btn', '★ 选股池', { 'data-panel': 'poolview' }), poolCount = Object.assign(document.createElement('b'), { className: 'sel-cnt', textContent: '0' });
   btnPool.append(poolCount);
@@ -38,7 +38,7 @@ export function buildCardShell(root, S, div, btn) {
   const status = div('sel-err'), note = div('sel-warn'), pcBanner = div('sel-pc-banner'), toast = div('sel-toast', ''), tabs = div('sel-tabs'), ctrlbar = div('sel-ctrlbar');
   tabs.setAttribute('data-pv-glide', 'pill');
   status.hidden = note.hidden = pcBanner.hidden = toast.hidden = true;
-  const btnFilter = Object.assign(btn('sel-pill-drop sel-fbar-tog', '', { 'data-act': 'toggle-fbar', title: '展开或收起单层筛选抽屉（所有筛选项一展即见）', 'aria-expanded': 'false' }), { innerHTML: '筛选<span class="sel-caret">▾</span>' });
+  const btnFilter = Object.assign(btn('sel-pill-drop sel-fbar-tog', '', { 'data-act': 'toggle-fbar', title: '展开或收起单层筛选抽屉（所有筛选项一展即见）', 'aria-expanded': 'false' }), { innerHTML: '筛选' });
   const pcCtrl = div('sel-pc-ctrl');
   pcCtrl.hidden = true;
   const btnTop30Strats = Object.assign(btn('sel-pill-drop sel-top30-btn', '', { 'data-panel': 'top30strats', title: '自由勾选参与精选Top30的策略战法', 'aria-expanded': 'false' }), { hidden: true, innerHTML: '精选策略<span class="sel-caret">▾</span>' });
@@ -55,14 +55,14 @@ export function buildCardShell(root, S, div, btn) {
   const head = div('sel-grid sel-head'), rows = div('sel-rows'), vp = div('sel-vp'), tableWrap = div('sel-tablewrap');
   vp.append(rows); tableWrap.append(head, vp);
   const legend = Object.assign(div('sel-lg'), { innerHTML: '<span><i class="l1"></i>收盘</span><span><i class="l2"></i>黄线</span><span><i class="l3"></i>白线</span><span style="margin-left:auto">近 30 交易日 · 三条线共用同一量纲 · 缺值留空不插值</span>' });
-  const src = div('sel-src', STOCK_SRC);
+  const src = Object.assign(div('sel-src', ''), { hidden: true });
   wrap.append(top, status, note, pcBanner, tabs, ctrlbar, fbar, gradePop, panels, regime, tableWrap, legend, toast, src); root.append(wrap);
   S.el = {
     wrap, top, title, modeWrap, btnModeStock, btnModePc, btnModeEtf, periodCtrl, btnPeriodPrev, btnPeriodMenu, btnPeriodNext, btnPeriodLat,
     badgeFresh, sub, viewWrap, btnViewCard, btnViewList, btnPool, poolCount, liveSplit, btnLive, btnLiveCfg, slotCtrl, btnSlot, btnSlotCfg,
     status, note, pcBanner, toast, tabs, ctrlbar, btnFilter, pcCtrl, btnTop30Strats, btnRegime, fbar, gradePop, panels, regime, stat, sortBar, head, rows, vp, tableWrap, legend, src,
   };
-  return { wrap, vp, setSrc: (mode) => { src.textContent = mode === 'etf' ? ETF_SRC : (mode === 'pc' ? PC_SRC : STOCK_SRC); } };
+  return { wrap, vp, setSrc: () => {} };
 }
 
 export function createToolbarRenderer({ S, P, maOf, gfOf, groupOf, top30DefaultStrats, top30SelectedStrats, isTop30Custom, resolveTop30Meta, activeFilterItems, setStatus, setSrc, isEtf }) {
@@ -119,7 +119,7 @@ export function createToolbarRenderer({ S, P, maOf, gfOf, groupOf, top30DefaultS
     const fb = S.el.btnFilter;
     if (!fb) return;
     fb.classList.toggle('on', n > 0); fb.classList.toggle('open', !!S.fbarOpen); fb.setAttribute('aria-expanded', S.fbarOpen ? 'true' : 'false');
-    const html = `筛选${n > 0 ? `<b class="sel-cnt">${n}</b>` : ''}<span class="sel-caret">▾</span>`;
+    const html = `筛选${n > 0 ? `<b class="sel-cnt">${n}</b>` : ''}`;
     if (S.html.btnFilter !== html) { S.html.btnFilter = html; fb.innerHTML = html; }
   };
 
@@ -168,11 +168,11 @@ export function createToolbarRenderer({ S, P, maOf, gfOf, groupOf, top30DefaultS
     setVis(S.el.legend, !isCard); setSrc('stock');
     const d = S.data || {}, fr = d.freshness || {}, meta = d.meta || {}, st = fr.state || 'unknown', asof = d.asof || {};
     const snapDate = activePeriodDateOf(S) || d.date || fr.snapshot_date || '—', isHist = isHistoricalPeriod(S);
-    const srcInfo = `来源 ${String(meta.source || '—')} · 生成 ${meta.generated_at || '—'}${meta.producer ? ` · ${meta.producer}` : ''}`;
+    const srcInfo = `生成 ${meta.generated_at || '—'}`;
     const bCfg = isHist
       ? [`历史期次 · ${snapDate}`, 'sel-badge warn', `正在回看历史期次 ${snapDate} 选股快照 · 入选至今涨幅截至 ${meta.price_cutoff || '最新行情'} · ${srcInfo}`]
       : (d.mode || fr.mode) === 'intraday'
-        ? [`盘中预估 · ${snapDate}`, 'sel-badge warn', `盘中刷新产物（收盘后由盘后链 selectionsnap 定稿）· ${srcInfo}`]
+        ? [`盘中预估 · ${snapDate}`, 'sel-badge warn', `盘中实时估算快照（收盘后切换盘后定稿）· ${srcInfo}`]
         : st === 'fresh' ? [`盘后快照 · ${snapDate}`, 'sel-badge ok', `最新盘后快照 · 快照日 ${snapDate} · 应产时点 ${fr.produce_by || '18:00'} · ${srcInfo}`]
         : st === 'stale' ? [`快照过期 · ${snapDate}`, 'sel-badge bad', `快照日 ${fr.snapshot_date || '—'} · 应产日 ${fr.expected_date || '—'} · 应产时点 ${fr.produce_by || '18:00'} · ${srcInfo}`]
         : [`盘后快照 · ${snapDate}`, 'sel-badge', `休市/盘前状态（${fr.today_pending ? `今日盘后待 ${fr.produce_by || '18:00'} 后生成` : '非交易时段或交易日历未判定'}）· 快照日 ${snapDate} · ${srcInfo}`];
@@ -266,8 +266,11 @@ export function createToolbarRenderer({ S, P, maOf, gfOf, groupOf, top30DefaultS
       const recShort = reg.rec_strats ? ` · 主战:${esc(reg.rec_strats)}` : '';
       const pillTxt = st3 ? `AMV${st3}${brPct}${recShort} ⓘ` : '纪律 ⓘ';
       const recLine = reg.rec_desc ? ` · <b>${esc(reg.rec_desc)}</b>` : '';
+      const spBoostTxt = tm.spatialBoosted > 0 ? ` · 空间共振加分 <b>${tm.spatialBoosted}</b> 只` : '';
+      const spVetoSample = (tm.spatialVetoed || []).slice(0, 4).map((v) => `${esc(v.name || '')} ${esc(normalizeStockCode(v.code || ''))} [${esc(v.veto_badge || v.veto_code || '空间否决')}]`).join('、');
+      const spVetoTxt = tm.spatialVetoedCnt > 0 ? `<br>空间骨架一票否决降观察 <b>${tm.spatialVetoedCnt}</b> 只：${spVetoSample}${tm.spatialVetoedCnt > 4 ? ' 等' : ''}（可在对应战法分组查看降观察明细）。` : '';
       cfg = [bear ? 'warn' : 'watch', pillTxt, `当前气象门控与每日精选观察池（精纯 ${n1}${n2 > 0 ? ` + 补位 ${n2}` : ''}）· 点击展开纪律`,
-        `<span><b>每日精选观察池（≤${tm.cap || 30}只 · 四维连续加权：0.35净分 + 0.25完美图 + 0.25主线 + 0.15RS20）</b>${stratNote} · 精纯 <b>${n1}</b> 只${n2 > 0 ? ` + 防空池补位 <b>${n2}</b> 只` : ''}${recLine}<br>三维气象与开盘纪律：顺风(AMV多/广度≥50%)放行 B2(S/A主线)/单针/砖形图/提纯B1；震荡暂停单针主做砖形图；AMV空头硬拦高位 S/A 强主线补跌飞刀与 B2 追高；右侧开盘涨跌超 ±4% 一律放弃。</span>`];
+        `<span><b>每日精选观察池（≤${tm.cap || 30}只 · 四维连续加权 + 空间骨架×筹码共振控权≤6分）</b>${stratNote} · 精纯 <b>${n1}</b> 只${n2 > 0 ? ` + 防空池补位 <b>${n2}</b> 只` : ''}${spBoostTxt}${recLine}<br>三维气象与空间纪律：顺风(AMV多/广度≥50%)放行 B2(S/A主线)/单针/砖形图/提纯B1；白马G3双共振+6、B2通道底/纯筹码峰+5、成长B2筹码峰+3、砖形图G3+3；游资B2半空追高(VETO-1)与B1/游资砖破轨压制(VETO-2)一票否决移出Top30降观察。${spVetoTxt}</span>`];
     } else if (S.group === '龙头回调' && bear) {
       cfg = [S.showLpWatch ? 'watch' : 'bear', S.showLpWatch ? `观察池 ${wCnt} ⓘ` : '空头防御 ⓘ', `全A 活跃市值空头防御中 · 观察池命中 ${wCnt} 只 · 点击展开切换`,
         (S.showLpWatch ? `<span><b>盘后复盘观察池已展开</b> · 以下 ${wCnt} 只仅作技术形态复盘（跳过全A多头门控），非实盘信号（基准日 ${asof}）</span>`
@@ -307,7 +310,16 @@ export function createToolbarRenderer({ S, P, maOf, gfOf, groupOf, top30DefaultS
     const raw = S.mode === 'pc' ? (S.pcMappedRows || []).length : (watchOn ? (((S.data || {}).leader_pullback_watch || {}).rows || []).length : (S.group === '精选Top30' ? resolveTop30Meta().rows.length : (g.rows || []).length)), shown = S.view.length, items = activeFilterItems(), sc = S.score || {}, lb = liveBadgeHtml(S);
     const statTip = `分组 ${g.name || g.key || '—'}${watchOn ? '（观察池）' : ''} · 原始 ${raw} → 显示 ${shown}${shown !== raw ? `（滤除 ${raw - shown}）` : ''}${sc.state === 'ok' ? ` · 打分 ${sc.asof || '—'} 收盘口径${sc.stale ? '（偏旧）' : ''}` : ''}`;
     const tags = (!S.fbarOpen && items.length) ? `<span class="sel-atags">${items.map((it) => `<span class="sel-atag">${esc(it.label)}<button type="button" class="sel-atag-x" data-clear-filter="${esc(it.key)}" title="清除此筛选条件" aria-label="清除 ${esc(it.label)}">×</button></span>`).join('')}</span>` : '';
-    const meta = [...(sc.state === 'none' ? [`<b class="sel-off" title="${esc(sc.reason || '')}">无打分</b>`] : []), ...(lb ? [lb] : [])];
+    const spMeta = [];
+    if (S.mode === 'stock' && S.group === '精选Top30') {
+      const tm = resolveTop30Meta();
+      if (tm.spatialBoosted > 0) spMeta.push(`<span class="sel-htag good" title="命中 Step1 已验真空间骨架×120日筹码共振加分（+3~+6分控权）">★共振加分 ${tm.spatialBoosted}</span>`);
+      if (tm.spatialVetoedCnt > 0) {
+        const vTip = (tm.spatialVetoed || []).map((v) => `${v.name || ''} ${normalizeStockCode(v.code || '')}：${v.reason || v.veto_badge || ''}`).join(' ｜ ');
+        spMeta.push(`<span class="sel-htag warn" title="${esc(vTip || '触发 VETO-1/VETO-2 空间陷阱，已踢出精选Top30降为观察')}">否决降观察 ${tm.spatialVetoedCnt}</span>`);
+      }
+    }
+    const meta = [...spMeta, ...(sc.state === 'none' ? [`<b class="sel-off" title="${esc(sc.reason || '')}">无打分</b>`] : []), ...(lb ? [lb] : [])];
     const html = `<span class="sel-stat-cnt" title="${esc(statTip)}"><b>${shown}</b>/${raw}</span>${tags}${meta.length ? `<span class="sel-stat-meta">${meta.join(' · ')}</span>` : ''}`;
     if (S.html.stat !== html) { S.html.stat = html; S.el.stat.innerHTML = html; }
   };
@@ -335,10 +347,10 @@ export function createToolbarRenderer({ S, P, maOf, gfOf, groupOf, top30DefaultS
         const msg = top30SelectedStrats().length ? '当前所选策略今日无符合精选条件的标的（需流通市值≥40亿且通过体检门）。' : '未勾选任何参与策略（请在上方「精选策略」勾选战法，或恢复默认5战法）。';
         return `<div class="sel-empty-box"><span>${esc(msg)}</span><button type="button" class="sel-mini" data-act="top30-reset">恢复默认5战法</button></div>`;
       }
-      return '<div class="sel-empty-box"><span>该战法当前期次无命中（占位分组，数据源见 docs/selection_contract.md §2）。</span></div>';
+      return '<div class="sel-empty-box"><span>该战法当前期次无命中标的。</span></div>';
     }
     const items = activeFilterItems();
-    const why = `当前筛选条件下无标的（本组共 ${raw} 只）。${items.length ? `生效条件：${items.map((x) => x.label).join(' ｜ ')}。` : '没有检测到生效的筛选条件 —— 可能是这批票缺关键字段（市值/归属/信号），请上报。'}`;
+    const why = `当前筛选条件下无标的（本组共 ${raw} 只）。${items.length ? `生效条件：${items.map((x) => x.label).join(' ｜ ')}。` : '当前未设置额外筛选条件，本组标的因基础行情字段暂缺未予展示。'}`;
     return `<div class="sel-empty-box"><span>${esc(why)}</span>${items.length ? '<button type="button" class="sel-mini" data-act="reset-all">重置筛选</button>' : ''}</div>`;
   };
 

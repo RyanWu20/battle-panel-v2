@@ -11,7 +11,6 @@
     "app/shared/ashare_matching.py": 794,
     "tools/dragon_penetration_build.py": 728,
     "tools/mainline_v3.py": 919,
-    "tools/peg/peg_dashboard.py": 1045,
-    "tools/stock_score_engine.py": 1225
+    "tools/peg/peg_dashboard.py": 1045
   }
 }

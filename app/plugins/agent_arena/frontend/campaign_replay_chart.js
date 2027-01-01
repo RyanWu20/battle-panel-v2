@@ -1,7 +1,7 @@
 // app/plugins/agent_arena/frontend/campaign_replay_chart.js · 战役历史日K+B/S买卖点、单宠净值与同场多宠赛马叠加 Canvas 图（零裸色、订阅主题）
 import { fmtNum, pct } from '../../../web/shared/format.js';
 import { readThemePalette } from '../../../web/shared/theme.js';
-import { drawPixelAvatarOnCanvas, extractAvatarRows } from './pixel_avatar.js?v=0.9.2';
+import { drawPixelAvatarOnCanvas, extractAvatarRows } from './pixel_avatar.js?v=0.9.3';
 
 const SEAT_COLOR_VARS = ['--accent', '--up', '--down', '--purple-300', '--cyan-300', '--mf-orange', '--signal-main', '--temp-mid'];
 

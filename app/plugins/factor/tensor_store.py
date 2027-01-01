@@ -15,8 +15,9 @@ from app.shared.plugin_kit import TTLCache, load_sibling_module as _load_sibling
 
 _reg = _load_sibling(__file__, __package__ or "", "factor", "factor_registry")
 _math = _load_sibling(__file__, __package__ or "", "factor", "factor_math")
+_spatial = _load_sibling(__file__, __package__ or "", "factor", "spatial_factors")
 FACTOR_ZOO_CATALOG, EMOTION_V2_REGIMES = _reg.FACTOR_ZOO_CATALOG, _reg.EMOTION_V2_REGIMES
-CUBE_SCHEMA_VER, DEFAULT_EVAL_DAYS, WARMUP_BARS, MIN_MKTCAP_RMB = "u40_v2", 242, 120, 40e8
+CUBE_SCHEMA_VER, DEFAULT_EVAL_DAYS, WARMUP_BARS, MIN_MKTCAP_RMB = "u40_v5_sp18", 242, 120, 40e8
 _MEM_CUBE_CACHE, _CLEAN_FAC_CACHE = TTLCache(max_size=4), TTLCache(max_size=96)
 
 
@@ -261,13 +262,14 @@ def get_or_build_cube(ctx: Any, *, asof: str = "", eval_days: int = DEFAULT_EVAL
     if not force_rebuild and (hit := _MEM_CUBE_CACHE.get(mem_key, ttl=300.0)) is not None: return hit
 
     cache_dir = Path(ctx.data_dir) / "cache"
-    npz_path = cache_dir / (f"factor_cube_u40_{eff_d8}.npz" if norm_d8(asof) else "factor_cube_u40.npz")
+    ed_sfx = "" if int(eval_days) == DEFAULT_EVAL_DAYS else f"_{int(eval_days)}d"
+    npz_path = cache_dir / (f"factor_cube_u40_{eff_d8}{ed_sfx}.npz" if norm_d8(asof) else f"factor_cube_u40{ed_sfx}.npz")
     if not in_rep and not force_rebuild and npz_path.is_file():
         with contextlib.suppress(Exception), np.load(npz_path, allow_pickle=False) as z:
             if str(z["schema_ver"][0]) == CUBE_SCHEMA_VER and str(z["cutoff_d8"][0]) == eff_d8 and int(z["eval_days"][0]) == int(eval_days):
                 av_ids = [str(x) for x in z["available_ids"].tolist()]
                 un_map = {p[0]: (p[1] if len(p) > 1 else "暂缺数据源") for s in z["unavailable_reasons"].tolist() if (p := str(s).split("|", 1)) and p[0]}
-                cube = {"cache_scope": scope, "cutoff_d8": eff_d8, "cutoff_iso": d8_to_iso(eff_d8), "is_replay": False, "dates": [str(x) for x in z["dates"].tolist()], "codes": [str(x) for x in z["codes"].tolist()], "regimes": [str(x) for x in z["regimes"].tolist()], "open_prices": z["open_prices"].astype(np.float64), "universe_mask": z["universe_mask"].astype(bool), "mainline_mask": z["mainline_mask"].astype(bool), "can_buy_open": z["can_buy_open"].astype(bool), "can_sell_open": z["can_sell_open"].astype(bool), "log_mktcap": z["log_mktcap"].astype(np.float64), "industry_codes": z["industry_codes"].astype(np.int32), "tensor": z["tensor"].astype(np.float32), "factor_idx": {f: i for i, f in enumerate(av_ids)}, "unavailable": un_map}
+                cube = {"cache_scope": scope, "cutoff_d8": eff_d8, "cutoff_iso": d8_to_iso(eff_d8), "is_replay": False, "dates": [str(x) for x in z["dates"].tolist()], "codes": [str(x) for x in z["codes"].tolist()], "regimes": [str(x) for x in z["regimes"].tolist()], "open_prices": z["open_prices"].astype(np.float64), "raw_open": z["raw_open"].astype(np.float64), "raw_close": z["raw_close"].astype(np.float64), "qfq_scale": z["qfq_scale"].astype(np.float64), "qfq_offset": z["qfq_offset"].astype(np.float64), "turn_20d": z["turn_20d"].astype(np.float64), "universe_mask": z["universe_mask"].astype(bool), "mainline_mask": z["mainline_mask"].astype(bool), "can_buy_open": z["can_buy_open"].astype(bool), "can_sell_open": z["can_sell_open"].astype(bool), "log_mktcap": z["log_mktcap"].astype(np.float64), "industry_codes": z["industry_codes"].astype(np.int32), "tensor": z["tensor"].astype(np.float32), "factor_idx": {f: i for i, f in enumerate(av_ids)}, "unavailable": un_map}
                 _MEM_CUBE_CACHE.set(mem_key, cube)
                 return cube
 
@@ -293,7 +295,8 @@ def get_or_build_cube(ctx: Any, *, asof: str = "", eval_days: int = DEFAULT_EVAL
     finally: conn.close()
 
     d_to_t, c_to_j = {d: i for i, d in enumerate(all_dates)}, {c: j for j, c in enumerate(codes)}
-    o_q, h_q, l_q, c_q, c_raw = [np.full((t_all, n_len), np.nan, dtype=np.float64) for _ in range(5)]
+    o_q, h_q, l_q, c_q, o_raw, c_raw = [np.full((t_all, n_len), np.nan, dtype=np.float64) for _ in range(6)]
+    q_sc, q_off = np.ones((t_all, n_len), dtype=np.float64), np.zeros((t_all, n_len), dtype=np.float64)
     vol_m, amt_m, traded = np.zeros((t_all, n_len)), np.zeros((t_all, n_len)), np.zeros((t_all, n_len), dtype=bool)
     for b0 in range(0, n_len, 800):
         batch = codes[b0 : b0 + 800]
@@ -302,12 +305,14 @@ def get_or_build_cube(ctx: Any, *, asof: str = "", eval_days: int = DEFAULT_EVAL
             j = b0 + off
             for b in bmap.get(code, ()):
                 if (ti := d_to_t.get(b["trade_date"])) is not None:
-                    o_q[ti, j], h_q[ti, j], l_q[ti, j], c_q[ti, j], c_raw[ti, j] = b["open"], b["high"], b["low"], b["close"], b["raw_close"]
+                    o_q[ti, j], h_q[ti, j], l_q[ti, j], c_q[ti, j], o_raw[ti, j], c_raw[ti, j] = b["open"], b["high"], b["low"], b["close"], b.get("raw_open", b["raw_close"]), b["raw_close"]
+                    q_sc[ti, j], q_off[ti, j] = float(b.get("qfq_scale", 1.0) or 1.0), float(b.get("qfq_offset", 0.0) or 0.0)
                     vol_m[ti, j], amt_m[ti, j], traded[ti, j] = b["vol"], b["amount"], ((b["vol"] > 0.0) or (b["amount"] > 0.0))
 
     for t in range(1, t_all):
         m = ~np.isfinite(c_q[t]) & np.isfinite(c_q[t - 1])
-        o_q[t, m], h_q[t, m], l_q[t, m], c_q[t, m], c_raw[t, m] = c_q[t - 1, m], c_q[t - 1, m], c_q[t - 1, m], c_q[t - 1, m], c_raw[t - 1, m]
+        o_q[t, m], h_q[t, m], l_q[t, m], c_q[t, m], o_raw[t, m], c_raw[t, m] = c_q[t - 1, m], c_q[t - 1, m], c_q[t - 1, m], c_q[t - 1, m], c_raw[t - 1, m], c_raw[t - 1, m]
+        q_sc[t, m], q_off[t, m] = q_sc[t - 1, m], q_off[t - 1, m]
 
     tot_sh, flt_sh, listed_ok = np.zeros((t_all, n_len)), np.zeros((t_all, n_len)), np.ones((t_all, n_len), dtype=bool)
     for j, code in enumerate(codes):
@@ -352,6 +357,7 @@ def get_or_build_cube(ctx: Any, *, asof: str = "", eval_days: int = DEFAULT_EVAL
             b1_b[d_to_t[sd8], c_to_j[sc]] += bonus
 
     ind_codes, sec_pct, sec_vel5, sec_st, sec_cr, ml_all = _load_industry_and_sector_features(ctx, codes, all_dates)
+    sp_res_all, sp_grd_all = _spatial.compute_causal_spatial_factor_matrices(o_q, h_q, l_q, c_q, vol_m, flt_sh, traded, _rolling_mean_2d)
     regs_all, sl = _build_emotion_v2_regimes(ctx, sent_rows, all_dates, c_q, traded, in_rep), slice(max(0, t_all - eval_days), t_all)
     s_ma60, s_ma10, s_vw, s_cq = np.maximum(ma60, 1e-8), np.maximum(ma10, 1e-8), np.maximum(vw_px, 1e-8), np.maximum(c_q, 1e-8)
     s_tsd, s_drv, s_vma, s_amt = np.maximum(t_sd, 1e-12), np.maximum(den_rv, 1e-12), np.maximum(vol_ma20, 1.0), np.maximum(amt_m * 1e-8, 1e-8)
@@ -359,6 +365,7 @@ def get_or_build_cube(ctx: Any, *, asof: str = "", eval_days: int = DEFAULT_EVAL
         "dl_quadrant_score": dl_quad[sl], "dl_fast_slow_spread": np.where(ma60 > 0, (ma10 - ma60) / s_ma60, np.nan)[sl],
         "dl_pullback_elasticity": _rolling_mean_2d(bounced, min(60, max(10, t_all // 3)))[sl], "dl_dist_to_fast": np.where(ma10 > 0, -(c_q - ma10) / s_ma10, np.nan)[sl],
         "chip_waterline_bias": np.where(vw_px > 0, (c_q - vw_px) / s_vw, np.nan)[sl], "b1_trigger_strength": b1_b[sl],
+        "sp_skel_chip_res": sp_res_all[sl], "sp_anti_chase_brk": sp_grd_all[sl],
         "rev_ret_5d": -ret5[sl], "rev_vol_shrink_5d": -_rolling_mean_2d(np.where((ret1 < 0) & (vol_ma20 > 0), vol_m / s_vma, 1.0), 5)[sl],
         "mom_ret_20_skip5": ret20_s5[sl], "mom_ret_60_skip5": ret60_s5[sl], "mom_slope_20d": mom_slope[sl],
         "pv_turnover_z20": np.where(t_sd > 1e-12, -(turn - t_mu) / s_tsd, np.nan)[sl],
@@ -381,26 +388,26 @@ def get_or_build_cube(ctx: Any, *, asof: str = "", eval_days: int = DEFAULT_EVAL
     keep_c = np.any(univ_all[sl], axis=0)
     if int(np.sum(keep_c)) >= 20 and not np.all(keep_c):
         codes = [c for c, k in zip(codes, keep_c) if k]
-        o_ev, u_ev, m_ev = o_q[sl][:, keep_c], univ_all[sl][:, keep_c], ml_all[sl][:, keep_c]
+        o_ev, ro_ev, rc_ev, qs_ev, qo_ev, tm_ev, u_ev, m_ev = o_q[sl][:, keep_c], o_raw[sl][:, keep_c], c_raw[sl][:, keep_c], q_sc[sl][:, keep_c], q_off[sl][:, keep_c], t_mu[sl][:, keep_c], univ_all[sl][:, keep_c], ml_all[sl][:, keep_c]
         cb_ev, cs_ev, lc_ev, ind_codes, tensor = can_buy[sl][:, keep_c], can_sell[sl][:, keep_c], log_cap[sl][:, keep_c], ind_codes[keep_c], tensor[:, keep_c, :]
     else:
-        o_ev, u_ev, m_ev, cb_ev, cs_ev, lc_ev = o_q[sl], univ_all[sl], ml_all[sl], can_buy[sl], can_sell[sl], log_cap[sl]
-    cube = {"cache_scope": scope, "cutoff_d8": eff_d8, "cutoff_iso": d8_to_iso(eff_d8), "is_replay": in_rep, "dates": all_dates[sl], "codes": codes, "regimes": regs_all[sl], "open_prices": o_ev, "universe_mask": u_ev, "mainline_mask": m_ev, "can_buy_open": cb_ev, "can_sell_open": cs_ev, "log_mktcap": lc_ev, "industry_codes": ind_codes, "tensor": tensor, "factor_idx": {f: i for i, f in enumerate(av_ids)}, "unavailable": unavail}
+        o_ev, ro_ev, rc_ev, qs_ev, qo_ev, tm_ev, u_ev, m_ev, cb_ev, cs_ev, lc_ev = o_q[sl], o_raw[sl], c_raw[sl], q_sc[sl], q_off[sl], t_mu[sl], univ_all[sl], ml_all[sl], can_buy[sl], can_sell[sl], log_cap[sl]
+    cube = {"cache_scope": scope, "cutoff_d8": eff_d8, "cutoff_iso": d8_to_iso(eff_d8), "is_replay": in_rep, "dates": all_dates[sl], "codes": codes, "regimes": regs_all[sl], "open_prices": o_ev, "raw_open": ro_ev, "raw_close": rc_ev, "qfq_scale": qs_ev, "qfq_offset": qo_ev, "turn_20d": tm_ev, "universe_mask": u_ev, "mainline_mask": m_ev, "can_buy_open": cb_ev, "can_sell_open": cs_ev, "log_mktcap": lc_ev, "industry_codes": ind_codes, "tensor": tensor, "factor_idx": {f: i for i, f in enumerate(av_ids)}, "unavailable": unavail}
     if not in_rep:
         with contextlib.suppress(Exception):
             cache_dir.mkdir(parents=True, exist_ok=True)
-            np.savez_compressed(npz_path, schema_ver=np.array([CUBE_SCHEMA_VER], dtype="U16"), cutoff_d8=np.array([eff_d8], dtype="U8"), eval_days=np.array([int(eval_days)], dtype=np.int32), dates=np.array(cube["dates"], dtype="U8"), codes=np.array(codes, dtype="U12"), regimes=np.array(cube["regimes"], dtype="U24"), open_prices=np.asarray(cube["open_prices"], dtype=np.float32), universe_mask=cube["universe_mask"], mainline_mask=cube["mainline_mask"], can_buy_open=cube["can_buy_open"], can_sell_open=cube["can_sell_open"], log_mktcap=np.asarray(cube["log_mktcap"], dtype=np.float32), industry_codes=ind_codes, tensor=tensor, available_ids=np.array(av_ids, dtype="U32"), unavailable_reasons=np.array([f"{k}|{v}" for k, v in unavail.items()], dtype="U128"))
+            np.savez(npz_path, schema_ver=np.array([CUBE_SCHEMA_VER], dtype="U16"), cutoff_d8=np.array([eff_d8], dtype="U8"), eval_days=np.array([int(eval_days)], dtype=np.int32), dates=np.array(cube["dates"], dtype="U8"), codes=np.array(codes, dtype="U12"), regimes=np.array(cube["regimes"], dtype="U24"), open_prices=np.asarray(cube["open_prices"], dtype=np.float32), raw_open=np.asarray(ro_ev, dtype=np.float32), raw_close=np.asarray(rc_ev, dtype=np.float32), qfq_scale=np.asarray(qs_ev, dtype=np.float64), qfq_offset=np.asarray(qo_ev, dtype=np.float64), turn_20d=np.asarray(tm_ev, dtype=np.float32), universe_mask=cube["universe_mask"], mainline_mask=cube["mainline_mask"], can_buy_open=cube["can_buy_open"], can_sell_open=cube["can_sell_open"], log_mktcap=np.asarray(cube["log_mktcap"], dtype=np.float32), industry_codes=ind_codes, tensor=tensor, available_ids=np.array(av_ids, dtype="U32"), unavailable_reasons=np.array([f"{k}|{v}" for k, v in unavail.items()], dtype="U128"))
     _MEM_CUBE_CACHE.set(mem_key, cube)
     return cube
 
 
-def get_clean_factor_matrix(cube: Dict[str, Any], factor_id: str, neutralize_mode: str, mainline_only: bool = False) -> np.ndarray:
-    eff_univ = (cube["universe_mask"] & cube["mainline_mask"]) if mainline_only else cube["universe_mask"]
-    min_stks = 15 if (mainline_only or len(cube["codes"]) < 60) else 30
-    ckey = (cube.get("cache_scope"), cube["cutoff_d8"], bool(cube.get("is_replay")), len(cube["dates"]), len(cube["codes"]), factor_id, neutralize_mode, bool(mainline_only))
-    if (hit := _CLEAN_FAC_CACHE.get(ckey, ttl=300.0)) is not None: return hit
+def get_clean_factor_matrix(cube: Dict[str, Any], factor_id: str, neutralize_mode: str, mainline_only: bool = False, *, custom_univ: Optional[np.ndarray] = None, cache_tag: str = "") -> np.ndarray:
+    eff_univ = custom_univ if custom_univ is not None else ((cube["universe_mask"] & cube["mainline_mask"]) if mainline_only else cube["universe_mask"])
+    min_stks = 15 if (custom_univ is not None or mainline_only or len(cube["codes"]) < 60) else 30
+    ckey = (cube.get("cache_scope"), cube["cutoff_d8"], bool(cube.get("is_replay")), len(cube["dates"]), len(cube["codes"]), factor_id, neutralize_mode, bool(mainline_only), cache_tag) if (custom_univ is None or cache_tag) else None
+    if ckey is not None and (hit := _CLEAN_FAC_CACHE.get(ckey, ttl=3600.0)) is not None: return hit
     clean = _math.preprocess_cross_section(cube["tensor"][:, :, cube["factor_idx"][factor_id]].astype(np.float64), eff_univ, neutralize_mode, cube["log_mktcap"], cube["industry_codes"], min_stocks=min_stks)
-    _CLEAN_FAC_CACHE.set(ckey, clean)
+    if ckey is not None: _CLEAN_FAC_CACHE.set(ckey, clean)
     return clean
 
 

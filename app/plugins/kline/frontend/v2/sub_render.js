@@ -1,7 +1,7 @@
 /** K线 v2 副图高质感图元与通用渐变胶囊绘制库（纯 ESM，零裸色值，Node 可导入）。 */
-import { withCanvasAlpha } from './theme.js?v=0.9.79';
-import { aCircle, aFill, aStroke, barSpacing, clamp, collectRuns, drawOrb, fillVGrad, makeBmPrimitive, quadTo, roundRectPath, strokeLine, strokeSmoothDepthRun, traceSmooth, visibleBounds } from './candle_trend_render.js?v=0.9.79';
-import { isNeedleSignal } from './indicators_calc.js?v=0.9.79';
+import { withCanvasAlpha } from './theme.js?v=0.9.80';
+import { aCircle, aFill, aStroke, barSpacing, clamp, collectRuns, drawOrb, fillVGrad, makeBmPrimitive, quadTo, roundRectPath, strokeCrispRect, strokeLine, strokeSmoothDepthRun, traceSmooth, visibleBounds } from './candle_trend_render.js?v=0.9.80';
+import { isNeedleSignal } from './indicators_calc.js?v=0.9.80';
 
 export function capBarPath(ctx, x, y, w, h, r, dirUp) {
   const rad = Math.min(r, w * 0.5, h);
@@ -103,25 +103,38 @@ export function createKdjCraftPrimitive(opts) {
       ctx.restore();
     }],
     ['normal', (ctx, S, pal, hr, vr, bm, ts) => {
-      const n = S.bars.length, [i0, i1] = visibleBounds(ts, n);
+      const n = S.bars.length, [i0, i1] = visibleBounds(ts, n), isObs = S.style === 'obsidian' || S.style === 'vol';
       drawSmoothLineRuns(ctx, S.kdj.k, n, i0, i1, ts, S.series, hr, vr, pal.white, pal.isDark ? 0.78 : 0.74, 1.2, { bmW: bm.width });
       drawSmoothLineRuns(ctx, S.kdj.d, n, i0, i1, ts, S.series, hr, vr, pal.warn, pal.isDark ? 0.74 : 0.70, 1.2, { bmW: bm.width });
-      drawSmoothLineRuns(ctx, S.kdj.j, n, i0, i1, ts, S.series, hr, vr, pal.signalMain, 0.94, 1.25, { depth: true, minA: 0.55, maxW: 1.85, halo: true, orbR: 1.9, bmW: bm.width, isDark: pal.isDark });
+      drawSmoothLineRuns(ctx, S.kdj.j, n, i0, i1, ts, S.series, hr, vr, pal.signalMain, 0.94, 1.25, isObs ? { bmW: bm.width, isDark: pal.isDark } : { depth: true, minA: 0.55, maxW: 1.85, halo: true, orbR: 1.9, bmW: bm.width, isDark: pal.isDark });
     }],
   ], opts, ready);
 }
 export function createBrickCraftPrimitive(opts) {
   return makeBmPrimitive((ctx, S, pal, hr, vr, bm, ts) => {
-    if (!S.enabled || !S.candles?.length) return;
-    const [i0, i1] = visibleBounds(ts, S.candles.length), bw = Math.max(2, Math.round(barSpacing(ts) * hr * 0.66)), rad = Math.min(2 * hr, bw * 0.34);
-    ctx.save(); ctx.lineWidth = Math.max(1, Math.round(hr));
+    if (!S.enabled || !S.candles?.length || S.series?.options?.()?.visible === false) return;
+    const fancy = S.style !== 'classic', lw = Math.max(1, Math.round(hr));
+    const [i0, i1] = visibleBounds(ts, S.candles.length), bw = Math.max(fancy ? 2 : 1, Math.round(barSpacing(ts) * hr * 0.66)), rad = Math.min(2 * hr, bw * 0.34);
+    ctx.save(); ctx.lineWidth = lw;
     for (let i = i0; i <= i1; i += 1) {
       const c = S.candles[i], x = c ? ts.logicalToCoordinate(i) : null; if (x == null) continue;
       const bx = x * hr; if (bx < -bw || bx > bm.width + bw) continue;
       const yO = S.series.priceToCoordinate(c.open), yC = S.series.priceToCoordinate(c.close); if (yO == null || yC == null) continue;
-      const topY = Math.min(yO, yC) * vr, bh = Math.max(1.5 * vr, Math.abs(yC - yO) * vr), up = c.close >= c.open, col = up ? pal.up : pal.down;
-      fillCapGrad(ctx, bx - bw * 0.5, topY, bw, bh, rad, up, col, 0.86, 0.44);
-      aStroke(ctx, 0.84, col, null, () => capBarPath(ctx, bx - bw * 0.5, topY, bw, bh, rad, up));
+      const topY = Math.min(yO, yC) * vr, botY = Math.max(yO, yC) * vr, bh = Math.max(1.5 * vr, Math.abs(yC - yO) * vr), up = c.close >= c.open, col = up ? pal.up : pal.down;
+      const st = S.revStates?.[i] || null, weak = st === 'weak' && up, res = st === 'resonant' && up, left = bx - bw * 0.5;
+      if (fancy) {
+        if (weak) drawHollowCapBar(ctx, left, topY, bw, bh, rad, col, lw, 0.20, 0.04, 0.64);
+        else { fillCapGrad(ctx, left, topY, bw, bh, rad, up, col, res ? 0.94 : 0.86, res ? 0.54 : 0.44); aStroke(ctx, res ? 0.96 : 0.84, col, null, () => capBarPath(ctx, left, topY, bw, bh, rad, up)); }
+      } else if (weak) {
+        withCanvasAlpha(ctx, 0.68, () => { ctx.fillStyle = col; strokeCrispRect(ctx, left, topY, bw, Math.max(2 * vr, bh), lw); });
+      } else {
+        withCanvasAlpha(ctx, res ? 0.98 : 0.92, () => { ctx.fillStyle = col; ctx.fillRect(Math.round(left), Math.round(topY), Math.max(1, Math.round(bw)), Math.max(1, Math.round(bh))); });
+      }
+      if (res) {
+        const pedW = Math.max(2, Math.round(bw * 0.88)), pedH = Math.max(2, Math.round(2.4 * vr));
+        const pedY = Math.min(bm.height - pedH - lw, Math.round(Math.max(topY + bh, botY) + 2.2 * vr));
+        if (pedY > 0) withCanvasAlpha(ctx, 0.94, () => { ctx.fillStyle = pal.up; ctx.fillRect(Math.round(bx - pedW * 0.5), pedY, pedW, pedH); });
+      }
     }
     ctx.restore();
   }, opts);

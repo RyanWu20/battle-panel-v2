@@ -6,6 +6,7 @@ export const WORKBENCH_TABS = [
   { id: 'index', label: '指数全景' },
   { id: 'sector', label: '板块日内' },
   { id: 'penetration', label: '龙队穿透' },
+  { id: 'watch', label: '个股盯盘' },
 ];
 const normTab = (id) => (id === 'evo' ? 'sector' : id);
 

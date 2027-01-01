@@ -87,7 +87,6 @@ def test_target_plugins_wired_to_sliding_indicator() -> None:
         "selection_pc": (PLUGINS / "selection" / "frontend" / "perfect_chart.js", 1),
         "review": (PLUGINS / "review" / "frontend.js", 1),
         "daxiao_top": (PLUGINS / "daxiao" / "frontend.js", 1),
-        "daxiao_v12": (PLUGINS / "daxiao" / "frontend" / "views_12.js", 1),
         "daxiao_v345": (PLUGINS / "daxiao" / "frontend" / "views_345.js", 2),
         "valuation": (PLUGINS / "valuation" / "frontend.js", 1),
     }

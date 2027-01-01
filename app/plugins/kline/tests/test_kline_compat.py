@@ -636,7 +636,7 @@ def test_intraday_shape_and_points():
     body = _client(ctx).get("/api/intraday/600519.SH").json()
     assert set(body) == OLD_INTRADAY_TOP, set(body) ^ OLD_INTRADAY_TOP
     assert body["session"]["slot_count"] == 241
-    assert body["vol_unit"] == "股" and body["adj"] == "front"
+    assert body["vol_unit"] == "股" and body["adj"] == "raw"
     assert body["code"] == "600519.SH"
     for p in body["points"]:
         assert set(p) == OLD_INTRADAY_POINT
@@ -701,7 +701,7 @@ def test_intraday_multi_shape():
     # 链推：次日昨收 = 本日末根收盘
     assert body["days"][1]["prev_close"] == 10.1
     assert body["count"] == sum(d["count"] for d in body["days"])
-    assert body["vol_unit"] == "股" and body["adj"] == "front"
+    assert body["vol_unit"] == "股" and body["adj"] == "raw"
 
 
 def test_intraday_multi_degrades():

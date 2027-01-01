@@ -4,17 +4,19 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
 
 from app.core import paths as core_paths
-from app.core.contract import register_hook
+from app.core.contract import is_replay, register_hook
 from app.shared.codes import suffix_of
 from app.shared.plugin_kit import load_sibling_module
 
-source, render = (load_sibling_module(__file__, __package__ or "", "concept", m) for m in ("source", "render"))
+source, render, pit_tiers = (load_sibling_module(__file__, __package__ or "", "concept", m) for m in ("source", "render", "pit_tiers"))
 PLUGIN_ID, TEXT_DIR_NAME, BOARD_DB, NAMES_JSON = "concept", "concept_tracking", "ths_board.db", "stock_names"
 _NAME_CODE_ALIASES = {
     "宇树科技": "688836.SH", "新能源车": "399417.SZ", "创业板指": "399006.SZ",
@@ -206,13 +208,57 @@ def build_concept_index(ctx: Any) -> dict[str, Any]:
     }, resolve)
 
 
-def build_concept_detail(ctx: Any, slug: str) -> dict[str, Any]:
+def build_concept_detail(ctx: Any, slug: str, asof: str | None = None) -> dict[str, Any]:
     r = source.load_detail(slug, ctx.text_dir(TEXT_DIR_NAME))
     if not r.get("ok"):
         raise HTTPException(status_code=404, detail=r.get("error") or "概念概况缺失")
     ext = _resolve_ext_config(ctx)
     table = _name_table(ctx, ext["name_code_aliases"])
-    return {"ok": True, "slug": r["slug"], "html": render.md_to_html(r["md"], _make_name_to_code(table["names"]))}
+    out: dict[str, Any] = {"ok": True, "slug": r["slug"], "html": render.md_to_html(r["md"], _make_name_to_code(table["names"]))}
+    pit_doc = pit_tiers.build_chain_pit_tiers(ctx, r["slug"], asof=asof)
+    if pit_doc.get("available") or pit_doc.get("fail_closed"):
+        out["pit_tiers"] = pit_doc
+    return out
+
+
+def build_concept_weekly_state(ctx: Any) -> dict[str, Any]:
+    """纯只读直读磁盘 `<concept_dir>/_data/concept_weekly_{schedule,status}.json`。"""
+    root_raw = None
+    if callable(td := getattr(ctx, "text_dir", None)):
+        try:
+            root_raw = td(TEXT_DIR_NAME)
+        except Exception:  # noqa: BLE001
+            root_raw = None
+    cdir = Path(root_raw) if root_raw else (core_paths.text_dir(TEXT_DIR_NAME) or (core_paths.SUMMER_DIR / "概念追踪"))
+    data_sub = cdir / "_data"
+    sched: dict[str, Any] = {
+        "job_id": "concept_weekly", "enabled": True, "weekday": 4, "weekdays": [4],
+        "start_hhmm": [20, 30], "time_hm": "20:30", "requested_host": "", "label": "每周五 20:30", "updated_at": "",
+    }
+    sp = data_sub / "concept_weekly_schedule.json"
+    if sp.is_file():
+        try:
+            raw_s = json.loads(sp.read_text(encoding="utf-8-sig"))
+            if isinstance(raw_s, dict):
+                sched.update({k: v for k, v in raw_s.items() if k != "schema_version"})
+        except (OSError, ValueError):
+            pass
+    status_doc: dict[str, Any] = {"status": "idle", "trigger": "", "host_id": "", "host_label": "", "session_id": "", "run_id": "", "fresh_session": True, "detail": ""}
+    stp = data_sub / "concept_weekly_status.json"
+    if stp.is_file():
+        try:
+            raw_st = json.loads(stp.read_text(encoding="utf-8-sig"))
+            if isinstance(raw_st, dict):
+                status_doc.update({k: v for k, v in raw_st.items() if k != "schema_version"})
+        except (OSError, ValueError):
+            pass
+    if status_doc.get("status") == "running":
+        started_ts = float(status_doc.get("started_ts") or 0.0)
+        if started_ts > 0 and (time.time() - started_ts) > 660.0:
+            status_doc["status"] = "failed"
+            status_doc["detail"] = "上次运行超过 11 分钟未心跳，已超时释放"
+    in_rep = bool(getattr(getattr(ctx, "sim", None), "is_replay", is_replay)())
+    return {"ok": True, "replay": in_rep, "schedule": sched, "status": status_doc}
 
 
 def register(ctx: Any) -> APIRouter:
@@ -220,9 +266,18 @@ def register(ctx: Any) -> APIRouter:
     router = APIRouter()
 
     @router.get("/concept.json")
-    def concept(slug: str | None = Query(default=None)) -> dict[str, Any]:
+    def concept(
+        slug: str | None = Query(default=None),
+        pit_chain: str | None = Query(default=None),
+        asof: str | None = Query(default=None),
+        weekly: bool = Query(default=False),
+    ) -> dict[str, Any]:
         try:
-            return build_concept_detail(ctx, slug) if slug else build_concept_index(ctx)
+            if weekly:
+                return build_concept_weekly_state(ctx)
+            if pit_chain:
+                return {"ok": True, "pit_tiers": pit_tiers.build_chain_pit_tiers(ctx, pit_chain, asof=asof)}
+            return build_concept_detail(ctx, slug, asof=asof) if slug else build_concept_index(ctx)
         except HTTPException:
             raise
         except FileNotFoundError as e:

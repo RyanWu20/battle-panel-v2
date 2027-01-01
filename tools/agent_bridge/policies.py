@@ -52,7 +52,7 @@ TASK_POLICIES: Mapping[str, TaskPolicy] = MappingProxyType({
         allow_workspace_dirs=("knowledge/概念追踪",),
         output_filename="draft.md",
         slot_prefix="concept:master",
-        skill_refs=("references/concept-tracker.md", "references/concept-sop.md", "references/data-sources.md"),
+        skill_refs=("references/concept-tracker.md", "references/concept-sop.md", "references/event-axis-gate.md", "references/data-sources.md"),
         commit_mode="workspace_file",
     ),
     "concept_card": TaskPolicy(
@@ -64,7 +64,7 @@ TASK_POLICIES: Mapping[str, TaskPolicy] = MappingProxyType({
         allow_workspace_dirs=("knowledge/概念追踪",),
         output_filename="draft.md",
         slot_prefix="concept:card",
-        skill_refs=("references/concept-tracker.md", "references/concept-sop.md", "references/data-sources.md"),
+        skill_refs=("references/concept-tracker.md", "references/concept-sop.md", "references/event-axis-gate.md", "references/data-sources.md"),
         commit_mode="workspace_file",
     ),
     "stock_deep": TaskPolicy(

@@ -1,5 +1,5 @@
 /** K线 v2 主样式表（遵守 themes/SPEC.md，零裸色值）。 */
-import { injectCraftCss } from './styles_craft.js?v=0.9.79';
+import { injectCraftCss } from './styles_craft.js?v=0.9.80';
 
 export const V2_CSS_ID = 'kline-v2-css';
 
@@ -83,8 +83,12 @@ body .klv2 button,.klv2-pop button,.klv2-dialog button{background:transparent;co
 .klv2 .klv2-candle-pane{isolation:isolate;background:radial-gradient(ellipse 82% 52% at 50% 0%,color-mix(in srgb,var(--accent) 4.5%,transparent),transparent 72%),var(--bg)}
 .klv2 .klv2-candle-pane[data-canvas-bg="dots"]{background-color:var(--bg);background-image:radial-gradient(circle,color-mix(in srgb,var(--fg) 11%,transparent) 1px,transparent 1px),radial-gradient(ellipse 82% 52% at 50% 0%,color-mix(in srgb,var(--accent) 4.5%,transparent),transparent 72%);background-size:28px 28px,100% 100%;background-position:14px 14px,0 0}
 .klv2 .klv2-candle-pane[data-canvas-bg="none"]{background:radial-gradient(ellipse 75% 48% at 50% 0%,color-mix(in srgb,var(--accent) 3.5%,transparent),transparent 70%),var(--bg)}
+.klv2 .klv2-candle-pane[data-chart-style="obsidian"]{background:radial-gradient(ellipse 80% 44% at 50% 0%,color-mix(in srgb,var(--accent) 2.2%,transparent),transparent 68%),var(--bg)}
+.klv2 .klv2-candle-pane[data-chart-style="obsidian"][data-canvas-bg="dots"]{background-color:var(--bg);background-image:radial-gradient(circle,color-mix(in srgb,var(--fg) 10%,transparent) 1px,transparent 1px),radial-gradient(ellipse 80% 44% at 50% 0%,color-mix(in srgb,var(--accent) 2.2%,transparent),transparent 68%);background-size:28px 28px,100% 100%;background-position:14px 14px,0 0}
+.klv2 .klv2-candle-pane[data-chart-style="obsidian"][data-canvas-bg="none"],.klv2 .klv2-candle-pane[data-chart-style="classic"],.klv2 .klv2-candle-pane[data-chart-style="classic"][data-canvas-bg="none"]{background:var(--bg)}
+.klv2 .klv2-candle-pane[data-chart-style="classic"][data-canvas-bg="dots"]{background-color:var(--bg);background-image:radial-gradient(circle,color-mix(in srgb,var(--fg) 10%,transparent) 1px,transparent 1px);background-size:28px 28px;background-position:14px 14px}
 .klv2 .klv2-candle-pane>.tv-lightweight-charts{position:relative;z-index:1}.klv2 .klv2-pane.is-entering,.klv2 .klv2-cmp-grid.is-entering{animation:klv2PaneIn var(--fx-fast) var(--ease-out)}.klv2 .klv2-pane.is-focused{box-shadow:inset 0 1px 0 color-mix(in srgb,var(--accent) 55%,transparent)}
-.klv2 .klv2-pane-canvas{position:relative;flex:1 1 auto;min-width:0;min-height:0;width:100%;height:100%;overflow:hidden;transition:opacity var(--fx-fast) var(--ease-standard)}.klv2 .klv2-pane.is-loading .klv2-pane-canvas{opacity:.74}
+.klv2 .klv2-pane-canvas{position:relative;flex:1 1 auto;min-width:0;min-height:0;width:100%;height:100%;overflow:hidden;cursor:crosshair;transition:opacity var(--fx-fast) var(--ease-standard)}.klv2 .klv2-pane.is-loading .klv2-pane-canvas{opacity:.74}
 .klv2 .klv2-anchor-line{position:absolute;top:0;bottom:22px;width:1px;background:var(--warn-solid);opacity:.78;pointer-events:none;z-index:4;display:none}
 .klv2 .klv2-scale-pills{position:absolute;top:0;right:2px;left:0;height:0;overflow:hidden;pointer-events:none;z-index:4;user-select:none}
 .klv2 .klv2-scale-pill{--sk-pill-c:var(--accent);position:absolute;right:0;transform:translateY(-50%);display:inline-flex;align-items:center;gap:3px;height:18px;padding:0 6px;border-radius:var(--radius-sm);background:color-mix(in srgb,var(--sk-pill-c) 15%,var(--card));border:1px solid color-mix(in srgb,var(--sk-pill-c) 72%,var(--line));color:var(--sk-pill-c);box-shadow:0 0 0 3px var(--bg),var(--shadow-card);font-family:var(--font-mono);font-size:10px;font-weight:600;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -95,7 +99,7 @@ body .klv2 button,.klv2-pop button,.klv2-dialog button{background:transparent;co
 .klv2 .klv2-hud{position:absolute;left:10px;top:8px;right:64px;z-index:6;pointer-events:none;display:flex;flex-direction:column;align-items:flex-start;gap:2px;font-variant-numeric:tabular-nums;user-select:none}
 .klv2 .klv2-hud-row{display:flex;align-items:center;flex-wrap:wrap;gap:3px 5px;max-width:100%}.klv2 .klv2-hud-row:not(:has(> :not([hidden]))){display:none}.klv2[data-mode="single"] .klv2-candle-pane .klv2-hud-row.is-top{max-width:calc(100% - 252px)}
 .klv2 .klv2-hud-ohlc{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;min-height:20px;padding:1px 7px;border-radius:var(--radius-sm);background:color-mix(in srgb,var(--bg) 92%,transparent);border:1px solid color-mix(in srgb,var(--line-soft) 68%,transparent);font-family:var(--font-num);font-size:0.72rem;line-height:1.35;color:var(--fg);max-width:100%}
-.klv2 .klv2-hud-k{color:var(--dim);font-size:0.68rem;margin-right:2px}.klv2 .klv2-hud-v{font-weight:600}
+.klv2 .klv2-hud-k{color:var(--dim);font-size:0.68rem;margin-right:2px;white-space:nowrap}.klv2 .klv2-hud-v{font-weight:600}
 .klv2 .klv2-voldiff-pill{pointer-events:auto;display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:var(--radius-pill);border:1px solid var(--line);background:var(--card2);color:var(--dim);font-size:0.68rem;font-weight:600;cursor:pointer}
 .klv2 .klv2-voldiff-pill.is-up{background:var(--up-bg);color:var(--up-ink);border-color:color-mix(in srgb,var(--up-solid) 44%,transparent)}.klv2 .klv2-voldiff-pill.is-down{background:var(--down-bg);color:var(--down-ink);border-color:color-mix(in srgb,var(--down-solid) 44%,transparent)}.klv2 .klv2-voldiff-pill.is-off{background:transparent;border-style:dashed;opacity:.78}
 .klv2 .klv2-hud-ind,.klv2 .klv2-sub-hud{display:inline-flex;align-items:center;flex-wrap:wrap;gap:8px;padding:1px 7px;border-radius:var(--radius-sm);background:color-mix(in srgb,var(--bg) 90%,transparent);border:1px solid color-mix(in srgb,var(--line-soft) 58%,transparent);font-size:0.68rem;line-height:1.35;color:var(--dim)}.klv2 .klv2-hud-ind{min-height:20px}

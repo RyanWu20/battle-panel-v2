@@ -177,10 +177,15 @@ def test_no_new_backend_routes():
         "/tianyan/{ts_code}",
         "/overview/{ts_code}",
         "/skeleton/{ts_code}",
+        "/spatial/{ts_code}",
+        "/custom_indicators",
+        "/custom_indicators/delete",
     }, paths
     be = _src(PLUGIN / "backend.py")
-    for bad in ("@router.post", "@router.put", "@router.delete"):
+    for bad in ("@router.put", "@router.delete"):
         assert bad not in be, f"后端不许出现写路由 {bad}"
+    post_paths = {r.path for r in router.routes if "POST" in (getattr(r, "methods", None) or set())}
+    assert post_paths == {"/custom_indicators", "/custom_indicators/delete"}, post_paths
 
 
 KI = PLUGIN

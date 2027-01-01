@@ -221,7 +221,7 @@ def fetch_eltdx_quotes_and_market(codes: list[str], finance_map: dict[str, dict[
     try:
         for i in range(0, len(codes), 80):
             with contextlib.suppress(Exception):
-                for s in cli.quotes.get_snapshots([_to_glb(c) for c in codes[i : i + 80]]) or ():
+                for s in cli.quotes.get_snapshots([_to_glb(c) for c in codes[i : i + 80]], on_missing="skip") or ():
                     c6, price = _to_code6(getattr(s, "code", "") or getattr(s, "full_code", "")), _fval(getattr(s, "last_price", None))
                     if c6 and price and price > 0:
                         fin = finance_map.get(c6) or {}
@@ -229,7 +229,7 @@ def fetch_eltdx_quotes_and_market(codes: list[str], finance_map: dict[str, dict[
                         quotes[c6] = {"price": round(price, 3), "change_pct": _snap_chg(s, price), "turnover_pct": round((hand * 100.0 / circ_sh * 100.0) if circ_sh > 0 else 0.0, 3), "mcap_yi": round(total_sh * price / 1e8, 2) if total_sh > 0 else None, "pe_ttm": None, "pb": None}
         idx_snaps = ()
         with contextlib.suppress(Exception):
-            idx_snaps = cli.quotes.get_snapshots([sym for sym, _ in INDEX_CODES] + ["sh880005", "sh880006"]) or ()
+            idx_snaps = cli.quotes.get_snapshots([sym for sym, _ in INDEX_CODES] + ["sh880005", "sh880006"], on_missing="skip") or ()
         by_sym = {fc: s for s in idx_snaps if (fc := str(getattr(s, "full_code", "") or "").lower())}
         for sym, name in INDEX_CODES:
             if (s := by_sym.get(sym)):

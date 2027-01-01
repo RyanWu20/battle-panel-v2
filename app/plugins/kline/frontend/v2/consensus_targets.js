@@ -1,5 +1,5 @@
 /** K线 v2 按态触发交易者共识目标价纯因果计算引擎（🎯一目 2H-L / ½二分压，平时隐身，纯 ESM，零 DOM，零裸色值）。 */
-import { calcBarsNeckline, calcValidBarsMa, luThrOf, roundN } from './anchor_math.js?v=0.9.79';
+import { calcBarsNeckline, calcValidBarsMa, luThrOf, roundN } from './anchor_math.js?v=0.9.80';
 
 function meanFlow(bars, i0, i1, useVol) {
   let sum = 0, cnt = 0;

@@ -152,7 +152,7 @@ export default {
       );
       const status = div('rv-err'), note = div('rv-note-line'), ledgerBar = div('rv-ledger-bar'), body = div('rv-card-body');
       status.hidden = note.hidden = ledgerBar.hidden = true;
-      wrap.append(head, status, note, ledgerBar, body, div('rv-src-foot', '数据源：本地复盘正文（精排 / 原稿）· 板块六格 · 判断台账。本卡只读，零写盘；支持历史日期翻页，点击个股名可直达当日历史分时与 K 线。'));
+      wrap.append(head, status, note, ledgerBar, body);
       root.append(wrap);
       S.el = { head, vtabs, dateNav, rawBtn, status, note, ledgerBar, body };
 
@@ -237,7 +237,7 @@ export default {
         if (!d) {
           S.sixMetaDate = want; setStatus(''); setNote('');
           setHtml(S.el.body, guideHtml(st === 423 ? '六格已封存' : '六格产物没生成', detail,
-            st === 423 ? '当前处于时光机回放封存保护态，防前视剧透。' : '六格只读 data/panel 下的产物，面板不自己算、也不拿旧日期顶替；生成后点右上「刷新」。'), 'six-miss');
+            st === 423 ? '当前处于时光机回放封存保护态，防前视剧透。' : '板块六格快照尚未生成，生成后点右上「刷新」即可。'), 'six-miss');
           renderHead();
           return { ok: true };
         }
@@ -246,10 +246,9 @@ export default {
         renderHead();
         if (hitCache('six-key', [meta.target_date, (d.cells || []).length, meta.generated_at || ''].join('|'), '.rv-six')) return { ok: true };
         const calTxt = meta.caliber_note ? `${meta.caliber_note}（非活跃市值口径）` : '1日/5日份额变动（百分点）· 板块指数涨跌（%）';
-        const top = `<div class="src rv-topline">六格产物: ${esc(meta.target_date || '—')} ｜ 生成: ${esc(meta.generated_at || '—')} ｜ 口径: ${esc(calTxt)} ｜ 源: ${esc(Object.keys(meta.sources || {}).join(' / ') || '—')}</div>`;
+        const top = `<div class="src rv-topline">板块六格: ${esc(meta.target_date || '—')} ｜ 生成: ${esc(meta.generated_at || '—')} ｜ ${esc(calTxt)}</div>`;
         setHtml(S.el.body, `${top}<div class="rv-six"><div class="rv-six-head"><b>${esc(d.headline || fallbackHeadline(d))}</b></div>${sixTempBar(d)}`
-          + `<div class="rv-six-grid">${(d.cells || []).map(sixCard).join('')}</div>`
-          + `<div class="rv-note">数据源：data/panel/review_six_cells_${esc(String(meta.target_date || '').replace(/-/g, ''))}.json（生成器 tools/review_six_build.py）。每格「依据」由数据层生成，动作字段由夏天写入，未写时显示「待填」。</div></div>`, 'six');
+          + `<div class="rv-six-grid">${(d.cells || []).map(sixCard).join('')}</div></div>`, 'six');
         setNote(want && meta.target_date && meta.target_date !== want ? `六格产物日期 ${meta.target_date} 与选定日 ${want} 不一致` : '');
         if (S.sixFocus) {
           const fk = String(S.sixFocus).replace(/[^A-Za-z0-9_]/g, ''), target = fk && body.querySelector(`.rv-six-card[data-key="${fk}"]`);

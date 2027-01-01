@@ -76,7 +76,7 @@ PET_PERSONA_REGISTRY: Dict[str, PetPersonaSpec] = {
     "鲸鱼娘": PetPersonaSpec(
         pet_name="鲸鱼娘",
         style_title="低波高质量回踩流",
-        allowed_families={"dual_line", "chip_waterline", "low_vol", "pit_fundamental"},
+        allowed_families={"dual_line", "chip_waterline", "low_vol", "pit_fundamental", "spatial_resonance", "spatial_guard"},
         forbidden_factors={"high_amp_chase", "deep_knife_rsi6"},
         target_prior="sharpe_20d",
         preferred_slot="size_multiplier",
@@ -84,7 +84,7 @@ PET_PERSONA_REGISTRY: Dict[str, PetPersonaSpec] = {
     "千问娘": PetPersonaSpec(
         pet_name="千问娘",
         style_title="多维均衡中枢流",
-        allowed_families={"dual_line", "sector_0amv", "pv_clean", "low_vol", "pit_fundamental"},
+        allowed_families={"dual_line", "sector_0amv", "pv_clean", "low_vol", "pit_fundamental", "spatial_resonance", "spatial_guard"},
         forbidden_factors={"single_indicator_bet"},
         target_prior="xgbr_combine_rank",
         preferred_slot="pool_filter",
@@ -100,7 +100,7 @@ PET_PERSONA_REGISTRY: Dict[str, PetPersonaSpec] = {
     "Claude娘": PetPersonaSpec(
         pet_name="Claude娘",
         style_title="风控纪律与高危否决流",
-        allowed_families={"low_vol", "dual_line", "sector_crowding", "twin_mae"},
+        allowed_families={"low_vol", "dual_line", "sector_crowding", "twin_mae", "spatial_guard"},
         forbidden_factors={"unconditional_long", "high_amp_chase"},
         target_prior="ir_downside_guarded",
         preferred_slot="risk_veto",
@@ -108,7 +108,7 @@ PET_PERSONA_REGISTRY: Dict[str, PetPersonaSpec] = {
     "Gemini娘": PetPersonaSpec(
         pet_name="Gemini娘",
         style_title="主线共振趋势流",
-        allowed_families={"sector_0amv", "dual_line", "intraday_5m", "momentum_clean"},
+        allowed_families={"sector_0amv", "dual_line", "intraday_5m", "momentum_clean", "spatial_resonance"},
         forbidden_factors={"deep_knife_rsi6", "bear_rebound_catch"},
         target_prior="excess_5d",
         preferred_slot="wake_trigger",
@@ -116,7 +116,7 @@ PET_PERSONA_REGISTRY: Dict[str, PetPersonaSpec] = {
     "GPT娘": PetPersonaSpec(
         pet_name="GPT娘",
         style_title="基本面估值右侧流",
-        allowed_families={"pit_fundamental", "dual_line", "low_vol"},
+        allowed_families={"pit_fundamental", "dual_line", "low_vol", "spatial_guard"},
         forbidden_factors={"intraday_noise_scalp", "high_amp_chase"},
         target_prior="excess_20d_ir",
         preferred_slot="pool_filter",
@@ -124,7 +124,7 @@ PET_PERSONA_REGISTRY: Dict[str, PetPersonaSpec] = {
     "Kimi娘": PetPersonaSpec(
         pet_name="Kimi娘",
         style_title="长周期筹码突破流",
-        allowed_families={"chip_waterline", "b1_structure", "pv_clean", "dual_line"},
+        allowed_families={"chip_waterline", "b1_structure", "pv_clean", "dual_line", "spatial_resonance"},
         forbidden_factors={"below_chip_overhang"},
         target_prior="excess_10d",
         preferred_slot="wake_trigger",

@@ -523,7 +523,7 @@ def build_branch4(pool: List[str], universe: Dict[str, Dict[str, Any]], shares: 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     global DISABLE_HTTP_CACHE, DB_PATH, OUT_DIR, HTTP_CACHE_DIR
     ap = argparse.ArgumentParser(description="大霄观测产物生成")
-    for f in ("--fast", "--skip-eltdx", "--full", "--retry-failed", "--no-cache", "--index-only"):
+    for f in ("--fast", "--skip-eltdx", "--full", "--retry-failed", "--no-cache", "--index-only", "--macro-only"):
         ap.add_argument(f, action="store_true")
     for f, kw in (("--data-dir", {}), ("--panel-dir", {}), ("--out", {}), ("--date", {}), ("--limit", {"type": int, "default": 0}),
                   ("--workers", {"type": int, "default": ed.DEFAULT_WORKERS}), ("--interval", {"type": float, "default": DEFAULT_INTERVAL}),
@@ -537,6 +537,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     OUT_DIR = resolve_path(args.out, OUT_DIR) if args.out else OUT_DIR
     HTTP_CACHE_DIR = OUT_DIR / "cache/http"
     for d in (OUT_DIR / "hist", OUT_DIR / "cache"): d.mkdir(parents=True, exist_ok=True)
+    if args.macro_only: jzz_macro.sync_macro_outputs(OUT_DIR, force=True); return 0
     run_date8, t0, proc_t0_mono = args.date or today_d8(), time.perf_counter(), time.monotonic()
     log("1/7 沪深300日线（eltdx 主源 / 东财兜底）")
     bars, target_iso = fetch_hs300(run_date8), fmt_d10(run_date8)
@@ -544,9 +545,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     csi = fetch_all_indices(target_iso=target_iso, target_trade=(tt := target_iso in bars["dates"]), attempts=(2 if args.index_only else 1) if tt else 1, no_cache=bool(args.no_cache), prefer_cache=bool(args.retry_failed))
     if "000300" not in csi: return (log("中证 000300 不可用：终止"), 2)[1]
     b1, b2 = build_branch1(bars, csi["000300"]), build_branch2(csi, csi["000300"]["pe"][-1][0] if csi["000300"].get("pe") else csi["000300"]["dates"][-1], target_iso)
-    macro_doc = jzz_macro.fetch_macro(OUT_DIR / "cache", force=bool(args.no_cache))
+    macro_doc = jzz_macro.fetch_macro(OUT_DIR / "cache", force=bool(args.no_cache), csi=csi, out_dir=OUT_DIR)
     log(f"     宏观经济 {macro_doc.get('count', 0)} 项指标，最新期 {macro_doc.get('as_of')}")
-    base_src = {"branch1_price": "东财 push2his 沪深300 日线（http）", "branch1_pe": "中证 index-perf（peg 字段，2012 起）", "macro": "国家统计局 (data.stats.gov.cn) 20 项核心指标"}
+    base_src = {"branch1_price": "东财 push2his 沪深300 日线（http）", "branch1_pe": "中证 index-perf（peg 字段，2012 起）", "macro": jzz_macro.MACRO_SOURCE}
     mk_art = lambda fetch, sources, b3, b4: {"schema": 1, "plugin": "daxiao", "generated_at": now_str(), "run_date": run_date8, "duration_s": round(time.perf_counter() - t0, 1),
                                              "fetch": fetch, "sources": sources, "branch1": b1, "branch2": b2, "branch3": b3, "branch4": b4, "macro": macro_doc}
     latest_path = OUT_DIR / "daxiao_latest.json"

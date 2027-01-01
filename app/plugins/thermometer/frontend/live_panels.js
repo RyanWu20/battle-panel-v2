@@ -73,8 +73,13 @@ export function renderPremiumStrip({ emotion, today, live }) {
 export function renderDimsHeadBadges(dl, dr, { today, hist, dims, live }) {
   const lv = live || { isLive: false };
   dl.append(el('b', null, '维度拆解 · 250日分位标尺'), el('span', 'thm-pill', '各维独立 0–100 · 越高越热 · 缺项不补 0'));
-  const dimsDate8 = normDate8(dims && (dims.trade_date || dims.asof)), todayDate8 = normDate8(today && today.date);
-  if (lv.isLive && dimsDate8 && todayDate8 && dimsDate8 < todayDate8) dl.append(pill('thm-pill is-warn thm-dims-crossday', '历史分位基线 T-1 收盘', `今日情绪为盘中实时（${fmtDateDash(todayDate8)}），四维历史分位仍基于最近收盘日 ${fmtDateDash(dimsDate8)}（T-1 收盘）`));
+  const baseDate8 = normDate8(dims && (dims.baseline_asof || dims.trade_date || dims.asof)), dimsAsof8 = normDate8(dims && (dims.trade_date || dims.asof)), todayDate8 = normDate8(today && today.date);
+  if (lv.isLive && baseDate8 && todayDate8 && baseDate8 < todayDate8) {
+    const liveSynced = Boolean(dims && (dims.is_live_overlay || dimsAsof8 === todayDate8));
+    dl.append(pill('thm-pill is-warn thm-dims-crossday', '历史分位基线 T-1 收盘', liveSynced
+      ? `广度/接力/量能已接入今日实时读数（${fmtDateDash(todayDate8)}），250 日分位基线与 T-1 项截至 ${fmtDateDash(baseDate8)}`
+      : `今日情绪为盘中实时（${fmtDateDash(todayDate8)}），四维历史分位仍基于最近收盘日 ${fmtDateDash(baseDate8)}（T-1 收盘）`));
+  }
   const resealPct = pctRank((hist || []).map((r) => r.reseal_rate), today && today.reseal_rate);
   dr.append(el('span', 'thm-pill', `封板率 ${fmt(today && today.reseal_rate, 1)}%${resealPct === null ? '' : ` (${(resealPct * 100).toFixed(0)}%)`}`));
 
@@ -139,8 +144,8 @@ function computeAlignedSignalStats(fullHist, pdates) {
   return { alignedN: n, counts };
 }
 
-export function renderSignalActionCard({ histN, fullHist, pdates, live, score, panicVal, prevPanic, amtRatio, amvState, dtv, ztv, burst }) {
-  const lv = live || {}, amv = String(amvState || ''), amr = num(amtRatio), prevP = num(prevPanic);
+export function renderSignalActionCard({ histN, fullHist, pdates, live, score, panicVal, prevPanic, amtRatio, amvState, posScore, dtv, ztv, burst }) {
+  const lv = live || {}, amv = String(amvState || ''), amr = num(amtRatio), prevP = num(prevPanic), pos = num(posScore);
   const stats = computeAlignedSignalStats(fullHist, pdates), alignedN = stats.alignedN || histN || 0;
   const hasStats = Boolean(stats.counts && alignedN >= 60);
   const subHint = hasStats ? `近 ${alignedN} 日对齐样本实算触发天数` : `历史统计：样本不足（${alignedN} 日）`;
@@ -148,17 +153,19 @@ export function renderSignalActionCard({ histN, fullHist, pdates, live, score, p
   const sig = el('table', 'thm-sig'), sHead = el('thead'), sHtr = el('tr'), sBody = el('tbody');
   ['触发条件', '今日', '该做什么'].forEach((t) => sHtr.append(el('th', null, t))); sHead.append(sHtr);
   const rtNow = isPanicRightTurn(panicVal, prevP), volOutNow = panicVal !== null && panicVal < 10 && amr !== null && amr >= 1.0;
+  const posLowNow = pos !== null && pos < 15 && score !== null && score < 25 && panicVal !== null && panicVal >= 10 && panicVal < 70;
   const burst35 = Boolean(burst && burst.participated && burst.rate !== null && burst.rate > 0.35);
   const conds = [
-    ['情绪 <25 且 恐慌 <25（未放量）', !lv.liveEarly && score !== null && panicVal !== null && score < 25 && panicVal < 25 && !volOutNow && !rtNow, lv.liveEarly ? '早盘观察（09:45后确认）' : '等止跌信号（禁接飞刀）', ''],
-    ['恐慌 <10 且 量比 ≥1.0（或极冰右拐 Δ≥12）', volOutNow || rtNow, '观察核心回流试错', ''],
+    ['情绪 <25 且 恐慌 <25（未放量）', !lv.liveEarly && score !== null && panicVal !== null && score < 25 && panicVal < 25 && !volOutNow && !rtNow && !posLowNow, lv.liveEarly ? '早盘观察（09:45后确认）' : '等止跌信号（禁接飞刀）', ''],
+    ['恐慌 <10 放量 / 极冰右拐 Δ≥12（或位置 <15 脱冰）', volOutNow || rtNow || posLowNow, '观察核心回流试错', '（极冰放量或右拐基数，不含历史位置分）'],
     ['炸板率 >35% 或 跌停 > 涨停', burst35 || (dtv !== null && ztv !== null && dtv > ztv), '禁追高打板，控仓防守', ''],
     ['AMV=多 且 恐慌 70–90 且 情绪 ≥45', amv === '多' && panicVal !== null && panicVal >= 70 && panicVal < 90 && score !== null && score >= 45, '顺风持股（禁次晨高开追涨）', '（广度70–90且情绪≥45基数，不含历史AMV）'],
     ['恐慌 ≥90 或（AMV=空 且 恐慌 ≥70）', (panicVal !== null && panicVal >= 90) || (amv === '空' && panicVal !== null && panicVal >= 70), '亢奋/逆风脉冲，锁盈不追高', '（恐慌≥90基数，不含历史AMV）'],
   ];
   conds.forEach(([c, hit, a, statNote], idx) => {
     const tr = el('tr', hit ? 'is-hit' : ''), cntTxt = hasStats ? `${c}（${stats.counts[idx]}日）` : c;
-    tr.append(el('td', null, cntTxt), el('td', hit ? 'thm-trig' : 'thm-notrig', hit ? '触发' : '未触发'), el('td', null, a));
+    const hitLbl = !hit ? '未触发' : (idx === 1 ? (volOutNow ? '触发·放量' : (rtNow ? '触发·右拐' : '触发·低位')) : '触发');
+    tr.append(el('td', null, cntTxt), el('td', hit ? 'thm-trig' : 'thm-notrig', hitLbl), el('td', null, a));
     tr.title = hasStats ? `${c} · 近 ${alignedN} 日对齐样本实算触发 ${stats.counts[idx]} 日${statNote}` : `${c} · 历史触发统计：样本不足（${alignedN} 日），不编数字`;
     sBody.append(tr);
   });

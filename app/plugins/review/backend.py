@@ -119,7 +119,8 @@ def build_review_md(ctx: Any, date: Optional[str] = None, theme: Optional[str] =
 
 def build_review_md_paper(ctx: Any, date: Optional[str] = None) -> Dict[str, Any]:
     pick = _pick_review_md(ctx, date)
-    res = source.render_cached(pick, "paper", paper.render_paper, asset_paths=(paper._resolve_report_css_path(),))
+    assets = (paper._resolve_report_css_path(), paper.rendered_sidecar_path(pick))
+    res = source.render_cached(pick, "paper", paper.render_paper, asset_paths=assets)
     if res.get("css") is None and not res.get("degraded"):
         res = {**res, "html": None, "degraded": True, "error": res.get("error") or "纸面渲染结果缺 css 字段"}
     if res.get("html") is None and res.get("degraded"):

@@ -1,11 +1,11 @@
 // app/plugins/agent_arena/frontend/companion_pet_instance.js · 单只桌宠独立实例（独立坐标/拖拽/窗台/气泡/零按钮左键交互/右键看盘卡片）
 import { esc } from '../../../web/shared/format.js';
-import { writeGhostPref } from './ghost_pill.js?v=0.9.2';
-import { themeColorClass } from './pixel_avatar.js?v=0.9.2';
-import { openArenaKline } from './spectate_handshake.js?v=0.9.2';
-import { CHIBI_SKINS, COMPANION_LAYER_ID, deriveCompanionPose, derivePinnedAskCard, patchCompanionMenuDom, pickChibiVoiceLine, renderBubbleInnerHtml, renderDollButtonHtml, resolveChibiSkinId } from './companion_frames.js?v=0.9.2';
-import { DOLL_W, DOLL_H, EAR_W, clampCompanionPosition, computeCursorGaze, createCompanionPhysicsEngine, createCompanionPointerDrag, detectActiveKlineStock, normalizeCompanionCode, readCompanionPrefs, writeCompanionPrefs } from './companion_physics.js?v=0.9.2';
-import { FEED_HIT_PAD_PX, buildFeedPromptMessage } from './companion_feed_drag.js?v=0.9.2';
+import { writeGhostPref } from './ghost_pill.js?v=0.9.3';
+import { themeColorClass } from './pixel_avatar.js?v=0.9.3';
+import { openArenaKline } from './spectate_handshake.js?v=0.9.3';
+import { CHIBI_SKINS, COMPANION_LAYER_ID, deriveCompanionPose, derivePinnedAskCard, patchCompanionMenuDom, pickChibiVoiceLine, renderBubbleInnerHtml, renderDollButtonHtml, resolveChibiSkinId } from './companion_frames.js?v=0.9.3';
+import { DOLL_W, DOLL_H, EAR_W, clampCompanionPosition, computeCursorGaze, createCompanionPhysicsEngine, createCompanionPointerDrag, detectActiveKlineStock, normalizeCompanionCode, readCompanionPrefs, writeCompanionPrefs } from './companion_physics.js?v=0.9.3';
+import { FEED_HIT_PAD_PX, buildFeedPromptMessage } from './companion_feed_drag.js?v=0.9.3';
 
 export const AWAKE_ROAM_MS = 45000;
 export const FEET_HOTSPOT_RATIO = 0.75;
@@ -53,11 +53,7 @@ export function isFeetHotspotTap(tapInfo, model) {
 }
 
 export function createPetInstance(cfg) {
-  const {
-    agentId, slotIdx = 0, isPrimary = false, win, doc, storage, nowFn, setTimer, clearTimer,
-    reqFrame, cancelFrame, getViewport, getArenaDisabled, getCurrentRoute, onAskCompanion, onCopyResume,
-    onOpenWatch, onScoreSignalDismiss, onScoreSignalAsk, onSkinSync, onSocialEvent,
-  } = cfg;
+  const { agentId, slotIdx = 0, isPrimary = false, win, doc, storage, nowFn, setTimer, clearTimer, reqFrame, cancelFrame, getViewport, getArenaDisabled, getCurrentRoute, onAskCompanion, onCopyResume, onOpenWatch, onScoreSignalDismiss, onScoreSignalAsk, onSkinSync, onSocialEvent } = cfg;
   let layerEl = null, anchorEl = null, bubSlot = null, menuSlot = null, dollSlot = null, menuCache = null;
   let bubbleTimer = null, patTimer = null, landTimer = null, alertTimer = null, enterTimer = null, lifeTimer = null, wakeTimer = null;
   let destroyed = false, patIdx = 0, lastBubHtml = '', lastDollHtml = '', lastPatHtml = '';
@@ -226,14 +222,20 @@ export function createPetInstance(cfg) {
   }
 
   function triggerPatFeedback(advanceLine = true) {
-    patIdx = (patIdx + 1) % PAT_EMOJIS.length;
-    model.patEmoji = PAT_EMOJIS[patIdx];
-    if (advanceLine) {
-      model.voiceSeq += 1;
-      model.voiceLine = pickChibiVoiceLine(model.skinId || resolveChibiSkinId('', model.snapshot?.seat), model.voiceSeq);
-    }
+    patIdx = (patIdx + 1) % PAT_EMOJIS.length; model.patEmoji = PAT_EMOJIS[patIdx];
+    if (advanceLine) { model.voiceSeq += 1; model.voiceLine = pickChibiVoiceLine(model.skinId || resolveChibiSkinId('', model.snapshot?.seat), model.voiceSeq); }
     if (patTimer) clearTimer(patTimer);
     patTimer = setTimer(() => { patTimer = null; model.patEmoji = ''; render(); }, 1100);
+  }
+
+  function triggerToyReaction(kind = 'gem') {
+    if (destroyed || getArenaDisabled() || !layerEl || layerEl.hidden) return false;
+    const isFish = kind === 'gem' || kind === 'fish';
+    model.patEmoji = isFish ? '🐟' : '🔔';
+    if (patTimer) clearTimer(patTimer);
+    patTimer = setTimer(() => { patTimer = null; model.patEmoji = ''; render(); }, 1200);
+    if (!model.sleepingEar) { triggerLanding(); showBubble({ icon: isFish ? '🐟' : '🔔', kind_label: model.snapshot?.seat?.name || agentId, text: isFish ? '🐟 喵～谢赏！' : '🔔 定心看盘…' }, 2000); }
+    render(); return true;
   }
 
   function setSleepingEar(on) {
@@ -565,7 +567,7 @@ export function createPetInstance(cfg) {
     agentId, model, getElement: () => layerEl, getMenuSlot: () => menuSlot, isDragging, finishPointer,
     handleDocPointerMove, handleResize, scheduleMicroLife, pauseMicroLife, stopRuntime, stopMotion: physCtl.stopMotion,
     verifyActiveLedge: physCtl.verifyActiveLedge, stepPhysics: physCtl.stepPhysics, hopToNearestLedge,
-    setSleepingEar, setCharacterSkin, openWatchPanel, closeMenu, wakeInteractively, showBubble, applySnapshot, render, destroy,
+    setSleepingEar, setCharacterSkin, openWatchPanel, closeMenu, wakeInteractively, showBubble, triggerToyReaction, applySnapshot, render, destroy,
     clearKlineStockIfStale, setFeedDragFreeze, setFeedHover, aimGazeAt, getCatchRect, receiveFeedTarget,
     beginActiveAsk, confirmActiveAsk, failActiveAsk,
     setScoreSignal: (sig) => { if (!destroyed) { model.scoreSignal = sig; render(); } },

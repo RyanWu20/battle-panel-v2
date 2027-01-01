@@ -2,22 +2,27 @@
 """自选池独立非互斥分组纯逻辑（持仓 / 自选 / 自建分组 / 每日选股均独立共存，零 IO）。"""
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 HOLDINGS_GROUP_ID = "stock_holdings"
 DEFAULT_STOCK_GROUP_ID = "stock_default"
 DEFAULT_SECTOR_GROUP_ID = "sector_default"
+_MMDD_RE = re.compile(r"^(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$")
+
+
+def is_mmdd_name(name: Any) -> bool:
+    return bool(_MMDD_RE.fullmatch(str(name or "").strip()))
 
 
 def is_mmdd_group(grp: Optional[Dict[str, Any]], gid: str = "") -> bool:
     if isinstance(grp, dict):
         if str(grp.get("kind") or "stock") != "stock":
             return False
-        nm = str(grp.get("name") or "").strip()
-        if len(nm) == 4 and nm.isdigit():
+        if is_mmdd_name(grp.get("name")):
             return True
     g = str(gid or (grp.get("id") if isinstance(grp, dict) else "") or "").strip()
-    return g.startswith("sel_") and len(g) == 8 and g[4:].isdigit()
+    return g.startswith("sel_") and len(g) == 8 and is_mmdd_name(g[4:])
 
 
 def group_category(gid: str, gmap: Dict[str, Dict[str, Any]], kind: str = "stock") -> str:
@@ -93,17 +98,9 @@ def add_group_membership(
         return cur, False, False
     if kind == "sector" or group_category(tgt, gmap, kind) == "sector":
         return [tgt], (cur != [tgt]), False
-    cat = group_category(tgt, gmap, "stock")
-    if cat == "custom":
-        prev_customs = [g for g in cur if group_category(g, gmap, "stock") == "custom"]
-        if tgt in cur and len(prev_customs) == 1:
-            return cur, False, False
-        kept = [g for g in cur if group_category(g, gmap, "stock") != "custom"]
-        nxt = _dedupe(kept + [tgt])
-        return nxt, (nxt != cur), bool(prev_customs and any(g != tgt for g in prev_customs))
     if tgt in cur:
         return cur, False, False
-    return cur + [tgt], True, False
+    return _dedupe([*cur, tgt]), True, False
 
 
 def move_group_membership(
@@ -115,14 +112,8 @@ def move_group_membership(
         return cur
     if kind == "sector" or group_category(tgt, gmap, kind) == "sector":
         return [tgt]
-    cat = group_category(tgt, gmap, "stock")
-    if cat == "custom":
-        base = [g for g in cur if g != src] if (src and src == DEFAULT_STOCK_GROUP_ID) else cur
-        return add_group_membership(base, tgt, gmap, kind="stock")[0]
-    if cat == "default":
-        base = [g for g in cur if g != src] if (src and src != tgt and src in cur) else cur
-        return _dedupe(base + [DEFAULT_STOCK_GROUP_ID])
-    return _dedupe(cur + [tgt])
+    base = [g for g in cur if g != src] if (src and src != "__all__" and src != tgt and src in cur) else cur
+    return _dedupe([*base, tgt])
 
 
 def remove_group_membership(

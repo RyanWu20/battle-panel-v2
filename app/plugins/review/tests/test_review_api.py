@@ -64,8 +64,8 @@ EXPECTED_KEYS = {"date", "file", "title", "html", "mtime_ns", "charts",
 # 纸面分支（paper=1）= 上面 10 键 ∪ 这 4 键（旧端 server.py:1898 口径）
 EXPECTED_PAPER_KEYS = EXPECTED_KEYS | {"paper", "masthead", "css", "footer"}
 
-# report.css 唯一源（与旧端同一份文件；不复制进插件）
-REPORT_CSS = Path.home() / ".hanako" / "skills" / "report-builder" / "report.css"
+# report.css 唯一源（内迁至 projects/panel-v2/tools/report_builder/report.css）
+REPORT_CSS = PLUGIN_DIR.parents[2] / "tools" / "report_builder" / "report.css"
 
 
 @pytest.fixture(autouse=True)

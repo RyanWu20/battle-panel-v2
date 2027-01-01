@@ -1,5 +1,5 @@
 // 自选池分组标签右键上下文菜单（支持扩展插件经 panel:watchlist-group-menu 无耦合注入菜单项）
-import { esc, code6 } from './css.js';
+import { ALL_STOCK_GID, esc, code6 } from './css.js';
 import { copyText } from '/web/shared/dom.js';
 
 const MENU_STYLE_ID = 'wl-group-ctx-css';
@@ -8,24 +8,24 @@ const MENU_CSS = `
 .wl-gctx-hd{padding:5px 9px 6px;border-bottom:1px solid var(--line-soft);display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--fg-strong);font-weight:600;font-size:0.76rem}
 .wl-gctx-hd span:last-child{color:var(--dim);font-weight:400;font-size:0.7rem;font-family:var(--font-mono)}
 .wl-gctx-sep{height:1px;background:var(--line-soft);margin:4px 2px}
-.wl-gctx-lbl{padding:3px 9px;font-size:0.68rem;color:var(--dim)}
+.wl-gctx-lbl{padding:3px 9px;font-size:0.6875rem;color:var(--dim)}
 .wl-gctx-it{width:100%;border:0;background:transparent;color:var(--fg);font:inherit;text-align:left;padding:6px 9px;border-radius:var(--radius-sm);cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;transition:background var(--fx-fast) var(--ease-standard),color var(--fx-fast) var(--ease-standard)}
 .wl-gctx-it:hover:not(:disabled){background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--fg-strong)}
 .wl-gctx-it:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .wl-gctx-it:active:not(:disabled){transform:scale(0.99)}
 .wl-gctx-it:disabled{opacity:0.45;cursor:not-allowed}
 .wl-gctx-it.is-danger{color:var(--danger-ink,var(--danger))}
-.wl-gctx-it.is-danger:hover:not(:disabled){background:var(--danger-bg);color:var(--danger-ink,var(--danger))}
-.wl-gctx-sub{font-size:0.68rem;color:var(--dim)}
+.wl-gctx-it.is-danger:hover:not(:disabled),.wl-gctx-it.is-armed{background:var(--danger-bg);color:var(--danger-ink,var(--danger))}
+.wl-gctx-it.is-armed{font-weight:600;outline:1px solid color-mix(in srgb,var(--danger) 48%,transparent)}
+.wl-gctx-sub{font-size:0.6875rem;color:var(--dim)}
 .wl-gctx-pills{display:flex;gap:4px;padding:3px 6px 5px;flex-wrap:wrap}
 .wl-gctx-pill{flex:1 1 auto;border:1px solid var(--line);background:var(--card2);color:var(--dim);font:inherit;font-size:0.7rem;padding:3px 6px;border-radius:var(--radius-sm);cursor:pointer;text-align:center;transition:background var(--fx-fast) var(--ease-standard),color var(--fx-fast) var(--ease-standard)}
 .wl-gctx-pill:hover{border-color:var(--accent);color:var(--fg-strong)}
-.wl-gctx-pill.is-on{background:var(--accent);border-color:var(--accent);color:var(--accent-on);font-weight:600}
+.wl-gctx-pill.is-on{background:var(--accent-bg);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
 .wl-gctx-pill:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .wl-gctx-pill:active{transform:scale(0.98)}
-.wl-head{gap:8px;padding-bottom:6px;border-bottom:1px solid var(--line-soft)}
 .wl-toolbar{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
-.wl-tool-pill{display:inline-flex;align-items:center;gap:5px;padding:3px 11px;border-radius:var(--radius-pill);border:1px solid var(--line);background:var(--card2);color:var(--fg);font:inherit;font-size:0.72rem;line-height:1.5;cursor:pointer;transition:background var(--fx-fast) var(--ease-standard),border-color var(--fx-fast) var(--ease-standard),color var(--fx-fast) var(--ease-standard)}
+.wl-tool-pill{display:inline-flex;align-items:center;gap:5px;padding:3px 11px;border-radius:var(--radius-pill);border:1px solid var(--line);background:var(--card2);color:var(--fg);font:inherit;font-size:0.72rem;line-height:1.45;cursor:pointer;transition:background var(--fx-fast) var(--ease-standard),border-color var(--fx-fast) var(--ease-standard),color var(--fx-fast) var(--ease-standard)}
 .wl-tool-pill:hover{border-color:var(--accent);color:var(--fg-strong);background:color-mix(in srgb,var(--accent) 10%,var(--card2))}
 .wl-tool-pill:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .wl-tool-pill:active{transform:scale(0.98)}
@@ -33,11 +33,8 @@ const MENU_CSS = `
 .wl-pop{position:absolute;right:0;top:calc(100% + 6px);z-index:160;min-width:176px;padding:10px 12px;border-radius:var(--radius-md);background:var(--card);border:1px solid var(--line);box-shadow:var(--shadow-pop);display:flex;flex-direction:column;gap:8px}
 .wl-pop[hidden]{display:none}
 .wl-pop-row{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:0.74rem;color:var(--dim)}
-.wl-bar{justify-content:space-between;gap:8px 12px;padding:2px 0}
-.wl-mmdd-wrap{display:inline-flex;align-items:center;gap:6px;margin-left:auto;min-width:0;max-width:100%}
-.wl-mmdd-lbl{font-size:0.68rem;color:var(--dim);letter-spacing:0.04em;flex:0 0 auto;padding:1px 6px;border-radius:var(--radius-sm);background:color-mix(in srgb,var(--accent) 10%,transparent);color:var(--accent-ink,var(--accent))}
-.wl-group{position:relative;overflow:hidden;padding:3px 11px;transition:background var(--fx-fast) var(--ease-standard),border-color var(--fx-fast) var(--ease-standard),color var(--fx-fast) var(--ease-standard),box-shadow var(--fx-fast) var(--ease-standard)}
-.wl-group:hover{border-color:color-mix(in srgb,var(--accent) 50%,var(--line));color:var(--fg-strong)}
+html[data-userfx="off"] :is(.wl-gctx-it,.wl-gctx-pill,.wl-tool-pill){transition:none}
+@media (prefers-reduced-motion:reduce){.wl-gctx-it,.wl-gctx-pill,.wl-tool-pill{transition:none}}
 `;
 
 export function ensureMenuStyle() {
@@ -59,11 +56,12 @@ export function openGroupContextMenu({ ev, pill, group, locked, isMmdd, itemsOfG
   closeGroupMenu();
   if (!group) return;
 
+  const isAll = group.id === ALL_STOCK_GID;
   const items = itemsOfGroup ? itemsOfGroup(group.id) : [];
   const isSec = group.kind === 'sector';
   const menuItems = [];
 
-  if (!locked) {
+  if (!locked && !isAll) {
     menuItems.push({ label: '✏️ 重命名分组', onClick: () => startRename(pill) });
   }
   menuItems.push({
@@ -94,31 +92,32 @@ export function openGroupContextMenu({ ev, pill, group, locked, isMmdd, itemsOfG
       },
     });
   }
-  if (!locked && !isMmdd && moveGroupFirst) {
+  if (!locked && !isAll && !isMmdd && moveGroupFirst) {
     menuItems.push({ label: '⬆️ 移到分组最前', onClick: () => moveGroupFirst(group.id) });
   }
 
-  // 允许扩展插件（如 ths_sync）无耦合注入分组菜单项
   const extItems = [];
-  try {
-    document.dispatchEvent(new CustomEvent('panel:watchlist-group-menu', {
-      detail: { group, isMmdd, locked, items, pushItem: (it) => extItems.push(it) },
-    }));
-  } catch (e) {}
+  if (!isAll) {
+    try {
+      document.dispatchEvent(new CustomEvent('panel:watchlist-group-menu', {
+        detail: { group, isMmdd, locked, items, pushItem: (it) => extItems.push(it) },
+      }));
+    } catch (e) {}
+  }
 
   if (extItems.length) {
     menuItems.push({ sep: true });
     for (const it of extItems) menuItems.push(it);
   }
 
-  if (!locked) {
+  if (!locked && !isAll) {
     menuItems.push({ sep: true });
-    menuItems.push({ label: '🗑️ 删除分组', danger: true, onClick: () => deleteGroup(group.id) });
+    menuItems.push({ label: '🗑️ 删除分组', danger: true, confirmArmed: true, onClick: () => deleteGroup(group.id) });
   }
 
   const menu = document.createElement('div');
   menu.className = 'wl-gctx';
-  menu.setAttribute('role', 'menu');
+  menu.setAttribute('aria-label', '分组操作菜单');
   const hd = document.createElement('div');
   hd.className = 'wl-gctx-hd';
   hd.innerHTML = '<span>' + esc(group.name) + '</span><span>' + items.length + '只</span>';
@@ -155,10 +154,19 @@ export function openGroupContextMenu({ ev, pill, group, locked, isMmdd, itemsOfG
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'wl-gctx-it' + (it.danger ? ' is-danger' : '');
-    btn.setAttribute('role', 'menuitem');
     btn.disabled = !!it.disabled;
     btn.innerHTML = '<span>' + esc(it.label) + '</span>' + (it.sub ? '<span class="wl-gctx-sub">' + esc(it.sub) + '</span>' : '');
-    btn.addEventListener('click', () => { closeGroupMenu(); if (it.onClick) it.onClick(); });
+    btn.addEventListener('click', (e) => {
+      if (it.confirmArmed && btn.dataset.armed !== '1') {
+        e.stopPropagation();
+        btn.dataset.armed = '1';
+        btn.classList.add('is-armed');
+        btn.innerHTML = '<span>⚠️ 再点确认删除</span><span class="wl-gctx-sub">归入自选</span>';
+        return;
+      }
+      closeGroupMenu();
+      if (it.onClick) it.onClick();
+    });
     menu.appendChild(btn);
   }
 
@@ -171,7 +179,17 @@ export function openGroupContextMenu({ ev, pill, group, locked, isMmdd, itemsOfG
   menu.style.top = y + 'px';
 
   const onDown = (e) => { if (!menu.contains(e.target)) closeGroupMenu(); };
-  const onKey = (e) => { if (e.key === 'Escape') closeGroupMenu(); };
+  const onKey = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); closeGroupMenu(); return; }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const btns = [...menu.querySelectorAll('button.wl-gctx-it:not(:disabled), button.wl-gctx-pill:not(:disabled)')];
+      if (!btns.length) return;
+      e.preventDefault();
+      const idx = btns.indexOf(document.activeElement);
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      btns[idx < 0 ? (step > 0 ? 0 : btns.length - 1) : (idx + step + btns.length) % btns.length]?.focus?.();
+    }
+  };
   const onScroll = () => closeGroupMenu();
   document.addEventListener('mousedown', onDown, true);
   document.addEventListener('keydown', onKey);

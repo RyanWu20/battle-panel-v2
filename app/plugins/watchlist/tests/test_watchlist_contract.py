@@ -38,7 +38,7 @@ def test_manifest_valid():
     assert m.id == "watchlist"
     assert m.backend.root_entry == "register_root"
     assert m.panel_read == ("watchlist", "watchlist_quotes", "focus_levels", "amv_mainline_latest", "risk_badges_latest")
-    assert sorted(m.data_read) == ["amv_board.db", "buy_signal.db", "ths_board.db"]
+    assert sorted(m.data_read) == ["amv_board.db", "buy_signal.db", "ths_board.db", "track_pool.db"]
     assert m.json_read == ("stock_names", "watchlist_enrich_cache")
     assert m.lib_read == ("amv_regime",)
     assert m.quotes_read is True

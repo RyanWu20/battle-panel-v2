@@ -48,15 +48,38 @@ export function timelineSideHtml(filtered, tlState) {
     + `<div class="ev-legend"><div class="ev-legend-row"><span><i class="ev-sdot s-ferment"></i>发酵中</span><span><i class="ev-sdot s-watch"></i>待观察</span><span><i class="ev-sdot s-landed"></i>已落地</span><span><i class="ev-sdot s-faded"></i>已消退</span></div><div>${esc(QUIET_HINT)}。</div></div>`;
 }
 
+function nodeGateBadgesHtml(n) {
+  const tags = [];
+  if (n.impact_domain) tags.push(`<span class="ev-gate-tag is-dom">${esc(n.impact_domain)}${n.impact_level ? ' · ' + esc(n.impact_level) : ''}</span>`);
+  if (n.source_tier) tags.push(`<span class="ev-gate-tag">${esc(n.source_tier)}</span>`);
+  if (n.stage_after) tags.push(`<span class="ev-gate-tag is-stg">→ ${esc(n.stage_after)}</span>`);
+  if (Array.isArray(n.merged_flashes) && n.merged_flashes.length) tags.push(`<span class="ev-gate-tag">合 ${num(n.merged_flashes.length + 1)} 条</span>`);
+  return tags.join('');
+}
+
 function nodeHtml(n, i, evTargetsHtml, openIdx) {
-  const nt = nodeTypeInfo(n.type), open = i === openIdx;
-  const rows = [['事实', n.fact], ['影响', n.impact], ['来源', n.source], ['备注', n.note]].filter((r) => r[1])
+  const nt = nodeTypeInfo(n.type), open = i === openIdx, badges = nodeGateBadgesHtml(n);
+  const mergedTxt = (Array.isArray(n.merged_flashes) && n.merged_flashes.length) ? n.merged_flashes.join('；') : '';
+  const rows = [
+    ['变更理由', n.change_reason], ['事实', n.fact], ['影响', n.impact],
+    ['来源', n.source], ['同源合并', mergedTxt], ['备注', n.note],
+  ].filter((r) => r[1])
     .map(([k, v]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join('')
     + `<div class="row"><span class="k">关联标的</span><span class="v tgt">${evTargetsHtml}</span></div>`;
   return `<div class="ev-node${open ? ' on' : ''}" data-tl-node="${i}" role="button" tabindex="0" aria-expanded="${open}">`
     + `<span class="ev-dot ${nt.cls}" title="${esc(nt.label)}"></span><span class="ev-date">${dateHtml(n.date, n.precision)}</span>`
-    + `<span class="ev-ti"><span class="ev-ty">${esc(nt.label)}</span><span class="ev-title">${esc(n.title || '—')}</span></span></div>`
+    + `<span class="ev-ti"><span class="ev-ty">${esc(nt.label)}</span>${badges}<span class="ev-title">${esc(n.title || '—')}</span></span></div>`
     + `<div class="ev-detail" data-d="${i}"${open ? '' : ' hidden'}>${rows}</div>`;
+}
+
+function foldedCluesHtml(foldedNodes) {
+  const list = Array.isArray(foldedNodes) ? foldedNodes : [];
+  if (!list.length) return '';
+  const items = list.map((f) => (
+    `<div class="ev-fold-row"><span class="ev-fold-t">${esc(f.date || '—')}</span>`
+    + `<span class="ev-fold-ttl">${esc(f.title || f.fact || '—')}${f.source ? `（${esc(f.source)}）` : ''}</span></div>`
+  )).join('');
+  return `<details class="ev-fold-details ev-tl-folded"><summary class="ev-fold-sum">次要 / 二手折叠线索（${num(list.length)} 条 · 未入主轴）</summary><div class="ev-fold-list">${items}</div></details>`;
 }
 
 export function timelineDetailHtml(ev, data, openIdx) {
@@ -70,13 +93,13 @@ export function timelineDetailHtml(ev, data, openIdx) {
     + `<div class="ev-meta">${dateHtml(ev.start, ev.start_precision)} → ${dateHtml(ev.last, ev.last_precision)} · ${esc(spanText(ev))} · ${num(ev.node_count)} 节点 · ${esc(agoText(ev.days_ago))}（按 ${esc(todayStr)} 计）</div>`
     + conclHtml + `<div class="ev-stk-row">${evTargets}</div>`
     + (warnings.length ? `<div class="ev-warn">台账校验：${warnings.length} 条提示 —— ${esc(warnings.slice(0, 3).join('；'))}</div>` : '')
-    + `</div><div class="ev-flow">${flowHtml}</div><div class="ev-foot">节点圆点类型：● 政策 / ◐ 产业 / ○ 公司 / · 盘面。间隔 = 相邻节点日历天差（月精度节点按当月 1 日相减并标「约」）。「距今」按 ${esc(todayStr)} 现场计算，不取台账录入日期。</div>`;
+    + `</div><div class="ev-flow">${flowHtml}</div>${foldedCluesHtml(ev.folded_nodes)}<div class="ev-foot">主轴仅收录改变供需 / 政策 / 定价 / 阶段状态的一手硬节点（次要线索自动下沉折叠）。节点圆点类型：● 政策 / ◐ 产业 / ○ 公司 / · 盘面。间隔 = 相邻节点日历天差（月精度节点按当月 1 日相减并标「约」）。「距今」按 ${esc(todayStr)} 现场计算，不取台账录入日期。</div>`;
 }
 
 export function timelineViewHtml(tlState) {
   const s = tlState || {};
   if (s.error && !s.data) return `<div class="ev-state-card pv-card card"><div class="ev-state-title">事件台账不可用</div><div class="ev-state-desc">${esc(errText(s.error))}</div><div class="ev-state-acts"><button type="button" class="ev-btn is-primary" data-tl-act="retry">重试读取</button></div></div>`;
-  if (s.loading && !s.data) return '<div class="ev-state-card pv-card card"><div class="ev-state-title">正在读取事件时间轴…</div><div class="ev-state-desc">只读接入 /api/p/event/data</div></div>';
+  if (s.loading && !s.data) return '<div class="ev-state-card pv-card card"><div class="ev-state-title">正在读取事件时间轴…</div><div class="ev-state-desc">请稍候</div></div>';
   const data = s.data || {}, filtered = filterTimelineEvents(Array.isArray(data.events) ? data.events : [], { status: s.status, q: s.q });
   const selected = filtered.find((e) => e.id === s.selId) || filtered[0] || null;
   const effState = selected && selected.id !== s.selId ? { ...s, selId: selected.id } : s;

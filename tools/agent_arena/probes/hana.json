@@ -1,0 +1,19 @@
+{
+  "host": "hana",
+  "host_label": "HANA",
+  "priority": 20,
+  "home_env": "HANA_HOME",
+  "server_info_file": "~/.hanako/server-info.json",
+  "sessions_path": "/api/sessions?namespace=all",
+  "transport": {
+    "mode": "http",
+    "protocol": "hana_ws",
+    "ws_ticket_path": "/api/ws-ticket",
+    "accepted_statuses": [101, 200]
+  },
+  "probe": {
+    "protocol": "hana_sessions",
+    "busy_path": "isStreaming",
+    "deleted_path": "deletedAt"
+  }
+}

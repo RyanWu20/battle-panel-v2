@@ -1,4 +1,4 @@
-// 情绪温度计 · 前端入口（projects/panel-v2，import 期零 DOM 副作用）
+// 情绪温度计 · 前端入口（projects/panel-v2，import 期零 DOM 副作用；恐慌分直读上游 panic_score 口径零重算）
 import { injectStyle } from './frontend/css.js';
 import {
   EMOTION_WINDOW, HISTORY_FETCH_DAYS, num, pctRank, burstRate, splitSegments, decide, decide_v2, isPanicRightTurn, bandOf,
@@ -30,7 +30,7 @@ function buildGuideModel(meta, dims, today) {
   if (!shortHistory && !snapLabels.length) return null;
   const parts = [];
   if (snapLabels.length) parts.push(`缺少温度计轻快照（${snapLabels.join('、')}），点「补齐轻快照」约 1–4 秒自动联网补齐。`);
-  if (shortHistory) parts.push(`${rows !== null ? `当前仅 ${rows} 日样本` : '当前缺少全市场历史日线'}，完整 250 日分位请在引导页 /setup 执行「19 步联网初始化」或在右下角托盘执行「立即执行盘后日更」。`);
+  if (shortHistory) parts.push(`${rows !== null ? `当前仅 ${rows} 日样本` : '当前缺少全市场历史日线'}，完整 250 日分位请在引导页执行「联网初始化」或在右下角托盘执行「立即执行盘后日更」。`);
   return { title: snapLabels.length ? '轻快照待补齐' : '历史样本不足', message: parts.join(' '), canSync: Boolean((meta && meta.refresh_script) || snapLabels.length), missingSnaps: snapLabels, shortHistory };
 }
 
@@ -50,9 +50,9 @@ export default {
       root.setAttribute('translate', 'no');
       host.append(root);
 
-      const bar = el('div', 'thm-bar'), stamp = el('span', 'thm-bar-stamp', '读数读取中…'), hint = el('span', null, '只读接口 · 不重算分数');
+      const bar = el('div', 'thm-bar'), stamp = el('span', 'thm-bar-stamp', '读数读取中…'), hint = el('span', null, '');
       const btn = Object.assign(el('button', 'thm-btn', '刷新'), { type: 'button' });
-      const syncBtn = Object.assign(el('button', 'thm-btn is-ghost', '补齐轻快照'), { type: 'button', title: '联网补齐 880008 日线、全市场两融与龙虎榜轻快照（约 1–4 秒，不重拉全 A K 线）' });
+      const syncBtn = Object.assign(el('button', 'thm-btn is-ghost', '补齐轻快照'), { type: 'button', title: '联网补齐全A指数日线、全市场两融与龙虎榜轻快照（约 1–4 秒，不重拉全 A K 线）' });
       bar.append(stamp, hint, el('span', 'thm-grow'), btn, syncBtn);
       root.append(bar);
 
@@ -81,10 +81,10 @@ export default {
         setSyncState(true, '补齐中…'); hint.textContent = '正在联网补齐温度计轻快照…';
         let r = null;
         try { r = await ctx.api.post('/api/shell/run-script', { name: scriptKey }); }
-        catch (err) { setSyncState(false, '补齐轻快照'); hint.textContent = '只读接口 · 不重算分数'; return emitToast('轻快照补齐不可用：' + (err && err.message ? err.message : String(err))); }
+        catch (err) { setSyncState(false, '补齐轻快照'); hint.textContent = ''; return emitToast('轻快照补齐不可用：' + (err && err.message ? err.message : String(err))); }
         if (!r || !r.ok) {
           if (r && r.reason === 'busy') emitToast('轻快照正在后台补齐中，请稍候…');
-          else { setSyncState(false, '补齐轻快照'); hint.textContent = '只读接口 · 不重算分数'; return emitToast('轻快照补齐未启动：' + ((r && r.detail) || '请求失败')); }
+          else { setSyncState(false, '补齐轻快照'); hint.textContent = ''; return emitToast('轻快照补齐未启动：' + ((r && r.detail) || '请求失败')); }
         }
         clearSync();
         snapPollTimer = setInterval(async () => {
@@ -129,8 +129,14 @@ export default {
             const params = new URLSearchParams(), set = (k, v) => { const n = num(v); if (n !== null) params.set(k, String(n)); };
             const todayDate = emotion && emotion.today ? normDate8(emotion.today.date || emotion.asof) : '';
             if (emotion && emotion.today) {
-              set('promo_rate', emotion.today.promotion_2b); set('promo_base', emotion.today.promotion_base);
-              if (emotion.today.promotion_label) params.set('promo_label', String(emotion.today.promotion_label));
+              const t = emotion.today, lv = resolveLiveState(emotion, t);
+              set('promo_rate', t.promotion_2b); set('promo_base', t.promotion_base);
+              if (t.promotion_label) params.set('promo_label', String(t.promotion_label));
+              if (todayDate && (lv.isLive || t.is_live)) {
+                params.set('live_date', todayDate);
+                if (lv.livePhase) params.set('live_phase', String(lv.livePhase));
+                [['live_up', t.up_cnt], ['live_down', t.down_cnt], ['live_zt', t.zt_total], ['live_dt', t.dt_total], ['live_zt_ever', t.zt_ever], ['live_height', t.height], ['live_lb2plus', t.lb2plus]].forEach(([k, v]) => set(k, v));
+              }
             }
             if (panic && todayDate && normDate8(panic.trade_date) === todayDate) {
               const items = Object.fromEntries((panic.items || []).map((it) => [it.key, it]));
@@ -146,7 +152,7 @@ export default {
           if (!today) {
             clearPoll(); root.textContent = '';
             root.append(bar, el('div', 'thm-msg',
-              `情绪指数取不到，本页不出读数（缺数据不填 0）。\n接口：GET /api/p/emotion/payload?history_days=${HISTORY_FETCH_DAYS}\n原因：${emotionErr ? String(emotionErr.message || emotionErr) : '返回里没有 today'}\n补数据：检查 data/track_pool.db::sentiment 是否有 ts='close' 行，或检查 kline 日线与 stock_names.json；新用户请先在引导页 /setup 执行「19 步联网初始化」或在右下角托盘点击「立即执行盘后日更」。`));
+              `情绪指数暂未就绪，缺数据时不填零。\n原因：${emotionErr ? String(emotionErr.message || emotionErr) : '当日读数暂未生成'}\n请确认日线与情绪快照已同步，或在右下角托盘点击「立即执行盘后日更」。`));
             return mountGuideBar(buildGuideModel(meta, dims, null));
           }
           const fullHist = Array.isArray(emotion.history) ? emotion.history : [], hist = fullHist.slice(-EMOTION_WINDOW);

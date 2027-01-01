@@ -2,14 +2,19 @@
 """review/paper.py · 复盘纸面管线门面（样式作用域 + 展示后处理）。"""
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
 import types
+from pathlib import Path
 
+from app.core import paths as core_paths
 from app.shared.plugin_kit import load_sibling_module
 
-REPORT_CSS_PATH = os.path.join(os.path.expanduser("~"), ".hanako", "skills", "report-builder", "report.css")
+RENDERED_DIR = core_paths.OUT_DIR / "review" / "rendered"
+
+REPORT_CSS_PATH = os.path.join(str(core_paths.PANEL_V2_DIR), "tools", "report_builder", "report.css")
 _DEFAULT_REPORT_CSS_PATH = REPORT_CSS_PATH
 _LOCAL_REPORT_CSS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "report.css")
 
@@ -88,14 +93,65 @@ def _paper_pipeline(md_text, md_dir):
             (foot.group(0) if foot else "").replace("OFFLINE · NO-JS · report-builder v2", "本地离线直读 · 每日复盘纸面版"))
 
 
+def rendered_sidecar_path(pick) -> str:
+    p = Path(os.fspath(pick.path)).resolve()
+    prod_dir = (core_paths.text_dir("daily_review") or (core_paths.SUMMER_DIR / "每日复盘")).resolve()
+    base_dir = Path(RENDERED_DIR) if p.parent == prod_dir else (p.parent / "rendered")
+    return str(base_dir / f"{pick.date}.json")
+
+
+def _load_precompiled_sidecar(pick, css: str) -> dict | None:
+    sidecar = rendered_sidecar_path(pick)
+    try:
+        sc_stat = os.stat(sidecar)
+    except OSError:
+        return None
+    if sc_stat.st_mtime_ns + 2_000_000_000 < pick.mtime_ns:
+        return None
+    try:
+        with open(sidecar, encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError, TypeError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    doc_date = doc.get("date")
+    if doc_date is not None and str(doc_date).strip() != pick.date:
+        return None
+    raw_html, raw_mh = doc.get("paper_html"), doc.get("masthead")
+    if not (isinstance(raw_html, str) and raw_html.strip() and isinstance(raw_mh, str) and "masthead" in raw_mh):
+        return None
+    san = _render_module()._sanitize_html
+    raw_foot = doc.get("footer")
+    foot_str = raw_foot.strip() if (isinstance(raw_foot, str) and "colophon" in raw_foot) else (
+        '<footer class="colophon"><div class="mark">本地离线直读 · 每日复盘预编译版</div></footer>'
+    )
+    return {
+        "date": pick.date,
+        "file": os.path.basename(pick.path),
+        "title": str(doc.get("title") or os.path.basename(pick.path)),
+        "html": san(raw_html.strip()),
+        "masthead": san(raw_mh.strip().replace("<i>DAILY REVIEW</i>", "<i>每日复盘</i>")),
+        "footer": san(foot_str),
+        "css": css,
+        "paper": True,
+        "mtime_ns": pick.mtime_ns,
+        "charts": {"swimlane": None, "track": None},
+    }
+
+
 def render_paper(pick) -> dict:
+    if not os.path.isfile(pick.path):
+        raise RuntimeError(f"复盘 MD 读取失败: FileNotFoundError: {pick.path}")
+    if not (css := _paper_scope_css()):
+        raise RuntimeError("纸面 CSS 派生失败（report.css 缺失或作用域自检未过）")
+    if (pre := _load_precompiled_sidecar(pick, css)) is not None:
+        return pre
     try:
         with open(pick.path, encoding="utf-8") as f:
             md_text = f.read()
     except OSError as exc:
         raise RuntimeError(f"复盘 MD 读取失败: {type(exc).__name__}: {exc}") from exc
-    if not (css := _paper_scope_css()):
-        raise RuntimeError("纸面 CSS 派生失败（report.css 缺失或作用域自检未过）")
     title, masthead, html, footer = _paper_pipeline(md_text, os.path.dirname(pick.path))
     for fn_name in _PIPELINE_STEPS:
         html = globals()[fn_name](html)

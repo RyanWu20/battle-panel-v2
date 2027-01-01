@@ -1,0 +1,17 @@
+{
+  "host": "codex",
+  "host_label": "Codex",
+  "priority": 40,
+  "home_env": "CODEX_SESSIONS_DIR",
+  "jsonl_scan": {
+    "root": "~/.codex/sessions",
+    "glob": "*.jsonl",
+    "max_files": 20
+  },
+  "transport": {
+    "mode": "cli",
+    "driver_id": "codex",
+    "bin": "codex",
+    "args_template": ["exec", "resume", "{session_id}", "{prompt}"]
+  }
+}

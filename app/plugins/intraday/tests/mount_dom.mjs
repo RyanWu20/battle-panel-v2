@@ -210,6 +210,7 @@ export async function run() {
   const { dom, doc, calls, api, card, root, wrap } = await boot(null, 'intraday.main');
   const researchCallsBeforeOpen = calls.filter((x) => x === '/api/p/amv/research' || x.indexOf('/api/p/amv/research?') === 0).length;
   const penetrationCallsBeforeOpen = calls.filter((x) => x === '/api/p/intraday/penetration' || x.indexOf('/api/p/intraday/penetration?') === 0).length;
+  const watchCallsBeforeOpen = calls.filter((x) => x.indexOf('/api/p/watchlist/') === 0 || x.indexOf('/api/selection') === 0).length;
   const trackCallsBeforeSector = calls.filter((x) => x.indexOf('/api/p/sector/track') === 0).length;
   const turnoverOnIndex = wrap.querySelector('.it-turnover-host');
   const turnoverKVOnIndex = turnoverOnIndex ? turnoverOnIndex.querySelectorAll('.to-kv').length : 0;
@@ -260,6 +261,7 @@ export async function run() {
       evoSvgCount,
       penetrationCallsBeforeOpen,
       penetrationCallsAfterOpen,
+      watchCallsBeforeOpen,
       penetrationIdxPills,
       penetrationStyleInjected: !!doc.getElementById('shared-dragon-penetration-css'),
       sparkCalls: sparkCalls.length,
@@ -271,9 +273,9 @@ export async function run() {
       tabs: Array.from(wrap.querySelectorAll('[data-wb-tab]')).map((b) => b.getAttribute('data-wb-tab')),
       turnoverKV: turnover ? turnover.querySelectorAll('.to-kv').length : 0,
       turnoverCurAmt: turnover ? (turnover.querySelector('.to-val') || {}).textContent : '',
-      turnoverButterflyRows: turnover ? turnover.querySelectorAll('.to-bf-row').length : 0,
-      turnoverPills: turnover ? turnover.querySelectorAll('.to-pill').length : 0,
-      turnoverGateTick: !!(turnover && turnover.querySelector('.to-gate-tick')),
+      turnoverMountainCols: turnover ? turnover.querySelectorAll('.to-hm-col').length : 0,
+      turnoverBentoTiles: turnover ? turnover.querySelectorAll('.to-bento-trio > .it-to-card').length : 0,
+      turnoverNoDisciplineGate: !!(turnover && !turnover.querySelector('.to-gate-tick') && !/纪律线|3,000/.test(turnover.textContent || '')),
       styles: ['intraday-card-css', 'intraday-evo-css', 'intraday-legacy-css', 'intraday-research-css',
         'intraday-turnover-css', 'intraday-quotes-css', 'intraday-indexgrid-css'].filter((id) => !!doc.getElementById(id)),
       heroCssInjected: !!doc.getElementById('intraday-hero-css'),

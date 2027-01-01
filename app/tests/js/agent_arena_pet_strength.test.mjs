@@ -128,6 +128,7 @@ test('renderPetSoulCard renders level badge, XP bar, 5D radar, tags, verdict, an
   assert.match(htmlA, /XP 480 \/ 600/);
   assert.match(htmlA, /攻守兼备 · 六边形战士/);
   assert.match(htmlA, /攻守均衡 · 战力在线/);
+  assert.doesNotMatch(htmlA, /aa-str-dims|aa-str-dim-bar/);
   assert.equal(htmlA.includes('手痒劳模 · 越忙越亏'), false);
 
   assert.match(htmlB, /Lv\.6/);
@@ -161,6 +162,8 @@ test('renderPetSoulCard renders level badge, XP bar, 5D radar, tags, verdict, an
   assert.equal(xssHtml.includes('<svg onload='), false);
   assert.match(xssHtml, /&lt;script&gt;x&lt;\/script&gt;/);
 
-  // CSS 样式严守零裸色值
+  // CSS 样式严守零裸色值，且紧凑雷达宽度收敛至 176px、移除重复 .aa-str-dims 横条
   assert.equal(/#[0-9a-fA-F]{3,6}|rgba?\(|hsla?\(/.test(CSS), false);
+  assert.match(CSS, /\.aa-radar-svg\{[^}]*max-width:176px/);
+  assert.doesNotMatch(CSS, /\.aa-str-dims\b/);
 });

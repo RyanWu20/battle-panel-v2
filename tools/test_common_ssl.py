@@ -26,7 +26,7 @@ def test_ssl_context_env_switch_disables_verify(monkeypatch):
 
 
 def test_fetch_scripts_no_longer_build_unverified_context():
-    for rel in ("tools/daxiao/jzz_macro.py", "tools/daxiao/jzz_build.py", "tools/data_sources/build_news.py", "tools/dragon_penetration_build.py"):
+    for rel in ("tools/daxiao/jzz_build.py", "tools/data_sources/build_news.py", "tools/dragon_penetration_build.py"):
         text = (ROOT / rel).read_text(encoding="utf-8")
         assert "_create_unverified_context" not in text and "CERT_NONE" not in text, rel
         assert "ssl_context" in text, rel

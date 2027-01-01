@@ -54,21 +54,40 @@ def _extract_records(res: Any) -> list[Any]:
             return list(val)
     return []
 
-def _extract_quote_time(rec: Any, asof_str: str, phase: str) -> str:
-    if isinstance(raw_qt := getattr(rec, "quote_time", None), str):
-        s = raw_qt.strip()
-        s = s[11:19] if len(s) >= 19 and s[10] in (" ", "T") else s
-        if len(s) == 8 and s[2] == ":" and s[5] == ":":
+def _clean_hms(raw_qt: Any) -> str | None:
+    if isinstance(raw_qt, _dt.datetime):
+        raw_qt = raw_qt.time()
+    if isinstance(raw_qt, _dt.time):
+        return f"{raw_qt.hour:02d}:{raw_qt.minute:02d}:{raw_qt.second:02d}" if _valid_hms(raw_qt.hour, raw_qt.minute, raw_qt.second) else None
+    if isinstance(raw_qt, str) and (s := raw_qt.strip()):
+        t_part = s.split(" ")[-1].split("T")[-1].split(".")[0]
+        if len(t_part) == 5 and t_part[2] == ":":
+            t_part = f"{t_part}:00"
+        if len(t_part) == 8 and t_part[2] == ":" and t_part[5] == ":":
             with suppress(ValueError):
-                if _valid_hms(int(s[0:2]), int(s[3:5]), int(s[6:8])):
-                    return s
+                if _valid_hms(int(t_part[0:2]), int(t_part[3:5]), int(t_part[6:8])):
+                    return t_part
+    return None
+
+def _hms_sec(hms: str) -> int | None:
+    with suppress(ValueError, IndexError):
+        return int(hms[0:2]) * 3600 + int(hms[3:5]) * 60 + int(hms[6:8]) if len(hms) == 8 else None
+    return None
+
+def _extract_quote_time(rec: Any, asof_str: str, phase: str) -> str:
+    a_sec = _hms_sec(asof_str[11:19]) if len(asof_str) >= 19 else None
+    if (hms := _clean_hms(getattr(rec, "quote_time", None))) is not None:
+        if phase == "post_close":
+            return "15:00:00"
+        if "09:15:00" <= hms <= "15:05:59" and ((q_sec := _hms_sec(hms)) is not None) and (a_sec is None or q_sec <= a_sec + 60):
+            return hms
     for attr in ("update_time_raw", "server_time_raw", "time_raw"):
         raw = getattr(rec, attr, None)
         if raw is None or isinstance(raw, bool):
             continue
         with suppress(TypeError, ValueError):
             if 90000 <= (iv := int(raw)) <= 155959 and _valid_hms(hh := iv // 10000, mm := iv // 100 % 100, ss := iv % 100):
-                return f"{hh:02d}:{mm:02d}:{ss:02d}"
+                return "15:00:00" if phase == "post_close" else f"{hh:02d}:{mm:02d}:{ss:02d}"
     return "15:00:00" if (phase == "post_close" or len(asof_str) < 19) else asof_str[11:19]
 
 def _parse_eltdx_record(rec: Any, *, asof_str: str, phase: str, source: str) -> tuple[str, dict[str, Any], float | None] | None:

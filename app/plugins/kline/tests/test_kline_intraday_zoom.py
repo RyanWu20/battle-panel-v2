@@ -171,18 +171,18 @@ def test_intraday_1_to_10d_wheel_vwap_break_drag_step_and_canvas_node() -> None:
 
     script = """
 import assert from 'node:assert/strict';
-import { readPalette } from './app/plugins/kline/frontend/v2/theme.js?v=0.9.79';
-import { SLOT_N, defaultSlots } from './app/plugins/kline/frontend/v2/data_cache.js?v=0.9.79';
-import { createKlineStore } from './app/plugins/kline/frontend/v2/store.js?v=0.9.79';
+import { readPalette } from './app/plugins/kline/frontend/v2/theme.js?v=0.9.80';
+import { SLOT_N, defaultSlots } from './app/plugins/kline/frontend/v2/data_cache.js?v=0.9.80';
+import { createKlineStore } from './app/plugins/kline/frontend/v2/store.js?v=0.9.80';
 import {
   WHEEL_DAY_STEP_ACC, isZoomedView, clampZoomView, zoomIntradayView, panIntradayView,
   computeZoomedBounds, computeZoomedTimeTicks, stepWheelState, syncMultiTapeWithLive,
   resolveIntradayTapePayload, stepTradingDay,
-} from './app/plugins/kline/frontend/v2/intraday_zoom.js?v=0.9.79';
+} from './app/plugins/kline/frontend/v2/intraday_zoom.js?v=0.9.80';
 import {
   computeIntradayBounds, computeIntradayLayout, createIntradayChart,
   normalizeIntradayPayload, paintIntradayCanvas, splitZeroSegments,
-} from './app/plugins/kline/frontend/v2/chart_intraday.js?v=0.9.79';
+} from './app/plugins/kline/frontend/v2/chart_intraday.js?v=0.9.80';
 
 const pal = readPalette();
 assert.equal(WHEEL_DAY_STEP_ACC, 70);
@@ -469,10 +469,10 @@ globalThis.localStorage = dom.window.localStorage;
 globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
 globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
 
-const {{ createKlineStore }} = await import('./app/plugins/kline/frontend/v2/store.js?v=0.9.79');
-const {{ createHostChrome }} = await import('./app/plugins/kline/frontend/v2/host_chrome.js?v=0.9.79');
-const {{ createKlineHost, createKlineKeyHandler }} = await import('./app/plugins/kline/frontend/v2/host.js?v=0.9.79');
-const {{ defaultSlots }} = await import('./app/plugins/kline/frontend/v2/data_cache.js?v=0.9.79');
+const {{ createKlineStore }} = await import('./app/plugins/kline/frontend/v2/store.js?v=0.9.80');
+const {{ createHostChrome }} = await import('./app/plugins/kline/frontend/v2/host_chrome.js?v=0.9.80');
+const {{ createKlineHost, createKlineKeyHandler }} = await import('./app/plugins/kline/frontend/v2/host.js?v=0.9.80');
+const {{ defaultSlots }} = await import('./app/plugins/kline/frontend/v2/data_cache.js?v=0.9.80');
 const {{ createSimHotkeyController }} = await import('./app/web/shell_sim_hotkeys.js');
 
 // =========================================================================
@@ -713,9 +713,9 @@ globalThis.localStorage = dom.window.localStorage;
 globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
 globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
 
-const {{ createKlineStore }} = await import('./app/plugins/kline/frontend/v2/store.js?v=0.9.79');
-const {{ createKlineHost }} = await import('./app/plugins/kline/frontend/v2/host.js?v=0.9.79');
-const {{ defaultSlots }} = await import('./app/plugins/kline/frontend/v2/data_cache.js?v=0.9.79');
+const {{ createKlineStore }} = await import('./app/plugins/kline/frontend/v2/store.js?v=0.9.80');
+const {{ createKlineHost }} = await import('./app/plugins/kline/frontend/v2/host.js?v=0.9.80');
+const {{ defaultSlots }} = await import('./app/plugins/kline/frontend/v2/data_cache.js?v=0.9.80');
 
 const slots = defaultSlots();
 const calDates = [

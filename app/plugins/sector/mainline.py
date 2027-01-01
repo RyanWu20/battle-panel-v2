@@ -1,42 +1,62 @@
 # -*- coding: utf-8 -*-
-"""sector 插件 · 0AMV 主线池（v3 优先 + v2 回退）与个股龙头/中军角色读取助手（严格只读）。"""
+"""sector 插件 · 0AMV 主线池（v3.0 双锚水位+去首位排雷+主升黄金区增强，不改 0AMV 原始横向分，严格只读）。"""
 from __future__ import annotations
 
 import contextlib
 from typing import Any, Dict, Iterable, List, Optional, Tuple
+from fastapi import HTTPException
 
 from app.shared.live_overlay import lookup_quote
 from app.shared.plugin_kit import load_sibling_module
 
-_store, _live_pct = (load_sibling_module(__file__, __package__ or "", "sector", n) for n in ("store", "live_pct"))
+_store, _live_pct, _crowding, _migration = (
+    load_sibling_module(__file__, __package__ or "", "sector", n)
+    for n in ("store", "live_pct", "crowding_v3", "migration")
+)
 PANEL_KEY_V3, PANEL_KEY_V2 = "amv_mainline_v3_latest", "amv_mainline_latest"
 PANEL_KEY = PANEL_KEY_V2
 _BASE_SEC_KEYS = ("code", "name", "level", "grade", "state", "label", "badge_key", "reason", "mainline_score", "days_in_pool", "cooldown_left")
-_V3_SEC_KEYS = ("lifecycle_stage", "lifecycle_cn", "crowd_score", "crowd_warn", "is_parasite", "ex_topK_breadth",
-                "c_type", "c_type_name", "echelon_health", "echelon_label", "macro_theme_id", "macro_theme_name",
-                "sr250_d_overhead", "sr250_near_ceiling")
+_V3_SEC_KEYS = (
+    "lifecycle_stage", "lifecycle_cn", "crowd_score", "crowd_warn", "is_parasite", "ex_topK_breadth",
+    "c_type", "c_type_name", "echelon_health", "echelon_label", "macro_theme_id", "macro_theme_name",
+    "sr250_d_overhead", "sr250_near_ceiling",
+)
+_V3_CROWD_KEYS = (
+    "p750", "p120", "s242", "s_dual", "z_mad", "crowd_state", "crowd_state_cn", "crowd_state_tip",
+    "amv_peer_pct", "flow_source", "ex_top1_wan", "ex_top1_yi", "ex_top1_3d_yi", "inflow_ratio",
+    "inflow_breadth_pct", "top1_share_pct", "ex_top1_pass", "ex_top1_3d_pass",
+    "single_leader_trap", "is_single_leader_trap", "is_golden_zone",
+)
 _THEME_SUB_KEYS, _THEME_STK_KEYS = ("l2_sectors", "l3_sectors", "core_concepts"), ("u40_leaders", "micro_cap_leaders", "core_mids")
+
 
 def _read_panel_key(ctx: Any, key: str) -> Dict[str, Any]:
     if callable(fn := getattr(ctx, "panel_json", None)):
         with contextlib.suppress(Exception):
-            if isinstance((doc := fn(key)), dict): return doc
+            if isinstance((doc := fn(key)), dict):
+                return doc
     return {}
+
 
 def _load_doc(ctx: Any, ver: Optional[str] = None) -> Tuple[Dict[str, Any], str]:
     v = str(ver or "auto").strip().lower()
-    if v in ("v2", "v3"): return _read_panel_key(ctx, PANEL_KEY_V3 if v == "v3" else PANEL_KEY_V2), v
+    if v in ("v2", "v3"):
+        return _read_panel_key(ctx, PANEL_KEY_V3 if v == "v3" else PANEL_KEY_V2), v
     doc_v3 = _read_panel_key(ctx, PANEL_KEY_V3)
     return (doc_v3, "v3") if (doc_v3 and isinstance(doc_v3.get("meta"), dict)) else (_read_panel_key(ctx, PANEL_KEY_V2), "v2")
+
 
 def _copy_dict_lists(d: Dict[str, Any], list_keys: Iterable[str]) -> Dict[str, Any]:
     return {**d, **{k: [dict(x) if isinstance(x, dict) else x for x in d[k]] for k in list_keys if isinstance(d.get(k), list)}}
 
+
 def _pick_sec(src: Dict[str, Any], extra: Tuple[str, ...] = (), code: Optional[str] = None) -> Dict[str, Any]:
     item = {k: src.get(k) for k in _BASE_SEC_KEYS + extra}
-    if code is not None: item["code"] = code
-    item.update({vk: src[vk] for vk in _V3_SEC_KEYS if src.get(vk) is not None})
+    if code is not None:
+        item["code"] = code
+    item.update({vk: src[vk] for vk in _V3_SEC_KEYS + _V3_CROWD_KEYS if src.get(vk) is not None})
     return item
+
 
 def _overlay_stocks(obj: Dict[str, Any], keys: Iterable[str], q_idx: Dict[str, Any]) -> bool:
     hit = False
@@ -46,41 +66,93 @@ def _overlay_stocks(obj: Dict[str, Any], keys: Iterable[str], q_idx: Dict[str, A
                 x["pct"], hit = round(spct, 2), True
     return hit
 
+
+def _load_v3_enrichment(ctx: Any, asof_hint: str, target_codes: Iterable[str], fallback_scores: Dict[str, float]) -> tuple[Dict[str, Dict[str, Any]], bool]:
+    codes = sorted({str(c) for c in target_codes if c and c != "ALL"})
+    if not codes:
+        return {}, False
+    try:
+        with _store._db_conn(ctx, _store.AMV_DB) as conn:
+            ds, _ = _migration._resolve_pit_date_latest(ctx, conn, asof_hint or None)
+            if not ds:
+                return {}, False
+            dates = list(reversed(_store._window_dates(conn, ds, 25)))
+            peer_map: Dict[str, Optional[float]] = dict(fallback_scores)
+            if len(dates) >= 2 and dates[-1] == ds:
+                meta_by_lv, share_by_lv, _ = _migration._load_board_matrices(conn, dates, _migration.BOARD_LEVELS)
+                t_last = len(dates) - 1
+                for lv_cur in _migration.BOARD_LEVELS:
+                    if m_map := meta_by_lv.get(lv_cur):
+                        ser = _migration._compute_amv_pct_series(dates, m_map.keys(), share_by_lv[lv_cur], t_last)
+                        for c_code, pv in (ser.get(t_last) or {}).items():
+                            peer_map[c_code] = pv
+            return _crowding.build_board_v3_map(ctx, conn, ds, codes, amv_peer_map=peer_map), False
+    except HTTPException as exc:
+        if exc.status_code == 503:
+            return {}, True
+        raise
+    except Exception:  # noqa: BLE001
+        return {}, True
+
+
 def _build_replay_fallback_mainline(ctx: Any, level: Optional[str] = None) -> List[Dict[str, Any]]:
     lv_q = lv if (lv := str(level or "L2").strip().upper()) in ("L1", "L2", "L3", "CONCEPT") else "L2"
     rows: List[Dict[str, Any]] = []
-    ds = ""
-    with contextlib.suppress(Exception), _store._db_conn(ctx, _store.AMV_DB) as conn:
-        ds, _ = _store._resolve_date_latest(conn, None)
-        if not ds:
-            return []
-        meta = _store._meta_map(conn, lv_q)
-        raw = [r for r in _store._fetch(conn, "SELECT code, name, amv, share, rank FROM sector_daily WHERE date=? AND level=? ORDER BY rank", (ds, lv_q)) if not (m := meta.get(r["code"], {})).get("exclude") and not m.get("is_unmap")]
-        board_pct, _, live_meta = _live_pct.get_board_live_pct(ctx, ds, extra_codes=[r["code"] for r in raw])
-        q_idx = (live_meta.get("quote_index") or {}) if isinstance(live_meta, dict) else {}
-        scored = []
-        for r in raw:
-            pct = board_pct.get(r["code"])
-            rk = int(r.get("rank") or 999)
-            score = round(max(40.0, 95.0 - min(45.0, (rk - 1) * 1.5) + (float(pct) * 2.5 if pct is not None else 0.0)), 1)
-            scored.append((pct if pct is not None else -999.0, -rk, score, r, pct))
-        scored.sort(key=lambda x: (-x[0], x[1]))
-        is_pre_mkt = _store._sim_now(ctx).strftime("%H:%M") < "09:30"
-        for idx, (_, _, sc, r, pct) in enumerate(scored[:12]):
-            tops = _store._top_of_sector(conn, ds, r["code"], 5) if lv_q == "L2" else []
-            leaders = []
-            for t in tops:
-                c6 = str(t.get("code") or "").split(".")[0]
-                spct = _live_pct.quote_pct(lookup_quote(q_idx, c6)) if q_idx else None
-                leaders.append({"code6": c6, "code": t.get("code"), "name": t.get("name"), "rank": t.get("rank"), "contrib": t.get("contrib"), **({"pct": round(spct, 2)} if spct is not None else {})})
-            grade = "S" if idx == 0 and (pct or 0) >= 1.5 else ("A" if idx < 3 else "B")
-            rows.append({
-                "code": r["code"], "name": r["name"], "level": lv_q, "grade": grade,
-                "state": "REPLAY_LIVE" if pct is not None else ("PRE_MARKET" if is_pre_mkt else "REPLAY_HIST"),
-                "lifecycle_cn": "回放盘中领涨" if pct is not None else ("盘前暂无实时主线" if is_pre_mkt else "回放历史前排"),
-                "mainline_score": sc, "pct": pct, "leaders": leaders, "core_mids": [],
-            })
+    try:
+        with _store._db_conn(ctx, _store.AMV_DB) as conn:
+            ds, _ = _migration._resolve_pit_date_latest(ctx, conn, None)
+            if not ds:
+                return []
+            meta = _store._meta_map(conn, lv_q)
+            raw = [r for r in _store._fetch(conn, "SELECT code, name, amv, share, rank FROM sector_daily WHERE date=? AND level=? ORDER BY rank", (ds, lv_q)) if not (m := meta.get(r["code"], {})).get("exclude") and not m.get("is_unmap")]
+            board_pct, _, live_meta = _live_pct.get_board_live_pct(ctx, ds, extra_codes=[r["code"] for r in raw])
+            q_idx = (live_meta.get("quote_index") or {}) if isinstance(live_meta, dict) else {}
+            is_pre_mkt = _store._sim_now(ctx).strftime("%H:%M") < "09:30"
+            use_live = bool(board_pct) and not is_pre_mkt
+            peer_pct_map: Dict[str, float] = {}
+            dates_w = list(reversed(_store._window_dates(conn, ds, 25)))
+            if lv_q in _migration.BOARD_LEVELS and len(dates_w) >= 2 and dates_w[-1] == ds:
+                meta_by_lv, share_by_lv, _ = _migration._load_board_matrices(conn, dates_w, (lv_q,))
+                if m_map := meta_by_lv.get(lv_q):
+                    peer_pct_map = _migration._compute_amv_pct_series(dates_w, m_map.keys(), share_by_lv[lv_q], len(dates_w) - 1).get(len(dates_w) - 1) or {}
+            if not peer_pct_map:
+                peer_pct_map = _migration._peer_percentiles({r["code"]: float(r["share"]) for r in raw if r.get("share") is not None})
+            scored = []
+            for r in raw:
+                pct = board_pct.get(r["code"]) if use_live else None
+                if use_live and pct is None:
+                    continue
+                rk = int(r.get("rank") or 999)
+                base_p = peer_pct_map.get(r["code"])
+                score = round(float(pct) * 2.5 + 75.0, 1) if (use_live and pct is not None) else (round(float(base_p), 1) if base_p is not None else round(max(40.0, 95.0 - min(45.0, (rk - 1) * 1.5)), 1))
+                sort_k = (float(pct), float(base_p or 0.0), -rk) if use_live else (float(base_p if base_p is not None else -rk), -rk, 0.0)
+                scored.append((sort_k, score, r, pct))
+            scored.sort(key=lambda x: x[0], reverse=True)
+            top_items = scored[:12]
+            v3_map = _crowding.build_board_v3_map(ctx, conn, ds, [r["code"] for _, _, r, _ in top_items], amv_peer_map=peer_pct_map)
+            for idx, (_, sc, r, pct) in enumerate(top_items):
+                tops = _store._top_of_sector(conn, ds, r["code"], 5) if lv_q == "L2" else []
+                leaders = []
+                for t in tops:
+                    c6 = str(t.get("code") or "").split(".")[0]
+                    spct = _live_pct.quote_pct(lookup_quote(q_idx, c6)) if q_idx else None
+                    leaders.append({"code6": c6, "code": t.get("code"), "name": t.get("name"), "rank": t.get("rank"), "contrib": t.get("contrib"), **({"pct": round(spct, 2)} if spct is not None else {})})
+                grade = "S" if idx == 0 and (pct or 0) >= 1.5 else ("A" if idx < 3 else "B")
+                item: Dict[str, Any] = {
+                    "code": r["code"], "name": r["name"], "level": lv_q, "grade": grade,
+                    "state": "REPLAY_LIVE" if pct is not None else ("PRE_MARKET" if is_pre_mkt else "REPLAY_HIST"),
+                    "lifecycle_cn": "回放盘中领涨" if pct is not None else ("盘前暂无实时主线" if is_pre_mkt else "回放历史前排"),
+                    "mainline_score": sc, "pct": pct, "leaders": leaders, "core_mids": [],
+                }
+                if v3 := v3_map.get(r["code"]):
+                    item.update(v3)
+                rows.append(item)
+    except HTTPException:
+        raise
+    except Exception:  # noqa: BLE001
+        return []
     return rows
+
 
 def build_mainline(ctx: Any, level: Optional[str] = None, ver: Optional[str] = None) -> Dict[str, Any]:
     doc, active_ver = _load_doc(ctx, ver=ver)
@@ -124,12 +196,35 @@ def build_mainline(ctx: Any, level: Optional[str] = None, ver: Optional[str] = N
 
     meta_asof = meta.get("asof") or ""
     extra_codes = set(by_code) | {str(s["code"]) for s in sectors if s.get("code")}
+    fb_scores: Dict[str, float] = {str(s["code"]): float(s["mainline_score"]) for s in sectors if s.get("code") and s.get("mainline_score") is not None}
+    for code, v in by_code.items():
+        if v.get("mainline_score") is not None:
+            fb_scores.setdefault(code, float(v["mainline_score"]))
     for cl in concept_clusters:
         if cl.get("rep_code"):
             extra_codes.add(str(cl["rep_code"]))
         extra_codes.update(str(m["code"]) for m in (cl.get("members") or ()) if isinstance(m, dict) and m.get("code"))
     for th in macro_themes:
         extra_codes.update(str(sub["code"]) for sk in _THEME_SUB_KEYS for sub in (th.get(sk) or ()) if isinstance(sub, dict) and sub.get("code"))
+
+    v3_map, v3_degraded = _load_v3_enrichment(ctx, meta_asof, extra_codes, fb_scores)
+    for s in sectors:
+        if (bc := str(s.get("code") or "")) in v3_map:
+            s.update(v3_map[bc])
+    for code, item in by_code.items():
+        if code in v3_map:
+            item.update(v3_map[code])
+    for th in macro_themes:
+        th_gold, th_trap, th_hot, th_cool = False, False, False, False
+        for sk in _THEME_SUB_KEYS:
+            for sub in (th.get(sk) or ()):
+                if isinstance(sub, dict) and (sc := str(sub.get("code") or "")) in v3_map:
+                    sub.update(v3_map[sc])
+                    th_gold = th_gold or bool(v3_map[sc].get("is_golden_zone"))
+                    th_trap = th_trap or bool(v3_map[sc].get("single_leader_trap"))
+                    th_hot = th_hot or (v3_map[sc].get("crowd_state") == "TRUE_HOT")
+                    th_cool = th_cool or (v3_map[sc].get("crowd_state") == "HIGH_COOLING")
+        th.update(has_golden_zone=th_gold, has_single_leader_trap=th_trap, has_true_hot=th_hot, has_high_cooling=th_cool)
 
     board_pct, phase, live_meta = _live_pct.get_board_live_pct(ctx, meta_asof, extra_codes=extra_codes)
     applied = False
@@ -168,15 +263,19 @@ def build_mainline(ctx: Any, level: Optional[str] = None, ver: Optional[str] = N
         "asof": meta_asof, "generated_at": meta.get("generated_at") or "", "amv_regime": meta.get("amv_regime") or {},
         "mkt_state3": meta.get("mkt_state3") or "", "counts": meta.get("counts") or {},
         "by_level_counts": meta.get("by_level_counts") or {}, "lifecycle_counts": meta.get("lifecycle_counts") or {},
+        "v3_crowding_counts": _migration._summarize_v3(sectors),
         "macro_theme_count": len(macro_themes), "parasite_blocked_concepts": int(meta.get("parasite_blocked_concepts") or 0),
         "caliber": meta.get("caliber") or "", "level": lv, "macro_themes": macro_themes, "sectors": sectors,
         "by_code": by_code, "concept_clusters": concept_clusters, "concept_to_cluster": concept_to_cluster,
     }
+    if v3_degraded:
+        out["v3_degraded"] = True
     if applied and live_meta:
         la = live_meta.get("asof")
         out.update(meta={**meta, "live_phase": phase, "live_asof": la, "live_pct_applied": True},
                    live_phase=phase, live_asof=la, live_date=live_meta.get("date"), live_pct_applied=True)
     return out
+
 
 def enrich_members(ctx: Any, code: str, rows: List[Dict[str, Any]], max_ds: Optional[str] = None) -> Optional[Dict[str, Any]]:
     doc, _ = _load_doc(ctx, ver="auto")

@@ -1,10 +1,13 @@
 /** K线 v2 标签层、悬停级联右键菜单集成、自选分组浮层与复权详情卡（纯 ESM，零裸色值）。 */
-import { COLORS as LAB_COLORS, SHAPES as LAB_SHAPES, SHAPE_LABEL, DEFAULT_COLOR as LAB_DEF_COLOR, MAX_PER_CODE as LAB_MAX, TEXT_MAX as LAB_TEXT_MAX, readAll as readAllLabels, readCode as readLabels, readOn as readLabelsOn, writeOn as writeLabelsOn, addLabel, updateLabel, removeLabel, clearCode as clearCodeLabels } from '../labels.js?v=0.9.79';
-import { createCtxMenu, readAuxFlags } from './ctx_menu.js?v=0.9.79';
-import { applyAuxLock, isHelperLineLocked, postJsonApi, readAuxLock, setAllAuxLock, toggleSingleLineLock } from './helper_line_drag.js?v=0.9.79';
-import { clampPop, esc, fmt } from './theme.js?v=0.9.79';
+import { COLORS as LAB_COLORS, SHAPES as LAB_SHAPES, SHAPE_LABEL, DEFAULT_COLOR as LAB_DEF_COLOR, MAX_PER_CODE as LAB_MAX, TEXT_MAX as LAB_TEXT_MAX, readAll as readAllLabels, readCode as readLabels, readOn as readLabelsOn, writeOn as writeLabelsOn, addLabel, updateLabel, removeLabel, clearCode as clearCodeLabels } from '../labels.js?v=0.9.80';
+import { createCtxMenu, readAuxFlags } from './ctx_menu.js?v=0.9.80';
+import { applyAuxLock, isHelperLineLocked, postJsonApi, readAuxLock, setAllAuxLock, toggleSingleLineLock } from './helper_line_drag.js?v=0.9.80';
+import { clampPop, esc, fmt, fmtDateWeek, isDailyPlusPeriod } from './theme.js?v=0.9.80';
 
 const POP_ID = 'klv2-popover', DLG_ID = 'klv2-dialog';
+const MMDD_RE = /^(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/;
+const isMmddNm = (v) => MMDD_RE.test(String(v || '').trim());
+const fmtMmdd = (v) => { const s = String(v || '').trim(); return isMmddNm(s) ? `${s.slice(0, 2)}-${s.slice(2)}` : s; };
 const ALERT_KINDS = { PRICE_BELOW: 1, PRICE_ABOVE: 1, LINE_BELOW: 1, MA_BELOW: 1, MA_ABOVE: 1, PRICE_TOUCH_HOLD: 1, LINE_TOUCH_HOLD: 1, PULLBACK_MA: 1, PULLBACK_KEYK: 1 };
 const LINE_ALERT_KINDS = { LINE_BELOW: 1, MA_BELOW: 1, MA_ABOVE: 1, LINE_TOUCH_HOLD: 1, PULLBACK_MA: 1 };
 const fmtP = (v) => (v != null && Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v).toFixed(2) : null);
@@ -75,23 +78,80 @@ export function createOverlayController(store, dataCache, callbacks) {
     } catch { if (mySeq === alertsSeq && String(stNow().code || '').trim().toUpperCase() === codeAt) alerts = []; }
     return alerts;
   }
+  const patchLocalWatch = (code, gid, add) => {
+    const c = String(code || '').trim().toUpperCase(), g = String(gid || '').trim(); if (!c || !g) return;
+    const set = watchGroupsOf[c] ? new Set(watchGroupsOf[c]) : new Set();
+    add ? set.add(g) : set.delete(g);
+    if (set.size) { watchSet.add(c); watchGroupsOf[c] = set; watchGroupOf[c] = [...set][0] || ''; }
+    else { watchSet.delete(c); delete watchGroupsOf[c]; delete watchGroupOf[c]; }
+    notifyWatch();
+    const pop = typeof document !== 'undefined' ? document.getElementById(POP_ID) : null;
+    if (pop && !pop.hidden && pop.dataset.owner === 'watch' && watchAnchor) renderWatchPop(pop);
+  };
   async function watchAdd(gid, autoMmdd) {
     const s = stNow(); if (!s.code) return;
+    const optGid = autoMmdd ? mmddGroup : (gid || 'stock_default');
+    if (optGid) patchLocalWatch(s.code, optGid, true);
     try {
       const j = await postJson('/api/watchlist/add', { kind: 'stock', code: s.code, name: s.name || '', ...(autoMmdd ? { autoMmdd: true } : (gid ? { group: gid } : {})) });
       const gn = j?.group_name || (watchGroups || []).find((g) => g.id === (gid || j?.group))?.name || gid || '自选';
       toast(autoMmdd ? `已加入选股「${gn}」` : `已加入「${gn}」`, 'ok'); await syncWatchState(s.code); emitWlUpdated();
-    } catch (e) { toast('加入自选失败：' + e.message, 'err'); }
+    } catch (e) { toast('加入自选失败：' + e.message, 'err'); await syncWatchState(s.code); }
   }
   async function watchRemoveFromGroup(gid, label) {
     const s = stNow(); if (!s.code) return;
+    if (gid) patchLocalWatch(s.code, gid, false);
     try { await postJson('/api/watchlist/remove', gid ? { code: s.code, group: gid } : { code: s.code }); toast(`已从${label ? `「${label}」` : '自选'}移出`, 'ok'); await syncWatchState(s.code); emitWlUpdated(); }
-    catch (e) { toast('移出失败：' + e.message, 'err'); }
+    catch (e) { toast('移出失败：' + e.message, 'err'); await syncWatchState(s.code); }
   }
-  async function watchNewGroup() {
-    const s = stNow(), nm = String((s.code && typeof window !== 'undefined' && window.prompt ? window.prompt('新建个股分组名称：') : '') || '').trim(); if (!nm) return;
-    try { const j = await postJson('/api/p/watchlist/group/add', { name: nm, kind: 'stock' }); if (j?.group?.id) await watchAdd(j.group.id, false); else toast('建组失败', 'err'); }
-    catch (e) { toast('建组失败：' + e.message, 'err'); }
+  function watchNewGroup() {
+    if (typeof document === 'undefined') return;
+    closeMenus();
+    const s = stNow();
+    if (!s.code) return;
+    if (!dlgEl) {
+      dlgEl = document.getElementById(DLG_ID) || Object.assign(document.createElement('div'), { id: DLG_ID, className: 'klv2-dialog notranslate' });
+      dlgEl.setAttribute('translate', 'no');
+      if (!dlgEl.parentNode) document.body.appendChild(dlgEl);
+    }
+    dlgEl.hidden = false;
+    dlgEl.innerHTML = `<div class="klv2-dialog-box" role="dialog" aria-label="新建个股分组"><div class="klv2-dialog-hd"><span>新建自选分组</span><span class="klv2-ctx-hint">${esc(s.name || s.code)}</span></div>`
+      + `<input class="klv2-input" data-f="gname" maxlength="18" placeholder="例如：长期池子 / 观察2"><div class="klv2-ctx-hint" data-f="err">Enter 创建并加入 · Esc 取消</div>`
+      + `<div class="klv2-dialog-ft"><button type="button" class="klv2-dialog-btn" data-act="cancel">取消</button><button type="button" class="klv2-dialog-btn is-primary" data-act="ok">创建并加入</button></div></div>`;
+    const inp = dlgEl.querySelector('[data-f="gname"]'), errEl = dlgEl.querySelector('[data-f="err"]');
+    let busy = false;
+    const commit = async () => {
+      if (busy) return;
+      const nm = String(inp?.value || '').trim();
+      if (!nm) { errEl.textContent = '分组名称不能为空'; errEl.className = 'klv2-ctx-hint is-danger'; inp?.focus(); return; }
+      busy = true;
+      try {
+        const j = await postJson('/api/p/watchlist/group/add', { name: nm, kind: 'stock' });
+        if (j?.group?.id) {
+          closeDialog();
+          if (j.action === 'exists') toast(`分组「${j.group.name}」已存在，正在加入…`, 'ok');
+          await watchAdd(j.group.id, false);
+        } else {
+          busy = false;
+          errEl.textContent = '建组失败';
+          errEl.className = 'klv2-ctx-hint is-danger';
+        }
+      } catch (e) {
+        busy = false;
+        errEl.textContent = '建组失败：' + (e?.message || e);
+        errEl.className = 'klv2-ctx-hint is-danger';
+        inp?.focus();
+      }
+    };
+    setTimeout(() => inp?.focus(), 20);
+    inp.onkeydown = (ke) => {
+      if (ke.key === 'Enter') { ke.preventDefault(); ke.stopPropagation(); commit(); }
+      else if (ke.key === 'Escape') { ke.preventDefault(); ke.stopPropagation(); closeDialog(); }
+    };
+    dlgEl.onclick = (e) => {
+      if (e.target === dlgEl || e.target?.closest?.('[data-act="cancel"]')) return closeDialog();
+      if (e.target?.closest?.('[data-act="ok"]')) commit();
+    };
   }
   async function addAlert(type, extra) {
     const s = stNow(); if (!s.code) return;
@@ -164,8 +224,8 @@ export function createOverlayController(store, dataCache, callbacks) {
       if (act === 'aux_lock_line') { const line = { id: ds.lid, kind: ds.lkind }, next = toggleSingleLineLock(s, line, cb.getHelperLines?.() || []); applyAuxLock(store, next); return toast(isHelperLineLocked({ settings: { tools: { auxLock: next } } }, line) ? '已锁定该辅助线（防误触）' : '已解锁该辅助线（允许拖动）', 'ok'); }
       if (act === 'aux_toggle') { const k = ds.aux; if (k) { const next = !readAuxFlags(s)[k]; if (typeof store?.setAuxLines === 'function') store.setAuxLines({ [k]: next }); else if (k === 'order') store?.setMarks?.({ order: next }); } return 'keep'; }
       if (act === 'aux_set_all') { store?.setAuxLines?.(info.flags); toast(info.enteringPure ? '已开启极简纯 K 线模式（隐藏全部辅助线）' : '已恢复交易与辅助线', 'ok'); return 'keep'; }
-      if (act === 'watch_grp') return ds.on === '1' ? watchRemoveFromGroup(ds.gid, ds.gname || '') : watchAdd(ds.gid, false);
-      if (act === 'watch_sel') { const gid = ds.gid || mmddGroup; return (ds.on === '1' && gid) ? watchRemoveFromGroup(gid, '选股 ' + (ds.gname || mmddName)) : watchAdd('', true); }
+      if (act === 'watch_grp') { ds.on === '1' ? watchRemoveFromGroup(ds.gid, ds.gname || '') : watchAdd(ds.gid, false); return 'keep'; }
+      if (act === 'watch_sel') { const gid = ds.gid || mmddGroup; (ds.on === '1' && gid) ? watchRemoveFromGroup(gid, '选股 ' + (ds.gname || mmddName)) : watchAdd('', true); return 'keep'; }
       if (act === 'watch_newgrp') return watchNewGroup();
       if (act === 'lab_new') return openLabelDialog(null);
       if (act === 'lab_show') { writeLabelsOn(null, !readLabelsOn(null)); renderLabels(); return 'keep'; }
@@ -179,16 +239,16 @@ export function createOverlayController(store, dataCache, callbacks) {
   const openContextMenu = (ev, ctx) => { closeWatchPop(); const s = stNow(); ctxMenu.open(ev, { period: s.period, ...(ctx || {}) }); syncWatchState(s.code); loadAlerts(s.code); };
   const closeWatchPop = () => { if (typeof document === 'undefined') return; const pop = document.getElementById(POP_ID); if (pop?.dataset.owner === 'watch') { pop.hidden = true; pop.innerHTML = ''; pop.dataset.owner = ''; } watchAnchor = null; };
   function renderWatchPop(pop) {
-    const s = stNow(), curSet = (s.code && watchGroupsOf[s.code]) || new Set(), menuGs = (watchGroups || []).filter((g) => g && !/^\d{4}$/.test(String(g.name || '').trim()));
-    const customIds = new Set(menuGs.filter((g) => g.id !== 'stock_holdings' && g.id !== 'stock_default').map((g) => g.id));
-    const inWl = curSet.has('stock_default') || [...curSet].some((gid) => customIds.has(gid)), inMmdd = !!(mmddGroup && curSet.has(mmddGroup));
-    const rows = watchGroups ? menuGs.map((g) => { const on = g.id === 'stock_default' ? inWl : curSet.has(g.id); return `<div class="klv2-pop-row${on ? ' is-on' : ''}" data-wact="grp" data-gid="${esc(g.id)}" data-gname="${esc(g.name)}" data-on="${on ? '1' : '0'}"><span>${esc(g.name)}</span><span>${on ? '★' : '☆'}</span></div>`; }).join('') : '<div class="klv2-empty">加载分组中…</div>';
-    pop.innerHTML = `<div class="klv2-pop-hd"><span>自选分组 · ${esc(s.name || s.code)}</span><button type="button" class="klv2-mini-btn" data-wact="close">✕</button></div>${rows}<div class="klv2-pop-row${inMmdd ? ' is-on' : ''}" data-wact="sel" data-on="${inMmdd ? '1' : '0'}"><span>${inMmdd ? '已入选股' : '加入选股'}${mmddName ? ` (${esc(mmddName)})` : ''}</span><span>${inMmdd ? '★' : '☆'}</span></div><div class="klv2-pop-row" data-wact="newgrp"><span>新建分组…</span><span>＋</span></div>`;
+    const s = stNow(), curSet = (s.code && watchGroupsOf[s.code]) || new Set(), menuGs = (watchGroups || []).filter((g) => g && !isMmddNm(g.name));
+    const inMmdd = !!(mmddGroup && curSet.has(mmddGroup)), mmDisp = fmtMmdd(mmddName);
+    const rows = watchGroups ? menuGs.map((g) => { const on = curSet.has(g.id); return `<div class="klv2-pop-row${on ? ' is-on' : ''}" data-wact="grp" data-gid="${esc(g.id)}" data-gname="${esc(g.name)}" data-on="${on ? '1' : '0'}"><span>${esc(g.name)}</span><span>${on ? '★' : '☆'}</span></div>`; }).join('') : '<div class="klv2-empty">加载分组中…</div>';
+    pop.innerHTML = `<div class="klv2-pop-hd"><span>自选分组 · ${esc(s.name || s.code)}</span><button type="button" class="klv2-mini-btn" data-wact="close">✕</button></div>${rows}<div class="klv2-pop-row${inMmdd ? ' is-on' : ''}" data-wact="sel" data-on="${inMmdd ? '1' : '0'}"><span>${inMmdd ? '已入选股' : '加入选股'}${mmDisp ? ` (${esc(mmDisp)})` : ''}</span><span>${inMmdd ? '★' : '☆'}</span></div><div class="klv2-pop-row" data-wact="newgrp"><span>新建分组…</span><span>＋</span></div>`;
     pop.onclick = (e) => {
       const row = e.target?.closest?.('[data-wact]'); if (!row || pop.dataset.owner !== 'watch') return;
-      e.stopPropagation(); const wa = row.dataset.wact; closeWatchPop();
+      e.stopPropagation(); const wa = row.dataset.wact;
       if (wa === 'grp') return row.dataset.on === '1' ? watchRemoveFromGroup(row.dataset.gid, row.dataset.gname || '') : watchAdd(row.dataset.gid, false);
       if (wa === 'sel') return (row.dataset.on === '1' && mmddGroup) ? watchRemoveFromGroup(mmddGroup, '选股 ' + mmddName) : watchAdd('', true);
+      closeWatchPop();
       if (wa === 'newgrp') watchNewGroup();
     };
   }
@@ -200,7 +260,8 @@ export function createOverlayController(store, dataCache, callbacks) {
   }
   function showXdxrTip(ev, x, y) {
     if (!adjEl || !ev) return;
-    const ds = String(ev.date || '').replace(/\D/g, ''), ymd = ds.length >= 8 ? `${ds.slice(0, 4)}-${ds.slice(4, 6)}-${ds.slice(6, 8)}` : (ev.date || '—');
+    const s = stNow(), cp = (s.period === 't' || s.period === 't5' || s.period === 'intraday') ? (s.lastCandlePeriod || 'd') : (s.period || 'd');
+    const ds = String(ev.date || '').replace(/\D/g, ''), ymd = ds.length >= 8 ? (isDailyPlusPeriod(cp) ? fmtDateWeek(ds.slice(0, 8)) : `${ds.slice(0, 4)}-${ds.slice(4, 6)}-${ds.slice(6, 8)}`) : (ev.date || '—');
     const kv = (k, v) => `<div class="klv2-ri-k">${k}</div><div class="klv2-ri-v">${v}</div>`;
     const rows = [kv('日期', esc(ymd)), kv('类型', esc(ev.type || '除权除息')), ...(ev.fenhong ? [kv('每10股派息', fmt(ev.fenhong) + ' 元')] : []), ...(ev.songzhuangu ? [kv('每10股送转', fmt(ev.songzhuangu) + ' 股')] : []), ...(ev.peigu ? [kv('每10股配股', `${fmt(ev.peigu)} 股 @ ${fmt(ev.peigujia)}`)] : [])];
     adjEl.innerHTML = `<div class="klv2-ri-grid">${rows.join('')}</div>`; adjEl.style.display = 'block';

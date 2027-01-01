@@ -1,5 +1,23 @@
-// app/plugins/agent_arena/frontend/stamps.js · 小鱼干/木鱼飘字动画与防抖批量提交辅助
-import { WOODFISH_ICON_SVG } from './homework.js?v=0.9.2';
+// app/plugins/agent_arena/frontend/stamps.js · 小鱼干/木鱼纯主人端解压飘字、桌宠表情联动与防抖批量计数（对智能体 100% 静默）
+import { WOODFISH_ICON_SVG } from './homework.js?v=0.9.3';
+
+function decRowStampDelta(hostObj, refTs, action, count) {
+  if (!refTs || !(hostObj?._rowStampDeltas instanceof Map)) return;
+  const prev = hostObj._rowStampDeltas.get(refTs);
+  if (!prev) return;
+  const field = action === 'gem' ? 'fish' : 'woodfish';
+  const nextVal = Math.max(0, Number(prev[field] || 0) - Number(count || 0));
+  const nextObj = { ...prev, [field]: nextVal };
+  if ((nextObj.fish || 0) <= 0 && (nextObj.woodfish || 0) <= 0) hostObj._rowStampDeltas.delete(refTs);
+  else hostObj._rowStampDeltas.set(refTs, nextObj);
+}
+
+export function formatToyStampToast(action, count = 1) {
+  const n = Math.max(1, Number(count || 1));
+  return action === 'gem'
+    ? `🐟 投喂小鱼干 +${n}（纯主人印章，不干扰宠物策略）`
+    : `🔔 敲木鱼定心 +${n}（纯主人印章，不干扰宠物策略）`;
+}
 
 export function spawnFloatPop(layer, ev, btn, action, popTimers, isUnmountedFn) {
   if (!layer || isUnmountedFn()) return;
@@ -60,38 +78,29 @@ export async function commitStampBatch(hostObj, entry, emitToast, fireAndForget 
     } else {
       hostObj._woodfishDelta = Math.max(0, hostObj._woodfishDelta - entry.count);
     }
+    decRowStampDelta(hostObj, entry.ref_event_ts, entry.action, entry.count);
     if (entry.agentId === hostObj._activeId) {
       const cap = res?.soul_capsule;
       if (cap && typeof cap === 'object') {
         if (hostObj._state) hostObj._state.soul_capsule = cap;
         if (!hostObj._homework) hostObj._homework = { items: [], summary: {}, coaching: [] };
-        hostObj._homework.top_gems = Array.isArray(cap.top_gems) ? cap.top_gems : (hostObj._homework.top_gems || []);
-        hostObj._homework.top_mistakes = Array.isArray(cap.top_mistakes) ? cap.top_mistakes : (hostObj._homework.top_mistakes || []);
         hostObj._homework.fish_count = Number(cap.fish_count ?? hostObj._homework.fish_count ?? 0);
         hostObj._homework.woodfish_count = Number(cap.woodfish_count ?? hostObj._homework.woodfish_count ?? 0);
+        hostObj._homework.reaction_tallies = cap.reaction_tallies || res?.reaction_tallies || hostObj._homework.reaction_tallies || {};
       }
-      if (res?.item && typeof res.item === 'object') {
-        if (!hostObj._homework) hostObj._homework = { items: [], summary: {}, coaching: [] };
-        const prev = Array.isArray(hostObj._homework.coaching) ? hostObj._homework.coaching : [];
-        const filtered = prev.filter((c) => !c || String(c.id || '') !== String(res.item.id || ''));
-        hostObj._homework.coaching = [res.item, ...filtered].slice(0, 30);
-      }
-      hostObj._patchHomeworkTail();
+      hostObj._patchHomeworkTail?.();
     }
-    emitToast(
-      entry.action === 'gem'
-        ? (entry.count > 1 ? `🐟 连赏 ${entry.count} 条小鱼干，已记入绝学胶囊！` : '🐟 已赏小鱼干并写入绝学胶囊！')
-        : (entry.count > 1 ? `🔔 功德+${entry.count}！连敲 ${entry.count} 下木鱼，已记入错题胶囊！` : '🔔 功德+1！已敲木鱼并记入错题胶囊！'),
-    );
+    emitToast(formatToyStampToast(entry.action, entry.count));
   } catch (err) {
     if (entry.action === 'gem') {
       hostObj._fishDelta = Math.max(0, hostObj._fishDelta - entry.count);
     } else {
       hostObj._woodfishDelta = Math.max(0, hostObj._woodfishDelta - entry.count);
     }
+    decRowStampDelta(hostObj, entry.ref_event_ts, entry.action, entry.count);
     if (!fireAndForget && !hostObj._unmounted) {
-      hostObj._patchHomeworkTail();
-      emitToast(`批改提交失败：${err?.message || err}`);
+      hostObj._patchHomeworkTail?.();
+      emitToast(`互动记录失败：${err?.message || err}`);
     }
   }
 }
@@ -102,7 +111,8 @@ export function enqueueStampClick(card, ev, stampBtn, emitToast) {
   const ts_code = stampBtn.getAttribute('data-aa-code') || '';
   const ref_event_ts = stampBtn.getAttribute('data-aa-ref') || '';
   card._spawnFloatPop(ev, stampBtn, action);
-  card._bumpCounterDom(action);
+  card._bumpCounterDom(action, ref_event_ts);
+  card._companion?.triggerToyReaction?.(card._activeId, action);
   const key = `${card._activeId}|${action}|${ts_code}|${ref_event_ts}|${text}`;
   const prev = card._stampBatches.get(key) || { agentId: card._activeId, action, text, ts_code, ref_event_ts, count: 0, timer: null };
   prev.count += 1;

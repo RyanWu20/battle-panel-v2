@@ -18,8 +18,19 @@ export const TABS = [
   ['3', '价值好股池'],
   ['4', '宏观经济'],
 ].map(([key, label]) => ({ key, label }));
-export const MACRO_CAT_META = [['景气前瞻', '景气前瞻类 · 领先指标', '🧭', 'cat-lead'], ['宏观基本面', '宏观基本面类 · 总量验证', '🏛️', 'cat-base'], ['价格与通胀', '价格与通胀类 · 周期与政策', '🌡️', 'cat-price'], ['行业细分', '行业细分景气类 · 板块轮动', '🏭', 'cat-ind']].map(([key, title, icon, cls]) => ({ key, title, icon, cls }));
-export const MACRO_SPANS = [['1y', '近1年', 12, 4], ['3y', '近3年', 36, 12], ['5y', '近5年', 60, 20], ['10y', '近10年', 120, 40], ['all', '全部（最久）', 99999, 99999]].map(([key, label, months, quarters]) => ({ key, label, months, quarters }));
+export const MACRO_CAT_META = [
+  ['核心共振', '五大核心共振 · 跨资产定价锚与周期剪刀差', '✦', 'cat-hero'],
+  ['A股宏观资金', 'A股宏观资金 · 宽基份额与杠杆水位（跨周期参考）', '🏦', 'cat-cap'],
+  ['中国宏观', '中国宏观 · 景气、通胀、货币信用与实体需求', '🇨🇳', 'cat-cn'],
+  ['美国与全球', '美国与全球 · 联储利率锚、海外通胀与就业周期', '🌎', 'cat-us'],
+].map(([key, title, icon, cls]) => ({ key, title, icon, cls }));
+export const MACRO_SPANS = [
+  ['1y', '近1年', 1, 12, 4],
+  ['3y', '近3年', 3, 36, 12],
+  ['5y', '近5年', 5, 60, 20],
+  ['10y', '近10年', 10, 120, 40],
+  ['all', '全量', 99, 99999, 99999],
+].map(([key, label, years, months, quarters]) => ({ key, label, years, months, quarters }));
 
 export { esc };
 export const escAttr = (s) => esc(s);
@@ -50,7 +61,85 @@ export const gradeShortOf = (r) => (!r ? '缺失' : (r.partial ? '部分' : (_GR
 export const scoreColor = (s) => (s == null ? 'var(--dim)' : s >= 80 ? 'var(--down-ink,var(--down))' : s >= 65 ? 'color-mix(in srgb,var(--down) 75%,var(--warn))' : s >= 50 ? 'var(--warn-ink,var(--warn))' : 'var(--up-ink,var(--up))');
 export const distColor = (v) => (v == null ? 'var(--dim)' : v <= 10 ? 'var(--down-ink,var(--down))' : v <= 20 ? 'var(--warn-ink,var(--warn))' : 'var(--up-ink,var(--up))');
 export const miniBar = (v, suffix = '') => v == null ? '<span class="miss">缺失</span>'
-  : `<span class="dx-mini-temp"><b style="color:${levelColor(v)}">${num(v, 1)}${suffix}</b><span class="dx-mini-bar"><i style="width:${clampPct(v).toFixed(0)}%;background:${levelColor(v)}"></i></span></span>`;
+  : `<span class="dx-mini-temp"><b class="dx-mono" style="color:var(--fg-strong)">${num(v, 1)}${suffix}</b><span class="dx-mini-bar"><i style="width:${clampPct(v).toFixed(0)}%;background:${levelColor(v)}"></i></span></span>`;
+export function laserRailHtml(pct, tip = '') {
+  const p = clampPct(pct ?? 0);
+  return `<div class="dx-p10y-track"${tip ? ` title="${escAttr(tip)}"` : ''}><div class="dx-p10y-rail"><i class="dx-p10y-fill" style="transform:scaleX(${(p / 100).toFixed(3)})"></i><span class="dx-p10y-dot" style="left:${p.toFixed(1)}%"></span></div></div>`;
+}
+export function dxDropHtml(key, prefix, opts, curVal, { activeWhenNot = null, rightAlign = false } = {}) {
+  const hit = opts.find(([v]) => String(v) === String(curVal)) || opts[0] || ['', '—'];
+  const isOn = activeWhenNot !== null ? String(curVal) !== String(activeWhenNot) : false;
+  const txt = prefix ? `${prefix}: ${hit[1]}` : hit[1];
+  const items = opts.map(([v, lbl]) => {
+    const on = String(v) === String(curVal);
+    return `<button type="button" role="option" aria-selected="${on}" class="dx-mctl-opt${on ? ' on' : ''}" data-dxopt="${escAttr(key)}" data-dxval="${escAttr(v)}"><span>${esc(lbl)}</span><i class="dx-mctl-chk" aria-hidden="true">${on ? '✓' : ''}</i></button>`;
+  }).join('');
+  return `<div class="dx-mctl-wrap${rightAlign ? ' is-right' : ''}" data-dxdrop="${escAttr(key)}">`
+    + `<button type="button" class="dx-mctl-pill${isOn ? ' on' : ''}" data-dxtrig="${escAttr(key)}" aria-haspopup="listbox" aria-expanded="false" title="左键展开直选菜单 · 右键快捷轮换"><span data-dxlbl="${escAttr(key)}">${esc(txt)}</span><i class="dx-mctl-caret" aria-hidden="true">▾</i></button>`
+    + `<div class="dx-mctl-menu" role="listbox" data-dxmenu="${escAttr(key)}" hidden>${items}</div></div>`;
+}
+export function syncDxDropDom(container, key, prefix, opts, curVal, activeWhenNot = null) {
+  const wrap = container?.querySelector?.(`[data-dxdrop="${key}"]`);
+  if (!wrap) return;
+  const hit = opts.find(([v]) => String(v) === String(curVal)) || opts[0] || ['', '—'];
+  const lblEl = wrap.querySelector(`[data-dxlbl="${key}"]`);
+  if (lblEl) lblEl.textContent = prefix ? `${prefix}: ${hit[1]}` : hit[1];
+  const trig = wrap.querySelector(`[data-dxtrig="${key}"]`);
+  if (trig && activeWhenNot !== null) trig.classList.toggle('on', String(curVal) !== String(activeWhenNot));
+  wrap.querySelectorAll(`[data-dxopt="${key}"]`).forEach((b) => {
+    const on = String(b.getAttribute('data-dxval')) === String(curVal);
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', String(on));
+    const chk = b.querySelector('.dx-mctl-chk');
+    if (chk) chk.textContent = on ? '✓' : '';
+  });
+}
+export function heroCabinHtml({ title, sub = '', pill = '', pillCls = 'neutral', valHtml, deltaHtml = '', rightSub = '', railPct = 50, railTip = '' }) {
+  return `<div class="dx-bento-hero">`
+    + `<div class="dx-mcard-hd"><div class="dx-mcard-title"><span class="dx-macro-name">${esc(title)}</span>${sub ? `<span class="dx-macro-period">${esc(sub)}</span>` : ''}</div>${pill ? `<span class="dx-p10y-pill ${pillCls}">${esc(pill)}</span>` : ''}</div>`
+    + `<div class="dx-mcard-mid"><div class="dx-mcard-val-grp"><span class="dx-macro-val">${valHtml}</span>${deltaHtml}</div>${rightSub ? `<span class="dx-mcard-sub">${esc(rightSub)}</span>` : ''}</div>`
+    + laserRailHtml(railPct, railTip)
+    + `</div>`;
+}
+export function bindDxDrops(container, self, getSpec) {
+  if (!container) return;
+  container.addEventListener('click', (ev) => {
+    const opt = ev.target.closest?.('[data-dxopt]');
+    if (opt && container.contains(opt)) {
+      ev.stopPropagation();
+      const k = opt.getAttribute('data-dxopt'), v = opt.getAttribute('data-dxval');
+      self._closeDxMenus?.();
+      const sp = getSpec(k);
+      if (sp) sp.set(v);
+      return;
+    }
+    const trig = ev.target.closest?.('[data-dxtrig]');
+    if (trig && container.contains(trig)) {
+      ev.stopPropagation();
+      const k = trig.getAttribute('data-dxtrig'), wrap = trig.closest('[data-dxdrop]');
+      const wasOpen = wrap?.classList.contains('open');
+      self._closeDxMenus?.();
+      if (!wasOpen && wrap) {
+        wrap.classList.add('open');
+        trig.setAttribute('aria-expanded', 'true');
+        const m = wrap.querySelector('[data-dxmenu]');
+        if (m) m.hidden = false;
+      }
+    }
+  });
+  container.addEventListener('contextmenu', (ev) => {
+    const trig = ev.target.closest?.('[data-dxtrig]');
+    if (!trig || !container.contains(trig)) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const k = trig.getAttribute('data-dxtrig'), sp = getSpec(k);
+    if (!sp || !sp.opts?.length) return;
+    self._closeDxMenus?.();
+    const idx = Math.max(0, sp.opts.findIndex(([v]) => String(v) === String(sp.cur)));
+    const next = sp.opts[(idx + 1) % sp.opts.length][0];
+    sp.set(next);
+  });
+}
 export const starsHtml = (stars) => stars == null ? '<span class="dx-muted">[缺失]</span>'
   : `<span class="dx-stars" title="${num(stars, 1)} / 5★"><span>★★★★★</span><span class="dx-stars-fg" style="width:${clampPct(stars * 20).toFixed(1)}%">★★★★★</span></span>`;
 export const detailsBox = (summary, lines, cls = 'dx-details', style = '') =>
@@ -62,9 +151,11 @@ export function describeDxFreshness(meta, data) {
   const qTime = String(b3.as_of || b3.quote_date || '—').replace('T', ' ').slice(0, 16);
   const br = meta?.branches || {};
   const isStale = Boolean(br.branch1?.stale || br.branch3?.stale);
-  const detail = `${b1.as_of || '—'}${gen ? ' · ' + gen.slice(5, 16) : ''}`;
-  const tip = `看板 ${b1.as_of || '—'} · 行情 ${qTime} · 宏观 ${macro.as_of || '—'}${gen ? ' · 生成 ' + gen : ''}`;
-  return isStale ? { state: 'stale', badge: '偏旧警示', detail, tip } : { state: 'fresh', badge: '产物新鲜', detail, tip };
+  const asOf = String(b1.as_of || '—').trim();
+  const sameDay = gen && asOf !== '—' && gen.slice(0, 10) === asOf;
+  const detail = sameDay ? `${asOf} ${gen.slice(11, 16)}` : `${asOf}${gen ? ' · ' + gen.slice(5, 16) : ''}`;
+  const tip = `看板 ${asOf} · 行情 ${qTime} · 宏观 ${macro.as_of || '—'}${gen ? ' · 更新 ' + gen : ''}`;
+  return isStale ? { state: 'stale', badge: '数据待更新', detail, tip } : { state: 'fresh', badge: '数据就绪', detail, tip };
 }
 
 export function buildValuationCrossMap(valResp) {

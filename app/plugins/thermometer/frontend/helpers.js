@@ -72,9 +72,11 @@ export function decide_v2(score, panic, opts = {}) {
     return { key: 'wait', label: '等止跌信号', refCap: '0%', why: '情绪与恐慌广度双双 <25 且未见放量/右拐确认，观望等待止跌' };
   }
   if (volOut || rtProbe || posLowProbe) {
-    const pWhy = (volOut || rtProbe)
-      ? '极冰放量出清（量比 ≥1.0）或广度右拐脱离（Δ≥12），仅围绕率先回流核心轻仓试错，不追后排'
-      : '指数位置极低（<15）叠加情绪冰点且广度已脱离极冰（10–70），仅围绕抗跌核心轻仓试错，不追后排';
+    const pWhy = volOut
+      ? `极冰放量出清（恐慌 ${p.toFixed(1)} < 10 且量比 ${amr.toFixed(2)}× ≥ 1.0），仅围绕率先回流核心轻仓试错，不追后排`
+      : (rtProbe
+        ? `恐慌广度右拐脱冰（前日 ${prevP.toFixed(1)} → 今日 ${p.toFixed(1)}，+${(p - prevP).toFixed(1)} ≥ 12），仅围绕率先回流核心轻仓试错，不追后排`
+        : '指数位置极低（<15）叠加情绪冰点且广度已脱离极冰（10–70），仅围绕抗跌核心轻仓试错，不追后排');
     return { key: 'probe', label: '试错修复', refCap: '40%–50%', why: pWhy };
   }
   if (amv === '空' && ((p !== null && p >= 70) || (pos !== null && pos > 85) || s < 25)) {
@@ -201,13 +203,13 @@ function prevRawAndPct(it, ctx) {
   if (k === 'up_ratio') {
     const ratioOf = (r) => { const u = r && num(r.up_cnt), d = r && num(r.down_cnt); return (u != null && d != null && u + d > 0) ? u / (u + d) : null; };
     const pv = ratioOf(prev);
-    return pv === null ? null : [fmt(pv * 100, 2) + '%', pctRank(hPrev.map(ratioOf), pv, EMOTION_WINDOW)];
+    return pv === null ? null : [fmt(pv * 100, 2) + '%', pctRank(hPrev.map(ratioOf), pv, PANIC_WINDOW)];
   }
   if (k in DIM_ITEM_DIGITS) {
     const pv = num(prev[k]);
-    return pv === null ? null : [fmt(pv, 0) + (it.unit || (k === 'height' ? '板' : '家')), pctRank(hPrev.map((r) => r[k]), pv, EMOTION_WINDOW)];
+    return pv === null ? null : [fmt(pv, 0) + (it.unit || (k === 'height' ? '板' : '家')), pctRank(hPrev.map((r) => r[k]), pv, PANIC_WINDOW)];
   }
-  if (k === 'burst') { const pv = burstRate(prev); return pv === null ? null : [fmtPct(pv), pctRank(hPrev.map(burstRate), pv, EMOTION_WINDOW)]; }
+  if (k === 'burst') { const pv = burstRate(prev); return pv === null ? null : [fmtPct(pv), pctRank(hPrev.map(burstRate), pv, PANIC_WINDOW)]; }
   if (k === 'median_pct' || k === 'amount') {
     const [col, qCol, u] = k === 'median_pct' ? ['median_pct', 'q_median', '%'] : ['amount_ratio', 'q_amount', '×'];
     const pv = prevPanicRow ? num(prevPanicRow[col]) : null, qd = prevPanicRow ? num(prevPanicRow[qCol]) : null;
@@ -234,8 +236,15 @@ function computePrevRulerItem(it, ctx) {
 }
 
 export function buildDimRulerModel(dim, opts) {
-  const o = opts || {}, today = o.today || null, hist = Array.isArray(o.hist) ? o.hist : [];
-  const prev = o.prev || (hist.length > 1 ? hist[hist.length - 2] : null), prevDate = prev && prev.date ? String(prev.date) : null;
+  const o = opts || {}, rawToday = o.today || null, hist = Array.isArray(o.hist) ? o.hist : [];
+  const rawPrev = o.prev || (hist.length > 1 ? hist[hist.length - 2] : null), dimsD8 = normDate8(o.dimsAsof);
+  let today = rawToday, prev = rawPrev;
+  if (dimsD8 && rawToday && normDate8(rawToday.date) && dimsD8 !== normDate8(rawToday.date)) {
+    const idx = hist.findIndex((r) => r && normDate8(r.date) === dimsD8);
+    today = idx >= 0 ? hist[idx] : null;
+    prev = idx > 0 ? hist[idx - 1] : null;
+  }
+  const prevDate = prev && prev.date ? String(prev.date) : null;
   const flowPrevRows = prevDate ? sortedRowsUpTo(o.flowSeries, prevDate) : [];
   const prevCtx = {
     prev, prevDate, hPrev: histUpToPrev(hist, prev), panicPrevRows: prevDate ? sortedRowsUpTo(o.pdates, prevDate) : [],

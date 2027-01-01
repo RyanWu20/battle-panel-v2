@@ -304,8 +304,10 @@ def build_evening_review_prompt(
     stale_sfx = f"（⚠ AMV快照停在 {ml.get('asof')}，请调 get_market_overview 核对）" if ml.get("amv_stale") else ""
     br = ml.get("breadth") if isinstance(ml.get("breadth"), dict) else {}
     br_txt = f" 涨跌={br.get('advance', br.get('up', '-'))}/{br.get('decline', br.get('down', '-'))}" if br else ""
+    emo_band = str(ml.get("emotion_band") or "").strip()
+    emo_band_txt = f"（{emo_band}）" if emo_band else ""
     env_line = (
-        f"AMV={ml.get('amv_regime')} 情绪={ml.get('emotion_score')}/{ml.get('emotion_stage') or '—'}{br_txt}（纯客观气象·无仓位限制）{stale_sfx}"
+        f"AMV={ml.get('amv_regime')} 情绪分 {ml.get('emotion_score')}{emo_band_txt}｜周期 stage：{ml.get('emotion_stage') or '—'}{br_txt}（纯客观气象·无仓位限制）{stale_sfx}"
         if has_snap else "暂无盘后大盘快照（按需调 get_market_overview 核对）"
     )
     evo = evolution_ctx if isinstance(evolution_ctx, dict) else {}

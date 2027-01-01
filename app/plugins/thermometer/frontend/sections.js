@@ -62,7 +62,8 @@ export function renderDimBentoCard(dim, opts) {
   const m = buildDimRulerModel(dim, opts), card = el('div', 'thm-dim-card card pv-card');
   card.setAttribute('data-dim-key', m.key);
   const top = el('div', 'thm-dim-top'), titleBox = el('div', 'thm-dim-title'), scoreBox = el('div', 'thm-dim-score-box');
-  titleBox.append(el('b', null, m.label), el('span', 'thm-dim-cnt', `${m.nUsed}/${m.nTotal} 项`), el('span', 'thm-dim-legend', '实条=今日 · 淡条=前日'));
+  const hasT1 = m.items.some((x) => x.isTMinus1);
+  titleBox.append(el('b', null, m.label), el('span', 'thm-dim-cnt', `${m.nUsed}/${m.nTotal} 项`), el('span', 'thm-dim-legend', hasT1 ? '实条=最新 · 淡条=前一期' : '实条=今日 · 淡条=前日'));
   scoreBox.append(el('span', 'thm-dim-score', m.score === null ? '缺' : m.score.toFixed(1)), el('span', 'thm-dim-band ' + (m.score === null ? 'miss' : m.toneCls), m.score === null ? '无读数' : m.band));
   top.append(titleBox, scoreBox);
 
@@ -99,7 +100,7 @@ export function renderDimBentoCard(dim, opts) {
     row.title = [
       it.fullLabel, '原始读数 ' + it.rawText,
       it.pct01 !== null ? `分位 ${(it.pct01 * 100).toFixed(1)}%${it.baseText ? `（${it.baseText}）` : ''}` : '',
-      it.prevRawText ? `前日 ${it.prevRawText}${it.prevPctText ? `（分位 ${it.prevPctText}）` : ''}` : '',
+      it.prevRawText ? `${it.isTMinus1 ? '前一期' : '前日'} ${it.prevRawText}${it.prevPctText ? `（分位 ${it.prevPctText}）` : ''}` : '',
       it.directDisplay ? (it.key === 'burst' ? '按实际炸板率分位展示（炸板率越低对接力得分越正向）' : '按实际家数分位展示（跌停越少对广度得分越正向）') : (it.isLowHot ? '方向：低值偏热（标尺已反向为热度）' : ''),
       it.mainNetYi != null ? `净额 ${fmt(it.mainNetYi, 2)} 亿` : '', it.rzNetPctAmt != null ? `占成交 ${fmtSignedPct(it.rzNetPctAmt, 2)}` : '',
       it.rzBalYi != null ? `融资余额 ${fmt(it.rzBalYi, 1)} 亿` : '', it.asof ? '数据日 ' + it.asof : '', it.why || '',
@@ -157,7 +158,7 @@ function buildHeroStage({ today, prev, hist, fullHist, histN, emotion, panic, re
   }
   const doWhy = el('div', 'thm-do-why');
   doWhy.append(el('b', null, '依据：'), document.createTextNode(dec.why + '。' + (panicErr ? '（恐慌广度接口失败，仅用情绪指数）' : '')));
-  posture.title = '六态体制耦合矩阵：① 早盘初期情绪<25→早盘观察；② 极冰未放量或双<25无右拐→等放量出清/等止跌信号；③ 极冰放量(≥1.0)或右拐脱离(Δ≥12)→试错修复；④ AMV=空且广度≥70或冰点→控仓防守；⑤ 广度≥90→锁盈防剧震；⑥ AMV=多且广度70–90→顺风持股；⑦ 常规结构轮动。';
+  posture.title = '六态体制耦合矩阵：① 早盘初期情绪<25→早盘观察；② 极冰未放量或双<25无右拐→等放量出清/等止跌信号；③ 极冰放量(≥1.0)、右拐脱冰(Δ≥12)或位置极低(<15)脱离极冰→试错修复；④ AMV=空且广度≥70或冰点→控仓防守；⑤ 广度≥90→锁盈防剧震；⑥ AMV=多且广度70–90→顺风持股；⑦ 常规结构轮动。';
   posture.append(pHead, doTop, doWhy);
 
   const kpDelta = el('div', 'thm-k-d');
@@ -198,7 +199,7 @@ function buildHeroStage({ today, prev, hist, fullHist, histN, emotion, panic, re
 
   const kpiStrip = el('div', 'thm-kpi-strip'); kpiStrip.append(kPanic, kBreadth, kAmt);
   overview.append(posture, kpiStrip);
-  side.append(overview, renderSignalActionCard({ histN, fullHist: fullHist || hist, pdates, live: lv, score, panicVal, prevPanic, amtRatio, amvState, dtv, ztv, burst, panicItems }));
+  side.append(overview, renderSignalActionCard({ histN, fullHist: fullHist || hist, pdates, live: lv, score, panicVal, prevPanic, amtRatio, amvState, posScore, dtv, ztv, burst, panicItems }));
   stage.append(hero, side); return stage;
 }
 
@@ -215,8 +216,8 @@ export function renderThermometer({ root, bar, stamp, hint, d, calm }) {
   const amt = panicFresh && panic.volume ? num(panic.volume.amount) : null, amtPrev = panicFresh && panic.volume ? num(panic.volume.prev_day_amount) : null;
   if (hint) {
     hint.textContent = '';
-    if (panicStale) hint.append(el('span', 'thm-pill is-warn', '恐慌接口旧行回落 · 已标缺'));
-    else hint.textContent = (live.isLive || live.livePhase === 'PREOPEN') ? '只读各 owner 接口 · 60s 静默刷新 · 不补值' : '只读各 owner 接口 · 不重算 · 不补值';
+    if (panicStale) hint.append(el('span', 'thm-pill is-warn', '恐慌广度暂回落旧值 · 当日标缺'));
+    else hint.textContent = (live.isLive || live.livePhase === 'PREOPEN') ? '盘中 60s 自动刷新' : '';
   }
 
   const scorePct = pctRank(hist.map((r) => r.score), score), histN = hist.length, upSeries = hist.map((r) => r.up_cnt);
@@ -228,19 +229,19 @@ export function renderThermometer({ root, bar, stamp, hint, d, calm }) {
   renderDimsHeadBadges(dl, dr, { today, hist, dims, live }); dimsHead.append(dl, dr);
   if (!dims || !dims.dims || !dims.dims.length) {
     const empty = el('div', 'thm-dim-card card pv-card'); empty.style.gridColumn = '1 / -1';
-    empty.append(el('b', null, '四维拆解取不到'), el('div', 'thm-dim-note', dimsErr ? String(dimsErr.message || dimsErr).slice(0, 120) : ((dims && dims.reason) || '后端 /dims 无数据')));
+    empty.append(el('b', null, '四维拆解暂未就绪'), el('div', 'thm-dim-note', dimsErr ? String(dimsErr.message || dimsErr).slice(0, 120) : ((dims && dims.reason) || '四维分位数据暂未就绪')));
     dimsBento.append(empty);
   } else {
-    const flowSeries = (dims && dims.flow_series) || [];
-    for (const dim of dims.dims) dimsBento.append(renderDimBentoCard(dim, { today, prev, hist, pdates, flowSeries }));
+    const flowSeries = (dims && dims.flow_series) || [], dimsAsof = dims && (dims.trade_date || dims.asof);
+    for (const dim of dims.dims) dimsBento.append(renderDimBentoCard(dim, { today, prev, hist: fullHist || hist, pdates, flowSeries, dimsAsof }));
   }
   dimsWrap.append(dimsHead, dimsBento);
 
   const chartBox = sec(`近 ${histN} 个交易日趋势图`, '玻璃面积填充 · 冰点(<25) / 过热(≥70) 参考带 · 悬浮十字详情'), legend = el('div', 'thm-legend'), chartHost = el('div', 'thm-chart-box');
   legend.append(
     makeLegendItem('i', null, { borderTopColor: 'var(--chart-1)' }, '情绪指数', '左轴 0–100，越高越热'),
-    makeLegendItem('i', null, { borderTopColor: 'var(--chart-2)', borderTopStyle: 'dashed' }, '恐慌广度', 'panic_score 同向：越高越热、低值=恐慌'),
-    makeLegendItem('span', 'thm-lg-b thm-lg-flow', null, '主力占成交', '880008 净额/成交额 %'),
+    makeLegendItem('i', null, { borderTopColor: 'var(--chart-2)', borderTopStyle: 'dashed' }, '恐慌广度', '与情绪同向：越高越热、低值=恐慌'),
+    makeLegendItem('span', 'thm-lg-b thm-lg-flow', null, '主力占成交', '全A净额/成交额 %'),
     makeLegendItem('span', 'thm-lg-b', { background: 'var(--accent)', opacity: '0.35' }, '上涨家数', '右轴 0–' + (upSeries.length ? Math.max(...upSeries.map((x) => num(x) || 0)) : 0) + ' 家'),
     makeLegendItem('span', 'thm-lg-band', { background: 'var(--temp-cool)', opacity: '0.32' }, '冰点 <25', '', false),
     makeLegendItem('span', 'thm-lg-band', { background: 'var(--temp-very-hot)', opacity: '0.32' }, '过热 ≥70', '', false)
@@ -265,13 +266,14 @@ export function renderThermometer({ root, bar, stamp, hint, d, calm }) {
   const hasBreakInWin = Boolean(hasFourItemRows && brk8 && (!winStart8 || (winStart8 <= brk8 && (!winEnd8 || brk8 <= winEnd8))));
   const effectiveBreakDate = hasBreakInWin ? rawBreak : null;
   if (hasBreakInWin) pushAlert('alert', '口径', `恐慌 ${md(rawBreak)} 起四项（含量能），左段三项值与今日不可直接比，断点处不连线`);
-  if (meta && meta.store && meta.store.last && prev && meta.store.last < prev.date) pushAlert('alert', '数据', `恐慌序列库最新 ${md(meta.store.last)}，${hist.filter((r) => r.date > meta.store.last && r.date <= prev.date).length} 个交易日未落库 → 昨日恐慌标缺（不补值）`);
-  if (panicStale) pushAlert('alert', '数据', `/api/panic 现回落到库内 ${md(panic.trade_date)} 旧行（${panic.mode || 'closed'}）→ 恐慌/成交额均标缺，不拿旧行充今日`);
-  if (meta && !meta.ok) pushAlert('warn', '数据', `口径元信息不可读：断点用常量 ${breakDate}，行数标缺`);
+  if (meta && meta.store && meta.store.last && prev && meta.store.last < prev.date) pushAlert('alert', '数据', `恐慌历史最新至 ${md(meta.store.last)}（近 ${hist.filter((r) => r.date > meta.store.last && r.date <= prev.date).length} 个交易日待同步）→ 昨日恐慌标缺（不补值）`);
+  if (panicStale) pushAlert('alert', '数据', `恐慌广度暂回落至 ${md(panic.trade_date)} 收盘值 → 当日恐慌/成交额标缺，不以旧值充今日`);
+  if (meta && !meta.ok) pushAlert('warn', '数据', `历史区间附加信息暂未同步，按 ${breakDate} 口径分段展示`);
   pushAlert('info', '核对', formatUpCountCheck(emotion, today, panicItems, panicFresh));
   alertsSec.append(alertList);
 
-  const foot = el('div', 'thm-foot', `只读来源：/api/p/emotion/payload（情绪指数） · /api/panic（恐慌广度 panic_score，低值=恐慌、与情绪同向，250日分位） · /api/p/thermometer/meta（断点与 ${meta && meta.ok ? meta.store.rows + ' 行' : '缺'}） · /api/p/thermometer/dims（四维拆解，缺项不补值，最小样本 <${PCT_MIN_SAMPLE} 标缺，分位窗口 ${PANIC_WINDOW} 日目标）。`);
+  const foot = el('div', 'thm-foot', '');
+  foot.hidden = true;
   root.append(dimsWrap, chartBox, alertsSec, foot);
   if (calm) calm();
   return drawChart(chartHost, { hist, pdates, breakDate: effectiveBreakDate, breakLabel, flow: (dims && dims.flow_series) || [] });

@@ -93,11 +93,11 @@ def build_mcp_server() -> Any:
     @mcp.tool()
     def get_user_pools() -> dict[str, Any]:
         """只读获取用户的自选股分组/列表，以及只读真实账本中的持仓与近期交割记录。"""
-        if blocked := _blind_error():
-            return blocked
+        if blocked := _blind_error(): return blocked
         groups, items = ai_ask._read_watchlist()
-        ld = ledger if isinstance(ledger := real_ledger.get_ledger(), dict) else {}
-        return {"ok": True, "watchlist_groups": groups, "watchlist_items": items[:200], "real_positions": ld.get("positions") or [], "recent_trades": (ld.get("trades") or [])[:30]}
+        ld = ledger if isinstance(ledger := real_ledger.get_ledger(), dict) else {"ok": False, "status": "MISSING"}
+        ok = bool(ld.get("ok"))
+        return {"ok": ok, "ledger_status": ld.get("status", "MISSING"), **({"error": ld.get("error"), "detail": ld.get("detail")} if not ok else {}), "watchlist_groups": groups, "watchlist_items": items[:200], "real_positions": (ld.get("positions") or []) if ok else None, "recent_trades": ((ld.get("trades") or [])[:30]) if ok else None}
 
     @mcp.tool()
     def validate_panel_theme(theme_json: str = "") -> dict[str, Any]:

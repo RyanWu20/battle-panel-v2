@@ -1,6 +1,8 @@
 /** K线 v2 主图高质感蜡烛与均线图元（纯 ESM，零裸色值，Node 可导入）。 */
-import { readPalette, withCanvasAlpha } from './theme.js?v=0.9.79';
-import { drawMaGalaxyRiver, drawStarfieldBackdrop, readKlineThemeCaps } from './galaxy_river.js?v=0.9.79';
+import { readPalette, withCanvasAlpha } from './theme.js?v=0.9.80';
+import { drawMaGalaxyRiver, drawStarfieldBackdrop, readKlineThemeCaps } from './galaxy_river.js?v=0.9.80';
+import { normalizeChartStyle } from './store.js?v=0.9.80';
+import { classifyAmountSeries } from './indicators_calc.js?v=0.9.80';
 
 export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 export const getPal = (S) => S?.palette || readPalette(S?.doc);
@@ -104,47 +106,119 @@ export function strokeSmoothDepthRun(ctx, run, col, bmW, cfg) {
   if (cfg.orbR > 0 && last.x <= bmW + 8) drawOrb(ctx, last.x, last.y, cfg.orbR, col, cfg.isDark);
 }
 
-const slopePctAt = (values, idx) => { const cur = values[idx], prev = values[Math.max(0, idx - 3)]; return (cur == null || prev == null || !(Math.abs(prev) > 0.0001)) ? 0 : ((cur - prev) / Math.abs(prev)) * 100; };
-function strokeSlopeRun(ctx, run, values, pal, bmW, lwPx, baseA, hr, orbR) {
-  if (!run.length) return;
-  if (run.length >= 2) {
-    ctx.save(); ctx.lineCap = ctx.lineJoin = 'round'; ctx.lineWidth = lwPx * hr;
-    for (let k = 0; k < run.length - 1; k += 1) {
-      const s = slopePctAt(values, run[k].i), mag = clamp(Math.abs(s) / 0.55, 0, 1);
-      const dFocus = 0.74 + 0.26 * Math.pow(clamp(run[k].x / Math.max(1, bmW), 0, 1), 1.3), flatA = baseA * dFocus * (1 - mag * 0.85);
-      if (flatA > 0.02) aStroke(ctx, flatA, pal.dim, null, () => subCurve(ctx, run, k));
-      if (mag > 0.05) aStroke(ctx, baseA * dFocus * mag, s >= 0 ? pal.up : pal.down, null, () => subCurve(ctx, run, k));
-    }
-    ctx.restore();
-  }
-  const last = run[run.length - 1], sLast = slopePctAt(values, last.i);
-  if (orbR > 0 && last.x <= bmW + 8) drawOrb(ctx, last.x, last.y, orbR, sLast >= 0.08 ? pal.up : (sLast <= -0.08 ? pal.down : pal.dim), pal.isDark);
+export function strokeCrispRect(ctx, x, y, w, h, lw = 1) {
+  const rx = Math.round(x), ry = Math.round(y), rw = Math.max(1, Math.round(w)), rh = Math.max(1, Math.round(h)), b = Math.max(1, Math.round(lw));
+  if (rw <= b * 2 || rh <= b * 2) { ctx.fillRect(rx, ry, rw, rh); return; }
+  ctx.fillRect(rx, ry, rw, b); ctx.fillRect(rx, ry + rh - b, rw, b);
+  ctx.fillRect(rx, ry + b, b, rh - b * 2); ctx.fillRect(rx + rw - b, ry + b, b, rh - b * 2);
 }
 
-const readyMain = (S) => (S.chart && S.series && S.enabled && S.style !== 'classic' && S.bars?.length ? S.chart.timeScale() : null);
+function strokeConstantRun(ctx, run, col, lwPx, alpha, hr) {
+  if (!run || run.length < 2) return;
+  ctx.save(); ctx.lineCap = ctx.lineJoin = 'round';
+  aStroke(ctx, alpha, col, Math.max(1, lwPx * hr), () => traceSmooth(ctx, run));
+  ctx.restore();
+}
+
+function drawViewportExtremes(ctx, bars, ts, series, pal, hr, vr, bm, isEtf) {
+  if (!bars?.length || typeof ctx.fillText !== 'function' || bm.width < 180 * hr || bm.height < 90 * vr) return;
+  const vrng = ts.getVisibleLogicalRange?.();
+  const v0 = vrng && Number.isFinite(vrng.from) ? clamp(Math.ceil(vrng.from), 0, bars.length - 1) : 0;
+  const v1 = vrng && Number.isFinite(vrng.to) ? clamp(Math.floor(vrng.to), 0, bars.length - 1) : (bars.length - 1);
+  if (v1 - v0 < 2) return;
+  let hiVal = -Infinity, loVal = Infinity, hiX = null, hiY = null, loX = null, loY = null, cnt = 0;
+  for (let i = v0; i <= v1; i += 1) {
+    const b = bars[i], x = b ? ts.logicalToCoordinate(i) : null; if (x == null) continue;
+    const bx = Math.round(x * hr); if (bx < 3 * hr || bx > bm.width - 3 * hr) continue;
+    const yh = series.priceToCoordinate(b.high), yl = series.priceToCoordinate(b.low);
+    if (yh == null || yl == null) continue;
+    cnt += 1;
+    if (b.high > hiVal) { hiVal = b.high; hiX = bx; hiY = Math.round(yh * vr); }
+    if (b.low < loVal) { loVal = b.low; loX = bx; loY = Math.round(yl * vr); }
+  }
+  if (cnt < 3 || !(hiVal > loVal) || hiX == null || loX == null) return;
+  const prec = isEtf ? 3 : 2, fs = Math.max(11, Math.round(11 * vr));
+  ctx.save();
+  ctx.font = `${fs}px "Roboto","Google Sans","Segoe UI","Microsoft YaHei",sans-serif`;
+  ctx.textBaseline = 'middle';
+  const paintTag = (px, py, val, isHi) => {
+    const numTxt = val.toFixed(prec), sample = `←${numTxt}`;
+    const tw = ctx.measureText ? ctx.measureText(sample).width : sample.length * fs * 0.6;
+    const flip = (px + tw + 10 * hr) > bm.width;
+    const txt = flip ? `${numTxt}→` : sample;
+    const tx = flip ? (px - Math.round(3 * hr)) : (px + Math.round(3 * hr));
+    const rawY = py + (isHi ? -Math.round(3 * vr) : Math.round(3 * vr));
+    const ty = clamp(rawY, Math.round(10 * vr), Math.max(Math.round(10 * vr), bm.height - Math.round(10 * vr)));
+    ctx.textAlign = flip ? 'right' : 'left';
+    aText(ctx, pal.isDark ? 0.92 : 0.88, pal.fg, txt, tx, ty);
+  };
+  paintTag(hiX, hiY, hiVal, true);
+  paintTag(loX, loY, loVal, false);
+  ctx.restore();
+}
+
+const readyCandles = (S) => (S.chart && S.series && S.enabled && S.bars?.length ? S.chart.timeScale() : null);
+const readyTrend = (S) => (S.chart && S.series && S.enabled && normalizeChartStyle(S.style) !== 'classic' && S.bars?.length ? S.chart.timeScale() : null);
 
 export function createStyledCandlesPrimitive(opts) {
   return makeBmPrimitive((ctx, S, pal, hr, vr, bm, ts) => {
-    const bars = S.bars, [i0, i1] = visibleBounds(ts, bars.length);
-    const avgOf = (a, b) => { let s = 0, c = 0; for (let i = a; i <= b; i += 1) if (bars[i]?.amount > 0) { s += bars[i].amount; c += 1; } return c ? s / c : 0; };
-    const avgAmt = avgOf(i0, i1) || avgOf(0, bars.length - 1), bw = Math.max(2, Math.round(barSpacing(ts) * hr * 0.66));
-    const rad = bw >= 4.5 * hr ? Math.min(2.2 * hr, bw * 0.34) : 0.9 * hr, isVol = S.style === 'vol';
-    ctx.save(); ctx.lineWidth = Math.max(1, Math.round(hr));
+    const bars = S.bars, st = normalizeChartStyle(S.style), [i0, i1] = visibleBounds(ts, bars.length);
+    const isClassic = st === 'classic', isObs = st === 'obsidian', allowZt = S.allowZt !== false;
+    const classified = allowZt ? (S.classified?.length === bars.length ? S.classified : classifyAmountSeries(bars, S.code || '')) : null;
+    const slot = barSpacing(ts) * hr, ww = Math.max(1, Math.round(hr));
+    let bw = Math.max(1, Math.round(slot * ((isClassic || isObs) ? 0.68 : 0.66)));
+    if ((isClassic || isObs) && bw > ww && ((bw - ww) & 1)) bw -= 1;
+    const rad = isClassic ? 0 : (isObs ? (bw >= 5 * hr ? Math.min(1.2 * hr, bw * 0.18) : 0) : (bw >= 4.5 * hr ? Math.min(2.2 * hr, bw * 0.34) : 0.9 * hr));
+    ctx.save(); ctx.lineWidth = ww;
     let lastRight = null, lastCy = null, lastCol = null;
     for (let i = i0; i <= i1; i += 1) {
       const b = bars[i], x = b ? ts.logicalToCoordinate(i) : null; if (x == null) continue;
-      const bx = x * hr; if (bx < -bw || bx > bm.width + bw) continue;
+      const bx = x * hr; if (bx < -bw - 2 || bx > bm.width + bw + 2) continue;
       const yO = S.series.priceToCoordinate(b.open), yC = S.series.priceToCoordinate(b.close), yH = S.series.priceToCoordinate(b.high), yL = S.series.priceToCoordinate(b.low);
       if (yO == null || yC == null || yH == null || yL == null) continue;
+      const prevC = i > 0 ? bars[i - 1]?.close : null;
+      const up = b.close > b.open || (b.close === b.open && (prevC == null || b.close >= prevC));
+      const isZt = !!(allowZt && up && classified?.[i]?.kind === 'zt');
+      const col = isZt ? pal.amtGold : (up ? pal.up : pal.down);
+      if (isClassic) {
+        const cx = Math.round(bx), wx = cx - Math.floor(ww * 0.5), left = bw > ww ? (wx - ((bw - ww) >> 1)) : wx;
+        const rTop = Math.round(Math.min(yO, yC) * vr), rBot = Math.round(Math.max(yO, yC) * vr);
+        const yh = Math.round(yH * vr), yl = Math.round(yL * vr), bh = Math.max(ww, rBot - rTop);
+        const lw = (isZt && bw >= 6 * hr) ? Math.max(ww, Math.round(1.25 * hr)) : ww;
+        const hollow = up && b.close > b.open && bw > lw * 2 && bh > lw * 2;
+        ctx.fillStyle = col;
+        if (hollow) {
+          if (yh < rTop) ctx.fillRect(wx, yh, ww, rTop - yh);
+          if (yl > rTop + bh) ctx.fillRect(wx, rTop + bh, ww, yl - (rTop + bh));
+          strokeCrispRect(ctx, left, rTop, bw, bh, lw);
+        } else {
+          if (yl > yh) ctx.fillRect(wx, yh, ww, Math.max(1, yl - yh));
+          ctx.fillRect(left, rTop, bw, bh);
+        }
+        lastRight = left + bw; lastCy = Math.round(yC * vr); lastCol = col;
+        continue;
+      }
       const topY = Math.min(yO, yC) * vr, botY = Math.max(yO, yC) * vr, bh = Math.max(1.4 * vr, botY - topY);
-      const yh = yH * vr, yl = yL * vr, left = bx - bw * 0.5, up = b.close >= b.open, col = up ? pal.up : pal.down;
+      const yh = yH * vr, yl = yL * vr, left = isObs ? (Math.round(bx) - Math.floor(bw * 0.5)) : (bx - bw * 0.5);
       const pathFn = () => roundRectPath(ctx, left, topY, bw, bh, rad);
-      const wicks = (a) => withCanvasAlpha(ctx, a, () => { if (yh < topY) strokeLine(ctx, bx, yh, bx, topY, col); if (yl > botY) strokeLine(ctx, bx, botY, bx, yl, col); });
-      if (isVol) {
-        const relV = avgAmt > 0 && b.amount > 0 ? clamp(b.amount / avgAmt, 0.35, 2.6) : 1, iv = clamp((relV - 0.45) / 1.4, 0, 1);
-        wicks(0.48 + iv * 0.42);
-        if (relV >= 1.25) aFill(ctx, 0.18 * iv, col, () => roundRectPath(ctx, left - 1.5 * hr, topY - 1.5 * vr, bw + 3 * hr, bh + 3 * vr, rad + hr));
-        aFill(ctx, up ? (0.22 + iv * 0.72) : (0.34 + iv * 0.62), col, pathFn); aStroke(ctx, 0.64 + iv * 0.34, col, null, pathFn);
+      const wicks = (a) => withCanvasAlpha(ctx, a, () => {
+        if (isObs) {
+          const wx = Math.round(bx) - Math.floor(ww * 0.5); ctx.fillStyle = col;
+          if (yh < topY) ctx.fillRect(wx, Math.round(yh), ww, Math.max(1, Math.round(topY - yh)));
+          if (yl > topY + bh) ctx.fillRect(wx, Math.round(topY + bh), ww, Math.max(1, Math.round(yl - (topY + bh))));
+        } else {
+          if (yh < topY) strokeLine(ctx, bx, yh, bx, topY, col);
+          if (yl > botY) strokeLine(ctx, bx, botY, bx, yl, col);
+        }
+      });
+      if (isObs) {
+        wicks(isZt ? 0.94 : (up ? 0.86 : 0.80));
+        fillVGrad(ctx, pathFn, topY, topY + bh, col, isZt ? 0.96 : (up ? 0.90 : 0.72), isZt ? 0.74 : (up ? 0.68 : 0.86));
+        aStroke(ctx, isZt ? 0.98 : (up ? 0.95 : 0.88), col, null, pathFn);
+        if ((up || isZt) && bw >= 3 * hr && bh >= 2.5 * vr) {
+          const crestH = Math.max(1, Math.round(1.25 * vr));
+          withCanvasAlpha(ctx, isZt ? 0.82 : 0.46, () => { ctx.fillStyle = isZt ? pal.fgStrong : (pal.upInk || pal.fgStrong); ctx.fillRect(Math.round(left), Math.round(topY), Math.max(1, Math.round(bw)), crestH); });
+        }
       } else {
         wicks(pal.isDark ? 0.64 : 0.62);
         fillVGrad(ctx, pathFn, topY, botY, col, up ? (pal.isDark ? 0.38 : 0.36) : 0.86, up ? 0.12 : (pal.isDark ? 0.54 : 0.56));
@@ -153,21 +227,26 @@ export function createStyledCandlesPrimitive(opts) {
       }
       lastRight = left + bw; lastCy = yC * vr; lastCol = col;
     }
-    if (lastRight != null && lastCy != null && lastRight < bm.width) {
+    if (!isClassic && lastRight != null && lastCy != null && lastRight < bm.width) {
       ctx.setLineDash([Math.max(2, Math.round(2 * hr)), Math.max(2, Math.round(3 * hr))]);
-      withCanvasAlpha(ctx, 0.34, () => strokeLine(ctx, lastRight, lastCy, bm.width, lastCy, lastCol));
+      withCanvasAlpha(ctx, isObs ? 0.28 : 0.34, () => strokeLine(ctx, lastRight, lastCy, bm.width, lastCy, lastCol));
+      ctx.setLineDash([]);
+    }
+    if ((isClassic || isObs) && S.infoDensity !== 'minimal' && S.showExtremes !== false) {
+      drawViewportExtremes(ctx, bars, ts, S.series, pal, hr, vr, bm, !!S.isEtf);
     }
     ctx.restore();
-  }, opts, readyMain);
+  }, opts, readyCandles);
 }
 
 export function createTrendLinesPrimitive(opts) {
   return makeBmPrimitive([
     ['bottom', (ctx, S, pal, hr, vr, bm, ts) => {
-      const bars = S.bars, caps = S.galaxyCaps || readKlineThemeCaps(S.doc), [i0, i1] = visibleBounds(ts, bars.length);
+      const bars = S.bars, st = normalizeChartStyle(S.style), caps = S.galaxyCaps || readKlineThemeCaps(S.doc), [i0, i1] = visibleBounds(ts, bars.length);
       if (caps.canvasBg === 'starfield') drawStarfieldBackdrop(ctx, bm, pal, hr, vr, S.phase || 0);
       if (caps.cloud === 'galaxy') { drawMaGalaxyRiver(ctx, S, ts, pal, hr, vr, bm, i0, i1, S.phase || 0); return; }
-      if (S.style !== 'glass' || !S.showYellow || !S.showWhite || !Array.isArray(S.yellow) || !Array.isArray(S.white)) return;
+      if ((st !== 'glass' && st !== 'obsidian') || !S.showYellow || !S.showWhite || !Array.isArray(S.yellow) || !Array.isArray(S.white)) return;
+      const isObs = st === 'obsidian';
       ctx.save();
       for (let i = i0; i < i1 && i < bars.length - 1; i += 1) {
         const y0 = S.yellow[i], w0 = S.white[i], y1 = S.yellow[i + 1], w1 = S.white[i + 1];
@@ -177,15 +256,16 @@ export function createTrendLinesPrimitive(opts) {
         const pY0 = S.series.priceToCoordinate(y0), pW0 = S.series.priceToCoordinate(w0), pY1 = S.series.priceToCoordinate(y1), pW1 = S.series.priceToCoordinate(w1);
         if (pY0 == null || pW0 == null || pY1 == null || pW1 == null) continue;
         const fx = Math.pow(clamp(((bx0 + bx1) * 0.5) / Math.max(1, bm.width), 0, 1), 1.25);
-        fillQuad(ctx, (w0 + w1) >= (y0 + y1) ? pal.up : pal.down, (pal.isDark ? 0.045 : 0.036) + fx * (pal.isDark ? 0.075 : 0.056), bx0, pW0 * vr, bx1, pW1 * vr, pY1 * vr, pY0 * vr);
+        const alpha = isObs ? (pal.isDark ? 0.038 : 0.028) : ((pal.isDark ? 0.045 : 0.036) + fx * (pal.isDark ? 0.075 : 0.056));
+        fillQuad(ctx, (w0 + w1) >= (y0 + y1) ? pal.up : pal.down, alpha, bx0, pW0 * vr, bx1, pW1 * vr, pY1 * vr, pY0 * vr);
       }
       ctx.restore();
     }],
     ['normal', (ctx, S, pal, hr, vr, bm, ts) => {
-      const bars = S.bars, [i0, i1] = visibleBounds(ts, bars.length);
+      const bars = S.bars, st = normalizeChartStyle(S.style), isObs = st === 'obsidian', [i0, i1] = visibleBounds(ts, bars.length);
       const drawYW = (vals, isY) => collectRuns(vals, bars.length, i0, i1, ts, S.series, hr, vr).forEach((run, r, arr) => {
         const isLast = r === arr.length - 1;
-        if (S.style === 'vol') strokeSlopeRun(ctx, run, vals, pal, bm.width, isY ? 1.9 : 1.35, isY ? 0.90 : 0.76, hr, isLast ? (isY ? 2.1 : 1.9) * hr : 0);
+        if (isObs) strokeConstantRun(ctx, run, isY ? pal.line1 : pal.white, isY ? 1.45 : 1.25, isY ? (pal.isDark ? 0.92 : 0.88) : (pal.isDark ? 0.86 : 0.82), hr);
         else strokeSmoothDepthRun(ctx, run, isY ? pal.line1 : pal.white, bm.width, { minA: isY ? 0.34 : 0.28, maxA: isY ? 0.90 : 0.80, minW: isY ? 0.95 : 0.9, maxW: isY ? 1.85 : 1.55, hr, halo: true, orbR: isLast ? (isY ? 2.2 : 2.0) * hr : 0, isDark: pal.isDark });
       });
       if (S.showYellow && Array.isArray(S.yellow)) drawYW(S.yellow, true);
@@ -193,9 +273,11 @@ export function createTrendLinesPrimitive(opts) {
       (S.maLines || []).forEach((ml) => {
         if (!Array.isArray(ml?.values)) return;
         const maxW = Math.max(1.3, (Number(ml.width) || 1) * 1.15);
-        collectRuns(ml.values, bars.length, i0, i1, ts, S.series, hr, vr).forEach((run, r, arr) =>
-          strokeSmoothDepthRun(ctx, run, ml.color || pal.accent, bm.width, { minA: 0.32, maxA: 0.84, minW: 0.9, maxW, hr, halo: false, orbR: r === arr.length - 1 ? 1.7 * hr : 0, isDark: pal.isDark }));
+        collectRuns(ml.values, bars.length, i0, i1, ts, S.series, hr, vr).forEach((run, r, arr) => (
+          isObs ? strokeConstantRun(ctx, run, ml.color || pal.accent, Math.max(1.15, Number(ml.width) || 1), pal.isDark ? 0.88 : 0.84, hr)
+            : strokeSmoothDepthRun(ctx, run, ml.color || pal.accent, bm.width, { minA: 0.32, maxA: 0.84, minW: 0.9, maxW, hr, halo: false, orbR: r === arr.length - 1 ? 1.7 * hr : 0, isDark: pal.isDark })
+        ));
       });
     }],
-  ], opts, readyMain);
+  ], opts, readyTrend);
 }

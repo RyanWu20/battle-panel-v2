@@ -1,6 +1,6 @@
 // app/plugins/agent_arena/frontend/pet_strength_view.js · 宠物等级徽章、经验进度条、五维战力 SVG 雷达与反差诊断卡片（纯 token、零裸色）
 import { esc } from '../../../web/shared/format.js';
-import { themeColorClass } from './pixel_avatar.js?v=0.9.2';
+import { themeColorClass } from './pixel_avatar.js?v=0.9.3';
 
 export const DEFAULT_RADAR_DIMENSIONS = [
   { key: 'offense', label: '进攻', defaultScore: 50 },
@@ -181,12 +181,9 @@ export function renderPetStrengthSection(profile, seat = null) {
   const tagsHtml = strength.tags.map((t) => (
     `<span class="aa-str-tag ${resolveTagToneClass(t)}">${esc(t)}</span>`
   )).join('');
-  const dimRowsHtml = strength.dimensions.map((d) => (
-    `<div class="aa-str-dim"><span class="aa-str-dim-k">${esc(d.label)}</span><div class="aa-str-dim-bar"><div class="aa-str-dim-fill" style="width:${d.score}%"></div></div><span class="aa-str-dim-v aa-num">${d.score.toFixed(1)}</span></div>`
-  )).join('');
   const sampleHint = !hasData
     ? '<span class="aa-sub">待累积实战记录 · 当前以中性 50 分基准起跑</span>'
-    : (strength.smallSample ? `<span class="aa-sub">已平仓 ${strength.closedTrades} 笔 · 小样本向 50 分平滑收缩</span>` : `<span class="aa-sub">已平仓 ${strength.closedTrades} 笔 · 综合战力 ${strength.overallScore.toFixed(1)}</span>`);
+    : (strength.smallSample ? `<span class="aa-sub">已平仓 ${strength.closedTrades} 笔 · 小样本向 50 分平滑收缩</span>` : `<span class="aa-sub">已平仓 ${strength.closedTrades} 笔 · 样本充分</span>`);
 
   return `
     <div class="aa-str-box ${tcCls}" data-aa-pet-strength="${esc(norm.agentId)}">
@@ -210,7 +207,6 @@ export function renderPetStrengthSection(profile, seat = null) {
             <span class="aa-sub">五维综合战力</span>
             <strong class="aa-str-overall aa-num">${strength.overallScore.toFixed(1)}</strong>
           </div>
-          <div class="aa-str-dims">${dimRowsHtml}</div>
           <div class="aa-str-tags" data-aa-str-tags>${tagsHtml}</div>
           <div class="aa-str-verdict" data-aa-str-verdict>${esc(strength.verdict)}</div>
           ${sampleHint}

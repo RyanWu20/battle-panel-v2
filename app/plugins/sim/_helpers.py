@@ -455,20 +455,87 @@ def filter_daily_review_pit(fpath: Path, d8: str, fname: str, *, as_of_date: str
             return {"found": True, "trade_date": d8, "filename": fname, "content": "", "future_filtered": True, "written_date": iso, "written_at": w_post, "notice": f"该日复盘正文包含盘后/晚间公告或澄清信息（当前仿真时间 {iso} {ahms}），已拦截以防盘后消息提前泄露。"}
     return {"found": True, "trade_date": d8, "filename": fname, "content": text, "future_filtered": False}
 
+def _bar_has_positive_vol(b: Any) -> bool:
+    if not isinstance(b, dict):
+        return False
+    for k in ("volume", "vol", "vol_lots", "matched"):
+        if b.get(k) not in (None, ""):
+            with contextlib.suppress(TypeError, ValueError):
+                if float(b[k]) > 0.0:
+                    return True
+    return False
+
+
+def _query_replay_opening_match(md: Any, code: str, d8: str, session_id: str) -> tuple[float, float]:
+    mc = getattr(md, "mem_cache", None)
+    if mc is None or getattr(mc, "has_hist_call", lambda: False)() is not True:
+        return 0.0, 0.0
+    glb = ts_to_glb(code)
+    iso = date8_to_iso(d8)
+    if not glb or not iso:
+        return 0.0, 0.0
+    ckey = f"om_hist:{glb}:{d8}"
+    bucket = mc._bucket(session_id) if callable(getattr(mc, "_bucket", None)) else None  # noqa: SLF001
+    if bucket is not None and isinstance(getattr(bucket, "kv", None), dict) and ckey in bucket.kv:
+        cached = bucket.kv[ckey]
+        return (float(cached[0]), float(cached[1])) if cached else (0.0, 0.0)
+    raw = mc.hist_call("trades.opening_match_history", [glb], iso)
+    tk = raw.get(glb) if isinstance(raw, dict) else raw
+    op, lots = 0.0, 0.0
+    if tk is not None and str(getattr(tk, "event_kind", "") or (tk.get("event_kind") if isinstance(tk, dict) else "")) == "opening_match":
+        with contextlib.suppress(TypeError, ValueError):
+            px = float(tk["price"] if isinstance(tk, dict) else getattr(tk, "price", 0.0) or 0.0)
+            vl = float((tk.get("volume_lots") or tk.get("volume")) if isinstance(tk, dict) else getattr(tk, "volume", 0.0) or 0.0)
+            if px > 0.0 and vl > 0.0:
+                op, lots = round(px, 3), round(vl, 2)
+    if bucket is not None and isinstance(getattr(bucket, "kv", None), dict) and raw is not None:
+        bucket.kv[ckey] = (op, lots) if op > 0.0 else None
+    return op, lots
+
+
 def build_open_0930_bar(md: Any, pack: dict[str, Any], code: str, d8: str, session_id: str = "default") -> dict[str, Any] | None:
-    auc = md.get_auction_series(code, d8, as_of_time="09:25:59", session_id=session_id) if hasattr(md, "get_auction_series") else []
+    td8 = norm_date8(d8)
     op, auc_lots = 0.0, 0.0
-    if auc and isinstance(auc[-1], dict) and float(auc[-1].get("price") or 0.0) > 0:
-        op, auc_lots = float(auc[-1]["price"]), max(0.0, float(auc[-1].get("matched") or auc[-1].get("volume") or 0.0))
+    if isinstance(om := pack.get("opening_match"), dict) and _bar_has_positive_vol(om) and float(om.get("price") or 0.0) > 0:
+        op = float(om["price"])
+        auc_lots = max(0.0, float(om.get("volume_lots") or om.get("volume") or 0.0))
     if op <= 0:
-        intra = pack.get("intraday_bars") or []
-        if intra and isinstance(intra[0], dict) and int(intra[0].get("hhmm") or 0) <= 935 and float(intra[0].get("open") or 0.0) > 0:
-            op = float(intra[0]["open"])
-    if op <= 0 and isinstance(tbar := pack.get("today_bar"), dict):
-        op = float(tbar.get("raw_open") if tbar.get("raw_open") is not None else (tbar.get("open") or 0.0))
+        op, auc_lots = _query_replay_opening_match(md, code, td8, session_id)
+    if op <= 0:
+        auc = md.get_auction_series(code, td8, as_of_time="09:25:59", session_id=session_id) if callable(getattr(md, "get_auction_series", None)) else []
+        if isinstance(auc, list) and auc and isinstance(auc[-1], dict):
+            t_tail = str(auc[-1].get("t") or "").strip()[-8:]
+            if t_tail >= "09:25:00" and _bar_has_positive_vol(auc[-1]) and float(auc[-1].get("price") or 0.0) > 0:
+                op = float(auc[-1]["price"])
+                auc_lots = max(0.0, float(auc[-1].get("matched") or auc[-1].get("volume") or 0.0))
+    if op <= 0:
+        intra = list(pack.get("intraday_bars") or [])
+        if not intra and callable(getattr(md, "get_intraday_1m", None)):
+            with contextlib.suppress(Exception):
+                res_1m = md.get_intraday_1m(code, td8, as_of_time=935, session_id=session_id, allow_5m_fallback=True)
+                if isinstance(res_1m, dict) and isinstance(res_1m.get("bars"), list):
+                    intra = res_1m["bars"]
+        first_valid = next((b for b in intra if isinstance(b, dict) and int(b.get("hhmm") or 0) <= 935 and _bar_has_positive_vol(b) and float(b.get("raw_open") if b.get("raw_open") is not None else (b.get("open") or 0.0)) > 0), None)
+        if first_valid is not None:
+            op = float(first_valid.get("raw_open") if first_valid.get("raw_open") is not None else first_valid["open"])
+    if op <= 0 and callable(getattr(md, "get_daily_bars", None)):
+        with contextlib.suppress(Exception):
+            raw_days = md.get_daily_bars(code, td8, limit=2, adjust="raw", strict_before=False, session_id=session_id)
+            if isinstance(raw_days, list):
+                for db in reversed(raw_days):
+                    if isinstance(db, dict) and norm_date8(db.get("trade_date")) == td8 and _bar_has_positive_vol(db):
+                        cand_op = float(db.get("raw_open") if db.get("raw_open") is not None else (db.get("open") or 0.0))
+                        if cand_op > 0:
+                            op = cand_op
+                        break
+    if op <= 0 and isinstance(tbar := pack.get("today_bar"), dict) and not tbar.get("intraday_unavailable") and _bar_has_positive_vol(tbar):
+        if not td8 or not tbar.get("trade_date") or norm_date8(tbar.get("trade_date")) == td8:
+            op = float(tbar.get("raw_open") if tbar.get("raw_open") is not None else (tbar.get("open") or 0.0))
+            if auc_lots <= 0 and tbar.get("synthesized") and tbar.get("vol_lots"):
+                auc_lots = max(0.0, float(tbar["vol_lots"]))
     if op <= 0:
         return None
-    bar: dict[str, Any] = {"trade_date": d8, "hhmm": 930, "time": "09:30", "open": op, "high": op, "low": op, "close": op, "raw_open": op, "raw_high": op, "raw_low": op, "raw_close": op, "amount": round(op * auc_lots * 100.0, 2) if auc_lots > 0 else 0.0}
+    bar: dict[str, Any] = {"trade_date": td8, "hhmm": 930, "time": "09:30", "open": op, "high": op, "low": op, "close": op, "raw_open": op, "raw_high": op, "raw_low": op, "raw_close": op, "amount": round(op * auc_lots * 100.0, 2) if auc_lots > 0 else 0.0, "settled_open": True}
     if auc_lots > 0:
         bar["vol_lots"], bar["volume"] = round(auc_lots, 2), round(auc_lots * 100.0, 2)
     return bar

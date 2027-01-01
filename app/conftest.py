@@ -69,7 +69,7 @@ if "app.core.paths" in sys.modules:
 
 # 需要本机生产数据 / 旧引擎文件 / Hana 宿主 skill 资源的用例（nodeid 相对 panel-v2）。
 # 2026-11-15 实测：无数据环境下初测 41 条失败；首次跑 CI 又多出 1 条
-# （test_paper_css_cache_key_covers_shim 依赖 ~/.hanako/skills/report-builder/report.css）。
+# （report.css 已内迁至 projects/panel-v2/tools/report_builder/report.css）。
 _NEEDS_DATA_CASES = frozenset({
     "app/tests/test_contract.py::test_lib_accepts_real_amv_contrib",
     "app/tests/test_fe_shell_bridge.py::test_undefined_tokens_not_used",

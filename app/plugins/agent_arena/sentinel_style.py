@@ -28,8 +28,8 @@ STYLE_PROFILES_META: dict[str, dict[str, Any]] = {
         "blocked_wake_text": "全部 6 类哨兵自由编排",
         "default_cooldown_min": 10,
         "min_cooldown_min": 1,
-        "prefer_fixed_pulses": ["pulse_0900", "pulse_0925", "pulse_1230", "pulse_1440", "pulse_2100_nightly", "pulse_2100_weekly"],
-        "pulse_text": "09:00 晨读 · 09:25 竞价 · 12:30 午整 · 14:40 尾审 · 21:00 复盘（周五/六静默、周日周结 · 免扣AP）",
+        "prefer_fixed_pulses": ["pulse_0925", "pulse_0931", "pulse_1230", "pulse_1440", "pulse_2100_nightly", "pulse_2100_weekly"],
+        "pulse_text": "09:25 竞价定标 · 09:31 开盘承接 · 12:30 午整 · 14:40 尾审 · 21:00 复盘（周五/六静默、周日周结 · 免扣AP）",
     },
     "short_term": {
         "id": "short_term",
@@ -50,8 +50,8 @@ STYLE_PROFILES_META: dict[str, dict[str, Any]] = {
         "blocked_wake_text": "全部 6 类哨兵自由编排",
         "default_cooldown_min": 3,
         "min_cooldown_min": 1,
-        "prefer_fixed_pulses": ["pulse_0900", "pulse_0925", "pulse_1230", "pulse_1440", "pulse_2100_nightly", "pulse_2100_weekly"],
-        "pulse_text": "09:00 晨读 · 09:25 竞价 · 12:30 午整 · 14:40 尾审 · 21:00 复盘（周五/六静默、周日周结 · 免扣AP）",
+        "prefer_fixed_pulses": ["pulse_0925", "pulse_0931", "pulse_1230", "pulse_1440", "pulse_2100_nightly", "pulse_2100_weekly"],
+        "pulse_text": "09:25 竞价定标 · 09:31 开盘承接 · 12:30 午整 · 14:40 尾审 · 21:00 复盘（周五/六静默、周日周结 · 免扣AP）",
     },
     "value": {
         "id": "value",
@@ -72,8 +72,8 @@ STYLE_PROFILES_META: dict[str, dict[str, Any]] = {
         "blocked_wake_text": "全部 6 类哨兵自由编排",
         "default_cooldown_min": 30,
         "min_cooldown_min": 1,
-        "prefer_fixed_pulses": ["pulse_0900", "pulse_0925", "pulse_1230", "pulse_1440", "pulse_2100_nightly", "pulse_2100_weekly"],
-        "pulse_text": "09:00 晨读 · 09:25 竞价 · 12:30 午整 · 14:40 尾审 · 21:00 复盘（周五/六静默、周日周结 · 免扣AP）",
+        "prefer_fixed_pulses": ["pulse_0925", "pulse_0931", "pulse_1230", "pulse_1440", "pulse_2100_nightly", "pulse_2100_weekly"],
+        "pulse_text": "09:25 竞价定标 · 09:31 开盘承接 · 12:30 午整 · 14:40 尾审 · 21:00 复盘（周五/六静默、周日周结 · 免扣AP）",
     },
 }
 

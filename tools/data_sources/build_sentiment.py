@@ -11,6 +11,7 @@ try:
 except ImportError:
     import _util as _u
 
+
 ROOT, WS, DATA_DIR = _u.ROOT, _u.default_ws(), _u.default_data_dir()
 PANEL_DIR, POOL_DIR = DATA_DIR / "panel", DATA_DIR / "cache"
 INDEX_CODES: Tuple[Tuple[str, str], ...] = (("000001.SH", "sh000001"), ("399001.SZ", "sz399001"))
@@ -47,9 +48,10 @@ def _stat_counts(stat: Any, div: int) -> Dict[str, Optional[int]]:
             "total_cnt": n("total_count"), "neutral_cnt": n("neutral_count"), "suspended_cnt": n("suspended_count"), "amount": getattr(stat, "total_amount", None)}
 
 def _pool_items(ladder: Any, names: Dict[str, str]) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    rows, dropped = [], 0
+    rows, dropped, conflicts = [], 0, []
     for r in getattr(ladder, "rows", ()) or ():
-        if getattr(r, "limit_status", None) not in (None, "sealed"):
+        l_status = getattr(r, "limit_status", None)
+        if l_status not in (None, "sealed"):
             dropped += 1
             continue
         code = str(getattr(r, "code", "") or "").strip()
@@ -59,10 +61,17 @@ def _pool_items(ladder: Any, names: Dict[str, str]) -> Tuple[List[Dict[str, Any]
         if not cnt and getattr(r, "limit_up_streak_days", None) is not None:
             cnt = int(getattr(r, "limit_up_streak_days")) + 1
         if not cnt or int(cnt) < 1:
-            raise SystemExit(f"[build_sentiment] {code} 连板数取不到")
+            diags = [str(x) for x in (getattr(r, "diagnostics", None) or ()) if x]
+            # eltdx >= 3.3.8：tdxstat.cfg 单票重复冲突时置 ladder_level=None 并附 diagnostics；当日已确认封板按首板保底隔离
+            if l_status in (None, "sealed") and diags:
+                cnt = 1
+                conflicts.append({"code": code, "diagnostics": diags})
+                print(f"[build_sentiment] [warn] {code} 命中上游统计冲突隔离，按首板(1)保底：{diags[0]}", file=sys.stderr)
+            else:
+                raise SystemExit(f"[build_sentiment] {code} 连板数取不到")
         rows.append({"ticker": code, "name": names.get(code) or "", "continue_day_cnt": int(cnt), "limit_board_text": getattr(r, "limit_board_text", None)})
     rows.sort(key=lambda x: (-x["continue_day_cnt"], x["ticker"]))
-    return rows, {"dropped_not_sealed": dropped}
+    return rows, {"dropped_not_sealed": dropped, "conflict_fallback_1b": conflicts}
 
 def _pool_stats(items: List[Dict[str, Any]]) -> Dict[str, Any]:
     dist: Dict[int, int] = {}
@@ -177,7 +186,7 @@ def main(argv=None) -> int:
         stat = client.helpers.market_stat()
         div = _stat_scale(getattr(stat, "total_count", None), len(names_raw))
         counts, date8 = _stat_counts(stat, div), target.replace("-", "")
-        items, _ = _pool_items(ladder, names)
+        items, pool_info = _pool_items(ladder, names)
         stats = _pool_stats(items)
         idx_rows = [row for code, ec in INDEX_CODES for row in _index_rows(client, code, ec, args.days, date8)]
     finally:
@@ -193,6 +202,8 @@ def main(argv=None) -> int:
         return 0
     meta = {"generated_at": gen_at, "source": "eltdx helpers.limit_ladder（sealed）+ helpers.market_stat（880005）",
             "stat_zt_total": zt, "stat_dt_total": dt_cnt, "stat_scale_div": div, "note": note or None}
+    if pool_info.get("conflict_fallback_1b"):
+        meta["conflict_fallback_1b"] = pool_info["conflict_fallback_1b"]
     write_pool_json(POOL_DIR / f"hithink_{date8}_limitup.json", date8, items, {**meta, "pool_total": stats["total"], "stat_delta": delta, "caliber": "涨停=收盘仍封板；continue_day_cnt 取 ladder_level（含今日）"})
     write_ladder_json(PANEL_DIR / f"sector_ladder_{date8}.json", target, stats["total"], stats["dist"], {**meta, "pool_total": stats["total"]})
     write_sentiment(DATA_DIR / "track_pool.db", {"trade_date": date8, "ts": "close", "zt_total": zt, "dt_total": dt_cnt, "zt_pure": None, "dt_pure": None, "lb2plus": stats["lb2plus"], "height": stats["height"], "up_cnt": counts["up_cnt"], "down_cnt": counts["down_cnt"], "stage": stage, "stage_note": stage_note, "premium": None})

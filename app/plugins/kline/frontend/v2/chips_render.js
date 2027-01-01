@@ -1,7 +1,7 @@
 /** K线 v2 筹码分布画布绘制层（纯 ESM，零裸色值，零 createRadialGradient，Node 可导入）。 */
-import { mkEl, num, readPalette, withCanvasAlpha } from './theme.js?v=0.9.79';
-import { aCircle, aFill, aStroke, clamp, quadTo, roundRectPath, strokeLine } from './candle_trend_render.js?v=0.9.79';
-import { aggregateIntradayChips } from './chips_calc.js?v=0.9.79';
+import { mkEl, num, readPalette, withCanvasAlpha } from './theme.js?v=0.9.80';
+import { aCircle, aFill, aStroke, clamp, quadTo, roundRectPath, strokeLine } from './candle_trend_render.js?v=0.9.80';
+import { aggregateIntradayChips } from './chips_calc.js?v=0.9.80';
 
 const okNum = (x) => typeof x === 'number' && Number.isFinite(x), fmtP = (v) => (!okNum(v) ? '—' : v.toFixed(v < 5 ? 3 : 2)), profitColOf = (pal) => pal.signalMain || pal.up;
 const safeClipRect = (ctx, x, y, w, h) => (typeof ctx.clip === 'function' && typeof ctx.rect === 'function' ? (ctx.beginPath(), ctx.rect(x, y, Math.max(0, w), Math.max(0, h)), ctx.clip(), true) : false);
@@ -152,8 +152,9 @@ export function drawIntradayChipsOverlay(ctx, layout, chips, curPrice, hoverSlot
     if (yPoc >= pr.y && yPoc <= pr.y + pr.h) { strokeSegA(ctx, rightX, yPoc, Math.max(pr.x, pocPt.x - 24), yPoc, pal.warn, 0.56, [2.5, 2.5]); safeOrb(ctx, pocPt.x, yPoc, 2.2, pal.warn, pal); }
   }
   if (!layout.compact && pr.h >= 120 && maxW >= 72) {
-    const txt = (okNum(winner) ? ('获利 ' + Math.round(winner * 100) + '% · ') : '') + '峰 ' + fmtP(pocPrice);
-    ctx.save(); ctx.font = '9.5px sans-serif'; const tw = (ctx.measureText ? ctx.measureText(txt).width : txt.length * 6) + 12, ph = 16;
+    const winPct = okNum(winner) ? Math.round(clamp(winner, 0, 1) * 100) : null, ovPct = winPct != null ? Math.max(0, 100 - winPct) : null;
+    const txt = (winPct != null ? (`获利 ${winPct}% · 浮套 ${ovPct}% · `) : '') + '峰 ' + fmtP(pocPrice);
+    ctx.save(); ctx.font = '11px sans-serif'; const tw = (ctx.measureText ? ctx.measureText(txt).width : txt.length * 6.5) + 14, ph = 18;
     drawBoxFrame(ctx, plotRightX - tw - 2, pr.y + pr.h - ph - 4, tw, ph, 8, pal, isClassic, isClassic ? 0.84 : (pal.isDark ? 0.76 : 0.84), isClassic ? 0.85 : 0.62);
     ctx.fillStyle = pal.dim; ctx.textAlign = 'right'; ctx.textBaseline = 'middle'; ctx.fillText(txt, plotRightX - 8, pr.y + pr.h - ph * 0.5 - 3.5); ctx.restore();
   }

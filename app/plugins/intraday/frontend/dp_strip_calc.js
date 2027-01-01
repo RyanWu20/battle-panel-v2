@@ -5,7 +5,7 @@ export const TOTAL_SLOTS = 240;
 export const MIDDAY_SLOT = 120;
 export const CORE_STRIP_ORDER = ['000300.SH', '000016.SH', '000905.SH', '000852.SH', '000688.SH', '399006.SZ'];
 export const PEN_RANK_ORDER = ['all_a', ...CORE_STRIP_ORDER];
-export const STAGE_GEO = { W: 500, H: 184, ML: 8, MR: 50, MT: 10, MB: 20 };
+export const STAGE_GEO = { W: 500, H: 224, ML: 8, MR: 50, MT: 10, MB: 20 };
 
 const isFin = (v) => v != null && v !== '' && Number.isFinite(Number(v));
 const nVal = (v) => (isFin(v) ? Number(v) : null);
@@ -165,8 +165,9 @@ export function resolveFocusTarget(intraDoc, sel) {
   };
 }
 
-export function buildFocusStageSvg(target, times) {
-  const { W, H, ML, MR, MT, MB } = STAGE_GEO;
+export function buildFocusStageSvg(target, times, geoOpts = null) {
+  const H = geoOpts?.H && Number.isFinite(Number(geoOpts.H)) ? Math.max(184, Math.min(340, Math.round(Number(geoOpts.H)))) : STAGE_GEO.H;
+  const { W, ML, MR, MT, MB } = STAGE_GEO;
   const plotW = W - ML - MR, plotH = H - MT - MB, priceH = plotH * 0.68, volH = plotH * 0.30, baseY = MT + plotH;
   const xAt = (k) => ML + ((k + 0.5) / TOTAL_SLOTS) * plotW;
   const pctSamples = [...(target?.mPct || []), ...(target?.refPct || [])].filter(isFin).map(Number);

@@ -179,7 +179,7 @@ def test_manifest_read_only() -> None:
     m = validate_manifest(_manifest(), PLUGIN_DIR)
     assert m.data_write == (), "v1 插件 data.write 必须为空"
     assert m.state_write == () and m.misc_write == ()
-    assert m.data_read == () and m.json_read == ("stock_names",) and m.lib_read == ()
+    assert m.data_read == ("track_pool.db",) and m.json_read == ("stock_names",) and m.lib_read == ()
     assert "stock_names" in core_paths.READABLE_JSON
     # 0.1.5（标注 58）：冰点卡要叠全A 880008 日涨跌背景层，quotes 由 False 改 True。
     #   取数仍走 core 持有的 eltdx 单例（ctx.quotes.daily_bars），插件自己不连行情源、
@@ -193,7 +193,7 @@ def test_manifest_read_only() -> None:
 def test_register_returns_router() -> None:
     router = backend.register(FakeCtx())
     assert isinstance(router, APIRouter)
-    assert sorted(r.path for r in router.routes) == ["/breadth-dist", "/global-indices", "/health", "/index-series", "/penetration", "/penetration-intraday", "/summary"]
+    assert sorted(r.path for r in router.routes) == ["/breadth-dist", "/global-indices", "/health", "/index-series", "/penetration", "/penetration-intraday", "/summary", "/watch-metrics", "/watch-notes", "/watch-notes"]
 
 
 def test_health_shape() -> None:
@@ -339,7 +339,8 @@ def _js_all() -> str:
     parts = [_js()]
     for name in ("css.js", "panic.js", "sections.js",
                  "hero_calc.js", "hero.css.js", "hero.js",
-                 "workbench.css.js", "workbench.js"):
+                 "workbench.css.js", "workbench.js",
+                 "watch.css.js", "watch_recent.js", "watch_notes.js", "watch_calc.js", "watch_list.js", "watch_preview.js", "watch.js"):
         p = PLUGIN_DIR / "frontend" / name
         if p.is_file():
             parts.append(p.read_text(encoding="utf-8"))
@@ -396,7 +397,8 @@ def test_frontend_submodules_exist() -> None:
                  "css.js", "panic.js", "sections.js",
                  "hero_calc.js", "hero.css.js", "hero.js",
                  "workbench.css.js", "workbench.js",
-                 "indexgrid_calc.js", "indexgrid.css.js", "indexgrid.js"):
+                 "indexgrid_calc.js", "indexgrid.css.js", "indexgrid.js",
+                 "watch.css.js", "watch_recent.js", "watch_notes.js", "watch_calc.js", "watch_list.js", "watch_preview.js", "watch.js"):
         p = PLUGIN_DIR / "frontend" / name
         assert p.is_file(), "缺子模块 %s" % name
         assert p.stat().st_size > 200, "子模块 %s 内容为空壳" % name

@@ -1,8 +1,7 @@
 /** K线 v2 自适应快慢双轨骨架 v2 主图高质感图元（快慢双轨多空云带、包络轨、触点实证微签防碰撞与右侧三向避让胶囊签，纯 ESM，零裸色值）。 */
-import { withCanvasAlpha } from './theme.js?v=0.9.79';
-import { aCircle, aFill, aStroke, aText, clamp, collectRuns, drawOrb, fillQuad, makeBmPrimitive, roundRectPath, strokeLine, traceSmooth, visibleBounds } from './candle_trend_render.js?v=0.9.79';
-import { layoutRightPills } from './overlay_lines.js?v=0.9.79';
-import { drawSmoothLineRuns } from './sub_render.js?v=0.9.79';
+import { withCanvasAlpha } from './theme.js?v=0.9.80';
+import { aCircle, aFill, aStroke, aText, clamp, collectRuns, drawOrb, fillQuad, makeBmPrimitive, roundRectPath, strokeLine, traceSmooth, visibleBounds } from './candle_trend_render.js?v=0.9.80';
+import { layoutRightPills } from './overlay_lines.js?v=0.9.80';
 
 const fmtP = (v, isEtf) => (Number.isFinite(v) ? Number(v).toFixed(isEtf ? 3 : 2) : '');
 const mainPaneH = (ch, fb) => { try { const h = ch?.panes?.()?.[0]?.getHeight?.(); if (h > 0) return h; } catch {} return fb; };
@@ -33,7 +32,7 @@ function fillWickBufferBand(ctx, values, sIdx, eIdx, i0, i1, delta, ts, series, 
     ctx.restore();
   }
 }
-const pickEnvelopeColor = (fam, dir, pal) => (fam === 'CHANNEL' ? (dir === 'bear' ? pal.down : pal.up) : ((fam === 'BOLL' || fam === 'BOX') ? pal.cyan : pal.dim));
+const pickEnvelopeColor = (fam, dir, pal) => (fam === 'CHANNEL' ? (dir === 'bear' ? pal.down : pal.up) : (fam === 'BOX' ? pal.cyan : pal.dim));
 const pickEnvelopeTone = (fam, dir) => (fam === 'CHANNEL' ? (dir === 'bear' ? 'down' : 'up') : 'cyan');
 const colOfTone = (tone, pal) => (tone === 'warn' ? pal.warn : (tone === 'up' ? pal.up : (tone === 'down' ? pal.down : (tone === 'cyan' ? pal.cyan : (tone === 'purple' ? pal.purple : pal.accent)))));
 
@@ -118,7 +117,6 @@ export function createSkeletonPrimitive(opts) {
           if ([x0, x1, yU0, yD0, yU1, yD1].some((v) => v == null)) continue;
           fillQuad(ctx, col, fillA, x0 * hr, yU0 * vr, x1 * hr, yU1 * vr, yD1 * vr, yD0 * vr);
         }
-        if (env.kind === 'box' || env.kind === 'channel') {
           const wA = fancy ? (pal.isDark ? 0.105 : 0.082) : 0.088, wDash = [Math.max(2, Math.round(2 * hr)), Math.max(3, Math.round(4 * hr))];
           if (Number.isFinite(env.upperWickPrice) && Number.isFinite(env.upperPrice) && env.upperWickPrice > env.upperPrice) {
             fillWickBufferBand(ctx, env.upper, sI, eI, i0, i1, env.upperWickPrice - env.upperPrice, ts, S.series, hr, vr, col, wA, wDash);
@@ -126,7 +124,6 @@ export function createSkeletonPrimitive(opts) {
           if (Number.isFinite(env.lowerWickPrice) && Number.isFinite(env.lowerPrice) && env.lowerPrice > env.lowerWickPrice) {
             fillWickBufferBand(ctx, env.lower, sI, eI, i0, i1, env.lowerWickPrice - env.lowerPrice, ts, S.series, hr, vr, col, wA, wDash);
           }
-        }
       } else if (sk.regime === 'TREND_MA' && fastVisibleOf(S) && Array.isArray(sk.fastLine?.values) && Array.isArray(sk.slowLine?.values)) {
         const fv = sk.fastLine.values, sv = sk.slowLine.values, cloudA = pal.isDark ? 0.056 : 0.048;
         for (let i = i0; i < i1; i += 1) {
@@ -181,15 +178,9 @@ export function createSkeletonPrimitive(opts) {
 
       if (env && Array.isArray(env.upper) && Array.isArray(env.lower)) {
         const rCol = pickEnvelopeColor(sk.family, sk.direction, pal), rTone = pickEnvelopeTone(sk.family, sk.direction), sI = env.startIdx ?? 0, eI = env.endIdx ?? (n - 1);
-        if (env.kind === 'box' || env.kind === 'channel') {
-          strokeStraightSegment(ctx, env.upper, sI, eI, i0, i1, ts, S.series, hr, vr, rCol, fancy ? 0.88 : 0.92, 1.75, null, 2.0, bm.width, pal.isDark, fancy);
-          strokeStraightSegment(ctx, env.lower, sI, eI, i0, i1, ts, S.series, hr, vr, rCol, fancy ? 0.88 : 0.92, 1.75, null, 2.0, bm.width, pal.isDark, fancy);
-          if (Array.isArray(env.mid)) strokeStraightSegment(ctx, env.mid, sI, eI, i0, i1, ts, S.series, hr, vr, rCol, fancy ? 0.42 : 0.48, 1.1, dashSoft, 0, bm.width, pal.isDark, false);
-        } else {
-          drawSmoothLineRuns(ctx, env.upper, n, i0, i1, ts, S.series, hr, vr, rCol, fancy ? 0.86 : 0.9, 1.6, { orbR: 1.9, bmW: bm.width, isDark: pal.isDark });
-          drawSmoothLineRuns(ctx, env.lower, n, i0, i1, ts, S.series, hr, vr, rCol, fancy ? 0.86 : 0.9, 1.6, { orbR: 1.9, bmW: bm.width, isDark: pal.isDark });
-          if (Array.isArray(env.mid)) drawSmoothLineRuns(ctx, env.mid, n, i0, i1, ts, S.series, hr, vr, rCol, fancy ? 0.40 : 0.46, 1.05, { dash: dashSoft });
-        }
+        strokeStraightSegment(ctx, env.upper, sI, eI, i0, i1, ts, S.series, hr, vr, rCol, fancy ? 0.88 : 0.92, 1.75, null, 2.0, bm.width, pal.isDark, fancy);
+        strokeStraightSegment(ctx, env.lower, sI, eI, i0, i1, ts, S.series, hr, vr, rCol, fancy ? 0.88 : 0.92, 1.75, null, 2.0, bm.width, pal.isDark, fancy);
+        if (Array.isArray(env.mid)) strokeStraightSegment(ctx, env.mid, sI, eI, i0, i1, ts, S.series, hr, vr, rCol, fancy ? 0.42 : 0.48, 1.1, dashSoft, 0, bm.width, pal.isDark, false);
         if (sk.levels) {
           const yUp = yOf(sk.levels.upperPrice), yDn = yOf(sk.levels.lowerPrice), rU = resByRole.upper, rL = resByRole.lower;
           if (yUp != null) addPill(yUp, rU ? pal.warn : rCol, rU ? 'warn' : rTone, rU ? rU.pillText : `${sk.levels.upperLabel} ${fmtP(sk.levels.upperPrice, isEtf)}`, rU ? 0 : 1, !!rU);

@@ -18,7 +18,7 @@ LOCAL_DAILY_ON = os.environ.get("PANEL_KLINE_LOCAL", "0") == "1"
 FACTOR_HEALTH_UNEXPLAINED_MAX, MF_RECORDS_DEFAULT, MF_RECORDS_PAGED = _LD.FACTOR_HEALTH_UNEXPLAINED_MAX, _D.MF_RECORDS_DEFAULT, _D.MF_RECORDS_PAGED
 _THS_WEEK_MEMO: Dict[Any, Tuple[float, Optional[List[Dict[str, Any]]]]] = _IX._THS_WEEK_MEMO
 _sparks_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
-_INTRADAY_DISK_VER = 2
+_INTRADAY_DISK_VER = 3
 
 _slots, _yellow_white, _avg_price, _elapsed_minutes = _C._slots, _C._yellow_white, _I._avg_price, _Q._elapsed_minutes
 _amv_map, _amv_series_out, _is_index_like = _D._amv_map, _D._amv_series_out, _LD._is_index_like
@@ -39,7 +39,7 @@ build_index_kline = _own(_IX.build_index_kline, payload_fn=_D._kline_payload)
 
 def build_intraday(ctx: Any, ts_code: str, date: Optional[str] = None, refresh: bool = False) -> Dict[str, Any]:
     if str(ts_code or "").strip().lower() in ("", "null", "undefined", "none"):
-        return {"version": "intraday-" + INTRADAY_VERSION, "code": None, "date": None, "adj": "front", "stale": True, "vol_unit": "股", "source": "none", "ok": False, "reason": "empty_code", "prev_close": None, "session": _I._session(_slots()), "auction": [], "points": [], "count": 0, "date_fallback": False}
+        return {"version": "intraday-" + INTRADAY_VERSION, "code": None, "date": None, "adj": "raw", "stale": True, "vol_unit": "股", "source": "none", "ok": False, "reason": "empty_code", "prev_close": None, "session": _I._session(_slots()), "auction": [], "points": [], "count": 0, "date_fallback": False}
     if _GB.is_global_kline_code(ctx, ts_code):
         return _GB.build_global_intraday(ctx, ts_code, date=date, plugin_mode=False, refresh=refresh)
     code = _C._to_ts(ctx, ts_code)

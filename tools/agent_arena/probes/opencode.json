@@ -1,0 +1,17 @@
+{
+  "host": "opencode",
+  "host_label": "OpenCode",
+  "priority": 50,
+  "env_keys": ["OPENCODE_SESSION_ID"],
+  "jsonl_scan": {
+    "root": "~/.local/share/opencode/sessions",
+    "glob": "*.jsonl",
+    "max_files": 20
+  },
+  "transport": {
+    "mode": "cli",
+    "driver_id": "opencode",
+    "bin": "opencode",
+    "args_template": ["run", "--session", "{session_id}", "{prompt}"]
+  }
+}

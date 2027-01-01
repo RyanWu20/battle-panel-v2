@@ -63,7 +63,7 @@ def _resolve_code_and_glb(ctx: Any, ts_code: str, *, plugin_mode: bool) -> Tuple
     code = ts_code if plugin_mode else _C._req_ts(ctx, ts_code)
     return code, _C._glb(ctx, code)
 
-def build_quote5(ctx: Any, ts_code: str, *, include_ok: bool = False) -> Dict[str, Any]:
+def build_quote5(ctx: Any, ts_code: str, *, include_ok: bool = False, refresh: bool = False) -> Dict[str, Any]:
     if _GB.is_global_kline_code(ctx, ts_code):
         return _GB.build_global_quote5(ctx, ts_code, include_ok=include_ok)
     code, glb = _resolve_code_and_glb(ctx, ts_code, plugin_mode=include_ok)
@@ -71,14 +71,21 @@ def build_quote5(ctx: Any, ts_code: str, *, include_ok: bool = False) -> Dict[st
     cache_d8, mode_tag = _C._cache_date8(ctx), ("p" if include_ok else "r")
     memo_key = (id(ctx), id(q), mode_tag, glb, cache_d8, _C._sim_scope(ctx, "stream"))
     cache_name = f"quote5_{mode_tag}_{glb}_{cache_d8}" if postclose else ""
-    if postclose:
+    if postclose and not refresh:
         if (hit_mem := _C._ttl_get(_Q5_MEMO, _Q5_MEMO_LOCK, memo_key, ctx, q)) is not None:
             return hit_mem
-        if (cached := _C._disk_read(ctx, cache_name, 1, cache_d8)) and cached.get("last") is not None and (cached.get("asks") or cached.get("bids")):
+        if (cached := _C._disk_read(ctx, cache_name, 2, cache_d8)) and cached.get("last") is not None and (cached.get("asks") or cached.get("bids")):
             _C._ttl_put(_Q5_MEMO, _Q5_MEMO_LOCK, _Q5_MEMO_MAX, memo_key, ctx, q, cached, _Q5_POSTCLOSE_TTL_S)
             return copy.deepcopy(cached)
 
-    aux, rec = (q.stock_aux(glb) or {}), q.depth(glb)
+    aux = q.stock_aux(glb) or {}
+    if refresh:
+        try:
+            rec = q.depth(glb, refresh=True)
+        except TypeError:
+            rec = q.depth(glb)
+    else:
+        rec = q.depth(glb)
     out: Dict[str, Any] = {
         "code": code, "last": None, "pre_close": None, "change": None, "change_pct": None, "high": None, "low": None,
         **_limits(aux), "quote_time": None, "asks": [], "bids": [],
@@ -87,11 +94,18 @@ def build_quote5(ctx: Any, ts_code: str, *, include_ok: bool = False) -> Dict[st
     }
     if include_ok:
         out["ok"] = rec is not None
+        out["open"] = None
+        out["open_amount"] = None
     if rec is None:
         return out
     for field, attr in (("last", "last_price"), ("pre_close", "last_close_price"), ("high", "high_price"), ("low", "low_price")):
         if (val := _C._f(getattr(rec, attr, None))) and val > 0:
             out[field] = round(val, 3)
+    if include_ok:
+        if (op_v := _C._f(getattr(rec, "open_price", None))) and op_v > 0:
+            out["open"] = round(op_v, 3)
+        if (oa_v := _C._f(getattr(rec, "open_amount_yuan", None))) and oa_v > 0:
+            out["open_amount"] = round(oa_v, 2)
     if out["last"] is not None and out["pre_close"]:
         ch = out["last"] - out["pre_close"]
         out.update(change=round(ch, 3), change_pct=round(ch / out["pre_close"] * 100, 3))
@@ -119,7 +133,7 @@ def build_quote5(ctx: Any, ts_code: str, *, include_ok: bool = False) -> Dict[st
     out["ticks"] = _recent_ticks(list(q.today_ticks(glb) if include_ok else _ticks(ctx, glb)), _C.QUOTE5_TICKS)
     if postclose and cache_name and out["last"] is not None and (out["asks"] or out["bids"]):
         _C._ttl_put(_Q5_MEMO, _Q5_MEMO_LOCK, _Q5_MEMO_MAX, memo_key, ctx, q, out, _Q5_POSTCLOSE_TTL_S)
-        _C._disk_write(ctx, cache_name, 1, cache_d8, out)
+        _C._disk_write(ctx, cache_name, 2, cache_d8, out)
     return out
 
 def build_volume_profile(ctx: Any, ts_code: str, until: Optional[str] = None, *, plugin_mode: bool = False) -> Dict[str, Any]:

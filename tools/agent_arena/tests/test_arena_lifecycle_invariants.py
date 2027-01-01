@@ -284,10 +284,10 @@ def test_replay_news_pit_strict_cutoff_and_synthesized_mainline(tmp_path: Path) 
         ("2026-12-04", "L2", "881129.TI", "通信设备", 5e10, 0.05, 1),
         ("2026-12-08", "L2", "881129.TI", "未来剧透板块", 9e10, 0.09, 1),
     ])
-    ca.execute("CREATE TABLE board_flow(date TEXT, board_code TEXT, close REAL, flow_calc REAL, flow_main REAL)")
-    ca.executemany("INSERT INTO board_flow VALUES(?,?,?,?,?)", [
-        ("2026-12-03", "881129.TI", 100.0, 2.0, 1000.0),
-        ("2026-12-04", "881129.TI", 103.0, 5.0, 3000.0),
+    ca.execute("CREATE TABLE board_flow(date TEXT, board_code TEXT, close REAL, pct REAL, flow_calc REAL, flow_main REAL)")
+    ca.executemany("INSERT INTO board_flow VALUES(?,?,?,?,?,?)", [
+        ("2026-12-03", "881129.TI", 100.0, 1.2, 2.0, 1000.0),
+        ("2026-12-04", "881129.TI", 103.0, 3.0, 5.0, 3000.0),
     ])
     ca.execute("CREATE TABLE stock_top(date TEXT, sector_code TEXT, stock_code TEXT, stock_name TEXT, amt REAL, contrib REAL, rank INT)")
     ca.execute("INSERT INTO stock_top VALUES('2026-12-04','881129.TI','300308.SZ','中际旭创',1.2e10,0.35,1)")
@@ -312,7 +312,10 @@ def test_replay_news_pit_strict_cutoff_and_synthesized_mainline(tmp_path: Path) 
 
     class _PitCtx:
         def db_read(self, name: str) -> sqlite3.Connection:
-            p = {"news.db": news_db, "amv_board.db": amv_db, "ths_board.db": ths_db}[name]
+            mapping = {"news.db": news_db, "amv_board.db": amv_db, "ths_board.db": ths_db}
+            if name not in mapping:
+                raise FileNotFoundError(name)
+            p = mapping[name]
             c = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True)
             c.row_factory = sqlite3.Row
             if sim_clock.is_replay():

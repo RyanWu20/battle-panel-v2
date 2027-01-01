@@ -89,17 +89,24 @@ def seed_from_panel_disk_locked(hub: Any, today8: str, tc: Any) -> None:
         seeded += 1
         if asof and (latest_asof is None or asof > latest_asof):
             latest_asof = asof
+    def _seed_hms(raw_qt: Any, fallback_ts: str | None) -> str | None:
+        if isinstance(raw_qt, str) and (s := raw_qt.strip()):
+            if len(s) >= 10 and s[4] == "-" and s[7] == "-" and tc.normalize_date8(s[:10]) not in ("", today8):
+                return LH._clean_hms(fallback_ts)
+            if (hms := LH._clean_hms(s)) is not None:
+                return hms
+        return LH._clean_hms(fallback_ts)
     if isinstance(idoc := LH._read_json_optional(paths.PANEL_DIR / "intraday.json"), dict) and tc.normalize_date8((meta := idoc.get("meta") if isinstance(idoc.get("meta"), dict) else {}).get("trade_date")) == today8:
         gen_at = str(meta.get("generated_at") or "") or None
         for row in (idoc.get("market_quotes") or ()):
             qtr = str(row.get("quote_time") or "") if isinstance(row, dict) else ""
-            qt = qtr[11:19] if len(qtr) >= 19 else (qtr if len(qtr) == 8 else (gen_at[11:19] if gen_at and len(gen_at) >= 19 else None))
+            qt = _seed_hms(qtr, gen_at)
             _ingest(row.get("code") if isinstance(row, dict) else "", row, None, qt, gen_at or qtr or None, "seed:intraday", False, lambda ts: "indices" if ts in LH.CORE_INDICES_TS else "adhoc", True)
     if isinstance(wdoc := LH._read_json_optional(paths.PANEL_DIR / "watchlist_quotes.json"), dict) and tc.normalize_date8(wdoc.get("asof")) == today8:
         wq_asof = str(wdoc.get("asof") or "") or None
         for raw_code, row in (wdoc.get("quotes") or {}).items():
             qtr = row.get("quote_time") if isinstance(row, dict) else None
-            qt = qtr if (isinstance(qtr, str) and len(qtr) >= 5) else (wq_asof[11:19] if wq_asof and len(wq_asof) >= 19 else None)
+            qt = _seed_hms(qtr, wq_asof)
             _ingest(raw_code, row, LH._to_float(row.get("pre_close")) if isinstance(row, dict) else None, qt, wq_asof, "seed:watchlist_quotes", True, lambda ts: "etfs" if LH._is_etf_ts(ts) else "ashares", False)
     if seeded:
         hub._asof, hub._source_tag = latest_asof, "live_quotes:seed"

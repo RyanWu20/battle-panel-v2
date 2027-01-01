@@ -375,8 +375,9 @@ export async function submitCampaignLaunchForm(card, fd, onConnected) {
   startHandshakePoller(card, onConnected);
 }
 
-export async function archiveAgentCampaign(card, replayUid, overlayCtl) {
-  if (!card._activeId || !replayUid) return;
+export async function archiveAgentCampaign(card, replayUid, overlayCtl, agentId = '') {
+  const aid = String(agentId || card._activeId || '').trim();
+  if (!aid || !replayUid) return;
   if (overlayCtl?.getState?.()?.replayUid === replayUid) {
     await overlayCtl.exitSpectate({ stopCampaign: false, silent: true });
   }
@@ -385,7 +386,7 @@ export async function archiveAgentCampaign(card, replayUid, overlayCtl) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ session_id: replayUid, set_active: false }),
   }).catch(() => null);
-  await card._ctx.api.post(`/seats/${encodeURIComponent(card._activeId)}/campaigns/${encodeURIComponent(replayUid)}/archive`, {});
-  emitArenaToast('✓ 已安全结束并归档该场全景战役');
+  await card._ctx.api.post(`/seats/${encodeURIComponent(aid)}/campaigns/${encodeURIComponent(replayUid)}/archive`, {});
+  emitArenaToast('✓ 已安全结束并归档该场模拟副本');
   await card._loadAll(true);
 }

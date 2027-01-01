@@ -4,17 +4,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { MAIN_KEYS, createDefaultSettings, createKlineStore, mergeSettingsInto } from '../../frontend/v2/store.js?v=0.9.79';
-import { createIndPanel } from '../../frontend/v2/ind_panel.js?v=0.9.79';
-import { buildCandleHudIndicators } from '../../frontend/v2/sub_legend.js?v=0.9.79';
-import { createStructPrimitive } from '../../frontend/v2/primitives.js?v=0.9.79';
+import { MAIN_KEYS, createDefaultSettings, createKlineStore, mergeSettingsInto } from '../../frontend/v2/store.js?v=0.9.80';
+import { createIndPanel } from '../../frontend/v2/ind_panel.js?v=0.9.80';
+import { buildCandleHudIndicators } from '../../frontend/v2/sub_legend.js?v=0.9.80';
+import { createStructPrimitive } from '../../frontend/v2/primitives.js?v=0.9.80';
 import {
   calcCausalAtr, calcStructLines, detectKeyLevels,
   detectUnfilledGaps, extractCausalPivots, fuseSkeletonStruct,
-} from '../../frontend/v2/struct_calc.js?v=0.9.79';
-import { detectConsensusTargets } from '../../frontend/v2/consensus_targets.js?v=0.9.79';
-import { buildSkeletonCardModel } from '../../frontend/v2/skeleton_section.js?v=0.9.79';
-import { calcSkeleton } from '../../frontend/v2/skeleton_calc.js?v=0.9.79';
+} from '../../frontend/v2/struct_calc.js?v=0.9.80';
+import { detectConsensusTargets } from '../../frontend/v2/consensus_targets.js?v=0.9.80';
+import { buildSkeletonCardModel } from '../../frontend/v2/skeleton_section.js?v=0.9.80';
+import { calcSkeleton } from '../../frontend/v2/skeleton_calc.js?v=0.9.80';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const V2_DIR = path.resolve(HERE, '../../frontend/v2');
@@ -372,7 +372,7 @@ test('Package S3: 🎯一目 (2H-L washout target) & ½二分压 (bear steep bou
   assert.equal(lateTargets.length, 0, 'MA60 <= 1.03 * R_half late-bear exhaustion must strictly suppress ½二分压');
 });
 
-test('static guards: struct_calc.js & struct_render.js obey line budgets, zero raw colors & ?v=0.9.79 imports', () => {
+test('static guards: struct_calc.js & struct_render.js obey line budgets, zero raw colors & ?v=0.9.80 imports', () => {
   for (const [name, maxL] of [['struct_calc.js', 355], ['struct_render.js', 210], ['store.js', 320]]) {
     const src = fs.readFileSync(path.join(V2_DIR, name), 'utf8');
     const lines = src.split(/\r?\n/).length;
@@ -380,6 +380,6 @@ test('static guards: struct_calc.js & struct_render.js obey line budgets, zero r
     assert.deepEqual(src.match(/#[0-9a-fA-F]{3,8}\b/g) || [], [], `${name} must have zero raw hex`);
     assert.deepEqual(src.match(/rgba?\([^)]*\)/g) || [], [], `${name} must have zero raw rgb/rgba`);
     const imps = [...src.matchAll(/from\s+['"](\.[^'"]+)['"]/g)].map((m) => m[1]);
-    for (const spec of imps) assert.ok(spec.endsWith('?v=0.9.79'), `${name} import ${spec} missing ?v=0.9.79`);
+    for (const spec of imps) assert.ok(spec.endsWith('?v=0.9.80'), `${name} import ${spec} missing ?v=0.9.80`);
   }
 });

@@ -30,12 +30,17 @@ SHELL_CSS = ROOT / "app" / "web" / "shell.css"
 
 EXPECTED_V2_FILES = {
     "anchor_math.js",
+    "buy_replay_calc.js",
+    "buy_replay_render.js",
     "chanlun_calc.js",
     "chart_candle.js",
     "chart_intraday.js",
     "compare_view.js",
     "consensus_targets.js",
     "ctx_menu.js",
+    "custom_ind_eval.js",
+    "custom_ind_render.js",
+    "custom_ind_store.js",
     "data_cache.js",
     "drawer_f10.js",
     "drawer_order.js",
@@ -47,6 +52,7 @@ EXPECTED_V2_FILES = {
     "ind_panel.js",
     "index.js",
     "indicators_calc.js",
+    "intraday_anchors.js",
     "overlay_drag.js",
     "overlay_lines.js",
     "overlays.js",
@@ -287,11 +293,11 @@ def test_v2_host_and_index_node_runtime_smoke() -> None:
         pytest.skip("未找到 node，跳过 v2 宿主运行时冒烟")
     script = """
 import assert from 'node:assert/strict';
-import { createKlineStore } from './app/plugins/kline/frontend/v2/store.js?v=0.9.79';
-import { sharedCache } from './app/plugins/kline/frontend/v2/data_cache.js?v=0.9.79';
-import { createHostChrome, deriveBackLabel, fmtDate8, fmtHudAmt, fmtSignedAmt } from './app/plugins/kline/frontend/v2/host_chrome.js?v=0.9.79';
-import { createKlineHost } from './app/plugins/kline/frontend/v2/host.js?v=0.9.79';
-import { VENDOR_SCRIPTS, openKlineV2, closeKlineV2, mountEmbeddedV2, cleanupLegacyEngineStorage } from './app/plugins/kline/frontend/v2/index.js?v=0.9.79';
+import { createKlineStore } from './app/plugins/kline/frontend/v2/store.js?v=0.9.80';
+import { sharedCache } from './app/plugins/kline/frontend/v2/data_cache.js?v=0.9.80';
+import { createHostChrome, deriveBackLabel, fmtDate8, fmtHudAmt, fmtSignedAmt } from './app/plugins/kline/frontend/v2/host_chrome.js?v=0.9.80';
+import { createKlineHost } from './app/plugins/kline/frontend/v2/host.js?v=0.9.80';
+import { VENDOR_SCRIPTS, openKlineV2, closeKlineV2, mountEmbeddedV2, cleanupLegacyEngineStorage } from './app/plugins/kline/frontend/v2/index.js?v=0.9.80';
 
 // 1. V2 is the sole engine; vendor scripts exclude hqchart/jquery; stale engine keys are cleaned up
 assert.equal(VENDOR_SCRIPTS.length, 2);
@@ -356,3 +362,21 @@ console.log('V2_HOST_RUNTIME_SMOKE_OK');
     )
     assert proc.returncode == 0, (proc.stdout or "") + (proc.stderr or "")
     assert "V2_HOST_RUNTIME_SMOKE_OK" in (proc.stdout or "")
+
+
+def test_v2_all_kline_node_mjs_suites() -> None:
+    node = _node_bin()
+    if not node:
+        pytest.skip("未找到 node，跳过 kline js 单测套件")
+    suites = sorted(str(p.relative_to(ROOT)) for p in (HERE / "js").glob("*.test.mjs"))
+    assert len(suites) >= 18
+    proc = subprocess.run(
+        [node, "--test", *suites],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=90,
+    )
+    assert proc.returncode == 0, (proc.stdout or "") + "\n" + (proc.stderr or "")

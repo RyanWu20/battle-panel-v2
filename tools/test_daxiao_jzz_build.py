@@ -60,12 +60,7 @@ def test_fetch_all_indices_rescues_transient_failures_and_falls_back_honestly(tm
     monkeypatch.setattr(jb, "HTTP_CACHE_DIR", cache_dir)
     monkeypatch.setattr(jb.time, "sleep", lambda *_a, **_k: None)
 
-    prior_doc = {
-        "data": [
-            {"tradeDate": f"202611{i:02d}", "close": 4900.0 + i, "peg": 15.5 + i * 0.05}
-            for i in range(1, 25)
-        ] + [{"tradeDate": "20261210", "close": 4974.14, "peg": 16.15}]
-    }
+    prior_doc = {"data": [{"tradeDate": f"202611{i:02d}", "close": 4900.0 + i, "peg": 15.5 + i * 0.05} for i in range(1, 25)] + [{"tradeDate": "20261210", "close": 4974.14, "peg": 16.15}]}
     (cache_dir / "csi_000985_20261210.json").write_text(json.dumps(prior_doc), encoding="utf-8")
 
     calls = {}
@@ -279,13 +274,8 @@ def test_concurrent_workers_per_stock_breaker_honest_fail_rate_and_sqlite_integr
 
     client.fetch_interface = fake_fetch  # type: ignore[method-assign]
 
-    jobs = [
-        ed.StockJob("600999.SH", "600999", [("pepb_0", "inc_1m"), ("pepb_1", "inc_1m"), ("fin_zcfzb", ""), ("fin_lyb", ""), ("fin_xjllb", "")]),
-        *[
-            ed.StockJob(f"6000{i:02d}.SH", f"6000{i:02d}", [("pepb_0", "inc_1m"), ("pepb_1", "inc_1m"), ("dividend", ""), ("fin_zcfzb", ""), ("bank_if_nh1", "")])
-            for i in range(10, 18)
-        ],
-    ]
+    jobs = [ed.StockJob("600999.SH", "600999", [("pepb_0", "inc_1m"), ("pepb_1", "inc_1m"), ("fin_zcfzb", ""), ("fin_lyb", ""), ("fin_xjllb", "")]),
+            *[ed.StockJob(f"6000{i:02d}.SH", f"6000{i:02d}", [("pepb_0", "inc_1m"), ("pepb_1", "inc_1m"), ("dividend", ""), ("fin_zcfzb", ""), ("bank_if_nh1", "")]) for i in range(10, 18)]]
     outcomes = {}
     try:
         stopped, brk = ed.run_stock_jobs(
@@ -381,13 +371,7 @@ def test_event_probe_finance_t0_hit_restatement_30d_baseline_and_pepb_wakeup(tmp
         cache.conn.commit()
 
         # 2027-01-05（距上次同步 11 天 < 24~30d 保底）：600519 新披露年报，600036 同日披露会计更正，300750 无事件应完全跳过
-        fin_probe = ep.FinProbeResult(
-            ok=True,
-            signals={
-                "600519": ep.FinSignal(max_rq="2026-12-31", max_update="2027-01-05"),
-                "600036": ep.FinSignal(max_rq="2026-09-30", max_update="2027-01-05"),
-            },
-        )
+        fin_probe = ep.FinProbeResult(ok=True, signals={"600519": ep.FinSignal(max_rq="2026-12-31", max_update="2027-01-05"), "600036": ep.FinSignal(max_rq="2026-09-30", max_update="2027-01-05")})
         div_probe = ep.DivProbeResult(ok=True, events={}, corp_ex_dates={})
         pool = ["600519.SH", "600036.SH", "300750.SZ"]
         univ = {ts: {"pb": 2.5} for ts in pool}
@@ -438,13 +422,7 @@ def test_event_probe_dividend_new_plan_new_exdate_local_corp_action_and_anti_loo
     with sqlite3.connect(tp_db) as conn:
         conn.execute("create table corp_action(ts_code text, event_date integer, m real, c real, source text, updated_at text)")
         # 600282 特别分红（东财定期分红表不含，本地权息表已捕获）+ 600519 已有权息（相差 1 天不应误触发）
-        conn.executemany(
-            "insert into corp_action values(?,?,?,?,?,?)",
-            [
-                ("600282.SH", 20261224, 1.0, 0.06, "gbbq", "20261221 19:00:00"),
-                ("600519.SH", 20261215, 1.0, 2.38, "gbbq", "20261210 19:00:00"),
-            ],
-        )
+        conn.executemany("insert into corp_action values(?,?,?,?,?,?)", [("600282.SH", 20261224, 1.0, 0.06, "gbbq", "20261221 19:00:00"), ("600519.SH", 20261215, 1.0, 2.38, "gbbq", "20261210 19:00:00")])
         conn.commit()
 
     def fake_em_page(params, _timeout):
@@ -594,3 +572,50 @@ def test_event_probe_empty_9201_peak_scoped_fallback_and_outage_degradation(tmp_
     # force=True（对应 --no-cache）必须强制穿透
     r5 = ep.probe_finance("2026-04-29", cache_dir=cdir, scope_codes=["600519"], lookback_days=60, force=True, fetch_page_fn=counting_peak_fn)
     assert r5.ok is True and r5.cached is False and calls == 8
+
+
+def test_jzz_macro_7727_shim_pit_scales_and_sync_preserves_branches(tmp_path, monkeypatch):
+    import socket, struct
+    from tools.daxiao import jzz_macro as jm
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.bind(("127.0.0.1", 0)); srv.listen(1); port = srv.getsockname()[1]
+    def _serve():
+        conn, _ = srv.accept()
+        with conn:
+            req = conn.recv(256)
+            assert len(req) == 92 and struct.unpack("<H", req[10:12])[0] == 0x2454
+            ack = b"\x00\x01OK7727"
+            conn.sendall(b"\xb1\xcb\x74\x00\x00\x00\x00\x00\x00\x00\x54\x24" + struct.pack("<HH", len(ack), len(ack)) + ack)
+    threading.Thread(target=_serve, daemon=True).start()
+    monkeypatch.delenv("ELTDX_MAC_EX_LOGIN_RULES", raising=False)
+    shim = jm.ensure_mac_login_rules_shim(tmp_path, hosts=[("127.0.0.1", port)], force_probe=True)
+    srv.close()
+    assert shim is not None and shim.is_file() and "4f4b37373237" in shim.read_text(encoding="utf-8")
+    monkeypatch.delenv("ELTDX_MAC_EX_LOGIN_RULES", raising=False)
+    m_dates = [f"{yr}-{m:02d}-28" for yr in range(2023, 2027) for m in range(2, 13)]
+    raw_map = {
+        "2_CPI": [(d, 100.6) for d in m_dates], "2_PPI": [(d, 105.3) for d in m_dates], "3_PMI": [(d, 49.4) for d in m_dates], "3_PMIH": [(d, 51.6) for d in m_dates],
+        "5_M1": [(d, 900000.0 + i * 2200.0) for i, d in enumerate(m_dates)], "5_M2": [(d, 2600000.0 + i * 25000.0 - (i * 180.0 if i > 30 else 0.0)) for i, d in enumerate(m_dates)],
+        "5_TRY": [(d, 3500000.0 + i * 31000.0) for i, d in enumerate(m_dates)], "6_VGDP": [(f"{yr}-0{q * 3}-30", 104.6) for yr in range(2023, 2027) for q in (1, 2, 3)],
+        "6_VAI": [(d, 4.6) for d in m_dates], "1_MSR": [(d, 35000.0 * (1.04 ** (i / 11))) for i, d in enumerate(m_dates)], "4_MEI": [(d, 3000.0 + i * 15.0) for i, d in enumerate(m_dates)],
+        "5_CNTY": [(f"2026-11-{i:02d}", 1.60 - i * 0.002) for i in range(1, 29)], "8_ATY": [(f"2026-11-{i:02d}", 4.50 + i * 0.003) for i in range(1, 29)],
+        "7_BMSETF": [(f"2026-11-{i:02d}", 9000.0 + i * 12.0) for i in range(1, 29)], "7_RZ": [(f"2026-11-{i:02d}", 21000.0 + i * 10.0) for i in range(1, 29)],
+        "7_AMO": [(f"2026-{(i // 28) + 1:02d}-{(i % 28) + 1:02d}", 12000.0 + (i % 9) * 300.0) for i in range(90)], "8_ACPI": [(d, 300.0 + i * 0.8) for i, d in enumerate(m_dates)],
+    }
+    pe300 = [(f"2026-11-{i:02d}", 13.0) for i in range(1, 29)]
+    mdoc, sdoc = jm.build_macro_bundle(raw_map, {"000300": {"code": "000300", "name": "沪深300", "dates": [d for d, _ in pe300], "closes": [3900.0] * 28, "monthly": []}}, pe300)
+    by_k = {x["key"]: x for x in mdoc["indicators"]}
+    assert mdoc["hero_count"] == 5 and {"CN_HS300_ERP", "CN_M1_M2", "CN_TSF_M2", "CN_PPI_CPI", "CN_US_10Y"}.issubset(by_k)
+    assert by_k["2_CPI"]["latest"] == pytest.approx(0.6) and by_k["6_VGDP"]["latest"] == pytest.approx(4.6) and by_k["6_VAI"]["latest"] == pytest.approx(4.6)
+    assert by_k["5_M2"]["p10y"] < 50.0 and all(x["available_date"] > x["last"] for x in mdoc["indicators"]) and sdoc["schema"] == 1
+    (tmp_path / "daxiao_latest.json").write_text(json.dumps({"schema": 1, "branch1": {"temp": 39.2}, "branch2": {"rows": [1]}, "branch3": {"rows": [2]}, "branch4": {"rows": [3]}}), encoding="utf-8")
+    monkeypatch.setattr(jm, "_fetch_all_raw_7727", lambda _c: raw_map)
+    monkeypatch.setattr(jm, "_load_benchmarks", lambda _c, csi=None: ({"000300": {"code": "000300", "name": "沪深300", "dates": [d for d, _ in pe300], "closes": [3900.0] * 28, "monthly": []}}, pe300))
+    jm.sync_macro_outputs(tmp_path, force=True)
+    patched = json.loads((tmp_path / "daxiao_latest.json").read_text(encoding="utf-8"))
+    assert patched["branch1"]["temp"] == 39.2 and patched["macro"]["hero_count"] == 5 and (tmp_path / "macro_series_latest.json").is_file()
+    # 验证 2025-01 M1 新口径跳变对齐央行注5可比基数（绝不出现 +60%~+80% 伪尖峰）及无基数断点截断
+    m1_jump = [(f"2023-{m:02d}-28", 680000.0) for m in range(1, 13)] + [(f"2024-{m:02d}-28", 670000.0) for m in range(1, 13)] + [(f"2025-{m:02d}-28", 1124458.0) for m in range(1, 13)] + [("2026-01-31", 1179681.0)]
+    md_m1, sd_m1 = jm.build_macro_bundle({**raw_map, "5_M1": m1_jump}, {}, pe300)
+    assert max(sd_m1["series"]["5_M1"]["values"]) < 15.0 and max(sd_m1["series"]["CN_M1_M2"]["values"]) < 15.0 and sd_m1["series"]["5_M1"]["lock_raw_osc"] is True
+    assert jm.compute_calendar_yoy([("2024-06-30", 50.0), ("2025-06-30", 90.0), ("2026-06-30", 94.5)], break_yms=("2025-01",)) == [("2026-06-30", pytest.approx(5.0), 94.5)]

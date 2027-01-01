@@ -166,16 +166,45 @@ def fit_wake_budget(packet: dict[str, Any], *, max_tokens: int = WAKE_TOKEN_BUDG
     if estimate_tokens(out) > max_tokens:
         if isinstance(out.get("market_latest"), dict):
             ml = out["market_latest"]
-            out["market_latest"] = {k: ml.get(k) for k in ("trade_date", "amv_regime", "trend_baseline_ref_pct", "position_cap_pct", "emotion_score", "panic_state")}
+            out["market_latest"] = {k: ml.get(k) for k in ("trade_date", "amv_regime", "trend_baseline_ref_pct", "position_cap_pct", "emotion_score", "emotion_band", "panic_state")}
         if isinstance(out.get("target_snapshot"), dict):
             ts = out["target_snapshot"]
             out["target_snapshot"] = {k: ts.get(k) for k in ("ts_code", "sector_code", "last", "change_pct", "pct", "fresh")}
         if isinstance(acct, dict): acct["positions"] = []
     wp = str(out.get("wake_prompt") or "")
+    note_marker = "\n- 💌 主人顺路捎话（留于 "
+    note_tail = ""
+    if (m_idx := wp.rfind(note_marker)) >= 0:
+        note_tail, wp = wp[m_idx:], wp[:m_idx]
+    dir_tail = ""
+    for d_mk in ("\n- [早盘第一拍", "\n- [早盘第二拍", "\n- [盘中快决模式]"):
+        if (d_idx := wp.rfind(d_mk)) >= 0:
+            dir_tail, wp = wp[d_idx:], wp[:d_idx]
+            break
+    prot_tail = dir_tail + note_tail
+    truncated_wp = False
     while estimate_tokens(out) > max_tokens and len(wp) > 80:
-        wp = wp[: max(80, len(wp) - 120)] + "..."; out["wake_prompt"] = wp
+        wp = wp[: max(80, len(wp) - 120)]
+        out["wake_prompt"] = wp + "..." + prot_tail
+        truncated_wp = True
+    if prot_tail and not str(out.get("wake_prompt") or "").endswith(prot_tail):
+        out["wake_prompt"] = (wp + "..." if truncated_wp else wp) + prot_tail
+    if truncated_wp and isinstance(out.get("inline_pushed"), dict):
+        final_wp = str(out.get("wake_prompt") or "")
+        out["inline_pushed"] = {k: v for k, v in out["inline_pushed"].items() if str(k) in final_wp}
     out["token_estimate"] = estimate_tokens(out)
     return out
+
+
+def format_pending_note_line(pending_note: dict[str, Any] | None) -> str:
+    if not isinstance(pending_note, dict):
+        return ""
+    note_text = " ".join(str(pending_note.get("text") or "").replace("\r", " ").replace("\n", " ").split()).strip()[:140]
+    if not note_text:
+        return ""
+    raw_ts = str(pending_note.get("created_at") or "").strip()
+    created_hm = raw_ts[11:16] if len(raw_ts) >= 16 else (raw_ts[:5] or "--:--")
+    return f"- 💌 主人顺路捎话（留于 {created_hm}）：{note_text}"
 
 
 def _macro_3tier(ml: dict[str, Any], sector_doc: dict[str, Any] | None) -> str:
@@ -263,7 +292,8 @@ def build_tiered_wake_packet(
     attach_quotes: list[str] | None = None, attach_extras: dict[str, dict[str, str]] | None = None,
     prev_market_snap: dict[str, Any] | None = None, route_already_loaded: bool = False,
     rollover_info: dict[str, Any] | None = None, is_tier_a: bool = False, max_tokens: int = WAKE_TOKEN_BUDGET,
-    skill_sync_note: str = "",
+    skill_sync_note: str = "", wake_id: str = "", pending_note: dict[str, Any] | None = None,
+    morning_context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     aid, name = str(seat.get("agent_id") or ""), str(seat.get("name") or seat.get("agent_id") or "")
     epoch, ap_b, ap_u = int(seat.get("session_epoch") or 0), int(seat.get("ap_daily_budget") or 8), int(seat.get("ap_used_today") or 0)
@@ -320,7 +350,13 @@ def build_tiered_wake_packet(
         q_t1_n = sum(1 for c in all_conds if isinstance(c, dict) and str(c.get("status") or "").upper() == "QUEUED_T1")
         cond_lbl = f"{cond_n}(+预挂T1:{q_t1_n})" if q_t1_n > 0 else f"{cond_n}"
         lines.append(f"- 账本: 现金={cash} 总仓={pos_pct} 挂单={pend_n} 活跃条件单={cond_lbl} | 持仓: {p_txt}")
-        if focus_quotes: lines.append("- 焦点现价: " + " ; ".join(focus_quotes[:6]))
+        mc = morning_context if isinstance(morning_context, dict) else None
+        if mc and isinstance(mc.get("lines"), list):
+            lines.extend(str(x) for x in mc["lines"] if x)
+            for kc, secs_m in (mc.get("inline_pushed") or {}).items():
+                inline_pushed[kc] = sorted(set(inline_pushed.get(kc, []) + list(secs_m)))
+        if focus_quotes and not (mc and mc.get("suppress_focus_quotes")):
+            lines.append("- 焦点现价: " + " ; ".join(focus_quotes[:6]))
         for r, sn in zip(rules, target_snapshots):
             if (ts_r := _norm_code(r.get("ts_code") or sn.get("ts_code") or "")) and ts_r in briefs:
                 sl_lines, sl_secs = _fmt_stock_line(ts_r, briefs[ts_r], include_5d=False, extra=(attach_extras or {}).get(ts_r), now_dt=now_dt)
@@ -330,7 +366,7 @@ def build_tiered_wake_packet(
             for aq in attach_quotes[:6]:
                 if aq.strip() and (ac := _norm_code(aq.split()[0])): inline_pushed.setdefault(ac, ["quote"])
         _ = rollover_info
-        lines.append("- [盘中快决模式] 上方已内联全景底座（免调 resume），核对后直接调 place_order / manage_cond_order / record_pass；T+1已解锁持仓硬止损优先用 manage_cond_order 0-Token 托管。本轮最终文字回复严控 ≤ 60 字。")
+        lines.append(str(mc["directive"]) if (mc and mc.get("directive")) else "- [盘中快决模式] 上方已内联全景底座（免调 resume），核对后直接调 place_order / manage_cond_order / record_pass；T+1已解锁持仓硬止损优先用 manage_cond_order 0-Token 托管。本轮最终文字回复严控 ≤ 60 字。")
     else:
         prev_emo = (prev_market_snap or {}).get("emotion_score")
         delta = f"({'↑' if emo_s > prev_emo else ('↓' if emo_s < prev_emo else '→')}{emo_s - prev_emo:+.1f})" if (isinstance(emo_s, (int, float)) and isinstance(prev_emo, (int, float))) else ""
@@ -355,8 +391,11 @@ def build_tiered_wake_packet(
                 if aq.strip() and (ac := _norm_code(aq.split()[0])): inline_pushed.setdefault(ac, ["quote"])
         lines.append("- [盘中快决模式] 上方已内联最新盘口与5日K线（免调 resume、免先调 get_stock_brief），核对后直接 1 步调用 place_order / manage_cond_order / record_pass。本轮最终文字回复严控 ≤ 60 字。")
 
+    if note_line := format_pending_note_line(pending_note):
+        lines.append(note_line)
+
     raw = {
-        "id": f"wk_{int(now_dt.timestamp() * 1000)}_{rule0.get('rule_id') or 'hit'}",
+        "id": str(wake_id or f"wk_{int(now_dt.timestamp() * 1000)}_{rule0.get('rule_id') or 'hit'}"),
         "rule_id": str(rule0.get("rule_id") or ""), "rule_ids": rids, "coalesced_count": len(rules),
         "rule_type": str(rule0.get("type") or ""),
         "ts_code": str(rule0.get("ts_code") or (target_snapshots[0].get("ts_code") if target_snapshots else "") or ""),

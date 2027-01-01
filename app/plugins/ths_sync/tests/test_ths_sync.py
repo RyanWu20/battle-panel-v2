@@ -245,3 +245,88 @@ def test_backend_daily_selection_pushes_latest_and_prunes_old(tmp_path: Path) ->
     assert set(res["deleted_mmdd"]) == {"1211", "1119"}
     assert "观察" not in res["deleted_mmdd"]
 
+
+def test_stock_name_lookup_unwraps_nested_names_and_etfs() -> None:
+    class _NameCtx:
+        def json_read(self, name: str) -> Any:
+            assert name == "stock_names"
+            return {"date": "2026-12-25", "names": {"600516": "方大炭素"}, "etfs": {"588170": "科创半导体ETF"}}
+
+    names = backend._stock_name_lookup(_NameCtx())
+    assert names["600516"] == "方大炭素"
+    assert names["588170"] == "科创半导体ETF"
+    assert "NAMES" not in names and "DATE" not in names
+
+    doc: dict[str, Any] = {
+        "groups": [{"id": "g_obs", "name": "观察", "kind": "stock"}],
+        "items": [{"kind": "stock", "code": "600516.SH", "name": "600516", "order": 0, "group": "g_obs", "groups": ["g_obs"]}],
+    }
+    changed = backend._apply_panel_diff(doc, "g_obs", {"g_obs": doc["groups"][0]}, ["600516.SH", "588170.SH"], [], names)
+    assert changed is True
+    by_c = {x["code"]: x["name"] for x in doc["items"]}
+    assert by_c["600516.SH"] == "方大炭素"
+    assert by_c["588170.SH"] == "科创半导体ETF"
+
+
+def test_sync_does_not_hold_panel_lock_across_subprocess_or_clobber_concurrent_user_edit(tmp_path: Path) -> None:
+    """同花顺同步慢网络期间不持锁阻塞，且回写时重读最新 watchlist.json 增量合并，不冲掉同步窗口内用户的点 ★ 变更。"""
+    import threading, time
+
+    wl = {
+        "groups": [
+            {"id": "g_obs", "name": "观察", "kind": "stock"},
+            {"id": "g_long", "name": "长期池子", "kind": "stock"},
+        ],
+        "items": [
+            {"kind": "stock", "code": "000001.SZ", "name": "平安银行", "order": 0, "group": "g_obs", "groups": ["g_obs"]},
+        ],
+    }
+    remote = [
+        {"id": "0_1", "name": "观察", "type": "0", "is_dynamic": False, "codes": ["000001.SZ", "300750.SZ"]},
+    ]
+    real_lock = threading.Lock()
+    in_apply = threading.Event()
+    user_edit_done = threading.Event()
+
+    class _ConcurrentCtx(_FakeCtx):
+        @contextlib.contextmanager
+        def panel_lock(self, name: str):
+            acquired = real_lock.acquire(timeout=1.5)
+            assert acquired, "panel_lock 在子进程执行期间被长时间占用导致阻塞"
+            try:
+                yield "locked"
+            finally:
+                real_lock.release()
+
+        def run_subprocess(self, name: str, args: list[str], timeout_s: float = 30.0) -> dict[str, Any]:
+            if args[1] == "apply_remote":
+                in_apply.set()
+                assert user_edit_done.wait(timeout=2.0), "并发用户写操作未能在 apply_remote 窗口内完成"
+            return super().run_subprocess(name, args, timeout_s=timeout_s)
+
+    ctx = _ConcurrentCtx(tmp_path, wl, remote)
+    # 预先写入 base，使观察组同时产生 panel_add(300750) 与 remote_add(002439) -> 触发 apply_remote + panel_write
+    ctx.wl["items"].append({"kind": "stock", "code": "002439.SZ", "name": "启明星辰", "order": 1, "group": "g_obs", "groups": ["g_obs"]})
+    backend.build_save_config(ctx, {"groups": {"g_obs": {"enabled": True, "mode": "two_way", "remote_name": "观察"}}})
+
+    def _concurrent_user_star():
+        assert in_apply.wait(timeout=2.0)
+        with ctx.panel_lock("watchlist"):
+            live = ctx.panel_json("watchlist")
+            # 用户在同步窗口内给 000001.SZ 点亮了「长期池子」，并新加了 002223.SZ
+            live["items"][0]["groups"] = ["g_obs", "g_long"]
+            live["items"].append({"kind": "stock", "code": "002223.SZ", "name": "鱼跃医疗", "order": 2, "group": "g_long", "groups": ["g_long"]})
+            ctx.panel_write("watchlist", live)
+        user_edit_done.set()
+
+    t = threading.Thread(target=_concurrent_user_star)
+    t.start()
+    res = backend.build_sync(ctx, {})
+    t.join(timeout=3.0)
+    assert res["ok"] is True and res["panel_changed"] is True
+
+    by_code = {x["code"]: x for x in ctx.wl["items"]}
+    assert "300750.SZ" in by_code and "g_obs" in by_code["300750.SZ"]["groups"], "同花顺拉取的新股必须落盘"
+    assert "002223.SZ" in by_code and by_code["002223.SZ"]["groups"] == ["g_long"], "同步窗口内用户新增的股票不得被旧快照覆盖"
+    assert set(by_code["000001.SZ"]["groups"]) == {"g_obs", "g_long"}, "同步窗口内用户新点的长期池子 ★ 不得丢失"
+

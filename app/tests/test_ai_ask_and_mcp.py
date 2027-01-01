@@ -197,12 +197,15 @@ def test_ask_fast_sse_and_signal_cards_contract(tmp_path: Path, monkeypatch, _em
 
     def _fake_stream(messages, **_kwargs):
         prompt_inline = fast_ask.build_fast_inline_prompt(messages)
-        assert "严禁调用任何文件读取" in prompt_inline
+        assert "严禁调用" not in prompt_inline
+        assert "不可违背铁律" not in prompt_inline
+        assert "自由调用你的工具" in prompt_inline
         assert "603175" in prompt_inline
         yield {"type": "meta", "host_id": "hana::hanako", "host_label": "HANA · 夏天", "mode": "hana_ws"}
-        yield {"type": "delta", "text": "1) **剧本定性**：买点试错\n", "first_token_ms": 420}
-        yield {"type": "delta", "text": "4) **证伪触发器**：放量跌破慢轨止损。", "first_token_ms": 420}
-        yield {"type": "done", "host_id": "hana::hanako", "host_label": "HANA · 夏天", "first_token_ms": 420, "elapsed_ms": 980}
+        yield {"type": "status", "tool_calls": 1, "text": "🔧 HANA · 夏天 正在调用工具核查数据（第 1 步）…"}
+        yield {"type": "delta", "text": "核心业务与盘面共振分析：\n", "first_token_ms": 420}
+        yield {"type": "delta", "text": "下方关键支撑与证伪风险点明确。", "first_token_ms": 420}
+        yield {"type": "done", "host_id": "hana::hanako", "host_label": "HANA · 夏天", "first_token_ms": 420, "elapsed_ms": 980, "tool_calls": 1}
 
     monkeypatch.setattr(fast_ask, "stream_fast_ask", _fake_stream)
 
@@ -213,12 +216,19 @@ def test_ask_fast_sse_and_signal_cards_contract(tmp_path: Path, monkeypatch, _em
         assert isinstance(cards, list) and len(cards) >= 5
         assert all({"id", "tier", "title", "badge", "tone", "summary_line"} <= set(c.keys()) for c in cards)
 
+        # 自定义提问不得夹带默认盘面八股任务指令
+        rq = client.post("/api/ai/ask/prompt", json={"scope": "stock", "code": "603175.SH", "prompt_id": "stock_quick", "user_query": "说说这个公司的基本面"})
+        assert rq.status_code == 200
+        q_txt = rq.json()["prompt_text"]
+        assert "说说这个公司的基本面" in q_txt
+        assert "多空分歧、关键攻防位置" not in q_txt
+
         rf = client.post("/api/ai/ask/fast", json={"scope": "stock", "code": "603175.SH", "prompt_id": "stock_quick"})
         assert rf.status_code == 200
         assert "text/event-stream" in rf.headers.get("content-type", "")
         events = [json.loads(line[5:].strip()) for line in rf.text.splitlines() if line.startswith("data:")]
-        assert [e["type"] for e in events] == ["cards", "meta", "delta", "delta", "done"]
-        assert "证伪触发器" in "".join(e.get("text", "") for e in events if e["type"] == "delta")
+        assert [e["type"] for e in events] == ["cards", "meta", "status", "delta", "delta", "done"]
+        assert "证伪风险点" in "".join(e.get("text", "") for e in events if e["type"] == "delta")
 
     tok = sim_clock.set_sim_context(sim_clock.SimContext(mode="replay", as_of_date="20261214", as_of_time="10:30:00", blind=True))
     try:
@@ -248,6 +258,7 @@ def test_non_blind_replay_pit_seals_live_json_and_ws_eof_aborts_hana(tmp_path: P
             assert "99.9" not in pt
             assert "偏多" not in pt
             assert "半导体设备国产替代再提速" not in pt
+            assert "历史回放防未来提示" in pt and "严禁引用或检索" in pt
             rsec = client.post("/api/ai/ask/prompt", json={"scope": "sector", "code": "881121.TI", "name": "半导体"})
             assert "3.4%" not in rsec.json()["prompt_text"]
     finally:
@@ -303,6 +314,59 @@ def test_non_blind_replay_pit_seals_live_json_and_ws_eof_aborts_hana(tmp_path: P
     assert not any(e.get("type") == "done" for e in evs)
     assert len(aborted_sids) == 1 and "sid_eof_1" in aborted_sids[0]
     assert len(created_sessions) == 1
+
+    # 验证实盘创建 HANA 会话不强塞 memoryEnabled=False / thinkingLevel=off，且多步 tool_start 自动续期空闲超时不误杀
+    import time as _t
+    created_bodies: list[dict] = []
+
+    def _fake_http_tools(method: str, url: str, **kw):
+        if url.endswith("/api/sessions/new-detached"):
+            created_bodies.append(dict(kw.get("json") or {}))
+            return FakeResp(200, {"sessionId": "sid_tool_1", "path": "/tmp/st1"})
+        if url.endswith("/api/ws-ticket"):
+            return FakeResp(200, {"ticket": "tk2"})
+        return FakeResp(200, {"ok": True})
+
+    def _mk_frame(obj: dict) -> bytes:
+        raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        return (bytes([0x81, len(raw)]) if len(raw) < 126 else bytes([0x81, 126, (len(raw) >> 8) & 0xFF, len(raw) & 0xFF])) + raw
+
+    class PacedSock(FakeSock):
+        def __init__(self, frames: list[bytes], gap_s: float):
+            super().__init__(b"")
+            self._q = list(frames)
+            self._gap = gap_s
+        def recv(self, n: int) -> bytes:
+            if not self._buf and self._q:
+                _t.sleep(self._gap)
+                self._buf.extend(self._q.pop(0))
+            return super().recv(n)
+
+    paced = PacedSock([
+        _mk_frame({"type": "tool_start", "sessionId": "sid_tool_1", "name": "query_f10"}),
+        _mk_frame({"type": "tool_start", "sessionId": "sid_tool_1", "name": "query_balance"}),
+        _mk_frame({"type": "text_delta", "sessionId": "sid_tool_1", "delta": "完整基本面结论"}),
+        _mk_frame({"type": "turn_end", "sessionId": "sid_tool_1"}),
+    ], gap_s=0.09)
+    # 单步空闲阈值 0.20s，4 帧总耗时 ~0.36s > 0.20s：靠 tool_start 心跳续期必须完整成功而不超时
+    evs_ok = list(fast_ask._stream_hana_fast(
+        "说说基本面", {"id": "hana::hanako", "label": "HANA · 夏天", "hana_agent_id": "hanako"},
+        {"port": 30743, "token": "t", "base_url": "http://127.0.0.1:30743"},
+        timeout_s=0.20, http_request=_fake_http_tools,
+        ws_connect=lambda _p, _w: fast_ws.WsReader(paced),  # type: ignore[arg-type]
+    ))
+    assert created_bodies and "memoryEnabled" not in created_bodies[0] and "thinkingLevel" not in created_bodies[0]
+    assert any(e.get("type") == "status" and "query_f10" in e.get("text", "") for e in evs_ok)
+    done_ev = next(e for e in evs_ok if e.get("type") == "done")
+    assert done_ev["tool_calls"] == 2
+
+    # 回放态建会话若失败必须 Fail-Closed，绝不可去掉 memoryEnabled=False 重试裸奔
+    rep_calls: list[dict] = []
+    def _fail_rep(_m, _u, **kw):
+        rep_calls.append(dict(kw.get("json") or {}))
+        return FakeResp(400, {"error": "bad param"})
+    assert fast_ask._create_hana_detached_session({"base_url": "http://127.0.0.1:30743", "token": "t"}, "hanako", _fail_rep, replay_isolated=True) is None
+    assert len(rep_calls) == 1 and rep_calls[0].get("memoryEnabled") is False
 
 
 def test_blind_replay_blocks_ask_and_mcp(tmp_path: Path, monkeypatch, _empty_app) -> None:

@@ -336,15 +336,14 @@ class PanelClient:
             self.set_session_clock(sim_session, sim_date, sim_time)
         req_dl = DEFAULT_DAILY_BARS if daily_limit is None else int(daily_limit)
         lim = max(5, min(MAX_DAILY_BARS, req_dl))
-        want = {("bars" if s == "daily_bars" else ("quote5" if s == "quote" else s)) for raw in (sections or []) if (s := str(raw).strip().lower())}
-        do_bars = not want or "bars" in want
-        do_q5 = not want or "quote5" in want
-        do_chips = (not compact and not want) or "chips" in want
-        do_f10 = not want or "f10" in want
-        do_news = (include_news and not want and not compact) or ("news" in want) or (include_news and compact and not want)
+        want = {("bars" if s == "daily_bars" else ("quote5" if s == "quote" else ("f10" if s == "flow" else s))) for raw in (sections or []) if (s := str(raw).strip().lower())}
+        do_bars, do_q5, do_intra = (not want or "bars" in want), (not want or "quote5" in want), ("intraday" in want)
+        do_chips, do_f10 = ((not compact and not want) or "chips" in want), (not want or "f10" in want)
+        do_news = (include_news and not want) or ("news" in want)
 
         bars_doc = self._get_optional(f"/api/p/kline/bars/{ts}", params={"limit": lim, "adjust": "qfq"}, use_cache=True, sim_session=sim_session) if do_bars else {}
         q5_doc = self._get_optional(f"/api/p/kline/quote5/{ts}", use_cache=True, sim_session=sim_session) if do_q5 else {}
+        intra_doc = self._get_optional(f"/api/p/kline/intraday/{ts}", use_cache=True, sim_session=sim_session) if do_intra else {"_skipped": True}
         chips_doc = self._get_optional(f"/api/p/kline/volume_profile/{ts}", use_cache=True, sim_session=sim_session) if do_chips else {"_skipped": True}
         f10_doc = self._get_optional(f"/api/f10_brief/{ts}", use_cache=True, sim_session=sim_session) if do_f10 else {"_skipped": True}
         news_series: dict[str, Any] = {"order": "ascending_old_to_new", "count": 0, "items": [], "latest": None}
@@ -398,25 +397,22 @@ class PanelClient:
         else:
             quote_view = {
                 "ts_code": ts, "last": None if is_auction_breadth else q5_doc.get("last"), "pre_close": q5_doc.get("pre_close"),
+                "open": None if is_auction_breadth else q5_doc.get("open"), "open_amount": None if is_auction_breadth else q5_doc.get("open_amount"),
                 "change_pct": None if is_auction_breadth else q5_doc.get("change_pct"),
-                "high": None if is_auction_breadth else q5_doc.get("high"),
-                "low": None if is_auction_breadth else q5_doc.get("low"),
+                "high": None if is_auction_breadth else q5_doc.get("high"), "low": None if is_auction_breadth else q5_doc.get("low"),
                 "limit_up": q5_doc.get("limit_up"), "limit_down": q5_doc.get("limit_down"),
                 "quote_time": q5_doc.get("quote_time"), "asof": q5_doc.get("asof"),
-                "asks": (q5_doc.get("asks") or [])[: (3 if compact else 5)],
-                "bids": (q5_doc.get("bids") or [])[: (3 if compact else 5)],
-                "stats": q5_doc.get("stats") or {},
-                "ticks": [] if compact else (q5_doc.get("ticks") or [])[:MAX_TICKS_LIMIT],
+                "asks": (q5_doc.get("asks") or [])[: (3 if compact else 5)], "bids": (q5_doc.get("bids") or [])[: (3 if compact else 5)],
+                "stats": q5_doc.get("stats") or {}, "ticks": [] if compact else (q5_doc.get("ticks") or [])[:MAX_TICKS_LIMIT],
                 "fresh": fresh, "freshness_reason": fresh_reason,
             }
         sections_viewed = [s for s, flag in (("bars", do_bars), ("quote5", do_q5)) if flag]
-        if do_f10 and not f10_doc.get("_error"):
-            sections_viewed.append("f10")
-        if do_chips and not chips_doc.get("_error"):
-            sections_viewed.append("chips")
-        if do_news:
-            sections_viewed.append("news")
-        f10_out = {k: f10_doc.get(k) for k in ("code", "asof", "sector", "pe_ttm", "pb_mrq", "roe", "total_mcap", "float_mcap") if k in f10_doc} if (compact and isinstance(f10_doc, dict)) else f10_doc
+        if do_intra and not intra_doc.get("_error"): sections_viewed.append("intraday")
+        if do_f10 and not f10_doc.get("_error"): sections_viewed.append("f10")
+        if do_chips and not chips_doc.get("_error"): sections_viewed.append("chips")
+        if do_news: sections_viewed.append("news")
+        f10_keys = ("code", "asof", "sector", "pe_ttm", "pb_mrq", "roe", "total_mcap", "float_mcap", "main_net_today", "main_ratio_today")
+        f10_out = {k: f10_doc.get(k) for k in f10_keys if k in f10_doc} if (compact and isinstance(f10_doc, dict)) else f10_doc
         out: dict[str, Any] = {
             "ok": True, "ts_code": ts, "style_profile": style_profile, "sections_viewed": sections_viewed,
             "latest": {
@@ -447,6 +443,10 @@ class PanelClient:
                 if compact
                 else {**bars_series, "cols": comp_bars["cols"], "rows": comp_bars["rows"], "bars_truncated": truncated}
             )
+        if do_intra:
+            from tools.agent_arena.morning_pack_ops import summarize_intraday_doc  # noqa: PLC0415
+            eff_d8 = "".join(ch for ch in str(sim_date or "") if ch.isdigit())[:8] or today_d8
+            out["intraday"] = summarize_intraday_doc(intra_doc, target_d8=eff_d8)
         if do_f10:
             out["f10"] = f10_out
         if do_chips:
@@ -457,11 +457,11 @@ class PanelClient:
 
     def get_auction_snapshot(
         self, ts_codes: list[str], *, date: str = "", sim_session: str | None = None,
-        sim_date: str = "", sim_time: str = "", now_dt: datetime | None = None,
+        sim_date: str = "", sim_time: str = "", now_dt: datetime | None = None, sleep_fn: Any = None,
     ) -> dict[str, Any]:
         return _auc_ops.build_auction_snapshot(
             self, ts_codes, normalize_code_fn=normalize_ts_code, date=date,
-            sim_session=sim_session, sim_date=sim_date, sim_time=sim_time, now_dt=now_dt,
+            sim_session=sim_session, sim_date=sim_date, sim_time=sim_time, now_dt=now_dt, sleep_fn=sleep_fn,
         )
 
     def get_news_brief(

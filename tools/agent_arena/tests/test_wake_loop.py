@@ -91,28 +91,34 @@ def test_fixed_pulses_dedup_and_ap_exhaustion_sleeping(tmp_path: Path) -> None:
     r_early = run_once(storage, panel, now=_dt.datetime(2026, 12, 17, 8, 30, tzinfo=TZ_SH), include_fixed_pulses=True)
     assert r_early.get("skipped") == "off_trading_hours"
 
-    # 09:01 盘前晨读脉冲放行（此时尚未进入 09:15 行情窗口，个股行情哨兵静音，且固定脉冲免扣 AP）
+    # 09:01 旧 pulse_0900 在默认 v2 模式下已温和退役，不自动注入；09:25:06 触发第一拍 pulse_0925（盘前 fresh=False 时连续竞价哨兵静默，固定脉冲免扣 AP）
     t0901 = _dt.datetime(2026, 12, 17, 9, 1, tzinfo=TZ_SH)
-    r0901 = run_once(storage, panel, now=t0901, include_fixed_pulses=True)
-    assert [h["rule_id"] for h in r0901["hits"]] == ["pulse_0900"]
-    assert r0901["hits"][0]["ap_exempt"] is True
+    assert run_once(storage, panel, now=t0901, include_fixed_pulses=True)["hits"] == []
+    for st_doc in panel.stocks.values():
+        st_doc["quote"]["fresh"] = False
+    t0925 = _dt.datetime(2026, 12, 17, 9, 25, 6, tzinfo=TZ_SH)
+    r0925 = run_once(storage, panel, now=t0925, include_fixed_pulses=True)
+    assert [h["rule_id"] for h in r0925["hits"]] == ["pulse_0925"]
+    assert r0925["hits"][0]["ap_exempt"] is True
     assert storage.get_seat("cat1")["ap_used_today"] == 0
 
-    # 同日重复扫描 09:01 不重复触发
-    assert run_once(storage, panel, now=t0901, include_fixed_pulses=True)["hits"] == []
+    # 同日重复扫描 09:25:06 不重复触发
+    assert run_once(storage, panel, now=t0925, include_fixed_pulses=True)["hits"] == []
 
-    # 09:26 同 Tick 合并触发 09:25 竞价快决脉冲 + 盘中价格哨兵（整个 Tick 仅扣 1 AP）
-    t0926 = _dt.datetime(2026, 12, 17, 9, 26, tzinfo=TZ_SH)
-    r0926 = run_once(storage, panel, now=t0926, include_fixed_pulses=True)
+    # 09:31:20 开盘连续竞价 fresh=True：同 Tick 合并触发 09:31 开盘承接脉冲 + 盘中价格哨兵（整个 Tick 仅扣 1 AP）
+    for st_doc in panel.stocks.values():
+        st_doc["quote"]["fresh"] = True
+    t0931 = _dt.datetime(2026, 12, 17, 9, 31, 20, tzinfo=TZ_SH)
+    r0926 = run_once(storage, panel, now=t0931, include_fixed_pulses=True)
     hit_ids = set(r0926["hits"][0]["rule_ids"])
-    assert {"pulse_0925", "r_intraday_1", "r_intraday_2", "r_intraday_3"} <= hit_ids
+    assert {"pulse_0931", "r_intraday_1", "r_intraday_2", "r_intraday_3"} <= hit_ids
     assert storage.get_seat("cat1")["ap_used_today"] == 1
 
     # 再加一条扣费哨兵消耗第 2/2 AP -> SLEEPING
     storage.save_wake_rules("cat1", [
         {"rule_id": "r_intraday_4", "type": "price_above", "ts_code": "000001.SZ", "threshold": 12.0, "enabled": True},
     ])
-    r0927 = run_once(storage, panel, now=_dt.datetime(2026, 12, 17, 9, 27, tzinfo=TZ_SH), include_fixed_pulses=True)
+    r0927 = run_once(storage, panel, now=_dt.datetime(2026, 12, 17, 9, 33, tzinfo=TZ_SH), include_fixed_pulses=True)
     assert "r_intraday_4" in r0927["hits"][0]["rule_ids"]
     seat_after = storage.get_seat("cat1")
     assert seat_after is not None and seat_after["status"] == "SLEEPING" and seat_after["ap_used_today"] == 2

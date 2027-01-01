@@ -4,6 +4,7 @@ import { ensureSectorV2Css } from './sector_v2_css.js';
 import { ensureMlV3Css, isV3Doc, renderMacroThemesSection } from './mainline_v3.js';
 import { renderInspectorPane } from './inspector_pane.js';
 import { createValidityTriggerBtn } from './validity_drawer.js';
+import { ensureSectorV3Css, crowdBadgeEl, exTop1BadgesEl } from './sector_v3_cells.js';
 
 const ML_STYLE_ID = 'sector-mainline-css';
 export const ML_CSS = `
@@ -75,6 +76,7 @@ export function ensureMlCss(doc) {
   if (!d) return;
   ensureMlV3Css(d);
   ensureSectorV2Css(d);
+  ensureSectorV3Css(d);
   const old = d.getElementById(ML_STYLE_ID);
   if (old) { if (old.textContent !== ML_CSS) old.textContent = ML_CSS; return; }
   d.head.appendChild(Object.assign(d.createElement('style'), { id: ML_STYLE_ID, textContent: ML_CSS }));
@@ -135,7 +137,14 @@ function buildSectorCard(s, c, cl, onSelect) {
     hd.append(pill);
   }
   hd.append(el('span', { class: 'ml-gr' }, (s.grade || 'D') + '级'), el('span', { class: 'ml-lv' }, LV_CN[s.level] || s.level));
-  if (s.crowd_score != null) hd.append(el('span', { class: 'ml-cw-inline' + (s.crowd_warn ? ' is-warn' : ''), title: `4因子拥挤分 ${Number(s.crowd_score).toFixed(1)}` }, '拥挤 ' + Number(s.crowd_score).toFixed(0)));
+  if (s.crowd_state || s.s_dual != null) {
+    const cwEl = crowdBadgeEl(s, false);
+    if (cwEl) hd.append(cwEl);
+    const exEl = exTop1BadgesEl(s);
+    if (exEl) hd.append(exEl);
+  } else if (s.crowd_score != null) {
+    hd.append(el('span', { class: 'ml-cw-inline' + (s.crowd_warn ? ' is-warn' : ''), title: `4因子拥挤分 ${Number(s.crowd_score).toFixed(1)}` }, '拥挤 ' + Number(s.crowd_score).toFixed(0)));
+  }
   if (s.echelon_label && s.echelon_label !== '无梯队') hd.append(el('span', { class: 'ml-ech-chip', title: '纯描述参考，不参与排序与评分' }, s.echelon_label));
   const scWrap = el('span', { class: 'ml-sc-wrap', title: '0AMV 主线综合强度 (0-100)' });
   scWrap.append(
@@ -153,6 +162,8 @@ function buildSectorCard(s, c, cl, onSelect) {
   item.append(hd, el('div', {
     class: 'ml-metrics',
     html: `<span>涨跌 <b class="${clsS(s.pct)}">${fmtS(s.pct, '%')}</b></span><span>5日超额 <b class="${clsS(s.ex_ret_5d)}">${fmtS(s.ex_ret_5d, 'pp')}</b></span>`
+      + (s.s_dual != null ? `<span>双锚 <b>${Number(s.s_dual).toFixed(1)}</b></span>` : '')
+      + (s.ex_top1_yi != null ? `<span>去首净额 <b class="${clsS(s.ex_top1_yi)}">${fmtS(s.ex_top1_yi, '亿')}</b>${s.inflow_breadth_pct != null ? `·广${Number(s.inflow_breadth_pct).toFixed(0)}%` : ''}</span>` : '')
       + (s.ex_topK_breadth != null ? `<span>去头广度 <b>${(Number(s.ex_topK_breadth) * 100).toFixed(0)}%</b></span>` : `<span>20高回撤 <b>${s.dd_20h != null ? Number(s.dd_20h).toFixed(1) + '%' : '—'}</b></span>`)
       + `<span>5日涨停 <b>${s.zt_cnt_5d ?? 0}</b></span>` + (bk === 'broken' ? `<span>冷却 <b>剩${s.cooldown_left || 0}日</b></span>` : `<span>在池 <b>${s.days_in_pool || 0}日</b></span>`),
   }));

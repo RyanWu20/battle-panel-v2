@@ -56,14 +56,14 @@ def resolve_fast_host(
     return res
 
 
-def _create_hana_detached_session(info: Mapping[str, Any], aid: str, req_fn: Callable[..., Any]) -> dict[str, str] | None:
+def _create_hana_detached_session(info: Mapping[str, Any], aid: str, req_fn: Callable[..., Any], *, replay_isolated: bool = False) -> dict[str, str] | None:
     headers = {"Authorization": f"Bearer {info['token']}", "Content-Type": "application/json"}
-    s_body: dict[str, Any] = {"namespace": "home", "memoryEnabled": False, "permissionMode": "read_only", "thinkingLevel": "off"}
+    s_body: dict[str, Any] = {"namespace": "home"}
+    if replay_isolated:
+        s_body["memoryEnabled"] = False
     if aid:
         s_body["agentId"] = aid
     resp = req_fn("POST", f"{info['base_url']}/api/sessions/new-detached", headers=headers, json=s_body, timeout=6.0)
-    if int(getattr(resp, "status_code", 0)) not in (200, 201):
-        resp = req_fn("POST", f"{info['base_url']}/api/sessions/new-detached", headers=headers, json={"namespace": "home", "memoryEnabled": False, **({"agentId": aid} if aid else {})}, timeout=6.0)
     if int(getattr(resp, "status_code", 0)) not in (200, 201):
         return None
     sdoc = resp.json() if hasattr(resp, "json") else {}
@@ -73,16 +73,16 @@ def _create_hana_detached_session(info: Mapping[str, Any], aid: str, req_fn: Cal
 
 def _stream_hana_fast(
     prompt_text: str, host: Mapping[str, Any], info: Mapping[str, Any], *,
-    timeout_s: float = 45.0, http_request: Callable[..., Any] | None = None,
+    timeout_s: float = 120.0, http_request: Callable[..., Any] | None = None,
     stop_ev: threading.Event | None = None, register_cancel: Callable[[Callable[[], None]], None] | None = None,
-    ws_connect: Callable[[int, str], WsReader] | None = None,
+    ws_connect: Callable[[int, str], WsReader] | None = None, replay_isolated: bool = False,
 ) -> Iterator[dict[str, Any]]:
     started, first_ms = time.perf_counter(), None
     req_fn = http_request or _default_req
     headers = {"Authorization": f"Bearer {info['token']}", "Content-Type": "application/json"}
     aid = str(host.get("hana_agent_id") or "").strip()
 
-    sess = _create_hana_detached_session(info, aid, req_fn)
+    sess = _create_hana_detached_session(info, aid, req_fn, replay_isolated=replay_isolated)
     if not sess:
         yield {"type": "error", "detail": "HANA 创建轻量会话失败"}
         return
@@ -124,9 +124,11 @@ def _stream_hana_fast(
 
         cmd = {"type": "prompt", "text": prompt_text, "sessionId": sid, "sessionPath": spath}
         sock.sendall(_encode_ws_client_frame(json.dumps(cmd, ensure_ascii=False).encode("utf-8"), opcode=0x1))
-        yield {"type": "meta", "host_id": host["id"], "host_label": host["label"], "mode": "hana_ws"}
+        yield {"type": "meta", "host_id": host["id"], "host_label": host["label"], "mode": "hana_ws", "session_id": sid}
 
-        deadline, saw_running, sent_thinking = time.monotonic() + timeout_s, False, False
+        now0 = time.monotonic()
+        hard_deadline = now0 + max(timeout_s * 3.0, timeout_s)
+        deadline, saw_running, sent_thinking, tool_calls, post_tool_think = now0 + timeout_s, False, False, 0, 0
         while time.monotonic() < deadline and not (stop_ev and stop_ev.is_set()):
             sock.settimeout(max(0.2, min(1.5, deadline - time.monotonic())))
             try:
@@ -149,9 +151,20 @@ def _stream_hana_fast(
             if m_stm:
                 stream_id = m_stm
             mtype = str(msg.get("type") or "")
-            if mtype in ("thinking_start", "thinking_delta") and not sent_thinking and not got_delta:
-                sent_thinking = saw_running = True
-                yield {"type": "status", "text": f"🧠 {host['label']} 快速推演信号分歧中…"}
+            deadline = min(hard_deadline, time.monotonic() + timeout_s)
+            if mtype in ("tool_start", "tool_use", "tool_call"):
+                tool_calls += 1
+                saw_running = True
+                tnm = str(msg.get("name") or msg.get("toolName") or "").strip()[:28]
+                yield {"type": "status", "tool_calls": tool_calls, "text": f"🔧 {host['label']} 正在调用工具核查数据（第 {tool_calls} 步{f' · {tnm}' if tnm else ''}）…"}
+            elif mtype in ("thinking_start", "thinking_delta") and not got_delta:
+                saw_running = True
+                if not sent_thinking:
+                    sent_thinking = True
+                    yield {"type": "status", "text": f"🧠 {host['label']} 正在思考分析…"}
+                elif tool_calls > post_tool_think:
+                    post_tool_think = tool_calls
+                    yield {"type": "status", "tool_calls": tool_calls, "text": f"🧠 {host['label']} 已完成 {tool_calls} 步工具查验，正在整理结论…"}
             elif mtype == "text_delta" and isinstance(delta := msg.get("delta"), str) and delta:
                 got_delta = saw_running = True
                 if first_ms is None:
@@ -189,7 +202,7 @@ def _stream_hana_fast(
             yield {"type": "error", "detail": f"{host['label']} 未返回有效文本结论"}
             return
         total_ms = int(round((time.perf_counter() - started) * 1000))
-        yield {"type": "done", "host_id": host["id"], "host_label": host["label"], "first_token_ms": first_ms or total_ms, "elapsed_ms": total_ms}
+        yield {"type": "done", "host_id": host["id"], "host_label": host["label"], "first_token_ms": first_ms or total_ms, "elapsed_ms": total_ms, "tool_calls": tool_calls, "session_id": sid}
     except GeneratorExit:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -262,9 +275,9 @@ def _stream_cli_fast(
 def stream_fast_ask(
     messages: list[dict[str, str]], *, requested_host: str = "", panel_port: int = 8810,
     config_path: Path | str | None = None, registry_path: Path | str | None = None, hana_home: Path | str | None = None,
-    timeout_s: float = 45.0, http_request: Callable[..., Any] | None = None,
+    timeout_s: float = 120.0, http_request: Callable[..., Any] | None = None,
     stop_ev: threading.Event | None = None, register_cancel: Callable[[Callable[[], None]], None] | None = None,
-    ws_connect: Callable[[int, str], WsReader] | None = None,
+    ws_connect: Callable[[int, str], WsReader] | None = None, replay_isolated: bool = False,
 ) -> Iterator[dict[str, Any]]:
     h_res = resolve_fast_host(requested_host, config_path=config_path, registry_path=registry_path, hana_home=hana_home)
     if not h_res.get("ok"):
@@ -275,10 +288,10 @@ def stream_fast_ask(
         if not (info := h_res.get("hana_info") or read_hana_server_info(hana_home)):
             yield {"type": "error", "error_code": "HOST_UNAVAILABLE", "detail": "未检测到运行中的本机 HANA 服务"}
             return
-        yield from _stream_hana_fast(prompt_text, host, info, timeout_s=timeout_s, http_request=http_request, stop_ev=stop_ev, register_cancel=register_cancel, ws_connect=ws_connect)
+        yield from _stream_hana_fast(prompt_text, host, info, timeout_s=timeout_s, http_request=http_request, stop_ev=stop_ev, register_cancel=register_cancel, ws_connect=ws_connect, replay_isolated=replay_isolated)
         return
     if mode == "cli" and host.get("executable"):
-        yield from _stream_cli_fast(prompt_text, host, timeout_s=max(timeout_s, 60.0), stop_ev=stop_ev, register_cancel=register_cancel)
+        yield from _stream_cli_fast(prompt_text, host, timeout_s=max(timeout_s, 120.0), stop_ev=stop_ev, register_cancel=register_cancel)
         return
     if mode == "http":
         started, trans = time.perf_counter(), (host.get("transport") if isinstance(host.get("transport"), Mapping) else {})
@@ -319,7 +332,7 @@ async def iter_fast_sse_lines(
             loop.call_soon_threadsafe(aq.put_nowait, item)
 
     def _worker() -> None:
-        gen = stream_fast_ask(messages, requested_host=requested_host, panel_port=panel_port, config_path=config_path, registry_path=registry_path, stop_ev=stop_ev, register_cancel=_reg_cancel)
+        gen = stream_fast_ask(messages, requested_host=requested_host, panel_port=panel_port, config_path=config_path, registry_path=registry_path, stop_ev=stop_ev, register_cancel=_reg_cancel, replay_isolated=bool(meta.get("in_replay")))
         try:
             for ev in gen:
                 if stop_ev.is_set():

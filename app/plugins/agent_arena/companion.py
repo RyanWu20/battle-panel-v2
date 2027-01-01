@@ -1,17 +1,16 @@
 # -*- coding: utf-8 -*-
-"""app/plugins/agent_arena/companion.py · 全站悬浮陪伴小玩偶 6 态实时聚合与原会话陪看入队（零 import tools.*，经 contract 原子写盘）。"""
+"""app/plugins/agent_arena/companion.py · 全站悬浮陪伴小玩偶实时聚合与 5 态连接感知（零 import tools.*，委托 companion_ask）。"""
 from __future__ import annotations
 
 import datetime as _dt
-import json
 from pathlib import Path
 import re
-import secrets
+import sys
 import threading
 import time
 from typing import Any
 
-from app.core.contract import append_jsonl_line, atomic_write_json_file, exclusive_lock
+from app.core.contract import atomic_write_json_file, exclusive_lock
 from app.shared.plugin_kit import load_sibling_module
 
 _STORE = load_sibling_module(__file__, __package__ or "", "agent_arena", "store")
@@ -19,6 +18,7 @@ _ALPHA = load_sibling_module(__file__, __package__ or "", "agent_arena", "pick_a
 _STYLE = load_sibling_module(__file__, __package__ or "", "agent_arena", "sentinel_style")
 _MOOD = load_sibling_module(__file__, __package__ or "", "agent_arena", "companion_mood")
 _SKINS = load_sibling_module(__file__, __package__ or "", "agent_arena", "skin_packs")
+_ASK = load_sibling_module(__file__, __package__ or "", "agent_arena", "companion_ask")
 
 _COMP_CACHE_LOCK = threading.Lock()
 _STATE_CACHE: dict[tuple[str, str, str], tuple[float, dict[str, Any]]] = {}
@@ -26,6 +26,19 @@ _PX_CACHE: dict[tuple[int, str, str], tuple[float, float]] = {}
 _EV_LINE_CACHE: dict[str, tuple[int, int, int]] = {}
 _STATE_CACHE_TTL_S = 2.0
 _PX_CACHE_TTL_S = 30.0
+
+VALID_PROMPT_KINDS = _ASK.VALID_PROMPT_KINDS
+PROMPT_ROUTES = _ASK.PROMPT_ROUTES
+route_for_prompt_kind = _ASK.route_for_prompt_kind
+_TERMINAL_ASK_STATUSES: frozenset[str] = frozenset({"ANSWERED", "FAILED", "LOST", "TIMEOUT", "INBOX_SAVED", "CANCELLED"})
+_CODE6_RE = re.compile(r"^(\d{6})(?:\.(SH|SZ|BJ))?$", re.IGNORECASE)
+_FIXED_PULSE_IDS: frozenset[str] = frozenset(
+    {"pulse_0900", "pulse_0925", "pulse_0931", "pulse_1230", "pulse_1440", "pulse_2115", "pulse_2100_nightly", "pulse_2100_weekly"}
+)
+POSE_META: dict[str, tuple[str, str]] = {
+    "SESSION_LOST": ("⚠️", "连接中断"), "THINKING": ("🧠", "思考看盘中"), "ALERT_ACTION": ("⚡", "异动刚出手"),
+    "POSITION_GUARD": ("🛡️", "持仓盯防中"), "SNIPER_WATCH": ("🔭", "盘中蹲草中"), "SLEEPING": ("💤", "安静陪伴中"),
+}
 
 
 def _count_lines_incremental(path: Path, fallback: int) -> int:
@@ -63,33 +76,19 @@ def invalidate_companion_cache(base_dir: Path | str | None = None) -> None:
             for k in [k for k in _STATE_CACHE if k[0] == prefix]:
                 _STATE_CACHE.pop(k, None)
 
-VALID_PROMPT_KINDS: tuple[str, ...] = ("watch_together", "eval_1r", "market_overview", "custom", "campaign_wake")
-PROMPT_ROUTES: tuple[str, ...] = ("DAILY_COMPANION", "LIVE_ARENA", "EXAM_CAMPAIGN", "EVENING_DEBRIEF")
-_TERMINAL_ASK_STATUSES: frozenset[str] = frozenset({"ANSWERED", "FAILED", "LOST", "TIMEOUT"})
-
-
-def route_for_prompt_kind(prompt_kind: str) -> str:
-    return "EXAM_CAMPAIGN" if str(prompt_kind or "").strip().lower() == "campaign_wake" else "DAILY_COMPANION"
-_CODE6_RE = re.compile(r"^(\d{6})(?:\.(SH|SZ|BJ))?$", re.IGNORECASE)
-_FIXED_PULSE_IDS: frozenset[str] = frozenset({"pulse_0900", "pulse_0925", "pulse_1230", "pulse_1440", "pulse_2115"})
-POSE_META: dict[str, tuple[str, str]] = {"SESSION_LOST": ("⚠️", "会话待接续"), "THINKING": ("🧠", "思考看盘中"), "ALERT_ACTION": ("⚡", "异动刚出手"), "POSITION_GUARD": ("🛡️", "持仓盯防中"), "SNIPER_WATCH": ("🔭", "盘中蹲草中"), "SLEEPING": ("💤", "安静陪伴中")}
-
 
 def is_arena_enabled(store: Any) -> bool:
-    reg_p = Path(store.base_dir) / "registry.json"
-    doc = _STORE.read_json_safe(reg_p, None)
+    doc = _STORE.read_json_safe(Path(store.base_dir) / "registry.json", None)
     return bool(doc.get("arena_enabled", True)) if isinstance(doc, dict) else True
 
 
 def set_arena_enabled(store: Any, enabled: bool) -> dict[str, Any]:
-    reg_p = Path(store.base_dir) / "registry.json"
-    flag = bool(enabled)
+    reg_p, flag = Path(store.base_dir) / "registry.json", bool(enabled)
     with exclusive_lock(reg_p):
         doc = _STORE.read_json_safe(reg_p, None)
         if not isinstance(doc, dict):
             doc = {"schema_version": 1, "agents": {}}
-        doc["arena_enabled"] = flag
-        doc["updated_at"] = _STORE.now_str()
+        doc["arena_enabled"], doc["updated_at"] = flag, _STORE.now_str()
         atomic_write_json_file(reg_p, doc, indent=2)
     invalidate_companion_cache(store.base_dir)
     return {"ok": True, "arena_enabled": flag}
@@ -98,23 +97,18 @@ def set_arena_enabled(store: Any, enabled: bool) -> dict[str, Any]:
 def is_seat_desktop_enabled(seat: dict[str, Any] | None) -> bool:
     if not isinstance(seat, dict):
         return False
-    if "desktop_enabled" not in seat:
-        return True
-    return bool(seat.get("desktop_enabled"))
+    return True if "desktop_enabled" not in seat else bool(seat.get("desktop_enabled"))
 
 
 def set_seat_desktop_enabled(store: Any, agent_id: str, enabled: bool) -> dict[str, Any]:
-    aid = _STORE.validate_agent_id(agent_id)
-    flag = bool(enabled)
+    aid, flag = _STORE.validate_agent_id(agent_id), bool(enabled)
     reg_p = Path(store.base_dir) / "registry.json"
     with exclusive_lock(reg_p):
         doc = _STORE.read_json_safe(reg_p, None)
         agents = doc.get("agents") if isinstance(doc, dict) else None
         if not isinstance(agents, dict) or aid not in agents:
             raise KeyError(f"席位不存在: {aid}")
-        agents[aid]["desktop_enabled"] = flag
-        agents[aid]["updated_at"] = _STORE.now_str()
-        doc["updated_at"] = _STORE.now_str()
+        agents[aid]["desktop_enabled"], agents[aid]["updated_at"], doc["updated_at"] = flag, _STORE.now_str(), _STORE.now_str()
         atomic_write_json_file(reg_p, doc, indent=2)
     return {"ok": True, "agent_id": aid, "desktop_enabled": flag, "seat": store.get_seat(aid)}
 
@@ -125,10 +119,7 @@ def is_valid_stock_code(raw: Any) -> bool:
 
 def normalize_stock_code(raw: Any) -> str:
     s = str(raw or "").strip().upper()
-    if not s:
-        return ""
-    m = _CODE6_RE.fullmatch(s)
-    if not m:
+    if not s or not (m := _CODE6_RE.fullmatch(s)):
         return ""
     d6, suf = m.group(1), m.group(2)
     if suf:
@@ -139,10 +130,7 @@ def normalize_stock_code(raw: Any) -> str:
 
 
 def _resolve_active_replay(store: Any, seat: dict[str, Any] | None) -> dict[str, Any] | None:
-    if not isinstance(seat, dict):
-        return None
-    act_uid = str(seat.get("active_replay_uid") or "").strip()
-    if not act_uid:
+    if not isinstance(seat, dict) or not (act_uid := str(seat.get("active_replay_uid") or "").strip()):
         return None
     aid = str(seat.get("agent_id") or "").strip().lower()
     cdoc = (store.load_replay_campaigns(aid).get("campaigns") or {}).get(act_uid) if aid else None
@@ -155,16 +143,9 @@ def _resolve_active_replay(store: Any, seat: dict[str, Any] | None) -> dict[str,
     }
 
 
-def companion_queue_path(store: Any) -> Path:
-    return Path(store.base_dir) / "companion_queue.jsonl"
-
-
-def companion_status_path(store: Any, agent_id: str) -> Path:
-    return store.agent_dir(agent_id) / "companion_status.json"
-
-
-def latest_debrief_path(store: Any, agent_id: str) -> Path:
-    return store.agent_dir(agent_id) / "latest_debrief.json"
+def companion_queue_path(store: Any) -> Path: return Path(store.base_dir) / "companion_queue.jsonl"
+def companion_status_path(store: Any, agent_id: str) -> Path: return store.agent_dir(agent_id) / "companion_status.json"
+def latest_debrief_path(store: Any, agent_id: str) -> Path: return store.agent_dir(agent_id) / "latest_debrief.json"
 
 
 def _fmt_focus_chip(x: Any) -> str:
@@ -180,24 +161,34 @@ def _fmt_focus_chip(x: Any) -> str:
 
 
 def _compact_debrief(raw: Any) -> dict[str, Any] | None:
-    if not isinstance(raw, dict): return None
-    summary = str(raw.get("summary") or "").replace("\r\n", "\n").strip()
-    headline = str(raw.get("headline") or "").strip()[:60]
-    if not summary and not headline: return None
+    if not isinstance(raw, dict):
+        return None
+    summary, headline = str(raw.get("summary") or "").replace("\r\n", "\n").strip(), str(raw.get("headline") or "").strip()[:60]
+    if not summary and not headline:
+        return None
     lines = [re.sub(r"^[#>\s]+", "", ln).strip() for ln in (summary or headline).splitlines() if ln.strip()]
     clean = "\n".join(lines[:3])
-    if len(clean) > 220: clean = clean[:219].rstrip(" ，,;；:：") + "…"
+    if len(clean) > 220:
+        clean = clean[:219].rstrip(" ，,;；:：") + "…"
     kind = "weekly_review" if str(raw.get("kind") or "").strip().lower() == "weekly_review" else "nightly_review"
     focus = [v for x in (raw.get("focus_stocks") or []) if (v := _fmt_focus_chip(x))][:2]
-    details = str(raw.get("details") or "").strip()[:1200]
-    return {"kind": kind, "kind_label": "周度复盘" if kind == "weekly_review" else "晚间简报", "trade_date": str(raw.get("trade_date") or "")[:12], "headline": headline or lines[0][:60], "summary": clean, "details": details, "playbook_version": raw.get("playbook_version"), "focus_stocks": focus, "continuation_hook": str(raw.get("continuation_hook") or "如需深聊，请在你的专属绑定会话里继续。")[:80], "updated_at": str(raw.get("updated_at") or "")[:19]}
+    return {
+        "kind": kind, "kind_label": "周度复盘" if kind == "weekly_review" else "晚间简报",
+        "trade_date": str(raw.get("trade_date") or "")[:12], "headline": headline or lines[0][:60], "summary": clean,
+        "details": str(raw.get("details") or "").strip()[:1200], "playbook_version": raw.get("playbook_version"),
+        "focus_stocks": focus, "continuation_hook": str(raw.get("continuation_hook") or "如需深聊，请在你的专属看盘会话里继续。")[:80],
+        "updated_at": str(raw.get("updated_at") or "")[:19],
+    }
 
 
 def _parse_dt(ts_str: Any) -> _dt.datetime | None:
-    if not (raw := str(ts_str or "").strip()): return None
+    if not (raw := str(ts_str or "").strip()):
+        return None
     for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
-        try: return _dt.datetime.strptime(raw[:19], fmt).replace(tzinfo=_STORE.TZ_SH)
-        except ValueError: pass
+        try:
+            return _dt.datetime.strptime(raw[:19], fmt).replace(tzinfo=_STORE.TZ_SH)
+        except ValueError:
+            pass
     return None
 
 
@@ -251,19 +242,15 @@ def _build_single_companion(
             if st_dt is None or abs((cur_dt - st_dt).total_seconds()) <= 45.0:
                 is_streaming = True
         if hb_fresh and str(hb.get("trade_date") or "") == today_d8:
-            if str(hb.get("status") or "").upper() == "OFF_HOURS":
-                hb_off_hours = True
-            elif "trading_window" in hb:
-                hb_off_hours = not bool(hb.get("trading_window"))
+            hb_off_hours = True if str(hb.get("status") or "").upper() == "OFF_HOURS" else (not bool(hb.get("trading_window")) if "trading_window" in hb else None)
 
-    gw_hint = "" if gw_online else "伴侣网关 (:8819) 未运行，请启动 python -m tools.agent_arena serve --port 8819（桌面版会随主面板按需自动拉起）"
+    gw_hint = "" if gw_online else "伴侣守护服务暂未就绪（桌面版会随主面板按需自动拉起）"
     off_hours = (not _is_market_open_clock(cur_dt)) if hb_off_hours is None else hb_off_hours
     raw_events = store.read_events(aid, limit=160)
     live_events = [(idx + 1, e) for idx, e in enumerate(raw_events) if str(e.get("mode") or "live_paper") == "live_paper"]
     ev_path = store.events_path(aid)
     ev_total_lines = _count_lines_incremental(ev_path, len(raw_events)) if ev_path.is_file() else 0
-    seq_base = max(0, ev_total_lines - len(raw_events))
-    event_seq = (seq_base + live_events[-1][0]) if live_events else 0
+    event_seq = (max(0, ev_total_lines - len(raw_events)) + live_events[-1][0]) if live_events else 0
 
     rules = [r for r in store.load_wake_rules(aid) if isinstance(r, dict) and r.get("enabled", True)]
     sniper_rules = [r for r in rules if str(r.get("rule_id") or "") not in _FIXED_PULSE_IDS and str(r.get("type") or "") != "schedule_time"]
@@ -272,29 +259,22 @@ def _build_single_companion(
     acct = _ALPHA.read_sim_account(seat["sim_uid"], sim_base_dir=sim_base_dir)
     positions = list(acct.get("positions") or []) if isinstance(acct, dict) else []
     if positions and ctx is not None:
-        now_m, ctx_id = time.monotonic(), id(ctx)
-        missing_pairs: list[tuple[str, str]] = []
-        cached_px: dict[str, float] = {}
+        now_m, ctx_id, missing_pairs, cached_px = time.monotonic(), id(ctx), [], {}
         with _COMP_CACHE_LOCK:
             for p in positions:
                 pc = str(p.get("ts_code") or "")
                 hit = _PX_CACHE.get((ctx_id, pc, today_d8))
-                if hit is not None and (now_m - hit[0]) <= _PX_CACHE_TTL_S:
-                    cached_px[pc] = hit[1]
-                elif pc:
-                    missing_pairs.append((pc, today_d8))
+                if hit is not None and (now_m - hit[0]) <= _PX_CACHE_TTL_S: cached_px[pc] = hit[1]
+                elif pc: missing_pairs.append((pc, today_d8))
         if missing_pairs:
             _, fresh_px = _ALPHA._resolve_prices(ctx, missing_pairs)
             with _COMP_CACHE_LOCK:
-                if len(_PX_CACHE) > 256:
-                    _PX_CACHE.clear()
+                if len(_PX_CACHE) > 256: _PX_CACHE.clear()
                 for pc, px in fresh_px.items():
                     if px and px > 0:
-                        _PX_CACHE[(ctx_id, pc, today_d8)] = (now_m, float(px))
-                        cached_px[pc] = float(px)
+                        _PX_CACHE[(ctx_id, pc, today_d8)] = (now_m, float(px)); cached_px[pc] = float(px)
         for p in positions:
-            if (live_p := cached_px.get(str(p.get("ts_code") or ""))) and live_p > 0:
-                p["last_price"] = round(live_p, 3)
+            if (live_p := cached_px.get(str(p.get("ts_code") or ""))) and live_p > 0: p["last_price"] = round(live_p, 3)
 
     near_1r: list[dict[str, Any]] = []
     for p in positions:
@@ -317,9 +297,7 @@ def _build_single_companion(
         if ask_terminal:
             ask_done_dt = _parse_dt(last_ask.get("answered_at") or last_ask.get("updated_at"))
         else:
-            ask_waiting = (ask_st in ("QUEUED", "BUSY_RETRY") and ask_age <= 75.0) or (
-                ask_st == "DELIVERED" and (is_streaming or ask_age <= 25.0) and ask_age <= 95.0
-            )
+            ask_waiting = (ask_st in ("QUEUED", "BUSY_RETRY", "LEASED") and ask_age <= 75.0) or (ask_st == "DELIVERED" and (is_streaming or ask_age <= 25.0) and ask_age <= 95.0)
 
     latest_bubble, recent_scan, recent_alert = None, False, False
     for seq, ev in reversed(live_events[-16:]):
@@ -333,11 +311,12 @@ def _build_single_companion(
             recent_alert = et in ("WAKE_HIT", "ORDER_SUBMIT", "ORDER_FILL", "ORDER_PASS", "NIGHTLY_REVIEW", "WEEKLY_REVIEW") and age_s <= 120.0
             break
 
-    bs_state = str((seat.get("bound_session") or {}).get("state") or (seat.get("session_binding") or {}).get("state") or "").upper()
+    bs_state = str((seat.get("bound_session") or {}).get("state") or (seat.get("wake_contract") or {}).get("state") or (seat.get("session_binding") or {}).get("state") or "").upper()
     ap = seat.get("ap") if isinstance(seat.get("ap"), dict) else {"daily_budget": 8, "used_today": 0, "remaining": 8}
     ap_rem = int(ap.get("remaining") if ap.get("remaining") is not None else 8)
     status = str(seat.get("status") or "")
 
+    # 防线 6：仅曾建立 push 连接后确认失联 (LOST) 才置 SESSION_LOST，INBOX / POLLING / PENDING_CHECKIN 绝不误亮扳手
     if bs_state == "LOST":
         pose_state, submode = "SESSION_LOST", "lost"
     elif is_streaming or ask_waiting or recent_scan:
@@ -375,8 +354,7 @@ def build_companion_state(
     ctx: Any, store: Any, *, agent_id: str = "", current_code: str = "",
     sim_base_dir: Path | None = None, now_dt: _dt.datetime | None = None,
 ) -> dict[str, Any]:
-    req_id = str(agent_id or "").strip().lower()
-    norm_cur = normalize_stock_code(current_code)
+    req_id, norm_cur = str(agent_id or "").strip().lower(), normalize_stock_code(current_code)
     cache_key = (str(store.base_dir), req_id, norm_cur)
     if now_dt is None and sim_base_dir is None:
         now_m = time.monotonic()
@@ -393,204 +371,39 @@ def build_companion_state(
     seat = next((s for s in seats if s["agent_id"] == req_id), None) if req_id else None
     if seat is None and seats:
         seat = next((s for s in seats if s.get("status") == "ONLINE"), None) or seats[0]
-    seat_briefs = [
-        {k: s.get(k) for k in ("agent_id", "name", "status", "theme_color", "theme_color_label", "chibi_skin", "avatar", "ap", "session_binding", "desktop_enabled", "active_replay_uid")}
-        for s in seats
-    ]
+    seat_briefs = [{k: s.get(k) for k in ("agent_id", "name", "status", "theme_color", "theme_color_label", "chibi_skin", "avatar", "ap", "session_binding", "desktop_enabled", "active_replay_uid")} for s in seats]
     arena_on = is_arena_enabled(store)
     skin_packs = _SKINS.public_skin_packs_summary(store)
     if seat is None:
         out_empty = {"ok": True, "arena_enabled": arena_on, "has_seats": False, "seats": [], "desktop_pets": [], "active_agent_id": "", "seat": None, "companion": None, "skin_packs": skin_packs}
         if now_dt is None and sim_base_dir is None:
-            with _COMP_CACHE_LOCK:
-                _STATE_CACHE[cache_key] = (time.monotonic(), out_empty)
+            with _COMP_CACHE_LOCK: _STATE_CACHE[cache_key] = (time.monotonic(), out_empty)
         return out_empty
 
     names = _ALPHA.load_stock_names(ctx)
     cur_name = _ALPHA.stock_name_of(norm_cur, names) if norm_cur else ""
     hb = _STORE.read_json_safe(Path(store.base_dir) / "wake_heartbeat.json", None)
     clash = _MOOD.derive_multi_pet_clash(store, seats, current_code=norm_cur, stock_name=cur_name, sim_base_dir=sim_base_dir)
-
-    companion = _build_single_companion(
-        ctx, store, seat, names=names, norm_cur=norm_cur, cur_name=cur_name,
-        hb=hb, cur_dt=cur_dt, today_d8=today_d8, sim_base_dir=sim_base_dir, clash=clash,
-    )
-    desktop_pets: list[dict[str, Any]] = []
-    for s in seats:
-        if not s.get("desktop_enabled", True):
-            continue
-        c_data = companion if s["agent_id"] == seat["agent_id"] else _build_single_companion(
-            ctx, store, s, names=names, norm_cur=norm_cur, cur_name=cur_name,
-            hb=hb, cur_dt=cur_dt, today_d8=today_d8, sim_base_dir=sim_base_dir, clash=clash,
-        )
-        desktop_pets.append({"agent_id": s["agent_id"], "seat": s, "companion": c_data})
-    out = {
-        "ok": True, "arena_enabled": arena_on, "has_seats": True, "seats": seat_briefs,
-        "desktop_pets": desktop_pets, "active_agent_id": seat["agent_id"], "seat": seat, "companion": companion,
-        "gateway_online": bool(companion.get("gateway_online")), "skin_packs": skin_packs,
-    }
+    companion = _build_single_companion(ctx, store, seat, names=names, norm_cur=norm_cur, cur_name=cur_name, hb=hb, cur_dt=cur_dt, today_d8=today_d8, sim_base_dir=sim_base_dir, clash=clash)
+    desktop_pets = [
+        {"agent_id": s["agent_id"], "seat": s, "companion": companion if s["agent_id"] == seat["agent_id"] else _build_single_companion(ctx, store, s, names=names, norm_cur=norm_cur, cur_name=cur_name, hb=hb, cur_dt=cur_dt, today_d8=today_d8, sim_base_dir=sim_base_dir, clash=clash)}
+        for s in seats if s.get("desktop_enabled", True)
+    ]
+    out = {"ok": True, "arena_enabled": arena_on, "has_seats": True, "seats": seat_briefs, "desktop_pets": desktop_pets, "active_agent_id": seat["agent_id"], "seat": seat, "companion": companion, "gateway_online": bool(companion.get("gateway_online")), "skin_packs": skin_packs}
     if now_dt is None and sim_base_dir is None:
         with _COMP_CACHE_LOCK:
-            if len(_STATE_CACHE) > 64:
-                _STATE_CACHE.clear()
+            if len(_STATE_CACHE) > 64: _STATE_CACHE.clear()
             _STATE_CACHE[cache_key] = (time.monotonic(), out)
     return out
 
 
-def enqueue_companion_ask(
-    store: Any, agent_id: str, *, ts_code: str = "", stock_name: str = "",
-    prompt_kind: str = "watch_together", message: str = "", ctx: Any = None,
-) -> dict[str, Any]:
-    seat = store.get_seat(agent_id)
-    if seat is None:
-        raise KeyError(f"席位不存在: {agent_id}")
-    aid, status = seat["agent_id"], str(seat.get("status") or "")
-    if status == "PAUSED":
-        raise ValueError("当前席位正处于休战省流状态，请先恢复参战后再喊它陪看")
-    if status == "PENDING_CHECKIN":
-        raise ValueError("当前席位尚未完成首次报到，请先粘贴邀请函入场")
-
-    bs = seat.get("bound_session") if isinstance(seat.get("bound_session"), dict) else {}
-    sb = seat.get("session_binding") if isinstance(seat.get("session_binding"), dict) else {}
-    if str(bs.get("state") or sb.get("state") or "").upper() == "LOST":
-        raise ValueError("原绑定看盘会话已失效，请点击小玩偶复制接续指令换新会话")
-    if not str(bs.get("session_id") or sb.get("session_id") or "").strip():
-        raise ValueError("当前席位尚未锁定专属看盘会话，请先执行一次报到或接续指令")
-
-    kind = str(prompt_kind or "watch_together").strip().lower()
-    if kind not in VALID_PROMPT_KINDS:
-        raise ValueError(f"不支持的 prompt_kind: {prompt_kind!r}")
-
-    if _resolve_active_replay(store, seat) is not None:
-        raise ValueError("当前席位正在进行全景模拟战役，请先完赛或归档后再召唤实盘陪看，防止场外泄题")
-
-    raw_ts = str(ts_code or "").strip()
-    if raw_ts and not is_valid_stock_code(raw_ts):
-        raise ValueError(f"无效的股票代码: {raw_ts[:24]}（仅支持6位沪深北证券代码，聊大盘/板块/快讯请留空代码）")
-
-    norm_code = normalize_stock_code(raw_ts)
-    if kind in ("watch_together", "eval_1r") and not norm_code:
-        raise ValueError("未检测到有效股票代码，请先打开 K 线或将股票拖拽投喂给桌宠")
-
-    names = _ALPHA.load_stock_names(ctx) if ctx is not None else {}
-    clean_name = str(stock_name or "").strip()[:48] or (_ALPHA.stock_name_of(norm_code, names) if norm_code else "")
-    if clean_name == norm_code:
-        clean_name = ""
-    target_lbl = f"{norm_code} {clean_name}".strip() if norm_code else "当前大盘与持仓"
-
-    clean_msg = str(message or "").strip()[:280]
-    if not clean_msg:
-        if kind == "eval_1r":
-            clean_msg = f"帮我评估 {target_lbl} 当前是否有舒服的买点或加减仓点，若出手 1R 止损防线设在哪里最合理？"
-        elif kind == "watch_together":
-            clean_msg = f"陪我一起看看 {target_lbl} 当前盘面、分时承接与主线地位，说说你的真实判断。"
-        elif kind == "market_overview":
-            clean_msg = "结合当前大盘环境、涨跌广度与主线冷暖，聊聊整体仓位上限建议、当前持仓去留态度与下一步盯盘扳机（说干脆人话，仅基于真实数据与持仓，切勿凭空编造具体个股）。"
-        else:
-            raise ValueError("请输入想和宠物探讨的内容")
-
-    now_s = _STORE.now_str()
-    st_path = companion_status_path(store, aid)
-    prev_st = _STORE.read_json_safe(st_path, None)
-    if isinstance(prev_st, dict) and str(prev_st.get("status") or "").upper() in ("QUEUED", "BUSY_RETRY"):
-        prev_dt = _parse_dt(prev_st.get("queued_at") or prev_st.get("updated_at"))
-        same_req = (
-            str(prev_st.get("ts_code") or "") == norm_code
-            and str(prev_st.get("prompt_kind") or "") == kind
-            and str(prev_st.get("message") or "") == clean_msg
-        )
-        if same_req and prev_dt is not None and abs((_STORE.now_sh() - prev_dt).total_seconds()) <= 4.0:
-            return {"ok": True, "agent_id": aid, "request": prev_st, "deduped": True}
-
-    req_id = f"cask_{int(time.time() * 1000)}_{secrets.token_hex(3)}"
-    q_item = {
-        "req_id": req_id, "agent_id": aid, "seat_name": seat.get("name") or aid,
-        "ts_code": norm_code, "stock_name": clean_name, "prompt_kind": kind,
-        "prompt_route": route_for_prompt_kind(kind),
-        "message": clean_msg, "ap_exempt": True, "status": "QUEUED",
-        "retry_count": 0, "queued_at": now_s, "updated_at": now_s,
-    }
-    q_path = companion_queue_path(store)
-    with exclusive_lock(q_path):
-        append_jsonl_line(q_path, json.dumps(q_item, ensure_ascii=False))
-
-    st_doc = {**q_item, "feedback": "已排入原绑定会话直连队列，1.5s 内唤醒思考…"}
-    with exclusive_lock(st_path):
-        atomic_write_json_file(st_path, st_doc, indent=2)
-
-    store.append_event(seat, "COMPANION_ASK", {"req_id": req_id, "ts_code": norm_code, "stock_name": clean_name, "prompt_kind": kind, "message": clean_msg, "ap_exempt": True})
-    invalidate_companion_cache(store.base_dir)
-    return {"ok": True, "agent_id": aid, "request": st_doc}
-
-
-_VERIFIED_BIND_SOURCES: frozenset[str] = frozenset({"bind_tag", "manual"})
+def enqueue_companion_ask(store: Any, agent_id: str, *, ts_code: str = "", stock_name: str = "", prompt_kind: str = "watch_together", message: str = "", ctx: Any = None) -> dict[str, Any]:
+    return _ASK.enqueue_companion_ask(sys.modules[__name__], store, agent_id, ts_code=ts_code, stock_name=stock_name, prompt_kind=prompt_kind, message=message, ctx=ctx)
 
 
 def evaluate_wake_eligibility(store: Any, seat: dict[str, Any]) -> dict[str, Any]:
-    """统一评估席位是否可自动入队唤醒（默认拒绝未验证绑定，杜绝界面假绿灯）。"""
-    aid = str(seat.get("agent_id") or "").strip().lower()
-    status = str(seat.get("status") or "")
-    bs = seat.get("bound_session") if isinstance(seat.get("bound_session"), dict) else {}
-    sb = seat.get("session_binding") if isinstance(seat.get("session_binding"), dict) else {}
-    bs_state = str(bs.get("state") or sb.get("state") or "").upper()
-    sid = str(bs.get("session_id") or sb.get("session_id") or "").strip()
-    bind_src = str(bs.get("binding_source") or sb.get("binding_source") or "legacy_unverified").strip().lower()
-    raw_enabled = bs.get("auto_wake_enabled") if "auto_wake_enabled" in bs else sb.get("auto_wake_enabled")
-    auto_on = raw_enabled if isinstance(raw_enabled, bool) else (bind_src in _VERIFIED_BIND_SOURCES)
-
-    if not is_arena_enabled(store):
-        return {"eligible": False, "wake_status": "ARENA_DISABLED", "reason_code": "ARENA_DISABLED", "wake_label": "🔇 桌宠陪伴已关闭（复制指令或先开启陪伴）"}
-    if status == "PAUSED":
-        return {"eligible": False, "wake_status": "PAUSED", "reason_code": "PAUSED", "wake_label": "⏸ 休战省流中（复制指令或先恢复参战）"}
-    if status == "PENDING_CHECKIN":
-        return {"eligible": False, "wake_status": "PENDING_CHECKIN", "reason_code": "PENDING_CHECKIN", "wake_label": "⏳ 待首次报到（请先执行邀请函）"}
-    if bs_state == "LOST":
-        return {"eligible": False, "wake_status": "SESSION_LOST", "reason_code": "BINDING_LOST", "wake_label": "⚠️ 会话待接续（请复制指令到新会话）"}
-    if not sid:
-        return {"eligible": False, "wake_status": "MANUAL_COPY", "reason_code": "UNBOUND", "wake_label": "📋 未绑定会话（请复制开考指令发送）"}
-    for other in store.list_seats() or []:
-        if not isinstance(other, dict):
-            continue
-        oaid = str(other.get("agent_id") or "").strip().lower()
-        if not oaid or oaid == aid or str(other.get("status") or "") == "PAUSED":
-            continue
-        obs = other.get("bound_session") if isinstance(other.get("bound_session"), dict) else {}
-        if str(obs.get("state") or "BOUND").upper() != "LOST" and str(obs.get("session_id") or "").strip() == sid:
-            return {"eligible": False, "wake_status": "COLLISION", "reason_code": "COLLISION", "wake_label": f"⚠️ 专属会话与席位 {oaid} 冲突（请重新绑定）"}
-    if bind_src not in _VERIFIED_BIND_SOURCES:
-        return {"eligible": False, "wake_status": "BINDING_UNVERIFIED", "reason_code": "BINDING_UNVERIFIED", "wake_label": "🟡 当前绑定非专属会话（请用 ARENA-BIND 握手或手动开启）"}
-    if not auto_on:
-        return {"eligible": False, "wake_status": "WAKE_DISABLED", "reason_code": "WAKE_DISABLED", "wake_label": "⚪ 已关闭自动唤醒（点击复制开考指令）"}
-    return {"eligible": True, "wake_status": "QUEUED", "reason_code": "OK", "wake_label": "🟢 已入队唤醒专属会话（1.5s 内入场）"}
+    return _ASK.evaluate_wake_eligibility(sys.modules[__name__], store, seat)
 
 
-def enqueue_campaign_wake(
-    store: Any, seat: dict[str, Any], *, exam_prompt: str, title: str = "", blind_mode: bool = False, campaign_days: int = 5,
-) -> dict[str, Any]:
-    aid = str(seat.get("agent_id") or "").strip().lower()
-    elig = evaluate_wake_eligibility(store, seat)
-    if not elig["eligible"]:
-        return {"auto_wake": False, "wake_status": elig["wake_status"], "reason_code": elig["reason_code"], "wake_label": elig["wake_label"], "req_id": ""}
-
-    now_s = _STORE.now_str()
-    req_id = f"cwake_{int(time.time() * 1000)}_{secrets.token_hex(3)}"
-    mode_cn = "防背题盲测" if blind_mode else "全要素明牌"
-    clean_title = (str(title or "全景模拟战役").strip()[:60]) + f"（{mode_cn} · {int(campaign_days)}日）"
-    q_item = {
-        "req_id": req_id, "agent_id": aid, "seat_name": seat.get("name") or aid,
-        "ts_code": "", "stock_name": "", "prompt_kind": "campaign_wake",
-        "prompt_route": "EXAM_CAMPAIGN",
-        "message": clean_title, "exam_prompt": str(exam_prompt or ""),
-        "ap_exempt": True, "status": "QUEUED", "retry_count": 0, "queued_at": now_s, "updated_at": now_s,
-    }
-    q_path = companion_queue_path(store)
-    with exclusive_lock(q_path):
-        append_jsonl_line(q_path, json.dumps(q_item, ensure_ascii=False))
-
-    st_doc = {k: v for k, v in q_item.items() if k != "exam_prompt"} | {"feedback": "已入队唤醒原绑定专属会话，1.5s 内投递…"}
-    st_path = companion_status_path(store, aid)
-    with exclusive_lock(st_path):
-        atomic_write_json_file(st_path, st_doc, indent=2)
-
-    store.append_event(seat, "COMPANION_ASK", {"req_id": req_id, "prompt_kind": "campaign_wake", "message": clean_title, "ap_exempt": True})
-    return {"auto_wake": True, "wake_status": "QUEUED", "reason_code": "OK", "wake_label": elig["wake_label"], "req_id": req_id}
+def enqueue_campaign_wake(store: Any, seat: dict[str, Any], *, exam_prompt: str, title: str = "", blind_mode: bool = False, campaign_days: int = 5) -> dict[str, Any]:
+    return _ASK.enqueue_campaign_wake(sys.modules[__name__], store, seat, exam_prompt=exam_prompt, title=title, blind_mode=blind_mode, campaign_days=campaign_days)

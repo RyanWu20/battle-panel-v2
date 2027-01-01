@@ -33,7 +33,7 @@ import {
 import { normalizeCodes, HERO_PROMOTED } from '../frontend/indexgrid_calc.js';
 import { prepareKlineBars, buildKlineSvgPaths } from '../frontend/indexgrid_kline.js';
 import { summaryStripHtml, WORKBENCH_TABS } from '../frontend/workbench.js';
-import { turnoverHtml, turnoverChart, turnoverBreadthVisualHtml, isClosed } from '../frontend/turnover.js';
+import { turnoverHtml, turnoverChart, turnoverBreadthVisualHtml, turnoverStyleTileHtml, turnoverSealTileHtml, classifySizeStyle, isClosed } from '../frontend/turnover.js';
 
 const out = {};
 const PLOT_W = HERO_W - HERO_ML - HERO_MR;
@@ -164,21 +164,26 @@ const strip = summaryStripHtml({
   },
 }, { 冷静: 'cold' });
 const toHtml = turnoverHtml({
-  progress: 0.5, estimated: true, estimate_method: 'profile', total_amount: 8e11,
-  forecast_full_day_amount: 1.6e12, prev_time_source: 'qmt-1m', prev_same_time_amount: 7.5e11,
-  prev_same_time_diff_pct: 6.67, series_today: [{ t: '09:30', a: 1e11 }, { t: '10:30', a: 4e11 }],
-  series_prev: [{ t: '09:30', a: 9e10 }, { t: '10:30', a: 3.8e11 }],
-}, { today: { amount: 8e11 } }, { chart: turnoverChart({ series_today: [{ t: '09:30', a: 1e11 }, { t: '10:30', a: 4e11 }] }), breadth: '<table></table>' });
+  progress: 1.0, estimated: false, total_amount: 1.6e12,
+  prev_time_source: 'qmt-1m', prev_same_time_amount: 1.5e12,
+  prev_same_time_diff_pct: 6.67, series_today: [{ t: '09:30', a: 1e11 }, { t: '15:00', a: 1.6e12 }],
+  series_prev: [{ t: '09:35', a: 9e10 }, { t: '15:00', a: 1.5e12 }],
+}, { today: { amount: 1.6e12 }, prev: { amount: 1.5e12 } }, { chart: turnoverChart({ series_today: [{ t: '09:30', a: 1e11 }, { t: '15:00', a: 1.6e12 }], series_prev: [{ t: '09:35', a: 9e10 }, { t: '15:00', a: 1.5e12 }] }), breadth: '<table></table>' });
 const toLiveHtml = turnoverHtml({
   progress: 0.72, estimated: true, estimate_method: 'profile', total_amount: 1.348e12,
   forecast_full_day_amount: 1.526e12, prev_time_source: 'qmt-1m', prev_same_time_amount: 1.186e12,
   prev_same_time_diff_pct: 13.66, series_today: [{ t: '09:30', a: 1e11 }, { t: '14:35', a: 1.348e12 }],
-  series_prev: [{ t: '09:30', a: 9e10 }, { t: '14:35', a: 1.186e12 }],
+  series_prev: [{ t: '09:35', a: 9e10 }, { t: '15:00', a: 1.25e12 }],
 }, {
   today: { date: '20261225', amount: 1.348e12, up: 3120, flat: 180, down: 2283, limit_up: 62, limit_down: 14, total: 5583 },
   prev: { date: '20261224', amount: 1.25e12, up: 2943, flat: 258, down: 2383, limit_up: 42, limit_down: 24 },
 }, {
-  chart: turnoverChart({ series_today: [{ t: '09:30', a: 1e11 }, { t: '14:35', a: 1.348e12 }], series_prev: [{ t: '09:30', a: 9e10 }, { t: '14:35', a: 1.186e12 }] }),
+  chart: turnoverChart({ series_today: [{ t: '09:30', a: 1e11 }, { t: '14:35', a: 1.348e12 }], series_prev: [{ t: '09:35', a: 9e10 }, { t: '15:00', a: 1.25e12 }] }),
+  quotes: [
+    { code: '000300.SH', name: '沪深300', change_pct: -0.86 },
+    { code: '000905.SH', name: '中证500', change_pct: 0.14 },
+    { code: '000852.SH', name: '中证1000', change_pct: -0.52 },
+  ],
   dist: {
     ok: true, available: true, sim_replay: false, trade_date: '20261225', asof: '2026-12-25 14:35:00',
     total: 5583, up: 3120, flat: 180, down: 2283, median_pct: 0.46,
@@ -190,6 +195,22 @@ const toLiveHtml = turnoverHtml({
     ],
     limit_up: 62, limit_down: 14, zt_ever: 84, broken: 22, broken_rate: 26.2, seal_rate: 73.8, st_limit_up: 5, st_limit_down: 3,
   },
+});
+const toReplayFullHtml = turnoverHtml({
+  progress: 0.45, total_amount: 6.2e11, prev_time_source: 'qmt-1m', prev_same_time_amount: 6.8e11, prev_same_time_diff_pct: -8.82,
+  series_today: [{ t: '09:30', a: 5e10 }, { t: '10:45', a: 6.2e11 }],
+  series_prev: [{ t: '09:35', a: 6e10 }, { t: '15:00', a: 1.35e12 }],
+}, {
+  today: { date: '20261023', amount: 6.2e11, up: 2800, down: 2400, flat: 200, limit_up: 48, limit_down: null, total: 5400 },
+  prev: { date: '20261022', up: 2600, down: 2600, flat: 200, limit_up: 40, limit_down: 12 },
+}, {
+  quotes: [
+    { code: '000300.SH', name: '沪深300', change_pct: 0.64 },
+    { code: '000905.SH', name: '中证500', change_pct: 0.12 },
+    { code: '000852.SH', name: '中证1000', change_pct: -0.38 },
+  ],
+  panic: { items: [{ key: 'median', value: -0.35 }] },
+  dist: { ok: true, available: false, sim_replay: true },
 });
 const toReplayHtml = turnoverBreadthVisualHtml({
   today: { date: '20261023', up: 2800, down: 2400, flat: 200, limit_up: 48, limit_down: null, total: 5400 },
@@ -207,14 +228,24 @@ out.workbench = {
   stripHasAmv: strip.includes('全A +0.50% · AMV +1.28%'),
   stripNoHex: !/#[0-9a-fA-F]{3,8}\b/.test(strip) && !/rgba?\(/.test(strip),
   turnoverClosed: isClosed({ progress: 1.0 }) && !isClosed({ progress: 0.5 }),
-  turnoverHas3Cards: (toHtml.match(/class="it-to-card/g) || []).length === 3,
-  schemeA3Cards: (toLiveHtml.match(/class="it-to-card/g) || []).length === 3,
-  schemeAButterflyRows: (toLiveHtml.match(/class="to-bf-row"/g) || []).length === 4,
-  schemeAScaleX: toLiveHtml.includes('--bf:') && !toLiveHtml.includes('涨停名单'),
-  schemeAGatePass: toLiveHtml.includes('≥3,000纪律线 (+120家)') && toLiveHtml.includes('全A中位'),
-  schemeABrokenPill: toLiveHtml.includes('炸板 · 炸板率') && toLiveHtml.includes('26%') && toLiveHtml.includes('封板率 74%'),
+  turnoverClosedTwoKvNoEst: (toHtml.match(/class="to-kv"/g) || []).length === 2 && !/预估|估算|\(估\)/.test(toHtml),
+  turnoverHas4Cards: (toLiveHtml.match(/class="it-to-card/g) || []).length === 4,
+  mountain11Cols: (toLiveHtml.match(/class="to-hm-col /g) || []).length === 11,
+  tugSlashSvg: toLiveHtml.includes('class="to-tug-svg"') && toLiveHtml.includes('>3120<') && toLiveHtml.includes('>2283<'),
+  noDisciplineNudge: !toLiveHtml.includes('3,000') && !toLiveHtml.includes('3000') && !toLiveHtml.includes('纪律线') && !toLiveHtml.includes('to-gate-tick'),
+  volVerdictAndCurve: toLiveHtml.includes('放量') && toLiveHtml.includes('to-prev-area') && toLiveHtml.includes('to-today-dot'),
+  styleVerdictMatrix: toLiveHtml.includes('大盘股更弱')
+    && classifySizeStyle(0.92, 1.65, 2.18).text === '中小盘更活跃'
+    && classifySizeStyle(0.64, 0.12, -0.38).text === '大盘强 · 小盘弱'
+    && classifySizeStyle(-0.04, -0.01, -0.15).text === '大小盘窄幅均衡',
+  sealMedianOption1: toLiveHtml.includes('封板 · 中位数') && toLiveHtml.includes('+0.46%') && toLiveHtml.includes('炸26%') && toLiveHtml.includes('74%') && !toLiveHtml.includes('主力净额'),
+  nullSafeAndZeroEdge: turnoverStyleTileHtml([{ code: '000300.SH', change_pct: null }, { code: '000905.SH', change_pct: 0.2 }, { code: '000852.SH', change_pct: 0.1 }]).includes('指数待就绪')
+    && !turnoverSealTileHtml({ today: { limit_up: 12 } }, { ok: true, available: false, sim_replay: false }, { items: [{ key: 'median', value: null }] }).includes('0.00%')
+    && !turnoverSealTileHtml({ today: { limit_up: 12, limit_down: 5 } }, { ok: true, available: false, sim_replay: false }, null).includes('1m 留空')
+    && !turnoverSealTileHtml({}, { ok: true, available: true, limit_up: 0, broken: 8, zt_ever: 8, broken_rate: 100, seal_rate: 0, median_pct: -1.2 }, null).includes('to-sl-seg is-up')
+    && !turnoverBreadthVisualHtml({ today: { up: 0, flat: 10, down: 5000 } }, { ok: true, available: false }).includes('to-tug-up'),
   schemeANoHex: !/#[0-9a-fA-F]{3,8}\b/.test(toLiveHtml) && !/rgba?\(/.test(toLiveHtml),
-  schemeAReplaySafe: toReplayHtml.includes('回放防未来态') && toReplayHtml.includes('1m 契约留空') && toReplayHtml.includes('回放防未来留空'),
+  schemeAReplaySafe: toReplayHtml.includes('回放防未来态') && toReplayFullHtml.includes('缩量') && toReplayFullHtml.includes('大盘强 · 小盘弱') && toReplayFullHtml.includes('-0.35%') && toReplayFullHtml.includes('回放防未来留空炸板率'),
 };
 
 console.log(JSON.stringify(out));

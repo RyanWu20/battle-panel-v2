@@ -1,17 +1,20 @@
 /** K线 v2 持久化单例 LightweightCharts v5 蜡烛图引擎。 */
-import { d8Of, mkEl, rafRun, rafStop, readPalette } from './theme.js?v=0.9.79';
-import { createGalaxyTicker, readKlineThemeCaps } from './galaxy_river.js?v=0.9.79';
-import { MINUTE_PERIODS } from './store.js?v=0.9.79';
-import { buildIntradayVolProfile, calcAmvPct, calcBOLL, calcBrick, calcDongnengK, calcKDJ, calcMA, calcMACD, calcRSI, calcSupertrend, calcVirtualVolume, classifyAmountSeries, lcTime, mergeIntradayVolProfiles, toKLineData, toTs } from './indicators_calc.js?v=0.9.79';
-import { resolveChipsSnapshot } from './chips_calc.js?v=0.9.79';
-import { calcChanlun } from './chanlun_calc.js?v=0.9.79';
-import { calcStructLines, fuseSkeletonStruct } from './struct_calc.js?v=0.9.79';
-import { calcSkeleton } from './skeleton_calc.js?v=0.9.79';
-import { syncScalePillsDom } from './skeleton_render.js?v=0.9.79';
-import { buildCandleHudIndicators, createSubLegend, reconcileAmvMa, reconcileYellowWhite, resolveDefaultTrendVis } from './sub_legend.js?v=0.9.79';
-import { createAmountBarsPrimitive, createAmvGradientPrimitive, createBollCraftPrimitive, createBrickCraftPrimitive, createBsFramePrimitive, createChanlunPrimitive, createDailyChipsCanvas, createDongnengPrimitive, createKdjCraftPrimitive, createMacdHistPrimitive, createSkeletonPrimitive, createSmoothLinesPrimitive, createStructPrimitive, createStyledCandlesPrimitive, createSupertrendPrimitive, createTrendLinesPrimitive, createXdxrPrimitive, drawDailyChips, resolveColor } from './primitives.js?v=0.9.79';
-import { createHelperLinesPrimitive, resolveCandleTradeMarkers } from './overlay_lines.js?v=0.9.79';
-import { createTianyanFloorPrimitive, createTianyanSubHandle, pickTianyanFlowBars, resolveTianyanSeries } from './tianyan_calc.js?v=0.9.79';
+import { d8Of, fmtDateWeek, isDailyPlusPeriod, mkEl, rafRun, rafStop, readPalette } from './theme.js?v=0.9.80';
+import { createGalaxyTicker, readKlineThemeCaps } from './galaxy_river.js?v=0.9.80';
+import { MINUTE_PERIODS, normalizeChartStyle } from './store.js?v=0.9.80';
+import { buildIntradayVolProfile, calcAmvPct, calcBOLL, calcBrick, calcDongnengK, calcKDJ, calcMA, calcMACD, calcRSI, calcSupertrend, calcVirtualVolume, classifyAmountSeries, lcTime, mergeIntradayVolProfiles, toKLineData, toTs } from './indicators_calc.js?v=0.9.80';
+import { resolveChipsSnapshot } from './chips_calc.js?v=0.9.80';
+import { calcChanlun } from './chanlun_calc.js?v=0.9.80';
+import { calcStructLines, fuseSkeletonStruct } from './struct_calc.js?v=0.9.80';
+import { calcSkeleton } from './skeleton_calc.js?v=0.9.80';
+import { syncScalePillsDom } from './skeleton_render.js?v=0.9.80';
+import { calcBuyReplay } from './buy_replay_calc.js?v=0.9.80';
+import { buildCandleHudIndicators, createSubLegend, reconcileAmvMa, reconcileYellowWhite, resolveDefaultTrendVis } from './sub_legend.js?v=0.9.80';
+import { createAmountBarsPrimitive, createAmvGradientPrimitive, createBollCraftPrimitive, createBrickCraftPrimitive, createBsFramePrimitive, createBuyReplayPrimitive, createBuyReplayTooltip, createChanlunPrimitive, createDailyChipsCanvas, createDongnengPrimitive, createKdjCraftPrimitive, createMacdHistPrimitive, createSkeletonPrimitive, createSmoothLinesPrimitive, createStructPrimitive, createStyledCandlesPrimitive, createSupertrendPrimitive, createTrendLinesPrimitive, createXdxrPrimitive, drawDailyChips, resolveColor } from './primitives.js?v=0.9.80';
+import { createHelperLinesPrimitive, resolveCandleTradeMarkers } from './overlay_lines.js?v=0.9.80';
+import { createTianyanFloorPrimitive, createTianyanSubHandle, pickTianyanFlowBars, resolveTianyanSeries } from './tianyan_calc.js?v=0.9.80';
+import { getSharedCustomIndStore } from './custom_ind_store.js?v=0.9.80';
+import { createCustomIndPool } from './custom_ind_render.js?v=0.9.80';
 
 const PANE_SOLO_MIN = 30, RM_MIN_PX = 6, DEFAULT_SUB_ORDER = ['amount', 'amv', 'kdj', 'brick', 'macd', 'rsi', 'tianyan'];
 const getLC = () => (typeof window !== 'undefined' && window.LightweightCharts) || null, paneGroupKey = (p) => (MINUTE_PERIODS.includes(p) ? 'm' : (p === 'w' ? 'w' : 'd'));
@@ -19,14 +22,18 @@ const safe = (fn) => { try { return fn(); } catch { return undefined; } }, lineD
 const tightAutoscale = (s) => { safe(() => s.applyOptions({ autoscaleInfoProvider: (o) => { const r = o(); return r?.priceRange ? { priceRange: r.priceRange, margins: { above: 0, below: 0 } } : r; } })); return s; };
 const lcTimeToDate8 = (sec) => { const d = sec == null ? null : new Date(sec * 1000); if (!d || Number.isNaN(d.getTime())) return null; const p = (n) => (n < 10 ? '0' + n : String(n)); return `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}`; };
 const fmtAmountAxis = (v) => { const n = Number(v); if (!Number.isFinite(n)) return ''; return Math.abs(n) >= 1e8 ? `${(n / 1e8).toFixed(2)}亿` : (Math.abs(n) >= 1e4 ? `${(n / 1e4).toFixed(0)}万` : n.toFixed(0)); };
-const normCanvasBg = (v) => ((v === 'dots' || v === 'none' || v === 'grid') ? v : 'horz'), normChartStyle = (v) => ((v === 'vol' || v === 'classic') ? v : 'glass');
-const gridOpts = (pal, LC, bg) => { const st = LC.LineStyle?.SparseDotted ?? LC.LineStyle?.Dotted ?? 4, m = normCanvasBg(bg); return { vertLines: m === 'grid' ? { visible: true, color: pal.grid, style: st } : { visible: false }, horzLines: (m === 'horz' || m === 'grid') ? { visible: true, color: pal.grid, style: st } : { visible: false } }; };
-const chartOpts = (pal, LC, w, h, canvasBg, timeFmt, tickFmt) => ({
-  width: w, height: h, localization: timeFmt ? { locale: 'zh-CN', timeFormatter: timeFmt } : { locale: 'zh-CN' },
+const normCanvasBg = (v) => ((v === 'dots' || v === 'none' || v === 'grid') ? v : 'horz'), normChartStyle = normalizeChartStyle;
+const gridOpts = (pal, LC, bg, cs) => {
+  const solid = LC.LineStyle?.Solid ?? 0, dotted = LC.LineStyle?.SparseDotted ?? LC.LineStyle?.Dotted ?? 4;
+  const st = (cs === 'classic' || cs === 'obsidian') ? solid : dotted, m = normCanvasBg(bg);
+  return { vertLines: m === 'grid' ? { visible: true, color: pal.grid, style: st } : { visible: false }, horzLines: (m === 'horz' || m === 'grid') ? { visible: true, color: pal.grid, style: st } : { visible: false } };
+};
+const chartOpts = (pal, LC, w, h, canvasBg, timeFmt, tickFmt, cs) => ({
+  width: w, height: h, localization: { locale: 'zh-CN', timeFormatter: timeFmt || undefined },
   layout: { background: { type: 'solid', color: 'transparent' }, textColor: pal.dim, attributionLogo: false, panes: { separatorColor: pal.grid, separatorHoverColor: pal.line, enableResize: true } },
-  grid: gridOpts(pal, LC, canvasBg), rightPriceScale: { borderColor: pal.grid, scaleMargins: { top: 0.11, bottom: 0.08 } },
+  grid: gridOpts(pal, LC, canvasBg, cs), rightPriceScale: { borderColor: pal.grid, scaleMargins: { top: 0.11, bottom: 0.08 } },
   timeScale: { borderColor: pal.grid, rightOffset: 4, barSpacing: 8, minBarSpacing: 0.5, timeVisible: false, secondsVisible: false, ...(tickFmt ? { tickMarkFormatter: tickFmt } : {}) },
-  crosshair: { mode: LC.CrosshairMode ? LC.CrosshairMode.Normal : 0, vertLine: { color: pal.dim, labelBackgroundColor: pal.tag, labelVisible: false }, horzLine: { color: pal.dim, labelBackgroundColor: pal.tag } },
+  crosshair: { mode: LC.CrosshairMode ? LC.CrosshairMode.Normal : 0, vertLine: { color: pal.dim, labelBackgroundColor: pal.tag, labelVisible: Boolean(timeFmt) }, horzLine: { color: pal.dim, labelBackgroundColor: pal.tag } },
 });
 const candleOpts = (pal, hollow, hide) => (hide ? { upColor: 'transparent', downColor: 'transparent', borderVisible: false, borderUpColor: 'transparent', borderDownColor: 'transparent', wickUpColor: 'transparent', wickDownColor: 'transparent', priceLineVisible: false, lastValueVisible: hollow } : { upColor: hollow ? 'transparent' : pal.up, downColor: pal.down, borderVisible: true, borderUpColor: pal.up, borderDownColor: pal.down, wickUpColor: pal.up, wickDownColor: pal.down, priceLineVisible: false, lastValueVisible: hollow });
 const lineOpts = (color, width, extra) => ({ color, lineWidth: width || 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, ...(extra || {}) }), mainLineOpts = (color, width) => lineOpts(color, width, { autoscaleInfoProvider: () => null });
@@ -37,19 +44,24 @@ export function createCandleChart(containerEl, store, dataCache, callbacks) {
     const noop = () => {}, rNull = () => null;
     return { setData: noop, patchLiveBar: noop, setChipDailyData: noop, setTianyanData: noop, setTrades: noop, setXdxr: noop, setExtraLines: noop, setPreviewLine: noop, clearPreviewLine: noop, setHideCostPill: noop, setHelperHover: noop, hitTestHelper: rNull, setTimeFormatter: noop, setAnchorDate: noop, toggleAlertLine: noop, applyTheme: noop, fitDefaultBars: noop, resetView: noop, resize: noop, getRightAxisWidth: () => 68, getMainPaneHeight: () => 360, getIndicatorsAt: rNull, getLastPrice: rNull, priceAtY: rNull, yOfPrice: rNull, timeAtX: rNull, getLcHandle: () => ({ chart: null, candleSeries: null, bars: [], containerEl }), destroy: noop };
   }
-  let pal = readPalette(doc), destroyed = false, kd = [], barsByTime = Object.create(null), idxByTime = Object.create(null), lastInd = null, curCode = '', curPeriod = 'd', moreLeft = true, loadingMore = false, stitched = false, suppressRangeUntil = 0, paneRebuildAt = 0, paneSolo = -1, paneSoloSaved = null;
+  let pal = readPalette(doc), destroyed = false, kd = [], barsByTime = Object.create(null), idxByTime = Object.create(null), lastInd = null, curCode = '', curPeriod = 'd', curAdj = 'front', moreLeft = true, loadingMore = false, stitched = false, suppressRangeUntil = 0, paneRebuildAt = 0, paneSolo = -1, paneSoloSaved = null;
   let rawTrades = [], rawXdxr = [], extraLinesData = [], previewSpec = null, hideCostPill = false, lastChipsIdx, activeSubKeys = [], activeRsiCount = 0, chipsMeta = null, chipDailyKd = null, chipDailyMeta = null, chipCache = null, tianyanPayload = null, tianyanLoading = false, lastVirt = null, lastHoverIdx = null, anchorDate8 = null;
   let curTimeFmt = typeof cb.timeFormatter === 'function' ? cb.timeFormatter : null, curTickFmt = typeof cb.tickMarkFormatter === 'function' ? cb.tickMarkFormatter : null, applyRaf = 0, chipsRaf = 0, chipsTimer = 0, roRaf = 0, rmDown = null, rmDrag = false, rmLastWasDrag = false, rmCommitted = false, lDown = null, sepArmed = false, sepDownH = null;
   const alertOpenMap = Object.create(null), volProfileCache = new Map(), subPool = new Map(), mainPool = { ma: [], ma2: [], boll: [] }, stGet = () => store?.get?.() || null, settingsOf = () => stGet()?.settings || { main: {}, sub: {}, tools: {} };
+  const customIndStore = getSharedCustomIndStore(), customPool = createCustomIndPool(); let syncingCustom = false;
   const bgStyleOf = () => normCanvasBg(settingsOf().tools?.canvasBg), chartStyleOf = () => normChartStyle(settingsOf().tools?.chartStyle), setLine = (s, col, arr, fancy, extra) => { s.applyOptions({ color: fancy ? 'transparent' : col, ...(extra || {}) }); s.setData(lineData(arr, kd)); };
   const maybeMoreLeft = (from, to) => { if (moreLeft && !loadingMore && typeof cb.onNeedMoreLeft === 'function' && kd.length && from < Math.max(120, Math.floor(Math.max(10, Number.isFinite(to) ? to - from : 60) * 2))) { const oldest = d8Of(kd[0].t8); if (oldest.length === 8) { loadingMore = true; cb.onNeedMoreLeft(oldest); } } };
+  const crossDateFmt = (t) => { const raw = barsByTime[t]?.t8 || ((t && typeof t === 'object' && t.year) ? t : lcTimeToDate8(t)); return raw ? fmtDateWeek(raw) : ''; };
+  const effTimeFmt = () => curTimeFmt || (isDailyPlusPeriod(curPeriod) ? crossDateFmt : null);
+  const syncCrossTimeOpts = () => { const tf = effTimeFmt(); safe(() => chart.applyOptions({ localization: { locale: 'zh-CN', timeFormatter: tf || undefined }, timeScale: { timeVisible: MINUTE_PERIODS.includes(curPeriod), secondsVisible: false, tickMarkFormatter: curTickFmt || undefined }, crosshair: { vertLine: { color: pal.dim, labelBackgroundColor: pal.tag, labelVisible: Boolean(tf) } } })); };
   const w0 = containerEl.clientWidth || 800, h0 = containerEl.clientHeight || 420; let lastW = w0, lastH = h0;
-  const chart = LC.createChart(containerEl, chartOpts(pal, LC, w0, h0, bgStyleOf(), curTimeFmt, curTickFmt));
-  const applyCanvasBg = () => { const m = bgStyleOf(); safe(() => chart.applyOptions({ grid: gridOpts(pal, LC, m) })); if (containerEl.dataset) { containerEl.dataset.canvasBg = m; containerEl.dataset.chartStyle = chartStyleOf(); } };
+  const chart = LC.createChart(containerEl, chartOpts(pal, LC, w0, h0, bgStyleOf(), effTimeFmt(), curTickFmt, chartStyleOf()));
+  const applyCanvasBg = () => { const m = bgStyleOf(), cs = chartStyleOf(); safe(() => chart.applyOptions({ grid: gridOpts(pal, LC, m, cs) })); if (containerEl.dataset) { containerEl.dataset.canvasBg = m; containerEl.dataset.chartStyle = cs; } };
   if (containerEl.dataset) { containerEl.dataset.canvasBg = bgStyleOf(); containerEl.dataset.chartStyle = chartStyleOf(); }
-  const sCandle = chart.addSeries(LC.CandlestickSeries, candleOpts(pal, true, chartStyleOf() !== 'classic'), 0), sYellow = chart.addSeries(LC.LineSeries, mainLineOpts(pal.line1, 1), 0), sWhite = chart.addSeries(LC.LineSeries, mainLineOpts(pal.white, 1), 0);
-  const pInit = (fn, on = false) => fn({ palette: pal, doc, enabled: on }), candlePrim = pInit(createStyledCandlesPrimitive), bollPrim = pInit(createBollCraftPrimitive), trendPrim = pInit(createTrendLinesPrimitive), skelPrim = pInit(createSkeletonPrimitive), structPrim = pInit(createStructPrimitive), chanPrim = pInit(createChanlunPrimitive), stPrim = pInit(createSupertrendPrimitive), dnPrim = pInit(createDongnengPrimitive), xdxrPrim = pInit(createXdxrPrimitive, true), bsPrim = pInit(createBsFramePrimitive, true), tyFloorPrim = pInit(createTianyanFloorPrimitive), helperPrim = createHelperLinesPrimitive({ palette: pal, doc });
-  const ALL_PRIMS = [tyFloorPrim, bollPrim, candlePrim, trendPrim, skelPrim, structPrim, chanPrim, stPrim, dnPrim, xdxrPrim, bsPrim, helperPrim]; ALL_PRIMS.forEach((pr) => safe(() => sCandle.attachPrimitive(pr)));
+  const sCandle = chart.addSeries(LC.CandlestickSeries, candleOpts(pal, true, true), 0), sYellow = chart.addSeries(LC.LineSeries, mainLineOpts(pal.line1, 1), 0), sWhite = chart.addSeries(LC.LineSeries, mainLineOpts(pal.white, 1), 0);
+  const pInit = (fn, on = false) => fn({ palette: pal, doc, enabled: on }), candlePrim = pInit(createStyledCandlesPrimitive), bollPrim = pInit(createBollCraftPrimitive), trendPrim = pInit(createTrendLinesPrimitive), skelPrim = pInit(createSkeletonPrimitive), structPrim = pInit(createStructPrimitive), chanPrim = pInit(createChanlunPrimitive), stPrim = pInit(createSupertrendPrimitive), buyReplayPrim = pInit(createBuyReplayPrimitive), dnPrim = pInit(createDongnengPrimitive), xdxrPrim = pInit(createXdxrPrimitive, true), bsPrim = pInit(createBsFramePrimitive, true), tyFloorPrim = pInit(createTianyanFloorPrimitive), helperPrim = createHelperLinesPrimitive({ palette: pal, doc });
+  const ALL_PRIMS = [tyFloorPrim, bollPrim, candlePrim, trendPrim, skelPrim, structPrim, chanPrim, stPrim, buyReplayPrim, dnPrim, xdxrPrim, bsPrim, helperPrim]; ALL_PRIMS.forEach((pr) => safe(() => sCandle.attachPrimitive(pr)));
+  const buyReplayTip = createBuyReplayTooltip(containerEl, buyReplayPrim);
   const galaxyTicker = createGalaxyTicker(doc, containerEl, (ph) => trendPrim.setPhase(ph)), chipsCanvas = createDailyChipsCanvas(containerEl), subLeg = createSubLegend(containerEl), scalePillsEl = doc ? mkEl('div', 'klv2-scale-pills', null, doc) : null, anchorEl = doc ? mkEl('div', 'klv2-anchor-line', null, doc) : null;
   if (scalePillsEl) { scalePillsEl.setAttribute('aria-hidden', 'true'); containerEl.appendChild(scalePillsEl); }
   if (anchorEl) containerEl.appendChild(anchorEl);
@@ -87,15 +99,17 @@ export function createCandleChart(containerEl, store, dataCache, callbacks) {
   };
   function computeIndicators() {
     const cfg = settingsOf(), main = cfg.main || {}, sub = cfg.sub || {}, yw = reconcileYellowWhite(kd, stitched), mapMa = (m) => (m?.enabled ? (m.lines || []).filter((l) => l.visible !== false).map((l) => ({ label: l.label, color: resolveColor(l.color, pal, doc), width: l.width || 1, values: calcMA(kd, l.period) })) : []);
-    const rsiLines = sub.rsi?.enabled ? (sub.rsi.lines || []).filter((l) => l.visible !== false) : [], skCfg = main.skeleton || {}, isEtf = !!stGet()?.isEtf;
+    const rsiLines = sub.rsi?.enabled ? (sub.rsi.lines || []).filter((l) => l.visible !== false) : [], skCfg = main.skeleton || {}, brCfg = main.buyReplay || {}, st0 = stGet() || {}, isEtf = !!st0.isEtf;
     const sk = skCfg.enabled ? calcSkeleton(kd, { code: curCode, period: curPeriod, isEtf, mode: skCfg.mode, lookback: skCfg.lookback }) : null;
     const fusedStruct = sk ? fuseSkeletonStruct(kd, sk, { isEtf, showFast: (skCfg.showFast ?? skCfg.showTactical) !== false, showRails: skCfg.showRails !== false, showGaps: skCfg.showGaps !== false, showStruct: skCfg.showStruct !== false, showLines: skCfg.showLines !== false, showLevels: skCfg.showLevels !== false }) : null;
-    return { closes: kd.map((b) => b.close), yellow: yw.yellow, white: yw.white, amvMa: reconcileAmvMa(kd), ma: mapMa(main.ma), ma2: mapMa(main.ma2), boll: main.boll?.enabled ? calcBOLL(kd, main.boll.period, main.boll.multiplier) : null, supertrend: main.supertrend?.enabled ? calcSupertrend(kd, main.supertrend) : null, chanlun: main.chanlun?.enabled ? calcChanlun(kd, main.chanlun) : null, struct: fusedStruct || (main.struct?.enabled ? calcStructLines(kd, { ...main.struct, isEtf }) : null), skeleton: sk, fusedStruct, dn: cfg.tools?.dn ? calcDongnengK(kd) : null, amountMA10: calcMA(kd, 10, 'amount'), amountMA20: calcMA(kd, 20, 'amount'), kdj: calcKDJ(kd, sub.kdjP), brick: calcBrick(kd), macd: calcMACD(kd, sub.macdP), amvPct: calcAmvPct(kd), rsiLines, rsi: rsiLines.length ? calcRSI(kd, rsiLines.map((l) => l.period)) : [], tianyan: resolveTianyanSeries(kd, tianyanPayload, { code: curCode, period: curPeriod, mode: sub.tianyanP?.mode, periodN: sub.tianyanP?.period, l2Loading: tianyanLoading }) };
+    const buyReplay = brCfg.enabled ? calcBuyReplay(kd, { code: curCode, period: curPeriod, adj: curAdj, horizon: brCfg.horizon, showFailed: brCfg.showFailed !== false, isTi: !!st0.isTi, isIndex: !!st0.isIndex, isMarketIndex: !!st0.isMarketIndex, isGlobal: !!st0.isGlobal, isEtf }) : null;
+    return { closes: kd.map((b) => b.close), classified: classifyAmountSeries(kd, curCode), yellow: yw.yellow, white: yw.white, amvMa: reconcileAmvMa(kd), ma: mapMa(main.ma), ma2: mapMa(main.ma2), boll: main.boll?.enabled ? calcBOLL(kd, main.boll.period, main.boll.multiplier) : null, supertrend: main.supertrend?.enabled ? calcSupertrend(kd, main.supertrend) : null, chanlun: main.chanlun?.enabled ? calcChanlun(kd, main.chanlun) : null, struct: fusedStruct || (main.struct?.enabled ? calcStructLines(kd, { ...main.struct, isEtf }) : null), skeleton: sk, fusedStruct, buyReplay, dn: cfg.tools?.dn ? calcDongnengK(kd) : null, amountMA10: calcMA(kd, 10, 'amount'), amountMA20: calcMA(kd, 20, 'amount'), kdj: calcKDJ(kd, sub.kdjP), brick: calcBrick(kd), macd: calcMACD(kd, sub.macdP), amvPct: calcAmvPct(kd), rsiLines, rsi: rsiLines.length ? calcRSI(kd, rsiLines.map((l) => l.period)) : [], tianyan: resolveTianyanSeries(kd, tianyanPayload, { code: curCode, period: curPeriod, mode: sub.tianyanP?.mode, periodN: sub.tianyanP?.period, l2Loading: tianyanLoading }) };
   }
   const syncTianyanFloor = (ind) => { const ty = ind?.tianyan || { activeKind: 'kline', values: [] }; tyFloorPrim.update({ enabled: !!settingsOf().tools?.tianyanFloor, style: chartStyleOf(), palette: pal, bars: kd, flowBars: pickTianyanFlowBars(ty), activeKind: ty.activeKind, values: ty.values || [], fallbackReason: ty.fallbackReason || '', intradayPatched: !!ty.intradayPatched }); };
+  const allowZtNow = () => { const st = stGet() || {}; return curPeriod === 'd' && !st.isTi && !st.isIndex && !st.isMarketIndex && !st.isGlobal; };
   function updateMainIndicators(ind) {
     const cfgNow = settingsOf(), main = cfgNow.main || {}, { showY, showW } = resolveDefaultTrendVis(main), cs = chartStyleOf(), fancy = cs !== 'classic';
-    safe(() => sCandle.applyOptions(candleOpts(pal, true, fancy))); setLine(sYellow, pal.line1, ind.yellow, fancy, { visible: showY }); setLine(sWhite, pal.white, ind.white, fancy, { visible: showW });
+    safe(() => sCandle.applyOptions(candleOpts(pal, true, true))); setLine(sYellow, pal.line1, ind.yellow, fancy, { visible: showY }); setLine(sWhite, pal.white, ind.white, fancy, { visible: showW });
     const poolOf = (arr) => (fancy ? arr.map((sp) => ({ ...sp, color: 'transparent' })) : arr); syncLinePool('ma', poolOf(ind.ma)); syncLinePool('ma2', poolOf(ind.ma2));
     const bc = main.boll?.colors || {}, bw = main.boll?.widths || {}, bUpC = resolveColor(bc.upper || pal.cyan, pal, doc), bMidC = resolveColor(bc.middle || pal.dim, pal, doc), bDnC = resolveColor(bc.lower || pal.cyan, pal, doc);
     syncLinePool('boll', poolOf(ind.boll ? [{ color: bUpC, width: bw.upper || 1, values: ind.boll.up }, { color: bMidC, width: bw.middle || 1, values: ind.boll.mid }, { color: bDnC, width: bw.lower || 1, values: ind.boll.dn }] : []));
@@ -108,7 +122,13 @@ export function createCandleChart(containerEl, store, dataCache, callbacks) {
     if (!ind.skeleton && scalePillsEl) syncScalePillsDom(scalePillsEl, 0, []);
     skelPrim.update(ind.skeleton ? { enabled: true, style: cs, palette: pal, bars: kd, skeleton: ind.skeleton, fusedStruct: ind.fusedStruct, pillLayer: scalePillsEl, isEtf: !!stNow.isEtf, chipsOpen, helperPrices, infoDensity: cfgNow.tools?.infoDensity || 'standard', showFast: (skCfg.showFast ?? skCfg.showTactical) !== false, showAnchors: skCfg.showAnchors !== false, showRails: skCfg.showRails !== false, showDefense: skCfg.showDefense !== false } : { enabled: false, skeleton: null, fusedStruct: null, pillLayer: scalePillsEl });
     structPrim.update(ind.struct ? { enabled: true, style: cs, palette: pal, bars: kd, struct: ind.struct, isEtf: !!stNow.isEtf, chipsOpen, helperPrices, hidePills: !!ind.skeleton } : { enabled: false, struct: null, hidePills: false });
-    dnPrim.update({ enabled: !!ind.dn, style: cs, palette: pal, bars: kd, sig: ind.dn ? ind.dn.sig : [] }); candlePrim.update({ enabled: fancy, style: cs, palette: pal, bars: kd });
+    const brCfg = main.buyReplay || {}, brOk = !!ind.buyReplay?.available;
+    buyReplayPrim.update(brOk ? { enabled: true, style: cs, palette: pal, bars: kd, replay: ind.buyReplay, showFailed: brCfg.showFailed !== false, horizon: brCfg.horizon || 10, isEtf: !!stNow.isEtf } : { enabled: false, replay: null });
+    if (!brOk) buyReplayTip.hide();
+    store?.set?.({ buyReplaySummary: brOk ? ind.buyReplay.summary : null });
+    const ztOn = allowZtNow();
+    dnPrim.update({ enabled: !!ind.dn, style: cs, allowZt: ztOn, classified: ind.classified, palette: pal, bars: kd, sig: ind.dn ? ind.dn.sig : [] });
+    candlePrim.update({ enabled: true, style: cs, code: curCode, allowZt: ztOn, isEtf: !!stNow.isEtf, infoDensity: cfgNow.tools?.infoDensity || 'standard', classified: ind.classified, palette: pal, bars: kd });
     trendPrim.update({ enabled: fancy, style: cs, palette: pal, bars: kd, yellow: ind.yellow, white: ind.white, showYellow: showY, showWhite: showW, maLines: ind.ma.concat(ind.ma2), galaxyCaps: readKlineThemeCaps(doc) });
     syncTianyanFloor(ind); galaxyTicker.sync();
   }
@@ -126,10 +146,11 @@ export function createCandleChart(containerEl, store, dataCache, callbacks) {
       const hs = addSub(LC.HistogramSeries, { base: 0, priceFormat: { type: 'custom', formatter: fmtAmountAxis }, ...off }, pi), m10 = addSub(LC.LineSeries, lineOpts(pal.line2, 1, rOpt), pi), m20 = addSub(LC.LineSeries, lineOpts(pal.mfOrange, 1, rOpt), pi);
       const pr = attachP(hs, createAmountBarsPrimitive({ palette: pal, doc }), prims), mPr = attachP(hs, createSmoothLinesPrimitive({ palette: pal, doc }), prims); series.push(hs, m10, m20);
       update = (d) => {
-        const cs = chartStyleOf(), fancy = cs !== 'classic'; hs.setData(kd.map((b) => ({ time: b.time, value: b.amount ?? 0, color: 'transparent' }))); setLine(m10, pal.line2, d.amountMA10, fancy); setLine(m20, pal.mfOrange, d.amountMA20, fancy);
+        const cs = chartStyleOf(), fancy = cs !== 'classic', isObs = cs === 'obsidian'; hs.setData(kd.map((b) => ({ time: b.time, value: b.amount ?? 0, color: 'transparent' })));
+        setLine(m10, fancy ? pal.line2 : pal.warn, d.amountMA10, fancy); setLine(m20, fancy ? pal.mfOrange : pal.white, d.amountMA20, fancy);
         const virt = calcVirtualVolume(kd, { period: curPeriod, profile: volProfileCache.get(curCode) || null }); lastVirt = virt; if (virt && !volProfileCache.has(curCode)) ensureVolProfile();
-        pr.update({ palette: pal, style: cs, code: curCode, bars: kd, classified: classifyAmountSeries(kd, curCode), virt });
-        mPr.update({ enabled: fancy, palette: pal, bars: kd, lines: [{ values: d.amountMA10, color: pal.line2, alpha: 0.76, width: 1.2 }, { values: d.amountMA20, color: pal.mfOrange, alpha: 0.72, width: 1.15 }] }); syncSubLeg();
+        pr.update({ palette: pal, style: cs, code: curCode, allowZt: allowZtNow(), bars: kd, classified: d.classified || classifyAmountSeries(kd, curCode), virt });
+        mPr.update({ enabled: fancy, palette: pal, bars: kd, lines: [{ values: d.amountMA10, color: pal.line2, alpha: isObs ? 0.86 : 0.76, width: 1.2 }, { values: d.amountMA20, color: pal.mfOrange, alpha: isObs ? 0.82 : 0.72, width: 1.15 }] }); syncSubLeg();
       };
     } else if (key === 'amv') {
       const sB = addSub(LC.LineSeries, lineOpts('transparent', 2, rOpt), pi), sM = addSub(LC.LineSeries, lineOpts(pal.warn, 1, { lineStyle: dashed, ...rOpt }), pi), sW = addSub(LC.LineSeries, lineOpts(pal.white, 1, rOpt), pi), pr = attachP(sB, createAmvGradientPrimitive({ palette: pal, doc }), prims); series.push(sB, sM, sW);
@@ -147,15 +168,16 @@ export function createCandleChart(containerEl, store, dataCache, callbacks) {
         kPr.update({ enabled: fancy, style: cs, palette: pal, bars: kd, kdj: d.kdj }); markersApi?.setMarkers(d.kdj.signals.map((sg) => ({ time: sg.time, position: 'belowBar', color: fancy ? pal.up : pal.cyan, shape: 'square', size: 0, text: sg.label })));
       };
     } else if (key === 'brick') {
-      const bs = addSub(LC.CandlestickSeries, candleOpts(pal, false, chartStyleOf() !== 'classic'), pi), bPr = attachP(bs, createBrickCraftPrimitive({ palette: pal, doc }), prims); markersApi = mkMarkers(bs); series.push(bs);
+      const bs = addSub(LC.CandlestickSeries, candleOpts(pal, false, true), pi), bPr = attachP(bs, createBrickCraftPrimitive({ palette: pal, doc }), prims); markersApi = mkMarkers(bs); series.push(bs);
       update = (d) => {
-        const cs = chartStyleOf(), fancy = cs !== 'classic'; bs.applyOptions(candleOpts(pal, false, fancy)); bs.setData(d.brick.candles); bPr.update({ enabled: fancy, style: cs, palette: pal, bars: kd, candles: d.brick.candles });
-        markersApi?.setMarkers([...d.brick.reversals.map((r) => ({ time: r.time, position: 'aboveBar', color: pal.warn, shape: 'square', size: 0, text: r.label })), ...d.brick.streaks.map((s) => ({ time: s.time, position: 'aboveBar', color: s.dir === 1 ? pal.up : pal.down, shape: 'square', size: 0, text: s.label }))].sort((a, b) => a.time - b.time));
+        const cs = chartStyleOf(); bs.applyOptions(candleOpts(pal, false, true)); bs.setData(d.brick.candles); bPr.update({ enabled: true, style: cs, palette: pal, bars: kd, candles: d.brick.candles, revStates: d.brick.revStates });
+        markersApi?.setMarkers([...d.brick.reversals.map((r) => ({ time: r.time, position: 'aboveBar', color: r.weak ? pal.dim : (r.resonant ? pal.up : pal.warn), shape: 'square', size: 0, text: r.label })), ...d.brick.streaks.map((s) => ({ time: s.time, position: 'aboveBar', color: s.dir === 1 ? pal.up : pal.down, shape: 'square', size: 0, text: s.label }))].sort((a, b) => a.time - b.time));
       };
     } else if (key === 'macd') {
       const hs = addSub(LC.HistogramSeries, { base: 0, ...off }, pi), sDif = addSub(LC.LineSeries, lineOpts(pal.accent, 1, rOpt), pi), sDea = addSub(LC.LineSeries, lineOpts(pal.warn, 1, rOpt), pi), pr = attachP(hs, createMacdHistPrimitive({ palette: pal, doc }), prims); markersApi = mkMarkers(hs); series.push(hs, sDif, sDea);
       update = (d) => {
-        const cs = chartStyleOf(), fancy = cs !== 'classic'; hs.setData(kd.map((b, i) => ({ time: b.time, value: d.macd.hist[i] ?? 0, color: 'transparent' }))); setLine(sDif, pal.accent, d.macd.dif, fancy); setLine(sDea, pal.warn, d.macd.dea, fancy);
+        const cs = chartStyleOf(), fancy = cs !== 'classic'; hs.setData(kd.map((b, i) => ({ time: b.time, value: d.macd.hist[i] ?? 0, color: 'transparent' })));
+        setLine(sDif, fancy ? pal.accent : pal.white, d.macd.dif, fancy); setLine(sDea, pal.warn, d.macd.dea, fancy);
         pr.update({ palette: pal, style: cs, bars: kd, times: kd.map((b) => b.time), hist: d.macd.hist, dif: d.macd.dif, dea: d.macd.dea });
         markersApi?.setMarkers(d.macd.signals.map((sg) => ({ time: sg.time, position: sg.dir === 1 ? 'belowBar' : 'aboveBar', color: sg.dir === 1 ? pal.up : pal.down, shape: 'square', size: 0, text: sg.label })));
       };
@@ -163,19 +185,28 @@ export function createCandleChart(containerEl, store, dataCache, callbacks) {
       (ind.rsiLines || []).forEach((l) => { const rs = addSub(LC.LineSeries, lineOpts(resolveColor(l.color, pal, doc), 1, { priceFormat: { type: 'custom', formatter: (v) => Number(v).toFixed(0) }, ...rOpt }), pi); safe(() => rs.applyOptions({ autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }) })); series.push(rs); });
       const refLines = series[0] ? [30, 50, 70].map((lv) => safe(() => series[0].createPriceLine({ price: lv, color: pal.dim, lineWidth: 1, lineStyle: dashed, axisLabelVisible: false, title: '' }))).filter(Boolean) : [];
       const rPr = series[0] ? attachP(series[0], createSmoothLinesPrimitive({ palette: pal, doc }), prims) : null;
-      update = (d) => { const fancy = chartStyleOf() !== 'classic'; refLines.forEach((rl) => safe(() => rl.applyOptions({ lineVisible: !fancy }))); (d.rsiLines || []).forEach((l, i) => { if (series[i]) setLine(series[i], resolveColor(l.color, pal, doc), d.rsi[i], fancy); }); rPr?.update({ enabled: fancy, palette: pal, bars: kd, bands: [30, 70], lines: (d.rsiLines || []).map((l, i) => ({ values: d.rsi[i], color: resolveColor(l.color, pal, doc), alpha: 0.76, width: 1.25, orb: true })) }); };
+      update = (d) => { const cs = chartStyleOf(), fancy = cs !== 'classic', isObs = cs === 'obsidian'; refLines.forEach((rl) => safe(() => rl.applyOptions({ lineVisible: !fancy }))); (d.rsiLines || []).forEach((l, i) => { if (series[i]) setLine(series[i], resolveColor(l.color, pal, doc), d.rsi[i], fancy); }); rPr?.update({ enabled: fancy, palette: pal, bars: kd, bands: [30, 70], lines: (d.rsiLines || []).map((l, i) => ({ values: d.rsi[i], color: resolveColor(l.color, pal, doc), alpha: isObs ? 0.84 : 0.76, width: 1.25, orb: !isObs })) }); };
     } else if (key === 'tianyan') {
       const h = createTianyanSubHandle({ LC, addSub, lineOpts, attachP, getPal: () => pal, doc, getStyle: chartStyleOf, getKd: () => kd, pi }); series.push(...h.series); prims.push(...h.prims); update = h.update;
     }
     safe(() => chart.priceScale('right', pi).applyOptions({ autoScale: true, scaleMargins: key === 'amount' ? { top: 0.08, bottom: 0.06 } : { top: 0.14, bottom: 0.14 } }));
     return { key, paneIndex: pi, series, prims, markersApi, update };
   }
-  const clearSubs = () => { paneSolo = -1; paneSoloSaved = null; subPool.forEach((h) => { if (h.markersApi) safe(() => h.markersApi.setMarkers([])); h.series.forEach((s) => safe(() => chart.removeSeries(s))); }); subPool.clear(); activeSubKeys = []; activeRsiCount = 0; safe(() => { const ps = chart.panes(); for (let i = ps.length - 1; i >= 1; i -= 1) chart.removePane(i); }); };
+  const syncCustom = () => {
+    if (destroyed || syncingCustom) return;
+    syncingCustom = true;
+    try {
+      customPool.clear(chart);
+      safe(() => { const ps = chart.panes(); for (let i = ps.length - 1; i >= 1 + activeSubKeys.length; i -= 1) chart.removePane(i); });
+      customPool.sync({ chart, LC, kd, pal, doc, store: customIndStore, basePaneCount: 1 + activeSubKeys.length });
+    } finally { syncingCustom = false; }
+  };
+  const clearSubs = () => { paneSolo = -1; paneSoloSaved = null; customPool.resetRefs(); subPool.forEach((h) => { if (h.markersApi) safe(() => h.markersApi.setMarkers([])); h.series.forEach((s) => safe(() => chart.removeSeries(s))); }); subPool.clear(); activeSubKeys = []; activeRsiCount = 0; safe(() => { const ps = chart.panes(); for (let i = ps.length - 1; i >= 1; i -= 1) chart.removePane(i); }); };
   const syncSubs = (ind) => {
     if (!kd.length) return clearSubs();
     const want = wantSubList(ind), rsiCnt = want.includes('rsi') ? ind.rsiLines.length : 0;
-    if (want.length === activeSubKeys.length && want.every((k, i) => k === activeSubKeys[i]) && rsiCnt === activeRsiCount) { activeSubKeys.forEach((k) => subPool.get(k)?.update(ind)); return; }
-    clearSubs(); activeSubKeys = want.slice(); activeRsiCount = rsiCnt; want.forEach((k, idx) => { const h = createSubHandle(k, idx + 1, ind); subPool.set(k, h); h.update(ind); }); paneRebuildAt = Date.now(); schedulePaneRatios();
+    if (want.length === activeSubKeys.length && want.every((k, i) => k === activeSubKeys[i]) && rsiCnt === activeRsiCount) { activeSubKeys.forEach((k) => subPool.get(k)?.update(ind)); syncCustom(); return; }
+    clearSubs(); activeSubKeys = want.slice(); activeRsiCount = rsiCnt; want.forEach((k, idx) => { const h = createSubHandle(k, idx + 1, ind); subPool.set(k, h); h.update(ind); }); syncCustom(); paneRebuildAt = Date.now(); schedulePaneRatios();
   };
   function redrawDailyChips(idx, force) {
     if (!chipsCanvas) return;
@@ -193,7 +224,7 @@ export function createCandleChart(containerEl, store, dataCache, callbacks) {
   function renderAll(opts) {
     const o = opts || {}, cw = containerEl.clientWidth || 0, ch = containerEl.clientHeight || 0; if (cw > 0 && ch > 0 && (Math.abs(cw - lastW) > 1 || Math.abs(ch - lastH) > 1)) applySize(true);
     sCandle.setData(kd.map((b) => ({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close })));
-    safe(() => chart.timeScale().applyOptions({ timeVisible: MINUTE_PERIODS.includes(curPeriod), secondsVisible: false }));
+    syncCrossTimeOpts();
     lastInd = computeIndicators(); updateMainIndicators(lastInd); syncSubs(lastInd); refreshTradesPrim(); refreshXdxrPrim(); syncHelperPrim();
     if (!o.preserveRange && !o.soft) fitDefaultBars();
     lastChipsIdx = undefined; queueChipsRedraw(null); positionAnchor(); syncSubLeg(null); rafRun(() => { if (!destroyed) { syncSubLeg(); cb.onViewportChange?.(); } });
@@ -201,7 +232,7 @@ export function createCandleChart(containerEl, store, dataCache, callbacks) {
   function setData(payload, opts) {
     if (destroyed) return;
     const o = opts || {}, nextCode = String(o.code ?? payload?.code ?? stGet()?.code ?? curCode); if (nextCode !== curCode) { tianyanPayload = null; tianyanLoading = false; }
-    curCode = nextCode; curPeriod = String(o.period ?? payload?.period ?? stGet()?.period ?? curPeriod);
+    curCode = nextCode; curPeriod = String(o.period ?? payload?.period ?? stGet()?.period ?? curPeriod); curAdj = (!Array.isArray(payload) && payload?.adj) ? String(payload.adj) : 'front';
     const raw = Array.isArray(payload) ? payload : (Array.isArray(payload?.bars) ? payload.bars : []), mf = !Array.isArray(payload) ? payload?.mf : null, parsed = (raw.length && raw[0]?.time != null && raw[0]?.timestamp != null) ? raw.slice() : toKLineData(raw, mf);
     if (o.appendOlder) {
       if (o.failed || !kd.length) { loadingMore = false; return; }
@@ -224,11 +255,11 @@ export function createCandleChart(containerEl, store, dataCache, callbacks) {
   const clearPreviewLine = () => { if (previewSpec) { previewSpec = null; syncHelperPrim(); } };
   const setPreviewLine = (price, side, label) => { const p = Number(price); if (!Number.isFinite(p) || p <= 0) return clearPreviewLine(); const s = side || 'preview', lb = label || p.toFixed(2); if (previewSpec?.price === p && previewSpec.side === s && previewSpec.label === lb) return; previewSpec = { price: p, side: s, label: lb }; syncHelperPrim(); };
   const setHideCostPill = (on) => { if (hideCostPill !== !!on) { hideCostPill = !!on; syncHelperPrim(); } }, setHelperHover = (id) => helperPrim.setHover(id || null);
-  const setTimeFormatter = (fn, tickFn) => { curTimeFmt = typeof fn === 'function' ? fn : null; curTickFmt = typeof tickFn === 'function' ? tickFn : null; safe(() => chart.applyOptions({ localization: { locale: 'zh-CN', timeFormatter: curTimeFmt || undefined }, timeScale: { tickMarkFormatter: curTickFmt || undefined } })); };
+  const setTimeFormatter = (fn, tickFn) => { curTimeFmt = typeof fn === 'function' ? fn : null; curTickFmt = typeof tickFn === 'function' ? tickFn : null; syncCrossTimeOpts(); };
   function applyTheme() {
-    pal = readPalette(doc); safe(() => chart.applyOptions(chartOpts(pal, LC, containerEl.clientWidth || w0, containerEl.clientHeight || h0, bgStyleOf(), curTimeFmt, curTickFmt)));
-    applyCanvasBg(); safe(() => sCandle.applyOptions(candleOpts(pal, true, chartStyleOf() !== 'classic'))); ALL_PRIMS.forEach((pr) => pr.setPalette(pal)); trendPrim.update({ galaxyCaps: readKlineThemeCaps(doc) }); galaxyTicker.sync();
-    if (kd.length && lastInd) { updateMainIndicators(lastInd); subPool.forEach((h) => h.update(lastInd)); lastChipsIdx = undefined; redrawDailyChips(null, true); queueChipsRedraw(); syncSubLeg(); }
+    pal = readPalette(doc); safe(() => chart.applyOptions(chartOpts(pal, LC, containerEl.clientWidth || w0, containerEl.clientHeight || h0, bgStyleOf(), effTimeFmt(), curTickFmt, chartStyleOf())));
+    applyCanvasBg(); safe(() => sCandle.applyOptions(candleOpts(pal, true, true))); ALL_PRIMS.forEach((pr) => pr.setPalette(pal)); trendPrim.update({ galaxyCaps: readKlineThemeCaps(doc) }); galaxyTicker.sync();
+    if (kd.length && lastInd) { updateMainIndicators(lastInd); subPool.forEach((h) => h.update(lastInd)); syncCustom(); lastChipsIdx = undefined; redrawDailyChips(null, true); queueChipsRedraw(); syncSubLeg(); }
     syncHelperPrim();
   }
   const canDragHit = (h) => !!(h && !h.locked && (h.raw?.draggable !== undefined ? h.raw.draggable : h.kind === 'cost'));
@@ -237,8 +268,8 @@ export function createCandleChart(containerEl, store, dataCache, callbacks) {
     const hHit = param?.point ? helperPrim.hitTest(param.point.y, 7, param.point.x) : null;
     if (containerEl.style) containerEl.style.cursor = canDragHit(hHit) ? 'ns-resize' : '';
     helperPrim.setHover(hHit ? hHit.id : null); cb.onHelperLineHover?.(hHit);
-    if (!param || param.time == null || !param.point) { tyFloorPrim.setHover(null); redrawDailyChips(null); syncSubLeg(null); cb.onCrosshair?.(null); return; }
-    const idx = idxByTime[param.time], bar = barsByTime[param.time]; tyFloorPrim.setHover(idx); redrawDailyChips(idx); syncSubLeg(idx);
+    if (!param || param.time == null || !param.point) { tyFloorPrim.setHover(null); buyReplayTip.hide(); redrawDailyChips(null); syncSubLeg(null); cb.onCrosshair?.(null); return; }
+    const idx = idxByTime[param.time], bar = barsByTime[param.time]; tyFloorPrim.setHover(idx); buyReplayTip.syncHover(param.point.x, param.point.y, idx); redrawDailyChips(idx); syncSubLeg(idx);
     if (bar) cb.onCrosshair?.({ time: param.time, idx, bar, prevBar: idx > 0 ? kd[idx - 1] : null, x: param.point.x, y: param.point.y, price: sCandle.coordinateToPrice(param.point.y), indicators: buildCandleHudIndicators(lastInd, idx) });
   });
   chart.subscribeClick((param) => { if (destroyed || !param?.point) return; const hs = paneHeightsNow(); if (hs?.length > 1 && param.point.y >= hs[0]) return; const hit = xdxrPrim.hitTest(param.point.x, param.point.y); if (hit) cb.onClickXdxr?.(hit, param.point.x, param.point.y); });
@@ -314,6 +345,8 @@ export function createCandleChart(containerEl, store, dataCache, callbacks) {
   const getRightAxisWidth = () => { const pw = safe(() => chart.priceScale('right', 0).width()); if (Number.isFinite(pw) && pw > 24) return Math.ceil(pw); const cw = containerEl.clientWidth || 0, tw = safe(() => chart.timeScale().width()); return (cw > 0 && Number.isFinite(tw) && cw - tw > 24 && cw - tw < 160) ? Math.ceil(cw - tw) : 68; };
   const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (!destroyed && !roRaf) roRaf = rafRun(() => { roRaf = 0; applySize(false); }); }) : null; ro?.observe(containerEl);
   const unsubStore = store?.on?.('settings', () => { if (!destroyed) { applyCanvasBg(); if (kd.length) renderAll({ preserveRange: true }); } }) || (() => {});
+  const unsubCustom = customIndStore.subscribe(() => { if (!destroyed && !syncingCustom && kd.length) { syncCustom(); schedulePaneRatios(); } });
+  if (!customIndStore.getState().loaded && typeof fetch === 'function') customIndStore.load().catch(() => {});
   function patchLiveBar(rawBar) {
     if (destroyed || !rawBar || curPeriod !== 'd') return null;
     const parsed = toKLineData([rawBar], null)[0];
@@ -345,10 +378,10 @@ export function createCandleChart(containerEl, store, dataCache, callbacks) {
     hitTestHelper: (y, x) => helperPrim.hitTest(y, 8, x), getLcHandle: () => ({ chart, candleSeries: sCandle, bars: kd, containerEl }),
     destroy() {
       if (destroyed) return;
-      destroyed = true; galaxyTicker.destroy(); rafStop(applyRaf); rafStop(chipsRaf); rafStop(roRaf); clearTimeout(chipsTimer); unsubStore();
+      destroyed = true; galaxyTicker.destroy(); rafStop(applyRaf); rafStop(chipsRaf); rafStop(roRaf); clearTimeout(chipsTimer); unsubStore(); unsubCustom(); customPool.clear(chart);
       if (ro) safe(() => ro.disconnect()); elEvs.forEach(([ev, fn]) => containerEl.removeEventListener(ev, fn));
       if (doc) { doc.removeEventListener('dblclick', onDblClick, true); doc.removeEventListener('pointerdown', onDocDown, true); doc.removeEventListener('pointerup', onDocUp, true); } else containerEl.removeEventListener('dblclick', onDblClick);
-      chipsCanvas?.parentNode?.removeChild(chipsCanvas); scalePillsEl?.parentNode?.removeChild(scalePillsEl); anchorEl?.parentNode?.removeChild(anchorEl); subLeg.destroy(); safe(() => chart.remove());
+      chipsCanvas?.parentNode?.removeChild(chipsCanvas); scalePillsEl?.parentNode?.removeChild(scalePillsEl); anchorEl?.parentNode?.removeChild(anchorEl); buyReplayTip.destroy(); subLeg.destroy(); safe(() => chart.remove());
     },
   };
 }

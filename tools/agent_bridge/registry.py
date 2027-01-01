@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt, hashlib, hmac, json, os, re, secrets, shutil, threading, time
 from pathlib import Path
 from typing import Any, Callable, Mapping
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from tools.agent_bridge._common import (
     AgentBridgeError, _SH_TZ, atomic_write_json, resolve_out_dir, resolve_portable_root, resolve_runtime_port,
@@ -16,7 +16,12 @@ PAIR_TTL_DEFAULT_S, PAIR_TTL_MIN_S, PAIR_TTL_MAX_S = 180, 120, 180
 EXPIRED_RETENTION_S, MAX_PENDING_PAIRS = 60.0, 32
 WEB_DEFAULT_AGENT_KEY = "clipboard::web_default"
 RESERVED_AGENT_KEYS: frozenset[str] = frozenset({
-    WEB_DEFAULT_AGENT_KEY, "web_ai", "hana", "claude_code", "codex", "gemini_cli", "workbuddy",
+    WEB_DEFAULT_AGENT_KEY, "web_ai", "hana", "alma", "claude_code", "codex", "gemini_cli", "workbuddy",
+})
+FORBIDDEN_HTTP_PORTS: frozenset[int] = frozenset({8819, 8787})
+FORBIDDEN_CLI_RESUME_FLAGS: frozenset[str] = frozenset({
+    "resume", "continue", "--last",
+    "--resume", "-r", "--continue", "-c", "--session", "--session-id", "--fork-session", "--thread", "--thread-id",
 })
 VALID_CALL_MODES: tuple[str, ...] = ("http", "cli", "file-semi-auto", "clipboard")
 _CALL_MODE_LABELS: dict[str, str] = {
@@ -68,8 +73,11 @@ def validate_loopback_http_url(http_url: str, *, panel_port: int = 8810) -> str:
         raise AgentBridgeError("UNSAFE_HTTP_ENDPOINT", f"严禁非本机回环 HTTP 地址（防 SSRF）: {raw}")
     try: port = parsed.port
     except ValueError as exc: raise AgentBridgeError("UNSAFE_HTTP_ENDPOINT", f"HTTP 端口非法: {raw}") from exc
-    if port is None or not (1 <= int(port) <= 65535) or int(port) == int(panel_port):
-        raise AgentBridgeError("UNSAFE_HTTP_ENDPOINT", f"http_url 端口须为有效端口且不得指向面板自身端口 {panel_port}: {raw}")
+    if port is None or not (1 <= int(port) <= 65535) or int(port) == int(panel_port) or int(port) in FORBIDDEN_HTTP_PORTS:
+        raise AgentBridgeError("UNSAFE_HTTP_ENDPOINT", f"http_url 端口须为有效回环端口且禁止指向面板 {panel_port} 或竞技场守护端口 {sorted(FORBIDDEN_HTTP_PORTS)}: {raw}")
+    low_path = unquote(parsed.path or "").lower()
+    if re.search(r"/api/threads/[^/]+/(?:send|messages)", low_path) or "/api/bots/alma/" in low_path:
+        raise AgentBridgeError("UNSAFE_HTTP_ENDPOINT", f"http_url 禁止绑定既有聊天线程续写端点或总管家 @alma 端点（防串味）: {raw}")
     return raw
 
 def _find_cli_on_machine(
@@ -119,6 +127,9 @@ def _sanitize_cli_args(raw_args: Any) -> list[str]:
         s = str(item)
         if any(ch in s for ch in ("\x00", "\r", "\n")) or _ABS_DISK_PATH_RE.search(s):
             raise AgentBridgeError("INVALID_CLI_ARGS", f"cli_args 严禁包含换行或宿主机绝对路径: {s!r}")
+        flag_head = s.strip().split("=", 1)[0].lower()
+        if flag_head in FORBIDDEN_CLI_RESUME_FLAGS:
+            raise AgentBridgeError("SESSION_RESUME_FORBIDDEN", f"cli_args 严禁传入会话续接参数 {flag_head!r}（每次触发必须新开独立会话）")
         out.append(s[:128])
     return out
 
@@ -268,7 +279,7 @@ def claim_pairing(
     if _ABS_DISK_PATH_RE.search(host_name) or _ABS_DISK_PATH_RE.search(sub_name):
         raise AgentBridgeError("NON_PORTABLE_PATH", "宿主名或子体名严禁包含本机绝对路径")
     agent_key = make_agent_key(host_name, sub_name)
-    if agent_key in RESERVED_AGENT_KEYS or agent_key.startswith("hana::"):
+    if agent_key in RESERVED_AGENT_KEYS or agent_key.startswith(("hana::", "alma::")):
         raise AgentBridgeError("RESERVED_AGENT_KEY", f"保留主键不可覆盖注册: {agent_key}")
     path = resolve_registry_path(registry_path=registry_path, config_path=config_path, portable_root=portable_root, out_dir=out_dir)
     with _REGISTRY_LOCK:
@@ -369,7 +380,7 @@ def pair_via_clipboard(
     if _ABS_DISK_PATH_RE.search(host_name) or _ABS_DISK_PATH_RE.search(sub_name) or _ABS_DISK_PATH_RE.search(disp_name):
         raise AgentBridgeError("NON_PORTABLE_PATH", "剪贴板回执字段严禁包含本机绝对路径")
     agent_key = make_agent_key(host_name, sub_name)
-    if agent_key in RESERVED_AGENT_KEYS or agent_key.startswith("hana::"):
+    if agent_key in RESERVED_AGENT_KEYS or agent_key.startswith(("hana::", "alma::")):
         raise AgentBridgeError("RESERVED_AGENT_KEY", f"保留主键不可覆盖注册: {agent_key}")
     path = resolve_registry_path(registry_path=registry_path, config_path=config_path, portable_root=portable_root, out_dir=out_dir)
     with _REGISTRY_LOCK:
@@ -395,7 +406,7 @@ def remove_registered_agent(
 ) -> dict[str, Any]:
     now_ts = float((now_fn or time.time)())
     key = str(agent_key or "").strip().lower()
-    if not key or key in RESERVED_AGENT_KEYS or key.startswith("hana::"):
+    if not key or key in RESERVED_AGENT_KEYS or key.startswith(("hana::", "alma::")):
         raise AgentBridgeError("BUILTIN_HOST_PROTECTED", f"内置宿主或默认剪贴板兜底不可解绑删除: {key}")
     path = resolve_registry_path(registry_path=registry_path, config_path=config_path, portable_root=portable_root, out_dir=out_dir)
     with _REGISTRY_LOCK:

@@ -58,31 +58,36 @@ export function rsHead(st) {
 export function rsRows(list, kind, st) {
   if (!list.length) return '<tr><td colspan="6" class="nm muted">（无数据）</td></tr>';
   const maxAbs = (k) => Math.max(0.01, ...list.map((r) => (r[k] == null || isNaN(r[k])) ? 0 : Math.abs(r[k])));
-  const mxC = maxAbs('contrib'), mxP = maxAbs('px_pct'), mxA = maxAbs('amv_pct'), isB = kind === 'b';
-  const mbar = (v, mx) => (v == null || isNaN(v) || Math.abs(v) < 1e-6) ? '' : ` style="background-size:${Math.min(86, Math.max(4, Math.round((Math.abs(v) / mx) * 86)))}% 2px"`;
+  const mxC = maxAbs('contrib'), mxP = maxAbs('px_pct'), mxA = maxAbs('amv_pct'), isB = kind === 'b', srt = st?.srt || 'contrib';
+  const barMeta = (k, v, mx) => {
+    if (srt !== k || v == null || isNaN(v) || Math.abs(v) < 1e-6) return { cls: '', sty: '' };
+    const sign = cls(v);
+    return { cls: sign ? ` rs-bar-on rs-bar-${sign}` : '', sty: ` style="background-size:${Math.min(92, Math.max(4, Math.round((Math.abs(v) / mx) * 92)))}% 100%"` };
+  };
+  const pctCls = (v) => (v == null || isNaN(v)) ? '' : (Math.abs(v) < (isB ? 1.0 : 3.0) ? 'rs-quiet' : cls(v));
   return list.map((x, i) => {
     const sel = (isB && x.c === st.sel) ? ' sel' : '';
     const click = isB ? ` class="pk${sel}" data-act="${ACT_SEL}" data-v="${esc(x.c)}"` : ` class="${sel ? 'sel' : ''}"`;
     const nm = isB ? `<span class="rs-nm">${esc(x.n)}</span><span class="cd">${esc(String(x.c || '').replace('.TI', ''))}</span>` : kName(x.n, x.ts);
     const tip = `${x.n}｜指数贡献 ${rsFmt(x.contrib, '‰', 3)}｜AMV ${rsFmt(x.amv_pct, '%')}｜涨跌 ${rsFmt(x.px_pct, '%')}｜距MA10 ${rsFmt(x.bias, '%')}`;
     const ctx = isB ? ` data-ctx="sector" data-code="${esc(x.c)}" data-name="${esc(x.n)}"` : ` data-ctx="stock" data-code="${esc(x.ts || '')}" data-name="${esc(x.n || '')}"`;
+    const bC = barMeta('contrib', x.contrib, mxC), bP = barMeta('px_pct', x.px_pct, mxP), bA = barMeta('amv_pct', x.amv_pct, mxA);
     return `<tr${click}${ctx} title="${esc(tip)}"><td class="rk">${i + 1}</td><td class="nm">${nm}</td>`
-      + `<td class="rs-mbar ${cls(x.contrib)}"${mbar(x.contrib, mxC)}>${rsFmt(x.contrib, '‰', 3)}</td>`
-      + `<td class="rs-mbar ${cls(x.px_pct)}"${mbar(x.px_pct, mxP)}>${rsFmt(x.px_pct, '%')}</td>`
-      + `<td class="rs-mbar ${cls(x.amv_pct)}"${mbar(x.amv_pct, mxA)}>${rsFmt(x.amv_pct, '%')}</td><td class="sp">${rsSp(x.sp)}</td></tr>`;
+      + `<td class="rs-contrib${bC.cls}"${bC.sty}>${rsFmt(x.contrib, '‰', 3)}</td>`
+      + `<td class="${pctCls(x.px_pct)}${bP.cls}"${bP.sty}>${rsFmt(x.px_pct, '%')}</td>`
+      + `<td class="${pctCls(x.amv_pct)}${bA.cls}"${bA.sty}>${rsFmt(x.amv_pct, '%')}</td><td class="sp">${rsSp(x.sp)}</td></tr>`;
   }).join('');
 }
 
 export function rsPartsHtml(st, allMode) {
   const rs = st.rs, p = rs && (allMode ? rs.all_parts : rs.sel_parts);
   if (!p) return '';
-  const items = [['涨跌贡献', p.px], ['流通股贡献', p.sh], ['活跃度贡献', p.act], ['新股上市贡献', p.new]];
-  if (Math.abs(p.susp || 0) >= 0.01) items.push(['停牌/缺数', p.susp]);
-  items.push(['大盘基准', p.den]);
+  const items = [['涨跌贡献', p.px], ['流通股贡献', p.sh], ['活跃度贡献', p.act], ['新股上市贡献', p.new], ['停牌/缺数', p.susp], ['大盘基准', p.den]]
+    .filter(([k, v]) => (k === '停牌/缺数' ? Math.abs(v || 0) >= 0.01 : Math.abs(v || 0) >= 1e-6));
   const mx = Math.max(0.01, ...items.map((x) => Math.abs(x[1] || 0)));
   const bars = items.map(([k, v]) => {
     const val = v ?? 0, w = Math.min(50, (Math.abs(val) / mx) * 50), left = val >= 0 ? 50 : 50 - w, c = cls(val);
-    return `<div class="rs-part${Math.abs(val) < 0.0005 ? ' zero' : ''}"><span class="rs-part-k">${k}</span><span class="rs-part-bar"><i class="${c}" style="left:${left.toFixed(1)}%;width:${w.toFixed(1)}%"></i></span><span class="rs-part-v ${c}">${rsFmt(val, '‰', 3)}</span></div>`;
+    return `<div class="rs-part"><span class="rs-part-k">${k}</span><span class="rs-part-bar"><i class="${c}" style="left:${left.toFixed(1)}%;width:${w.toFixed(1)}%"></i></span><span class="rs-part-v ${c}">${rsFmt(val, '‰', 3)}</span></div>`;
   }).join('');
   const name = allMode ? '沪深全A' : (rs.sel_name || ''), code = allMode ? 'ALL' : String(rs.sel || '').replace('.TI', '');
   const openBtn = allMode ? '' : `<button class="rs-open" data-open-amv="${esc(rs.sel || '')}" data-open-name="${esc(rs.sel_name || '')}" title="打开 0AMV 工作台详情卡（权威实现：AMV+MA10 / 板块指数+黄白线 / 成分股全表）">▤ 工作台详情</button>`;
@@ -93,7 +98,7 @@ export function rsPartsHtml(st, allMode) {
 
 export function html(st, now) {
   const rs = st.rs;
-  if (!rs) return `<p class="muted">${st.err ? `板块与个股研究数据不可用：${esc(st.err)}` : '数据加载中…（/api/p/amv/research）'}</p>`;
+  if (!rs) return `<p class="muted">${st.err ? `板块与个股研究数据不可用：${esc(st.err)}` : '数据加载中…'}</p>`;
   const liveErr = rs.live_err || st.liveErr || '';
   const liveWarn = liveErr ? `<span class="stale-warn" title="${esc(liveErr)}">⚠ 实时不可用，当前为收盘（${esc(liveErr)}）</span>` : '';
   const staleTip = (st.err || rs.stale) ? `<span class="stale-warn" title="${esc(st.err || '接口本次未返回新数据，沿用上一次成功结果')}">⚠ 未更新</span>` : '';

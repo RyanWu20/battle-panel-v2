@@ -14,10 +14,12 @@ _GI = load_sibling_module(__file__, __package__ or "", "intraday", "global_indic
 _PV = load_sibling_module(__file__, __package__ or "", "intraday", "penetration_view")
 _PI = load_sibling_module(__file__, __package__ or "", "intraday", "penetration_intraday")
 _BD = load_sibling_module(__file__, __package__ or "", "intraday", "breadth_dist")
+_WM = load_sibling_module(__file__, __package__ or "", "intraday", "watch_metrics")
+_WN = load_sibling_module(__file__, __package__ or "", "intraday", "watch_notes")
 
 TRACK_PANEL, CARD_ID, REFRESH_EVERY_MS = "amv_live_sector_track", "intraday.main", 20000
 SESSION_OPEN, SESSION_CLOSE, TOP_DEFAULT, TOP_MAX = "09:30", "15:00", 6, 20
-DATA_SOURCES = ("/api/panic", "/api/amv_live.json", "/api/breadth_880.json", "/api/sector_intraday.json?codes=", "/api/p/intraday/breadth-dist", "/api/p/intraday/summary", "/api/p/intraday/global-indices", "/api/p/intraday/penetration", "/api/p/intraday/penetration-intraday")
+DATA_SOURCES = ("/api/panic", "/api/amv_live.json", "/api/breadth_880.json", "/api/sector_intraday.json?codes=", "/api/p/intraday/breadth-dist", "/api/p/intraday/summary", "/api/p/intraday/global-indices", "/api/p/intraday/penetration", "/api/p/intraday/penetration-intraday", "/api/p/intraday/watch-metrics", "/api/p/intraday/watch-notes")
 ALL_A_GLB, ALL_A_TTL = "sh880008", 120.0
 _ALL_A_CACHE: Dict[str, Any] = {"at": 0.0, "doc": None}
 THERMO_PLUGIN = "thermometer"
@@ -163,6 +165,18 @@ def register(ctx: Any) -> APIRouter:
     @router.get("/breadth-dist")
     def breadth_dist() -> Dict[str, Any]:
         return _BD.build_breadth_dist_response(ctx, sim_replay=_is_sim_replay(ctx))
+
+    @router.get("/watch-metrics")
+    def watch_metrics(codes: str = Query(default="")) -> Dict[str, Any]:
+        return _WM.build_watch_metrics(ctx, codes, sim_replay=_is_sim_replay(ctx), watermark8=_sim_watermark8(ctx))
+
+    @router.get("/watch-notes")
+    def watch_notes_get() -> Dict[str, Any]:
+        return _WN.read_watch_notes(ctx)
+
+    @router.post("/watch-notes")
+    def watch_notes_post(body: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        return _WN.upsert_watch_note(ctx, body, sim_replay=_is_sim_replay(ctx))
 
     @router.get("/global-indices")
     def global_indices(force: bool = Query(default=False)) -> Dict[str, Any]:

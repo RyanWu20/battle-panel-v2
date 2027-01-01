@@ -401,22 +401,31 @@ def analyze_oracle_bars(
     stags = list(ov_d.get("smart_tags") or ())
     unl = ov_d.get("next_unlock") if isinstance(ov_d.get("next_unlock"), dict) else None
     t3_bits = []
-    if sc_d.get("score") is not None:
-        t3_bits.append(f"综合分 {sc_d['score']}({sc_d.get('grade') or '—'})")
-    if r3 is not None:
-        t3_bits.append(f"DNA毒性 {r3:.2f}{'⚠恶庄高危' if r3 >= 0.80 else '(干净)'}")
-    if inst.get("count") is not None:
+    if f10_d.get("main_bz"):
+        t3_bits.append(f"主营 {f10_d['main_bz']}")
+    pe_v, pb_v = f10_d.get("pe_ttm"), _C._f(f10_d.get("pb"))
+    if float_mv_yi is not None or pe_v is not None or pb_v is not None:
+        pe_s = f"{float(pe_v):.1f}" if isinstance(pe_v, (int, float)) else (str(pe_v) if pe_v else "—")
+        pb_s = f" / PB {pb_v:.2f}" if pb_v and pb_v > 0 else ""
+        t3_bits.append(f"流值 {f'{float_mv_yi:.0f}亿' if float_mv_yi else '—'} / PE {pe_s}{pb_s}")
+    if f10_d.get("fin_line"):
+        t3_bits.append(str(f10_d["fin_line"]))
+    if f10_d.get("buyside_line"):
+        t3_bits.append(str(f10_d["buyside_line"]))
+    elif inst.get("count") is not None:
         chg_i = inst.get("count_chg")
         t3_bits.append(f"机构 {inst['count']}家({f'{chg_i:+d}' if isinstance(chg_i, int) else '—'} / 占流通{inst.get('float_pct', '—')}%)")
     if stags:
         t3_bits.append("底牌: " + "·".join(str(x) for x in stags[:4]))
-    if float_mv_yi is not None or f10_d.get("pe_ttm") is not None:
-        t3_bits.append(f"流值 {f'{float_mv_yi:.0f}亿' if float_mv_yi else '—'} / PE {f10_d.get('pe_ttm', '—')}")
+    if sc_d.get("score") is not None:
+        t3_bits.append(f"综合分 {sc_d['score']}({sc_d.get('grade') or '—'})")
+    if r3 is not None:
+        t3_bits.append(f"DNA毒性 {r3:.2f}{'⚠恶庄高危' if r3 >= 0.80 else '(干净)'}")
     if unl and unl.get("date"):
         t3_bits.append(f"⚠解禁预警: {unl['date']}({unl.get('float_pct') or '—'}%流通)")
     risk_hi = bool((r3 is not None and r3 >= 0.80) or (unl and (_C._f(unl.get("float_pct")) or 0) >= 5.0))
-    t3_badge = "⚠排雷警戒" if risk_hi else (stags[0] if stags else (f"评分{sc_d.get('grade')}" if sc_d.get("grade") else "底牌干净"))
-    c6 = _card("inst_risk", "T3", "机构底牌与排雷", str(t3_badge)[:14], "down" if risk_hi else ("up" if stags else "neutral"), "｜".join(t3_bits) if t3_bits else "暂无机构与排雷扩展缓存（—）")
+    t3_badge = "⚠排雷警戒" if risk_hi else (stags[0] if stags else (str(f10_d.get("inst_badge") or "") or (f"评分{sc_d.get('grade')}" if sc_d.get("grade") else "底牌干净")))
+    c6 = _card("inst_risk", "T3", "基本面与机构底牌", str(t3_badge)[:14], "down" if risk_hi else ("up" if (stags or f10_d.get("inst_badge")) else "neutral"), "｜".join(t3_bits) if t3_bits else "暂无财务与机构扩展缓存（—）")
 
     return {
         "ok": True, "code": canon, "asof": asof, "close": round(last_c, dec),
@@ -458,6 +467,48 @@ def _query_sector_metrics(ctx: Any, c6: str, asof_dash: str, *, sim_replay: bool
             vals = [float(r[0]) for r in f_rows if _C._f(r[0]) is not None]
             if vals:
                 out["flow_5d_yi"] = round(sum(vals) / 1e4, 2)
+    return out
+
+
+def _query_pit_fundamentals(ctx: Any, canon: str, asof_d8: str, last_close: Optional[float], *, sim_replay: bool = False) -> Dict[str, Any]:
+    if len(asof_d8) != 8: return {}
+    asof_dash = f"{asof_d8[:4]}-{asof_d8[4:6]}-{asof_d8[6:8]}"
+    out, q_map = {}, {"0331": "Q1", "0630": "H1", "0930": "Q3", "1231": "年报"}
+    for ed, nm, rr, gm in _C._db_rows(ctx, _C.LOCAL_DAILY_DB, "SELECT eff_trade_date, item_name, rev_ratio_pct, gross_margin_pct FROM fina_mainbz_pit WHERE ts_code=? AND eff_trade_date<=? AND dim_type!='地区' AND is_generic_ifrs15=0 ORDER BY report_date DESC, item_rank ASC LIMIT 2", (canon, asof_dash)) or ():
+        if len(ed8 := _C._d8(ed)) == 8 and ed8 <= asof_d8 and str(nm or "").strip():
+            r_s, g_s = (f"{float(rr):.0f}%" if _C._f(rr) is not None else ""), (f"·毛利{float(gm):.1f}%" if _C._f(gm) is not None else "")
+            out["main_bz"] = f"{str(nm).strip()[:14]}({r_s}{g_s})" if (r_s or g_s) else str(nm).strip()[:14]
+            break
+    tot_sh = float(fa[0][0]) if (not sim_replay and (fa := _C._db_rows(ctx, _C.LOCAL_DAILY_DB, "SELECT total_shares FROM float_anchor WHERE ts_code=? LIMIT 1", (canon,))) and (_C._f(fa[0][0]) or 0) > 0) else None
+    mkt_cap = (last_close * tot_sh) if (last_close and last_close > 0 and tot_sh) else None
+    for r in _C._db_rows(ctx, _C.LOCAL_DAILY_DB, "SELECT report_date, stock_ann_date, eff_ann_date, buyside_ff_pct, long_ff_pct, inst_q_rank, roe_ttm, rev_yoy, net_yoy, ocf_ttm, np_ttm, book_equity FROM inst_holding_pit WHERE ts_code=? AND stock_ann_date<? ORDER BY report_date DESC LIMIT 4", (canon, asof_d8)) or ():
+        rep8, s_ann, e_ann = _C._d8(r[0]), _C._d8(r[1]), _C._d8(r[2])
+        if "fin_line" not in out and len(rep8) == 8 and len(s_ann) == 8 and s_ann < asof_d8:
+            fb = [x for x in (f"营收{float(r[7]):+.1f}%" if _C._f(r[7]) is not None else "", f"净利{float(r[8]):+.1f}%" if _C._f(r[8]) is not None else "", f"ROE {float(r[6]):.1f}%" if _C._f(r[6]) is not None else "", f"经营现金流{float(r[9]) / 1e8:+.1f}亿" if _C._f(r[9]) is not None else "") if x]
+            if fb: out["fin_line"] = f"{rep8[2:4]}{q_map.get(rep8[4:], '')}: " + "·".join(fb)
+            np_v, eq_v = _C._f(r[10]), _C._f(r[11])
+            if mkt_cap and np_v is not None: out["pe_ttm"] = round(mkt_cap / np_v, 1) if np_v > 0 else "亏损"
+            if mkt_cap and eq_v and eq_v > 0: out["pb"] = round(mkt_cap / eq_v, 2)
+        eff8, bs_v, lg_v, qr_v = (e_ann if len(e_ann) == 8 else s_ann), _C._f(r[3]), _C._f(r[4]), _C._f(r[5])
+        if "buyside_line" not in out and len(eff8) == 8 and eff8 < asof_d8 and bs_v is not None:
+            sub = "·".join(x for x in (f"{qr_v:.0f}%分位" if qr_v is not None else "", f"长线{lg_v:.1f}%" if (lg_v and lg_v >= 0.5) else "") if x)
+            out["buyside_line"] = f"买方机构 {bs_v:.1f}%" + (f"({sub})" if sub else "")
+            if bs_v >= 25.0: out["inst_badge"] = f"机构重仓{bs_v:.0f}%"
+        if "fin_line" in out and "buyside_line" in out: break
+    if "pe_ttm" not in out:
+        ex = _C._db_rows(ctx, _C.LOCAL_DAILY_DB, "SELECT trade_date, static_pe_ttm FROM fundamental_extra WHERE ts_code=? AND trade_date<=? ORDER BY trade_date DESC LIMIT 1", (canon, asof_d8))
+        if ex and len(td8 := _C._d8(ex[0][0])) == 8 and _C._f(ex[0][1]) is not None:
+            try:
+                if 0 <= (date.fromisoformat(asof_dash) - date.fromisoformat(f"{td8[:4]}-{td8[4:6]}-{td8[6:8]}")).days <= 15:
+                    out["pe_ttm"] = round(float(ex[0][1]), 1) if float(ex[0][1]) > 0 else "亏损"
+            except ValueError: pass
+    if "fin_line" not in out:
+        for r in _C._db_rows(ctx, _C.LOCAL_DAILY_DB, "SELECT report_date, announce_time, roe, rev_growth, gross_margin, net_growth FROM fundamental WHERE ts_code=? AND announce_time<? ORDER BY report_date DESC LIMIT 2", (canon, asof_d8)) or ():
+            rep8, ann8 = _C._d8(r[0]), _C._d8(r[1])
+            if len(rep8) == 8 and len(ann8) == 8 and ann8 < asof_d8:
+                bits = [x for x in (f"营收{float(r[3]):+.1f}%" if _C._f(r[3]) is not None else "", f"净利{float(r[5]):+.1f}%" if _C._f(r[5]) is not None else "", f"ROE {float(r[2]):.1f}%" if _C._f(r[2]) is not None else "", f"毛利{float(r[4]):.1f}%" if _C._f(r[4]) is not None else "") if x]
+                if bits: out["fin_line"] = f"{rep8[2:4]}{q_map.get(rep8[4:], '')}: " + "·".join(bits)
+                break
     return out
 
 
@@ -511,8 +562,10 @@ def build_oracle_deck(ctx: Any, ts_code: str) -> Dict[str, Any]:
     except Exception:  # noqa: BLE001
         pass
     last_close = _C._f(raw_bars[-1].get("c") if raw_bars[-1].get("c") is not None else raw_bars[-1].get("close"))
-    if latest_fsh and latest_fsh > 0 and last_close and last_close > 0:
-        f10_doc["float_mv"] = round(last_close * latest_fsh, 2)
+    fsh_pit = float_fn(asof_d8) if (callable(float_fn) and len(asof_d8) == 8) else latest_fsh
+    if (fsh_use := fsh_pit or latest_fsh) and fsh_use > 0 and last_close and last_close > 0:
+        f10_doc["float_mv"] = round(last_close * fsh_use, 2)
+    f10_doc.update(_query_pit_fundamentals(ctx, canon, asof_d8, last_close, sim_replay=sim_replay))
     if not sim_replay:
         try:
             glb = _C._glb(ctx, canon)
@@ -522,7 +575,7 @@ def build_oracle_deck(ctx: Any, ts_code: str) -> Dict[str, Any]:
         ov_doc = _OV._ov_disk_load(ctx, glb) or {}
         if b2 := _F10._f10_b2_load(ctx, glb):
             val = b2.get("val") if isinstance(b2.get("val"), dict) else {}
-            f10_doc.update({k: v for k, v in {"pe_ttm": val.get("pe_ttm"), "pb": val.get("pb_mrq"), "float_mv": val.get("float_mcap"), "industry": b2.get("sector")}.items() if v is not None})
+            f10_doc.update({k: v for k, v in {"pe_ttm": val.get("pe_ttm"), "pb": val.get("pb_mrq"), "float_mv": val.get("float_mcap"), "industry": b2.get("sector")}.items() if v is not None and (not isinstance(v, (int, float)) or v > 0)})
 
     emo_stage = ""
     emo_d8 = wm_d8 if sim_replay else asof_d8

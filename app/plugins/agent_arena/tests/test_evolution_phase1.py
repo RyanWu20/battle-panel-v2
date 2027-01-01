@@ -179,3 +179,76 @@ def test_evolution_endpoint_end_to_end(tmp_path: Path) -> None:
     assert body["today_macro_regime"] == "TAILWIND"
     assert len(body["summary_6lines"]) == 6
     assert body["graded_tomorrow_calls"][0]["verdict"] == "TRIGGERED_BUT_HESITATED"
+
+
+def test_mfe_mae_entry_exit_boundary_no_lookahead() -> None:
+    """周五 14:56 买入 52.34、周五早盘高点 56.59 -> 不得误计 MFE +8.12% 或误标 exit_weak。"""
+    execs = [
+        {"exec_id": "e1", "order_id": "o1", "ts_code": "688343.SH", "side": "BUY", "qty": 100, "price": 52.34, "fee": 5.0, "trade_date": "20261225", "ts": "2026-12-25 14:56:12"},
+        {"exec_id": "e2", "order_id": "o2", "ts_code": "688343.SH", "side": "SELL", "qty": 100, "price": 50.25, "fee": 5.0, "trade_date": "20261228", "ts": "2026-12-28 09:45:00"},
+    ]
+    decs = [{"order_id": "o1", "action": "BUY", "ts_code": "688343.SH", "trade_date": "20261225", "logic_tag": "P1", "stop_loss_1r": 50.0}]
+    bars = {
+        "688343.SH": [
+            {"trade_date": "20261225", "open": 53.0, "high": 56.59, "low": 51.8, "close": 52.40},
+            {"trade_date": "20261228", "open": 51.2, "high": 55.80, "low": 49.9, "close": 51.0},
+        ]
+    }
+    # 1) 纯日线回退：不使用入场日全天最高 56.59 或离场日全天最高 55.80
+    eps_daily = build_position_episodes(execs, decs, price_series_fn=lambda c, s, e: bars.get(c, []))
+    assert len(eps_daily) == 1
+    assert eps_daily[0]["mfe_pct"] < 1.0  # 仅 anchored 在 entry_px=52.34 与 d0_close=52.40
+    assert eps_daily[0]["excursion_cause"] != "exit_weak"
+
+    # 2) 分时边界切片：仅取买入时刻 >=14:56 与卖出时刻 <=09:45
+    ibars = {
+        ("688343.SH", "20261225"): [{"time": "10:15", "high": 56.59, "low": 52.0}, {"time": "14:56", "high": 52.50, "low": 52.20}],
+        ("688343.SH", "20261228"): [{"time": "09:40", "high": 51.10, "low": 50.20}, {"time": "14:20", "high": 55.80, "low": 50.50}],
+    }
+    eps_intra = build_position_episodes(
+        execs, decs,
+        price_series_fn=lambda c, s, e: bars.get(c, []),
+        intraday_series_fn=lambda c, d: ibars.get((c, d), []),
+    )
+    assert len(eps_intra) == 1
+    assert eps_intra[0]["mfe_pct"] < 1.0
+    assert eps_intra[0]["excursion_cause"] != "exit_weak"
+
+
+def test_trim_or_exit_manual_1r_stop_graded_disciplined() -> None:
+    """688343: 未达 >=53.91 触发位且证伪位低于 50.25，但触及/执行 1R 止损 50.25 -> INVALIDATED_AND_DISCIPLINED。"""
+    call = {
+        "target_trade_date": "2026-12-28",
+        "symbol": "688343.SH",
+        "playbook_id": "P1",
+        "trigger_cond": {"price_gte": 53.91},
+        "planned_action": "TRIM_OR_EXIT",
+        "invalidation_price": 49.0,
+    }
+    res = grade_tomorrow_call(
+        call,
+        day_bar={"open": 51.5, "high": 52.8, "low": 50.1, "close": 50.8, "vol": 100},
+        prev_close=52.34,
+        day_executions=[{"ts_code": "688343.SH", "side": "SELL", "qty": 100, "price": 50.25}],
+        stop_loss_1r=50.25,
+    )
+    assert res["verdict"] == "INVALIDATED_AND_DISCIPLINED"
+    assert "1R" in res["detail"]
+
+    # 600256: 正常触达减仓触发位并执行 -> 仍保持 TRIGGERED_AND_EXECUTED
+    call_hit = {
+        "target_trade_date": "2026-12-28",
+        "symbol": "600256.SH",
+        "playbook_id": "P1",
+        "trigger_cond": {"price_gte": 8.50},
+        "planned_action": "TRIM_OR_EXIT",
+        "invalidation_price": 7.80,
+    }
+    res_hit = grade_tomorrow_call(
+        call_hit,
+        day_bar={"open": 8.20, "high": 8.65, "low": 8.05, "close": 8.55, "vol": 120},
+        prev_close=8.15,
+        day_executions=[{"ts_code": "600256.SH", "side": "SELL", "qty": 100, "price": 8.52}],
+        stop_loss_1r=8.00,
+    )
+    assert res_hit["verdict"] == "TRIGGERED_AND_EXECUTED"

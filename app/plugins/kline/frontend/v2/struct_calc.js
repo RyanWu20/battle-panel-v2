@@ -1,6 +1,6 @@
 /** K线 v2 结构划线纯数学引擎（未补缺口 / N日破与未破前高 / NECK抗毛刺多触点因果切线与按态共识目标融合，纯 ESM，零 DOM，零裸色值）。 */
-import { calcBarsNeckline, clamp, fin } from './anchor_math.js?v=0.9.79';
-import { detectConsensusTargets, mergeTargetResonances } from './consensus_targets.js?v=0.9.79';
+import { calcBarsNeckline, clamp, fin } from './anchor_math.js?v=0.9.80';
+import { detectConsensusTargets, mergeTargetResonances } from './consensus_targets.js?v=0.9.80';
 
 export function normBars(raw) {
   const arr = Array.isArray(raw) ? raw : [];
@@ -257,7 +257,7 @@ export function fuseSkeletonStruct(barsLike, sk, opts) {
   if (lastValid < 12) return empty;
   const isEtf = !!o.isEtf, dec = isEtf ? 3 : 2, tick = isEtf ? 0.001 : 0.01, fmtP = (v) => (Number.isFinite(v) ? Number(v).toFixed(dec) : '');
   const atr = calcCausalAtr(bars, 14), neck = calcBarsNeckline(bars, atr), lastC = bars[lastValid].c, lastAtr = Math.max(tick * 2, atr[lastValid] || 0);
-  const tol = Math.max(tick * 2, Math.min(0.48 * lastAtr, 0.012 * lastC)), isEnv = sk.regime === 'BOX_RANGE' || sk.regime === 'SLOPE_CHANNEL' || sk.regime === 'BOLL_BAND';
+  const tol = Math.max(tick * 2, Math.min(0.48 * lastAtr, 0.012 * lastC)), isEnv = sk.regime === 'BOX_RANGE' || sk.regime === 'SLOPE_CHANNEL';
   const allowStruct = o.showStruct !== false, allowLines = allowStruct && o.showLines !== false, allowLevels = allowStruct && o.showLevels !== false;
   const rawGaps = o.showGaps === false ? [] : detectUnfilledGaps(bars, atr, { isEtf, maxGapsPerSide: 2 }).filter((g) => Math.abs(g.mid - lastC) / lastC <= 0.32);
   const rawLevels = allowLevels ? detectKeyLevels(bars, { isEtf, minBreak: 20 }) : [];

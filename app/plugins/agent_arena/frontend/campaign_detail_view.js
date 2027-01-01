@@ -1,9 +1,9 @@
 // app/plugins/agent_arena/frontend/campaign_detail_view.js · 副本战役历史战报重构、同场多宠秒切与零消耗本地回放工作台
 import { esc, fmtNum, pct, clsSign } from '../../../web/shared/format.js';
-import { formatEquityHoverText, formatKlineHoverText } from './campaign_replay_chart.js?v=0.9.2';
-import { renderPetAvatarImg, resolveChibiSkinId } from './companion_sprites.js?v=0.9.2';
-import { themeColorClass } from './pixel_avatar.js?v=0.9.2';
-import { renderCampaignCompareBody } from './campaign_compare_view.js?v=0.9.2';
+import { formatEquityHoverText, formatKlineHoverText } from './campaign_replay_chart.js?v=0.9.3';
+import { renderPetAvatarImg, resolveChibiSkinId } from './companion_sprites.js?v=0.9.3';
+import { themeColorClass } from './pixel_avatar.js?v=0.9.3';
+import { renderCampaignCompareBody } from './campaign_compare_view.js?v=0.9.3';
 
 const CAT_FILTERS = [
   ['all', '全部'],
@@ -113,7 +113,7 @@ export function renderCampaignDetailWorkspace(rp) {
     return `
       <section class="aa-card">
         <div class="aa-card-hd">
-          <button type="button" class="aa-btn mini" data-aa-act="close-campaign-detail">← 返回战役历史列表</button>
+          <button type="button" class="aa-btn mini" data-aa-act="close-campaign-detail">← 返回模拟副本战绩台</button>
           <span class="aa-sub">正在从本地日志加载战报与逐笔回放轨迹（0 Token 消耗）…</span>
         </div>
         <div class="aa-empty">⏳ 正在装载战役净值、日 K 线、成交账本与宠物想法气泡…</div>
@@ -124,7 +124,7 @@ export function renderCampaignDetailWorkspace(rp) {
     return `
       <section class="aa-card">
         <div class="aa-card-hd">
-          <button type="button" class="aa-btn mini" data-aa-act="close-campaign-detail">← 返回战役历史列表</button>
+          <button type="button" class="aa-btn mini" data-aa-act="close-campaign-detail">← 返回模拟副本战绩台</button>
           <h3 class="aa-card-t">战役复盘加载失败</h3>
         </div>
         <div class="aa-empty">${esc(rp.error || '未找到该场战役数据')}</div>
@@ -134,6 +134,10 @@ export function renderCampaignDetailWorkspace(rp) {
 
   const d = rp.detail;
   const s = d.summary || {};
+  const isSealedBlind = Boolean(s.sealed_blind || (s.blind_mode && s.status === 'ACTIVE' && !s.start_date));
+  const rangeSpanTxt = isSealedBlind
+    ? `盲测区间保密中（第 ${esc(s.days_completed)}/${esc(s.campaign_days)} 日）`
+    : `${esc(s.start_date || '—')} ~ ${esc(s.end_date || '—')}（${esc(s.days_completed)}/${esc(s.campaign_days)}日）`;
   const siblings = resolveReplaySiblings(rp);
   const headerRightHtml = renderSiblingHeaderRight(rp, d, siblings);
   if (rp.viewMode === 'compare' && siblings.length >= 2) {
@@ -142,11 +146,11 @@ export function renderCampaignDetailWorkspace(rp) {
         <section class="aa-card">
           <div class="aa-card-hd">
             <div class="aa-form-row">
-              <button type="button" class="aa-btn mini" data-aa-act="close-campaign-detail">← 返回战役历史列表</button>
+              <button type="button" class="aa-btn mini" data-aa-act="close-campaign-detail">← 返回模拟副本战绩台</button>
               <h3 class="aa-card-t">📼 ${esc(s.name || '历史全景战役')}</h3>
               <span class="aa-badge ${s.blind_mode ? 'is-sleeping' : ''}">${s.blind_mode ? '🕶️ 防背题盲测' : '👁️ 全要素明牌'}</span>
               <span class="aa-badge">${esc(s.status_label || '已结束')}</span>
-              <span class="aa-sub aa-mono">${esc(s.start_date || '—')} ~ ${esc(s.end_date || '—')}（${esc(s.days_completed)}/${esc(s.campaign_days)}日）</span>
+              <span class="aa-sub aa-mono">${rangeSpanTxt}</span>
             </div>
             ${headerRightHtml}
           </div>
@@ -213,7 +217,7 @@ export function renderCampaignDetailWorkspace(rp) {
         <div class="aa-form-row" style="justify-content:space-between">
           <div class="aa-form-row">
             <span class="aa-badge ${curEv?.tone === 'up' ? 'is-up' : (curEv?.tone === 'down' ? 'is-down' : (curEv?.tone === 'warn' ? 'is-pending' : 'is-sleeping'))}">${esc(curEv?.kind || '节点')}</span>
-            ${curEv?.ts_code ? `<button type="button" class="aa-code-btn" data-aa-kline="${esc(curEv.ts_code)}" data-aa-kname="${esc(curEv.stock_name)}">${esc(curEv.stock_name || curEv.ts_code)}</button>` : ''}
+            ${curEv?.ts_code ? ((isSealedBlind || String(curEv.ts_code).startsWith('STK-')) ? `<strong class="aa-mono">${esc(curEv.stock_name || curEv.ts_code)}</strong>` : `<button type="button" class="aa-code-btn" data-aa-kline="${esc(curEv.ts_code)}" data-aa-kname="${esc(curEv.stock_name)}">${esc(curEv.stock_name || curEv.ts_code)}</button>`) : ''}
             <span>${esc(curEv?.detail || '')}</span>
           </div>
           <div class="aa-form-row">${posChips}</div>
@@ -291,11 +295,11 @@ export function renderCampaignDetailWorkspace(rp) {
       <section class="aa-card">
         <div class="aa-card-hd">
           <div class="aa-form-row">
-            <button type="button" class="aa-btn mini" data-aa-act="close-campaign-detail">← 返回战役历史列表</button>
+            <button type="button" class="aa-btn mini" data-aa-act="close-campaign-detail">← 返回模拟副本战绩台</button>
             <h3 class="aa-card-t">📼 ${esc(s.name || '历史全景战役')}</h3>
             <span class="aa-badge ${s.blind_mode ? 'is-sleeping' : ''}">${s.blind_mode ? '🕶️ 防背题盲测' : '👁️ 全要素明牌'}</span>
             <span class="aa-badge">${esc(s.status_label || '已结束')}</span>
-            <span class="aa-sub aa-mono">${esc(s.start_date || '—')} ~ ${esc(s.end_date || '—')}（${esc(s.days_completed)}/${esc(s.campaign_days)}日）</span>
+            <span class="aa-sub aa-mono">${rangeSpanTxt}</span>
           </div>
           ${headerRightHtml}
         </div>
@@ -344,7 +348,7 @@ export function renderCampaignDetailWorkspace(rp) {
           <div class="aa-card-hd">
             <div class="aa-form-row">
               <h3 class="aa-card-t">📈 标的 K 线与 B/S 买卖点</h3>
-              ${curStock ? `<button type="button" class="aa-code-btn" data-aa-kline="${esc(curStock.ts_code)}" data-aa-kname="${esc(curStock.name)}">打开完整K线 ↗</button>` : ''}
+              ${curStock && !isSealedBlind && !String(curStock.ts_code || '').startsWith('STK-') ? `<button type="button" class="aa-code-btn" data-aa-kline="${esc(curStock.ts_code)}" data-aa-kname="${esc(curStock.name)}">打开完整K线 ↗</button>` : ''}
             </div>
             <span class="aa-sub">红B买 / 绿S卖 / 虚线1R止损</span>
           </div>

@@ -188,38 +188,64 @@ def test_state_funnel_pick_alpha_and_sim_graceful_degrade(tmp_path: Path) -> Non
 
 
 def test_coach_actions_and_daily_lifeline_limit(tmp_path: Path) -> None:
-    client, _ = _make_client(tmp_path)
+    client, arena_dir = _make_client(tmp_path)
     client.post("/api/p/agent_arena/seats", json={"agent_id": "cat2", "name": "复盘猫"})
+    store = ArenaPluginStore(base_dir=arena_dir)
 
-    r_gem = client.post("/api/p/agent_arena/seats/cat2/coach", json={"action": "gem", "text": "弱转强首阴低吸果断", "ts_code": "000001.SZ", "count": 5})
+    # 鱼干/木鱼已彻底升级为纯主人端解压互动印章：只记 fish_count / woodfish_count / reaction_tallies，零写入 top_gems / top_mistakes / coaching.jsonl
+    r_gem = client.post("/api/p/agent_arena/seats/cat2/coach", json={
+        "action": "gem", "text": "弱转强首阴低吸果断", "ts_code": "000001.SZ", "ref_event_ts": "2026-12-28 09:35:00", "count": 5,
+    })
     assert r_gem.status_code == 200
-    assert "弱转强首阴低吸果断" in r_gem.json()["soul_capsule"]["top_gems"]
+    assert r_gem.json()["soul_capsule"]["top_gems"] == []
     assert r_gem.json()["soul_capsule"]["fish_count"] == 5
+    assert r_gem.json()["reaction_tallies"]["2026-12-28 09:35:00"] == {"fish": 5, "woodfish": 0}
 
-    # 连点同一条未读小鱼干自动合并计数，不刷屏新增重复行
-    r_gem2 = client.post("/api/p/agent_arena/seats/cat2/coach", json={"action": "gem", "text": "弱转强首阴低吸果断", "ts_code": "000001.SZ", "count": 3})
-    assert r_gem2.status_code == 200
-    assert r_gem2.json()["item"]["count"] == 8
+    r_gem2 = client.post("/api/p/agent_arena/seats/cat2/coach", json={
+        "action": "gem", "text": "弱转强首阴低吸果断", "ts_code": "000001.SZ", "ref_event_ts": "2026-12-28 09:35:00", "count": 3,
+    })
+    assert r_gem2.status_code == 200 and r_gem2.json()["item"]["count"] == 8
     hw_cat2 = client.get("/api/p/agent_arena/seats/cat2/homework").json()
     assert hw_cat2["fish_count"] == 8
-    assert len(hw_cat2["coaching"]) == 1
+    assert hw_cat2["top_gems"] == [] and hw_cat2["top_mistakes"] == []
+    assert hw_cat2["coaching"] == []
 
-    r_mis = client.post("/api/p/agent_arena/seats/cat2/coach", json={"action": "mistake", "text": "高位放量滞涨不要追高", "count": 2})
+    r_mis = client.post("/api/p/agent_arena/seats/cat2/coach", json={
+        "action": "mistake", "text": "高位放量滞涨不要追高", "ref_event_ts": "2026-12-28 09:35:00", "count": 2,
+    })
     assert r_mis.status_code == 200
-    assert "高位放量滞涨不要追高" in r_mis.json()["soul_capsule"]["top_mistakes"]
+    assert r_mis.json()["soul_capsule"]["top_mistakes"] == []
     assert r_mis.json()["soul_capsule"]["woodfish_count"] == 2
+    assert r_mis.json()["reaction_tallies"]["2026-12-28 09:35:00"] == {"fish": 8, "woodfish": 2}
+    assert store.read_coaching("cat2") == []
 
-    # 交替点击小鱼干与敲木鱼仍分别合并至各自未读记录，不产生冗余行
-    r_gem3 = client.post("/api/p/agent_arena/seats/cat2/coach", json={"action": "gem", "text": "弱转强首阴低吸果断", "ts_code": "000001.SZ", "count": 2})
-    assert r_gem3.status_code == 200 and r_gem3.json()["item"]["count"] == 10
-    r_mis2 = client.post("/api/p/agent_arena/seats/cat2/coach", json={"action": "mistake", "text": "高位放量滞涨不要追高", "count": 3})
-    assert r_mis2.status_code == 200 and r_mis2.json()["item"]["count"] == 5
-    hw_alt = client.get("/api/p/agent_arena/seats/cat2/homework").json()
-    assert hw_alt["fish_count"] == 10 and hw_alt["woodfish_count"] == 5
-    assert len(hw_alt["coaching"]) == 2
+    # 单槽「捎句话」：写入/覆盖 pending_note.json（上限 140 字），不塞 wake_inbox / coaching.jsonl，支持一键撤回与 DELETE 路由
+    r_too_long = client.post("/api/p/agent_arena/seats/cat2/coach", json={"action": "note", "text": "哈" * 141})
+    assert r_too_long.status_code == 400
 
-    r_note = client.post("/api/p/agent_arena/seats/cat2/coach", json={"action": "note", "text": "明天重点盯主线前排换手"})
-    assert r_note.status_code == 200
+    r_note1 = client.post("/api/p/agent_arena/seats/cat2/coach", json={"action": "note", "text": "旧的一句盘中提醒"})
+    assert r_note1.status_code == 200 and r_note1.json()["pending_note"]["status"] == "PENDING"
+    nid1 = r_note1.json()["pending_note"]["note_id"]
+
+    r_note2 = client.post("/api/p/agent_arena/seats/cat2/coach", json={"action": "note", "text": "明天重点盯主线前排换手"})
+    assert r_note2.status_code == 200
+    pn2 = r_note2.json()["pending_note"]
+    assert pn2["note_id"] != nid1 and pn2["text"] == "明天重点盯主线前排换手" and pn2["status"] == "PENDING"
+    assert store.read_wake_inbox("cat2") == [] and store.read_coaching("cat2") == []
+
+    st_cat2 = client.get("/api/p/agent_arena/state?agent_id=cat2").json()
+    hw_note = client.get("/api/p/agent_arena/seats/cat2/homework").json()
+    assert st_cat2["pending_note"]["text"] == "明天重点盯主线前排换手"
+    assert hw_note["pending_note"]["text"] == "明天重点盯主线前排换手"
+
+    r_rev = client.post("/api/p/agent_arena/seats/cat2/coach", json={"action": "revoke_note"})
+    assert r_rev.status_code == 200 and r_rev.json()["revoked"] is True and r_rev.json()["pending_note"] is None
+    assert client.get("/api/p/agent_arena/state?agent_id=cat2").json()["pending_note"] is None
+
+    client.post("/api/p/agent_arena/seats/cat2/coach", json={"action": "note", "text": "测 DELETE 路由撤回"})
+    r_del = client.delete("/api/p/agent_arena/seats/cat2/pending_note")
+    assert r_del.status_code == 200 and r_del.json()["revoked"] is True
+    assert client.get("/api/p/agent_arena/seats/cat2/homework").json()["pending_note"] is None
 
     # 师父锦囊：当日第 1 次成功，第 2 次 400 拒绝
     r_lf1 = client.post("/api/p/agent_arena/seats/cat2/lifeline", json={"lifeline_type": "block_hint", "message": "尾盘分歧大，先别满仓追高", "ts_code": "000001.SZ"})

@@ -353,17 +353,21 @@ def _resolve_live_state(
         q_mod = getattr(ctx, "quotes", None)
         if getattr(q_mod, "__name__", "") == "app.core.quotes" and getattr(getattr(q_mod, "live_snapshot", None), "__module__", "") == "app.core.live_quotes":
             return closed
+    elig = calc.filter_eligible_names(names_map, exclude_nc=True) if names_map else None
+    min_cov = int(len(elig) * 0.5) if (elig and len(elig) >= 500) else 0
     snap = live_overlay.get_live_snapshot(ctx, include_etf=False, allow_fetch=should_live, wait_s=1.0 if should_live else 0.0, now=now)
     quotes = snap.get("quotes") if isinstance(snap, Mapping) else None
+    if should_live and min_cov and isinstance(quotes, Mapping) and len(quotes) < min_cov:
+        snap = live_overlay.get_live_snapshot(ctx, include_etf=False, allow_fetch=True, wait_s=4.0, now=now)
+        quotes = snap.get("quotes") if isinstance(snap, Mapping) else None
     quote_date = calc.normalize_date8(snap.get("trade_date") if isinstance(snap, Mapping) else None)
-    if not quote_date or not isinstance(quotes, Mapping) or not quotes or (latest_kline_date and quote_date <= latest_kline_date):
+    if not quote_date or not isinstance(quotes, Mapping) or not quotes or (min_cov and len(quotes) < min_cov) or (latest_kline_date and quote_date <= latest_kline_date):
         return closed
 
     hm = (_extract_hm(snap.get("asof")) or (now.strftime("%H:%M") if now is not None else None)
           or max((c for rec in quotes.values() if isinstance(rec, Mapping) and (c := _extract_hm(rec.get("quote_time")))), default="")
           or _dt.datetime.now().strftime("%H:%M"))
     is_frozen = bool(snap.get("frozen_close")) or str(snap.get("phase") or "") == "post_close"
-    elig = calc.filter_eligible_names(names_map, exclude_nc=True) if names_map else None
     if is_frozen or hm >= "15:00":
         lr = calc.compute_live_day(quote_date, quotes, last_zt_streaks, eligible_names_live=elig, use_orderbook=False, recent_ipo_counts=recent_ipo_counts)
         return closed if lr is None else {**closed, "live_phase": "POST_CLOSE_LIVE", "is_live": True, "live_time": "15:00", "live_progress": 1.0, "live_row": lr}

@@ -12,7 +12,7 @@ from .live_quotes import (  # noqa: F401
 )
 
 HIST_ALLOWED_METHODS: frozenset[str] = frozenset({
-    "bars.get", "minutes.history", "trades.history", "auctions.series",
+    "bars.get", "minutes.history", "trades.history", "trades.opening_match_history", "auctions.series",
     "corporate.adjustment_factors", "corporate.capital_changes",
     "codes.all_a_shares", "codes.all_etfs", "codes.all_indices", "codes.etfs", "codes.latest_stock_list",
     "helpers.index_members", "helpers.board_quotes", "helpers.board_members",
@@ -128,8 +128,10 @@ def call(fn_name: str, *args: Any, **kwargs: Any) -> Any:
     from app.core import sim_clock as _sc  # noqa: PLC0415
     return None if _sc.is_replay() else _provider().call(fn_name, *args, **kwargs)
 
-
-def depth(glb: str) -> Any: return _dispatch("depth", glb, default=None)
+def depth(glb: str, *, refresh: bool = False) -> Any: return _dispatch("depth", glb, default=None, **({"refresh": True} if refresh else {}))
+def opening_match(codes: Any, date: str | None = None, *, refresh: bool = False) -> dict[str, dict[str, Any] | None]: return _dispatch("opening_match", codes, default={}, date=date, refresh=refresh)
+def opening_match_today(codes: Any, *, refresh: bool = False) -> dict[str, dict[str, Any] | None]: return _dispatch("opening_match_today", codes, default={}, refresh=refresh)
+def opening_match_history(codes: Any, date: str, *, refresh: bool = False) -> dict[str, dict[str, Any] | None]: return _dispatch("opening_match_history", codes, date, default={}, refresh=refresh)
 def today_ticks(glb: str, pages: int = 6, page_size: int = 1800) -> list[Any]: return _dispatch("today_ticks", glb, default=[], pages=pages, page_size=page_size)
 def minute_bars(glb: str, count: int = 241) -> list[Any]: return _dispatch("minute_bars", glb, default=[], count=count)
 def daily_bars(glb: str, count: int = 8, adjust: str | None = None) -> list[Any]: return _dispatch("daily_bars", glb, default=[], count=count, adjust=adjust)
@@ -152,39 +154,30 @@ def ths_index_weekly(code: str, start8: Any, end8: Any = None) -> list[dict[str,
 
 _f10_call = f10_call
 
-
 def minute_bars_history(glb: str, date8: str) -> list[dict[str, Any]]:
     hit, val = _sim_quotes_dispatch("minute_bars_history", glb, default=[], date8=date8)
     return val if hit else _provider().minute_bars_history(glb, date8)
-
 
 def global_ex_kline(code: str, *, period: str = "d", count: int = 240, start: int = 0, timeout: float = 5.0, client_factory: Any = None) -> dict[str, Any]:
     spec = resolve_global_index(code)
     sealed = {"ok": False, "code": spec["code"] if spec else str(code or "").strip(), "ex_code": spec["ex_code"] if spec else "", "name": spec["name"] if spec else "", "period": str(period or "d").strip().lower() or "d", "bars": [], "float_shares": None}
     return _dispatch("global_ex_kline", code, default=sealed, period=period, count=count, start=start, timeout=timeout, client_factory=client_factory)
 
-
 def global_ex_intraday(code: str, *, query_date: Any = None, timeout: float = 5.0, client_factory: Any = None) -> dict[str, Any]:
     spec = resolve_global_index(code)
     sealed = {"ok": False, "code": spec["code"] if spec else str(code or "").strip(), "ex_code": spec["ex_code"] if spec else "", "name": spec["name"] if spec else "", "date": "", "prev_close": None, "last_price": None, "slots": [], "points": []}
     return _dispatch("global_ex_intraday", code, default=sealed, query_date=query_date, timeout=timeout, client_factory=client_factory)
 
-
 def warm_global_catalog(*, blocking: bool = False, client_factory: Any = None) -> int:
     hit, val = _sim_quotes_dispatch("warm_global_catalog", default=0, blocking=blocking, client_factory=client_factory)
     return int(val or 0) if hit else _provider().warm_global_catalog(blocking=blocking, client_factory=client_factory)
 
-
 def http_get_text(url: str, *, headers: dict[str, str] | None = None, timeout: float = 6.0, use_proxy: bool = True, encoding: str = "utf-8") -> tuple[int, str]:
     hit, val = _sim_quotes_dispatch("http_get_text", url, default=(503, ""), headers=headers, timeout=timeout, use_proxy=use_proxy, encoding=encoding)
-    if hit:
-        return val
+    if hit: return val
     parsed = urlsplit(str(url or "").strip())
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        raise ValueError(f"仅支持 http/https URL: {url!r}")
+    if parsed.scheme not in ("http", "https") or not parsed.netloc: raise ValueError(f"仅支持 http/https URL: {url!r}")
     return _provider().http_get_text(url, headers=headers, timeout=timeout, use_proxy=use_proxy, encoding=encoding)
 
-
 def reset() -> None:
-    _provider().reset()
-    live_reset()
+    _provider().reset(); live_reset()

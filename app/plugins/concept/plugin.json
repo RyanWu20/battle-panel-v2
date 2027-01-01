@@ -20,7 +20,7 @@
     "permissions": ["read:text", "read:db", "read:json"]
   },
   "data": {
-    "read": ["ths_board.db"],
+    "read": ["ths_board.db", "track_pool.db", "amv_board.db"],
     "panel": ["amv_mainline_v3_latest", "amv_mainline_latest"],
     "json": ["stock_names"],
     "lib": [],

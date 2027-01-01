@@ -1,7 +1,7 @@
 /** K线 v2 副图内联图例层与主图 HUD 实时数值提取器（纯 ESM，零裸色值，Node 可导入）。 */
-import { esc, fmt, mkEl, num } from './theme.js?v=0.9.79';
-import { calcYellowWhite, isNeedleSignal } from './indicators_calc.js?v=0.9.79';
-import { summarizeSkeletonHud } from './skeleton_calc.js?v=0.9.79';
+import { esc, fmt, mkEl, num } from './theme.js?v=0.9.80';
+import { calcYellowWhite, isNeedleSignal } from './indicators_calc.js?v=0.9.80';
+import { summarizeSkeletonHud } from './skeleton_calc.js?v=0.9.80';
 
 const fmtYi = (v) => { const n = num(v); if (n == null) return '—'; const a = Math.abs(n); return a >= 1e8 ? (n / 1e8).toFixed(2) + '亿' : (a >= 1e4 ? (n / 1e4).toFixed(1) + '万' : n.toFixed(0)); };
 const fmtSignedYi = (v) => { const n = num(v); return n == null ? '—' : ((n > 0 ? '+' : '') + fmtYi(n)); };
@@ -52,7 +52,8 @@ export function buildSubLegendRows(snap) {
     if ((solo > 0 && pi !== solo) || (h > 0 && h < 18)) return;
     const parts = [], add = (label, val, color) => parts.push({ label, val, color });
     if (key === 'amount') {
-      add('成交额', fmtYi(b.amount), 'var(--dim)'); add('MA10', fmtYi(ind.amountMA10?.[i]), 'var(--accent)'); add('MA20', fmtYi(ind.amountMA20?.[i]), 'var(--mf-orange)');
+      const isClassic = s.chartStyle === 'classic';
+      add('成交额', fmtYi(b.amount), 'var(--dim)'); add('MA10', fmtYi(ind.amountMA10?.[i]), isClassic ? 'var(--warn)' : 'var(--accent)'); add('MA20', fmtYi(ind.amountMA20?.[i]), isClassic ? 'var(--fg)' : 'var(--mf-orange)');
       const virt = s.virt, vp = virt ? (virt.progress ?? virt.p) : null;
       if (virt && i === virt.idx && num(b.amount) > 0 && vp > 0.02 && vp < 0.999) add('虚拟', fmtYi(virt.estimatedAmount ?? (b.amount / vp)), 'var(--accent)');
     } else if (key === 'amv') {
@@ -63,9 +64,12 @@ export function buildSubLegendRows(snap) {
       if (s.chartStyle === 'classic') { add('J', fmt(ind.kdj?.j?.[i], 1), 'var(--signal-main)'); add('短', fmt(sh, 1), 'var(--cyan-300)'); add('长', fmt(lg, 1), 'var(--warn)'); }
       else { add('K', fmt(ind.kdj?.k?.[i], 1), 'var(--fg)'); add('D', fmt(ind.kdj?.d?.[i], 1), 'var(--warn)'); add('J', fmt(ind.kdj?.j?.[i], 1), 'var(--signal-main)'); add('长', fmt(lg, 1), 'var(--warn)'); add('短', fmt(sh, 1), 'var(--cyan-300)'); if (isNeedleSignal(sh, lg)) add('单针B', '', 'var(--up)'); }
     } else if (key === 'brick') {
-      const bc = ind.brick?.candles?.[i]; add('砖形图', fmt(ind.brick?.values?.[i], 2), (!bc || bc.close >= bc.open) ? 'var(--up)' : 'var(--down)');
+      const bc = ind.brick?.candles?.[i], rs = ind.brick?.revStates?.[i];
+      add('砖形图', fmt(ind.brick?.values?.[i], 2), (!bc || bc.close >= bc.open) ? 'var(--up)' : 'var(--down)');
+      if (rs === 'resonant') add('谷底共振', '', 'var(--up)'); else if (rs === 'weak') add('动量未拐', '', 'var(--dim)');
     } else if (key === 'macd') {
-      const hv = num(ind.macd?.hist?.[i]); add('MACD', '', 'var(--dim)'); add('DIF', fmt(ind.macd?.dif?.[i], 2), 'var(--accent)'); add('DEA', fmt(ind.macd?.dea?.[i], 2), 'var(--warn)'); add('柱', fmt(hv, 2), (hv != null && hv < 0) ? 'var(--down)' : 'var(--up)');
+      const hv = num(ind.macd?.hist?.[i]), isClassic = s.chartStyle === 'classic';
+      add('MACD', '', 'var(--dim)'); add('DIF', fmt(ind.macd?.dif?.[i], 2), isClassic ? 'var(--fg)' : 'var(--accent)'); add('DEA', fmt(ind.macd?.dea?.[i], 2), 'var(--warn)'); add('柱', fmt(hv, 2), (hv != null && hv < 0) ? 'var(--down)' : 'var(--up)');
     } else if (key === 'rsi') {
       (ind.rsiLines || []).forEach((l, rIdx) => add(l.label || ('RSI' + l.period), fmt(ind.rsi?.[rIdx]?.[i], 1), l.color || 'var(--accent)'));
     } else if (key === 'tianyan') {

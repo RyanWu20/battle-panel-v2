@@ -1,10 +1,14 @@
 # -*- coding: utf-8 -*-
-"""tools/agent_arena/prompts.py · 一键复制「招宠邀请函」与「跨会话续命提示词」生成器。"""
+"""tools/agent_arena/prompts.py · 一键复制「招宠邀请函」、「老席位换家接续指令」与「跨会话续命提示词」生成器。"""
 from __future__ import annotations
 
 from typing import Any
 
-from tools.agent_arena.sdk_templates import render_invite_prompt_v3, render_resume_prompt_v3
+from tools.agent_arena.sdk_templates import (
+    render_invite_prompt_v3,
+    render_migration_prompt_v3,
+    render_resume_prompt_v3,
+)
 from tools.agent_arena.seat_paths import build_arena_cli_cmd, builtin_skill_posix, resolve_seat_dir_for_prompt
 
 
@@ -17,15 +21,19 @@ def render_invite_prompt(
     existing_seats: list[dict[str, Any]] | None = None,
     onboarding_mode: str = "",
 ) -> str:
-    """生成三档去教条的开放协议 BYOA 入场邀请函。"""
     return render_invite_prompt_v3(
-        seat,
-        raw_token,
-        mcp_url=mcp_url,
-        http_base=http_base,
-        existing_seats=existing_seats,
-        onboarding_mode=onboarding_mode,
+        seat, raw_token, mcp_url=mcp_url, http_base=http_base,
+        existing_seats=existing_seats, onboarding_mode=onboarding_mode,
     )
+
+
+def render_migration_prompt(
+    seat: dict[str, Any],
+    raw_token: str,
+    *,
+    http_base: str = "http://127.0.0.1:8819",
+) -> str:
+    return render_migration_prompt_v3(seat, raw_token, http_base=http_base)
 
 
 def render_resume_prompt(
@@ -35,7 +43,6 @@ def render_resume_prompt(
     mcp_url: str = "http://127.0.0.1:8819/mcp",
     http_base: str = "http://127.0.0.1:8819",
 ) -> str:
-    """生成跨会话/压缩后一键续命提示词（纯本地 Skill 按需唤醒，零全局记忆污染）。"""
     _ = (token_placeholder, mcp_url)
     return render_resume_prompt_v3(seat, http_base=http_base)
 
@@ -51,7 +58,6 @@ def render_replay_exam_prompt(
     title: str = "",
     mcp_port: int = 8819,
 ) -> str:
-    """生成全景模拟战役开考提示词（不含明文 Token）。"""
     aid = str(seat.get("agent_id") or "")
     name = str(seat.get("name") or aid)
     http_base = f"http://127.0.0.1:{int(mcp_port)}"

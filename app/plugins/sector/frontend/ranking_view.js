@@ -7,6 +7,9 @@ import { LEVEL_NAME, BADGE_SORT_KEYS } from './compute.js';
 import { mlBadgeEl } from './mainline_view.js';
 import { renderInspectorPane } from './inspector_pane.js';
 import { ensureRankingCss } from './ranking_css.js';
+import {
+  ensureSectorV3Css, resolveV3Info, exTop1BadgesEl, renderDualAnchorCellEl, renderExTop1CellEl,
+} from './sector_v3_cells.js';
 
 const PAGE_SIZE = 50;
 
@@ -22,8 +25,10 @@ function buildInspectorSelection(c, row, benchDate, winN, mlAligned) {
   const mlSec = mlAligned
     ? ((c.mainline?.sectors || []).find((s) => s.code === row.code) || c.mainline?.by_code?.[row.code] || null)
     : null;
+  const v3 = resolveV3Info(fm.v3, mlSec);
   const data = {
     ...(mlSec || {}),
+    ...v3,
     code: row.code,
     name: row.name || row.code,
     level: c.level,
@@ -82,7 +87,8 @@ function buildBoardStreakEl(C, r, dayB, winN, drillL1, sk) {
 }
 
 export function renderRankingWorkbench(c, C, rawAllRows) {
-  ensureRankingCss(typeof document !== 'undefined' ? document : null);
+  const doc = typeof document !== 'undefined' ? document : null;
+  ensureRankingCss(doc); ensureSectorV3Css(doc);
   const lvName = LEVEL_NAME[c.level] || c.level;
   const winN = c._effectiveWin();
   const sk = c.sortKey || 'd';
@@ -150,16 +156,18 @@ export function renderRankingWorkbench(c, C, rawAllRows) {
   const maxRp = maxOf((r) => flowMap[r.code]?.real_pct);
   const maxWt = maxOf((r) => r.weight);
 
-  const realLbl = (flowMeta?.live && winN === 1) ? '当日真实%' : `${winN}日真实%`;
+  const realLbl = (flowMeta?.live && winN === 1) ? '当日真实' : `${winN}日真实`;
   const colDefs = [
-    ['rank', '排名/升降', 'col-rk', true, '当前排序名次及较前一交易日同口径名次升降（点此按名次跃升排序）'],
+    ['rank', '排名', 'col-rk', true, '当前排序名次及较前一交易日同口径名次升降（点此按名次跃升排序）'],
     [null, '板块 / 信号徽标', 'col-nm', false, '双轨多空确认 + 板块名称 + 0AMV主线阶段签 + 题材图谱直达 + 前10%连榜勋章'],
-    ['score', '迁移强度', 'col-sc', true, SCORE_TIP],
-    ['weight', '活跃权重%', 'col-wt', true, '板块活跃市值占全A活跃市值比重（%）'],
-    ['d', `${winN}日权重Δ(pp)`, 'col-dl', true, `${winN}日活跃市值权重变化（百分点 pp，衬底双向微数据条）`],
-    ['amv_pct', `${winN}日活跃%`, 'col-ap', true, `${winN}日 0AMV 活跃市值环比涨跌幅（%）`],
+    ['score', '迁移', 'col-sc', true, SCORE_TIP],
+    ['weight', '权重%', 'col-wt', true, '板块活跃市值占全A活跃市值比重（%）'],
+    ['d', `${winN}日Δpp`, 'col-dl', true, `${winN}日活跃市值权重变化（百分点 pp，衬底双向微数据条）`],
+    ['amv_pct', `${winN}日活跃`, 'col-ap', true, `${winN}日 0AMV 活跃市值环比涨跌幅（%）`],
     ['real_pct', realLbl, 'col-rl', true, '同花顺板块指数涨跌幅（%）'],
-    ['main', `${winN}日主力(亿)`, 'col-mn', true, `${winN}日主力资金净流入（亿元，衬底双向微数据条）`],
+    ['s_dual', '双锚水位', 'col-cw', true, '双锚纵向水位 S_dual = 0.65×长P750 + 0.35×短P120 + 四态风控胶囊（不掺入 0AMV 总分）'],
+    ['ex_top1', '去首净额/广度', 'col-ex', true, '剔除榜首单股后的 1d 主力净额（副标含 3d 累计）+ 净流入广度%，识别单股独舞与主升黄金区'],
+    ['main', `${winN}日主力`, 'col-mn', true, `${winN}日主力资金净流入（亿元，衬底双向微数据条）`],
     [null, '深潜', 'col-act', false, '打开 60 日黄白线与全成分股大表全屏弹窗'],
   ];
 
@@ -253,8 +261,11 @@ export function renderRankingWorkbench(c, C, rawAllRows) {
       class: 'rk-nm-t nm-t',
       title: `${r.name || r.code} (${r.code})${r.l1 ? ' · 一级大类：' + r.l1 : ''} · 单击刷右舱，双击开全屏详情`,
     }, r.name || r.code));
+    const v3 = resolveV3Info(fm.v3, mlMap[r.code]);
     const mlEl = mlBadgeEl(mlMap[r.code]);
     if (mlEl) nmWrap.append(mlEl);
+    const v3Badges = exTop1BadgesEl(v3, { showProxy: false });
+    if (v3Badges) nmWrap.append(v3Badges);
     const streakEl = buildBoardStreakEl(C, r, c.dayB, winN, c.drillL1, sk);
     if (streakEl) nmWrap.append(streakEl);
     if (r.l1 && !c.drillL1 && c.level !== 'CONCEPT') {
@@ -283,11 +294,17 @@ export function renderRankingWorkbench(c, C, rawAllRows) {
     const rpBar = sk === 'real_pct' ? barDecor(rp, maxRp, true, true) : { cls: '', style: null };
     const tdRl = el('td', { class: `col-rl ${clsNum(rp)}${rpBar.cls}`, style: rpBar.style }, fmtPctNum(rp));
 
+    const tdCw = el('td', { class: 'col-cw' + (sk === 's_dual' ? ' is-sort-col' : '') });
+    tdCw.append(renderDualAnchorCellEl(v3));
+
+    const tdEx = el('td', { class: 'col-ex' + (sk === 'ex_top1' ? ' is-sort-col' : '') });
+    tdEx.append(renderExTop1CellEl(v3));
+
     const mnBar = barDecor(mn, maxMain, true, sk === 'main');
     const tdMn = el('td', {
       class: `col-mn ${clsNum(mn)}${mnBar.cls}`,
       style: mnBar.style,
-      title: `主力动向（L2_AMO复刻，${winN}日累加，${fm.main_days || 0}日有效，亿元）`,
+      title: `主力资金净流入（${winN}日累加，${fm.main_days || 0}日有效，亿元）`,
     }, mn == null ? '—' : `${mn > 0 ? '+' : ''}${(mn / 10000).toFixed(2)}亿`);
 
     const tdAct = el('td', { class: 'col-act' });
@@ -299,9 +316,9 @@ export function renderRankingWorkbench(c, C, rawAllRows) {
       onclick: (ev) => { ev.stopPropagation(); c._openDetail(r.code, r.name, c.level); },
     }, '深潜 ↗'));
 
-    tr.append(tdRk, tdNm, tdSc, tdWt, tdDl, tdAp, tdRl, tdMn, tdAct);
+    tr.append(tdRk, tdNm, tdSc, tdWt, tdDl, tdAp, tdRl, tdCw, tdEx, tdMn, tdAct);
     const inlTr = el('tr', { class: 'rk-inline-row' + (isSel ? ' is-open' : ''), 'data-for-code': r.code });
-    const inlTd = el('td', { colspan: '9' });
+    const inlTd = el('td', { colspan: '11' });
     inlTd.append(el('div', { class: 'rk-inline-isp' }));
     inlTr.append(inlTd);
     tbody.append(tr, inlTr);

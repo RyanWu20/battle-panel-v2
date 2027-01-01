@@ -1,10 +1,10 @@
 // 面板 v2 壳 · 浮层栈、跨卡跳转事件与右键菜单调度桥。
 import { esc as escapeHtml } from './shared/format.js';
 import { createCtxController } from './shell_ctxmenu.js';
+import { ciHtml as ci, buildWatchMenuParts, runOptimisticWatchToggle, openInlineNewGroupInput } from './v2_ctx_watch.js';
 
 const PM_KLINE = 'v2:openKline', PM_AMV = 'v2:openAmv', CMP_PASS_MAX = 300;
 const OVERLAY_IDS = { kline: 'klineModal', sector: 'sector-modal', compare: 'klineCompare' };
-const AI_STOCK_PROMPTS = [['stock_quick', '⚡ 一眼体检（3秒速览）'], ['stock_deep', '📊 深度诊断'], ['stock_risk', '🚨 排雷与异动归因']];
 let D = null, ctxCtl = null;
 
 function parentOrigin() {
@@ -140,47 +140,39 @@ function ctxOpenSector(code, name) {
   if (window.parent !== window) { try { window.parent.postMessage({ type: PM_AMV, code, name: name || '' }, parentOrigin()); return true; } catch {} }
   D.toast('未装载板块卡：' + nm); return false;
 }
-const ci = (act, label, extra = '') => `<div class="ctx-item" data-act="${act}"${extra}>${label}</div>`;
-const star = (on) => `<span class="ctx-star${on ? ' is-on' : ''}">${on ? '★' : '☆'}</span>`;
 function ctxItemsHtml(kind, code, name, groups, watchState, etfSec, list) {
   const esc = escapeHtml;
   if (kind === 'news') {
     const tit = String(name || '快讯').trim();
-    return `<div class="ctx-head">${esc(tit.length > 26 ? `${tit.slice(0, 26)}…` : tit)}</div>${ci('ai-ask', '⚡ 问 AI：这条快讯有什么影响', ' data-prompt="news_impact"')}${ci('ai-ask', '🔗 问 AI：受益链与预期差', ' data-prompt="news_chain"')}<div class="ctx-sep"></div>${ci('copy-news', '📋 复制标题')}`;
+    return `<div class="ctx-head">${esc(tit.length > 26 ? `${tit.slice(0, 26)}…` : tit)}</div>${ci('ai-ask', '✨ 问 AI（解读快讯）', ' data-prompt="news_impact"')}<div class="ctx-sep"></div>${ci('copy-news', '📋 复制标题')}`;
   }
-  const ws = (watchState && typeof watchState === 'object') ? watchState : { watched: !!watchState, groups: [], in_holdings: false, in_watchlist: false, in_mmdd: false, mmdd_group: '', mmdd_name: '' };
-  const activeGids = new Set(Array.isArray(ws.groups) ? ws.groups : []);
-  const gHtml = (groups || []).map((x) => { const on = x.id === 'stock_default' ? !!ws.in_watchlist : activeGids.has(x.id); return ci('toggle-group', `<span>${esc(x.name)}</span>${star(on)}`, ` data-group="${esc(x.id)}" data-gname="${esc(x.name)}" data-on="${on ? '1' : '0'}"`); }).join('');
-  const hasWatch = !!(ws.in_watchlist || ws.in_holdings || (kind === 'sector' && ws.watched)), inMmdd = !!ws.in_mmdd, mmddName = String(ws.mmdd_name || '');
-  const mmddItem = kind === 'stock' ? ci('toggle-mmdd', `<span>${inMmdd ? '已入选股' : '加入选股'}${mmddName ? `（${esc(mmddName)}）` : ''}</span>${star(inMmdd)}`, ` data-on="${inMmdd ? '1' : '0'}" data-group="${esc(ws.mmdd_group || '')}" data-gname="${esc(mmddName)}"`) : '';
+  const { watchSub, mmddItem } = buildWatchMenuParts(kind, groups, watchState);
   const etfItem = etfSec?.sector_code ? ci('amv', `打开对应板块（${esc(etfSec.sector || etfSec.sector_code)}）`, ` data-code="${esc(etfSec.sector_code)}" data-name="${esc(etfSec.sector || '')}"`) : '';
   const openItem = kind === 'sector' ? ci('amv', '打开板块详情') + ci('kline', '打开 K 线（日线）') : ci('kline', etfSec ? '打开 ETF 走势' : '打开 K 线') + etfItem;
   const cmpItem = kind === 'stock' && Array.isArray(list) && list.length >= 2 ? ci('compare', '多股并列') : '';
-  const isHold = kind === 'stock' && !!(ws.in_holdings || D?.getAiMenuMeta?.()?.isHolding?.(code));
-  const holdItem = ci('ai-ask', isHold ? '🛡 持仓处置剧本（持仓）' : '🛡 持仓处置剧本', ' data-prompt="stock_holding"');
-  const aiSub = kind === 'sector' ? ci('ai-ask', '🧭 板块主线与虚正体检', ' data-prompt="sector_quick"') : (isHold ? holdItem : '') + AI_STOCK_PROMPTS.map(([p, l]) => ci('ai-ask', l, ` data-prompt="${p}"`)).join('') + (isHold ? '' : holdItem);
-  return `<div class="ctx-head">${esc(name && name !== code ? `${name} · ${code}` : code)}</div><div class="ctx-item ctx-sub"><span>${hasWatch ? '加入自选 ★' : '加入自选'}</span><span class="ctx-arrow">›</span><div class="ctx-submenu ctx-menu">${gHtml}<div class="ctx-sep"></div>${ci('newgroup', '新建分组…')}</div></div>${mmddItem}<div class="ctx-sep"></div>${openItem}${cmpItem}${ci('copy', '复制代码')}<div class="ctx-sep"></div><div class="ctx-item ctx-sub">🤖 问 AI<span class="ctx-arrow">›</span><div class="ctx-submenu ctx-menu">${aiSub}</div></div>`;
+  const aiItem = ci('ai-ask', '✨ 问 AI', ` data-prompt="${kind === 'sector' ? 'sector_quick' : 'stock_quick'}"`);
+  return `<div class="ctx-head">${esc(name && name !== code ? `${name} · ${code}` : code)}</div>${watchSub}${mmddItem}<div class="ctx-sep"></div>${openItem}${cmpItem}${ci('copy', '复制代码')}<div class="ctx-sep"></div>${aiItem}`;
 }
 function ctxRunAction(item) {
   const s = ctxCtl.state, node = s.node;
   if (!item || !node) return;
   const attr = (k) => item.getAttribute(k) || '', act = attr('data-act'), kind = node.dataset.ctxKind || 'stock';
-  const code = attr('data-code') || node.dataset.ctxCode || '', name = item.hasAttribute('data-name') ? attr('data-name') : (node.dataset.ctxName || '');
-  const group = attr('data-group'), gname = attr('data-gname'), on = attr('data-on') === '1', { list, newsMeta } = s;
+  const code = attr('data-code') || node.dataset.ctxCode || '';
+  const name = item.hasAttribute('data-name') ? attr('data-name') : (node.dataset.ctxName || '');
+  const group = attr('data-group'), { list, newsMeta } = s;
+  if (act === 'toggle-group' || act === 'toggle-mmdd') {
+    runOptimisticWatchToggle({ node, item, kind, code, name, ctxAddWatch: ctxCtl.ctxAddWatch, ctxRemoveWatch: ctxCtl.ctxRemoveWatch });
+    return;
+  }
+  if (act === 'newgroup') {
+    openInlineNewGroupInput({ item, node, kind, code, name, toast: D.toast, invalidateGroups: () => { s.groupsAt = 0; }, ctxAddWatch: ctxCtl.ctxAddWatch });
+    return;
+  }
   ctxCtl.ctxClose();
   ({
-    'toggle-group': () => (on ? ctxCtl.ctxRemoveWatch(code, name, group, gname) : ctxCtl.ctxAddWatch(kind, code, name, group)),
-    'toggle-mmdd': () => ((on && group) ? ctxCtl.ctxRemoveWatch(code, name, group, '选股 ' + gname) : ctxCtl.ctxAddWatch('stock', code, name, '', { autoMmdd: true })),
     add: () => ctxCtl.ctxAddWatch(kind, code, name, group), remove: () => ctxCtl.ctxRemoveWatch(code, name),
     kline: () => ctxOpenKline(code, name, list), compare: () => ctxOpenCompare(code, list), amv: () => ctxOpenSector(code, name),
     copy: () => ctxCtl.ctxCopy(code), 'copy-news': () => ctxCtl.ctxCopy(newsMeta?.fallbackTitle || name || code),
-    newgroup: () => {
-      const nm = String(window.prompt(`新建${kind === 'sector' ? '板块' : '个股'}分组名称：`) || '').trim();
-      if (!nm) return;
-      fetch('/api/p/watchlist/group/add', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: nm, kind }) })
-        .then((r) => r.json()).then((d) => { s.groupsAt = 0; if (d?.ok !== false && d?.group?.id) ctxCtl.ctxAddWatch(kind, code, name, d.group.id); else D.toast('建组失败：' + (d?.detail || '未知错误')); })
-        .catch((e) => D.toast('建组失败：' + e.message));
-    },
     'ai-ask': () => {
       const p = attr('data-prompt');
       const detail = kind === 'news'

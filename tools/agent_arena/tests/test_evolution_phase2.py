@@ -18,14 +18,16 @@ from tools.agent_arena.trade_ops import place_order_op
 from tools.agent_arena.validators import ToolTraceRecorder
 
 
-def _seed_sim_episodes(sim_dir: Path, uid: str, playbook_id: str, count: int, *, regime: str = "空", stage: str = "冰点", win: bool = True, start_day: int = 10) -> None:
+def _seed_sim_episodes(sim_dir: Path, uid: str, playbook_id: str, count: int, *, regime: str = "空", stage: str = "冰点", win: bool = True, start_day: int = 10, base_date: Any = None) -> None:
+    import datetime as _dt
     udir = sim_dir / "universes" / uid
     udir.mkdir(parents=True, exist_ok=True)
     execs, decs = [], []
+    b_dt = base_date if isinstance(base_date, _dt.date) else _dt.date(2026, 12, max(1, min(28, int(start_day))))
     for i in range(count):
         sym = f"60025{i}.SH"
-        d_buy = f"202612{min(28, start_day + i):02d}"
-        d_sell = f"202612{min(29, start_day + i + 1):02d}"
+        d_buy = (b_dt + _dt.timedelta(days=i)).strftime("%Y%m%d")
+        d_sell = (b_dt + _dt.timedelta(days=i + 1)).strftime("%Y%m%d")
         oid = f"o_{uid}_{i}"
         sell_px = 11.0 if win else 9.0
         decs.append({
@@ -85,7 +87,7 @@ def test_playbook_slots_dual_track_promotion_hard_lock_and_emergency_reset(tmp_p
     assert any(x.get("emergency_reset") for x in read_jsonl_safe(changelog_path(storage, "xq")))
 
     # 4) 实盘对口气象满 5 完整回合正期望 -> 晋级 ACTIVE 并解锁第 3 槽
-    _seed_sim_episodes(sim_dir, seat["sim_uid"], "P1_ice", 5, regime="空", stage="冰点", win=True, start_day=now_sh().day)
+    _seed_sim_episodes(sim_dir, seat["sim_uid"], "P1_ice", 5, regime="空", stage="冰点", win=True, base_date=now_sh().date())
     # version_reset_date 是今天（20261224），start_day=24 计入新版本
     r_act = manage_playbooks_op(storage, auth, seat, action="promote", session_epoch=1, playbook_id="P1_ice", target_status="ACTIVE")
     assert r_act["playbook"]["status"] == "ACTIVE"

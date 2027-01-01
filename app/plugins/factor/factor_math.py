@@ -141,24 +141,23 @@ def preprocess_cross_section(
             cap_v = log_mktcap[t, valid].astype(np.float64)
             cap_z = (cap_v - np.mean(cap_v)) / max(float(np.std(cap_v)), 1e-8)
             if neutralize_mode == "size_only":
-                design = np.column_stack([np.ones(m), cap_z])
+                y_til = vals - float(np.mean(vals))
+                beta_c = float(np.dot(cap_z, y_til)) / (float(np.dot(cap_z, cap_z)) + 1e-6)
+                vals = y_til - beta_c * cap_z
             else:
                 ind_row = industry_codes[t] if industry_codes.ndim == 2 else industry_codes
                 ind_v = ind_row[valid].astype(np.int64)
                 uniq, inv = np.unique(ind_v, return_inverse=True)
                 if len(uniq) > 1:
-                    dummies = np.zeros((m, len(uniq) - 1), dtype=np.float64)
-                    pos = inv > 0
-                    dummies[pos, inv[pos] - 1] = 1.0
-                    design = np.column_stack([np.ones(m), cap_z, dummies])
+                    cnts = np.bincount(inv).astype(np.float64)
+                    y_til = vals - (np.bincount(inv, weights=vals) / cnts)[inv]
+                    x_til = cap_z - (np.bincount(inv, weights=cap_z) / cnts)[inv]
+                    beta_c = float(np.dot(x_til, y_til)) / (float(np.dot(x_til, x_til)) + 1e-6)
+                    vals = y_til - beta_c * x_til
                 else:
-                    design = np.column_stack([np.ones(m), cap_z])
-
-            k_cols = design.shape[1]
-            reg = np.eye(k_cols, dtype=np.float64) * 1e-6
-            reg[0, 0] = 0.0
-            beta = np.linalg.solve(design.T @ design + reg, design.T @ vals)
-            vals = vals - design @ beta
+                    y_til = vals - float(np.mean(vals))
+                    beta_c = float(np.dot(cap_z, y_til)) / (float(np.dot(cap_z, cap_z)) + 1e-6)
+                    vals = y_til - beta_c * cap_z
             res_med = float(np.median(vals))
             res_mad = float(np.median(np.abs(vals - res_med)))
             if res_mad > 1e-12:
