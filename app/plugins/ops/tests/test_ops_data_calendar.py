@@ -140,6 +140,37 @@ def test_recent_days_cross_month_and_skip_holidays(tmp_path: Path) -> None:
     assert [d["date"] for d in rec] == ["20260930", "20261008", "20261009"]   # 国庆休市日被跳过，只有 3 个有结论的交易日
 
 
+def test_2027_sse_weekday_holidays_are_rest_not_missing(tmp_path: Path) -> None:
+    ctx = _Ctx(tmp_path, kline={"20261231": 100}, amv=["20261231"], news={"20261231": 3, "20270101": 8}, panic=["20261231"])
+    now = datetime(2027, 1, 1, 22, 0)
+    jan = _by_date(dc.build_calendar(ctx, "2027-01", now=now))
+    assert jan["20270101"]["state"] == "rest"
+    assert jan["20270104"]["state"] == "future"
+    rec = dc.recent_days(ctx, now=now)
+    assert "20270101" not in [d["date"] for d in rec]
+    closed = {
+        "2027-02": ("20270205", "20270208", "20270209", "20270210", "20270211", "20270212"),
+        "2027-04": ("20270405",),
+        "2027-05": ("20270503", "20270504", "20270505"),
+        "2027-06": ("20270609",),
+        "2027-09": ("20270915",),
+        "2027-10": ("20271001", "20271004", "20271005", "20271006", "20271007"),
+    }
+    open_days = {
+        "2027-02": ("20270204", "20270215"),
+        "2027-04": ("20270406",),
+        "2027-05": ("20270506",),
+        "2027-06": ("20270610",),
+        "2027-09": ("20270916",),
+        "2027-10": ("20271008",),
+    }
+    later = datetime(2027, 12, 31, 22, 0)
+    for month, days in closed.items():
+        got = _by_date(dc.build_calendar(ctx, month, now=later))
+        assert {d: got[d]["state"] for d in days} == {d: "rest" for d in days}
+        assert all(got[d]["state"] != "rest" for d in open_days[month])
+
+
 class _FakeRun:
     def __init__(self, result: dict | None = None) -> None:
         self.calls: list[list[str]] = []
