@@ -5,7 +5,7 @@ from __future__ import annotations
 import calendar
 import re
 import statistics
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, HTTPException, Query
@@ -27,6 +27,19 @@ CN_MARKET_HOLIDAYS = frozenset("""
 20270101 20270205 20270208 20270209 20270210 20270211 20270212 20270405 20270503 20270504 20270505
 20270609 20270915 20271001 20271004 20271005 20271006 20271007
 """.split())
+
+
+def latest_trade_date8(day: date | datetime | None = None) -> str:
+    """最近一个交易日。周末和休市表里的工作日都往前推。"""
+    if isinstance(day, datetime):
+        cur = day.date()
+    elif isinstance(day, date):
+        cur = day
+    else:
+        cur = date.today()
+    while cur.weekday() >= 5 or cur.strftime("%Y%m%d") in CN_MARKET_HOLIDAYS:
+        cur -= timedelta(days=1)
+    return cur.strftime("%Y%m%d")
 
 
 class DataSyncBody(BaseModel):

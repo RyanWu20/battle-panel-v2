@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib.util, json, os, re, subprocess, sys, threading, time
 from collections import deque
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterator, Sequence
 
@@ -297,12 +297,11 @@ def _data_sync_cmd(d8: str) -> tuple[list[str], str, int]:
         day = datetime.strptime(d8, "%Y%m%d").date()
     except ValueError:
         raise ValueError(f"非法补数日期：{d8!r}（要 YYYYMMDD）") from None
-    latest = datetime.now().date()
-    while latest.weekday() >= 5:
-        latest -= timedelta(days=1)
+    from app.plugins.ops.data_calendar import latest_trade_date8
+    latest = latest_trade_date8(datetime.now().date())
     if (plat := paths.WS / "platform/scripts/update_panel_trade_dates.py").is_file():
         # 情绪/六格/主线/盘中只对最新交易日有意义；补历史日只补行情、快讯、AMV、恐慌广度
-        steps = "market,news,amv,panic" + (",sentiment,six,mainline,live" if day == latest else "")
+        steps = "market,news,amv,panic" + (",sentiment,six,mainline,live" if d8 == latest else "")
         return [sys.executable, str(plat), "--dates", d8, "--data-dir", str(paths.DATA_DIR), "--steps", steps], str(paths.WS), 1800
     return [sys.executable, str(_require_file(ROOT / "tools/daily_update.py")), "--date", d8, "--data-dir", str(paths.DATA_DIR), "--panel-dir", str(paths.PANEL_DIR), "--quiet"], str(ROOT), 1800
 def check_script(name: str) -> tuple[list[str], str, int]:
@@ -331,7 +330,8 @@ def check_script(name: str) -> tuple[list[str], str, int]:
         return [sys.executable, str(_require_file(ROOT / "tools/data_sources/build_etf_snapshot.py")), "--data-dir", str(paths.DATA_DIR), "--panel-dir", str(paths.PANEL_DIR)], str(ROOT), 300
     if key == "daxiao_refresh":
         # 大霄脚本默认读 WS/data；便携布局的活数据在 PANEL_V2_DATA_DIR，必须显式传入。
-        return [sys.executable, str(_require_file(ROOT / "tools/daxiao/jzz_build.py")), "--data-dir", str(paths.DATA_DIR), "--out", str(paths.OUT_DIR / "daxiao")], str(ROOT), 1800
+        from app.plugins.ops.data_calendar import latest_trade_date8
+        return [sys.executable, str(_require_file(ROOT / "tools/daxiao/jzz_build.py")), "--data-dir", str(paths.DATA_DIR), "--out", str(paths.OUT_DIR / "daxiao"), "--date", latest_trade_date8(datetime.now().date())], str(ROOT), 1800
     if key == "dragon_penetration_backfill":
         script_path = _require_file(ROOT / "tools/dragon_penetration_build.py")
         py_bin = os.environ.get("PANEL_V2_PYTHON", "").strip() or sys.executable

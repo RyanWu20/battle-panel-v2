@@ -249,13 +249,28 @@ def test_data_sync_script_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     plat.write_text("", encoding="utf-8")
     cmd, cwd, _ = core_ops_run.check_script("data_sync:20200102")
     assert cmd[1] == str(plat) and cmd[cmd.index("--steps") + 1] == "market,news,amv,panic" and cwd == str(tmp_path)
-    latest = core_ops_run.datetime.now().date()
-    while latest.weekday() >= 5:
-        latest = latest.fromordinal(latest.toordinal() - 1)
-    cmd, _, _ = core_ops_run.check_script(f"data_sync:{latest:%Y%m%d}")
+    latest = dc.latest_trade_date8(core_ops_run.datetime.now().date())
+    cmd, _, _ = core_ops_run.check_script(f"data_sync:{latest}")
     assert cmd[cmd.index("--steps") + 1].endswith("sentiment,six,mainline,live")
     with pytest.raises(ValueError):
         core_ops_run.check_script("data_sync:2026-12-18")
+
+
+def test_holiday_sync_of_latest_trade_date_includes_live_steps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class _Jan1(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2027, 1, 1, 22, 0, 0)
+
+    monkeypatch.setattr(core_paths, "WS", tmp_path)
+    monkeypatch.setattr(core_ops_run, "datetime", _Jan1)
+    plat = tmp_path / "platform/scripts/update_panel_trade_dates.py"
+    plat.parent.mkdir(parents=True)
+    plat.write_text("", encoding="utf-8")
+    latest_cmd, _, _ = core_ops_run.check_script("data_sync:20261231")
+    holiday_cmd, _, _ = core_ops_run.check_script("data_sync:20261230")
+    assert latest_cmd[latest_cmd.index("--steps") + 1].endswith("sentiment,six,mainline,live")
+    assert holiday_cmd[holiday_cmd.index("--steps") + 1] == "market,news,amv,panic"
 
 
 def test_run_data_sync_runs_dates_in_order_and_tracks_failures(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -369,6 +384,7 @@ def test_daxiao_refresh_command_uses_live_data_dir(monkeypatch: pytest.MonkeyPat
     assert cmd[1].endswith("tools/daxiao/jzz_build.py")
     assert cmd[cmd.index("--data-dir") + 1] == str(tmp_path / "panel_data")
     assert cmd[cmd.index("--out") + 1] == str(tmp_path / "panel_data" / "panel_v2" / "daxiao")
+    assert cmd[cmd.index("--date") + 1] == dc.latest_trade_date8()
     assert timeout == 1800 and cwd.endswith("battle-panel-v2")
 
 

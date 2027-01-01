@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, Sequence
 
 from app.core import paths
@@ -138,11 +138,8 @@ def data_generation() -> dict[str, Any]:
 
 def _latest_trade_date() -> str:
     """最近一个交易日。周末和日历页同一张休市表都往前推，避免工作日休市被当成最新日。"""
-    from app.plugins.ops.data_calendar import CN_MARKET_HOLIDAYS
-    day = datetime.now().date()
-    while day.weekday() >= 5 or day.strftime("%Y%m%d") in CN_MARKET_HOLIDAYS:
-        day -= timedelta(days=1)
-    return day.strftime("%Y%m%d")
+    from app.plugins.ops.data_calendar import latest_trade_date8
+    return latest_trade_date8(datetime.now().date())
 
 def _refresh_step(kind: str, name: str, timeout_s: float, ctx: Any) -> bool:
     try:

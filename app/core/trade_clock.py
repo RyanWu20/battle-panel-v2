@@ -87,24 +87,35 @@ def _to_date(d: Any) -> _dt.date:
     raise ValueError("无法解析日期: %r" % (d,))
 
 
+def _holiday_closed(day: _dt.date) -> bool:
+    """交易日历不可用时，用数据日历同一张休市表判断工作日休市。"""
+    if day.weekday() >= 5:
+        return True
+    try:
+        from app.plugins.ops.data_calendar import CN_MARKET_HOLIDAYS
+    except Exception:  # noqa: BLE001
+        return False
+    return day.strftime("%Y%m%d") in CN_MARKET_HOLIDAYS
+
+
 def is_trading_day(d: Any = None) -> bool:
     day = _to_date(d)
     if day.weekday() >= 5:
         return False
     tc = _calendar_module()
     if tc is None:
-        _mark_degraded("trading_calendar 不可用，按工作日兜底：%s" % (_CAL["error"],))
-        return True
+        _mark_degraded("trading_calendar 不可用，按休市表兜底：%s" % (_CAL["error"],))
+        return not _holiday_closed(day)
     try:
         return bool(tc.is_trading_day(day))
     except Exception as exc:  # noqa: BLE001
-        _mark_degraded("is_trading_day(%s) 抛错，按工作日兜底：%s: %s" % (day, type(exc).__name__, exc))
-        return True
+        _mark_degraded("is_trading_day(%s) 抛错，按休市表兜底：%s: %s" % (day, type(exc).__name__, exc))
+        return not _holiday_closed(day)
 
 
 def _weekday_before(day: _dt.date) -> _dt.date:
     x = day - _dt.timedelta(days=1)
-    while x.weekday() >= 5:
+    while _holiday_closed(x):
         x -= _dt.timedelta(days=1)
     return x
 

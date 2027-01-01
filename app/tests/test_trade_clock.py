@@ -73,6 +73,9 @@ def test_calendar_unavailable_falls_back_to_weekday(monkeypatch):
     monkeypatch.setattr(tc, "_DEGRADED", {"active": False, "reason": None})
     assert tc.is_trading_day("2026-11-06") is True, "日历坏了也按工作日兜底"
     assert tc.is_trading_day("2026-11-07") is False, "周末不需要日历"
+    assert tc.is_trading_day("2027-01-01") is False, "日历坏了也要认休市表"
+    assert tc.expected_data_date8(dt.datetime(2027, 1, 1, 22, 0)) == "20261231"
+    assert tc.prev_trading_date("2027-01-04").isoformat() == "2026-12-31"
     assert tc.degraded()["active"] is True
     assert "boom" in (tc.degraded()["reason"] or "")
 

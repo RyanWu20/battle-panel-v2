@@ -119,8 +119,8 @@ def test_live_collector_outputs_and_plugin_readers(tmp_path: Path) -> None:
         }
         return stocks, indices
 
-    t1 = dt.datetime(2026, 2, 16, 10, 30, 0, tzinfo=dt.timezone(dt.timedelta(hours=8)))
-    t2 = dt.datetime(2026, 2, 16, 10, 35, 0, tzinfo=dt.timezone(dt.timedelta(hours=8)))
+    t1 = dt.datetime(2026, 2, 13, 10, 30, 0, tzinfo=dt.timezone(dt.timedelta(hours=8)))
+    t2 = dt.datetime(2026, 2, 13, 10, 35, 0, tzinfo=dt.timezone(dt.timedelta(hours=8)))
     phase, frac = trading_phase_and_frac(t1)
     assert phase == "MORNING" and 0.2 < frac < 0.3
 
@@ -132,7 +132,7 @@ def test_live_collector_outputs_and_plugin_readers(tmp_path: Path) -> None:
         assert (panel_dir / fname).is_file()
 
     track = json.loads((panel_dir / "amv_live_sector_track.json").read_text(encoding="utf-8"))
-    assert len(track["dates"]["20260216"]) == 2
+    assert len(track["dates"]["20260213"]) == 2
 
     intra = json.loads((panel_dir / "intraday.json").read_text(encoding="utf-8"))
     assert intra["signals"] == [{"signal_id": "keep_me_1"}]
@@ -145,9 +145,9 @@ def test_live_collector_outputs_and_plugin_readers(tmp_path: Path) -> None:
     # 验证 app/plugins/intraday/backend.py::build_summary 正常消费 amv_live_sector_track
     from app.plugins.intraday import backend as intra_backend
 
-    summary = intra_backend.build_summary(track, date="20260216", top=5)
+    summary = intra_backend.build_summary(track, date="20260213", top=5)
     assert summary["ok"] is True
-    assert summary["date"] == "20260216"
+    assert summary["date"] == "20260213"
     assert summary["snaps"] == 2
     assert len(summary["leaders"]) > 0
 
@@ -390,3 +390,30 @@ def test_live_collector_clamps_postclose_track_ts_to_1500(tmp_path: Path) -> Non
     track = json.loads((panel_dir / "amv_live_sector_track.json").read_text(encoding="utf-8"))
     snaps = track["dates"]["20261214"]
     assert snaps and snaps[-1]["ts"] == "2026-12-14 15:00:00"
+
+
+def test_live_collector_holiday_freezes_on_latest_trade_date(tmp_path: Path) -> None:
+    import datetime as dt
+    from tools import live_collector
+
+    data_dir = tmp_path / "data"
+    panel_dir = data_dir / "panel"
+    panel_dir.mkdir(parents=True)
+
+    def _fake_provider(_extra):
+        return (
+            {"000001": {"code": "000001", "price": 10.5, "pre_close": 10.0, "amount": 1e8, "vol_shares": 1e7}},
+            {},
+        )
+
+    live_collector.collect_once(
+        data_dir, panel_dir,
+        now=dt.datetime(2027, 1, 1, 22, 10, 0),
+        snapshot_provider=_fake_provider,
+        log=lambda _m: None,
+    )
+    live = json.loads((panel_dir / "amv_live.json").read_text(encoding="utf-8"))
+    track = json.loads((panel_dir / "amv_live_sector_track.json").read_text(encoding="utf-8"))
+    assert live["trade_date"] == "2026-12-31" and live["asof"] == "2026-12-31 15:00:00" and live["phase"] == "CLOSED"
+    assert track["dates"]["20261231"][-1]["ts"] == "2026-12-31 15:00:00"
+    assert "20270101" not in track["dates"]

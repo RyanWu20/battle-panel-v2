@@ -29,9 +29,26 @@ def _in_session(hm: str) -> bool:
     return len(hm) == 5 and hm[2] == ":" and (("09:30" <= hm <= "11:30") or ("13:00" <= hm <= "15:00"))
 
 
+def _market_holidays() -> frozenset:
+    from app.plugins.ops.data_calendar import CN_MARKET_HOLIDAYS
+    return CN_MARKET_HOLIDAYS
+
+
+def _session_stamp(t_now: dt.datetime) -> Tuple[str, str, str, str, float]:
+    """休市日把快照定格到最近交易日收盘，避免页头写成当天日期。"""
+    from app.plugins.ops.data_calendar import latest_trade_date8
+    cal8 = t_now.strftime("%Y%m%d")
+    session8 = latest_trade_date8(t_now.date())
+    if session8 != cal8:
+        trade_date = f"{session8[:4]}-{session8[4:6]}-{session8[6:]}"
+        return f"{trade_date} 15:00:00", trade_date, session8, "CLOSED", 1.0
+    phase, day_frac = trading_phase_and_frac(t_now)
+    return t_now.strftime("%Y-%m-%d %H:%M:%S"), t_now.strftime("%Y-%m-%d"), cal8, phase, day_frac
+
+
 def trading_phase_and_frac(now: Optional[dt.datetime] = None) -> Tuple[str, float]:
     t = now or now_sh()
-    if t.weekday() >= 5:
+    if t.weekday() >= 5 or t.strftime("%Y%m%d") in _market_holidays():
         return "CLOSED", 1.0
     hm = t.hour * 60 + t.minute
     if hm < 570:
@@ -352,8 +369,8 @@ def collect_once(
     dry_run: bool = False, log: Callable[[str], None] = print,
 ) -> Dict[str, Any]:
     t_now = now or now_sh()
-    asof, trade_date, date8, p_dir = t_now.strftime("%Y-%m-%d %H:%M:%S"), t_now.strftime("%Y-%m-%d"), t_now.strftime("%Y%m%d"), panel_dir or (data_dir / "panel")
-    phase, day_frac = trading_phase_and_frac(t_now)
+    asof, trade_date, date8, phase, day_frac = _session_stamp(t_now)
+    p_dir = panel_dir or (data_dir / "panel")
     amv_db = data_dir / "amv_board.db"
     state_date, stock_state, prev_total, prev_l2, prev_idx = _load_amv_baseline(amv_db)
     boards = load_boards(data_dir / "ths_board.db") if (data_dir / "ths_board.db").is_file() else {}
@@ -489,7 +506,7 @@ def collect_once(
     for pt in raw_indices.get("__panic_points__") or []:
         if isinstance(pt, dict) and pt.get("t"):
             pts_by_t[str(pt["t"])[:5]] = pt
-    if t_now.weekday() < 5 and _in_session(hm_now) and (adv + dec) > 0 and "limit_down" in breadth_extra:
+    if date8 == t_now.strftime("%Y%m%d") and t_now.weekday() < 5 and _in_session(hm_now) and (adv + dec) > 0 and "limit_down" in breadth_extra:
         med_cur = _median_pct_of_quotes(stock_quotes)
         med_cur = raw_indices.get("__median_880009__") if med_cur is None else med_cur
         if med_cur is not None:
