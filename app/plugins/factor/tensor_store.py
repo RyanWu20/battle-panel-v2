@@ -93,16 +93,22 @@ def _load_pit_shares_and_candidates(conn: Any, min_d8: str, max_d8: str, stock_n
     ev_map: Dict[str, List[Tuple[str, float, float]]] = {}
     max_sh: Dict[str, float] = {}
     if "float_shares_events" in tables:
-        for r in conn.execute("SELECT ts_code, eff_date, float_shares, total_shares FROM float_shares_events WHERE eff_date <= ? AND total_shares > 0 ORDER BY ts_code, eff_date ASC", (max_d8,)):
-            if _is_ashare_eq(code := str(r[0] or "").strip().upper()):
-                ts_v, fs_v = float(r[3] or 0.0), float(r[2] or r[3] or 0.0)
-                ev_map.setdefault(code, []).append((norm_d8(r[1]), fs_v if fs_v > 0 else ts_v, ts_v))
-                max_sh[code] = max(ts_v, max_sh.get(code, 0.0))
+        ev_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(float_shares_events)").fetchall()}
+        share_col = "total_shares" if "total_shares" in ev_cols else ("float_shares" if "float_shares" in ev_cols else "")
+        float_col = "float_shares" if "float_shares" in ev_cols else share_col
+        if share_col and "ts_code" in ev_cols and "eff_date" in ev_cols:
+            for r in conn.execute(f"SELECT ts_code, eff_date, {float_col}, {share_col} FROM float_shares_events WHERE eff_date <= ? AND {share_col} > 0 ORDER BY ts_code, eff_date ASC", (max_d8,)):
+                if _is_ashare_eq(code := str(r[0] or "").strip().upper()):
+                    ts_v, fs_v = float(r[3] or 0.0), float(r[2] or r[3] or 0.0)
+                    ev_map.setdefault(code, []).append((norm_d8(r[1]), fs_v if fs_v > 0 else ts_v, ts_v))
+                    max_sh[code] = max(ts_v, max_sh.get(code, 0.0))
     if not max_sh and "float_anchor" in tables:
         fa_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(float_anchor)").fetchall()}
         code_col = "ts_code" if "ts_code" in fa_cols else ("code" if "code" in fa_cols else "")
-        if code_col:
-            for r in conn.execute(f"SELECT {code_col}, float_shares, total_shares FROM float_anchor WHERE total_shares > 0"):
+        share_col = "total_shares" if "total_shares" in fa_cols else ("float_shares" if "float_shares" in fa_cols else "")
+        float_col = "float_shares" if "float_shares" in fa_cols else share_col
+        if code_col and share_col:
+            for r in conn.execute(f"SELECT {code_col}, {float_col}, {share_col} FROM float_anchor WHERE {share_col} > 0"):
                 if _is_ashare_eq(code := str(r[0] or "").strip().upper()):
                     ts_v, fs_v = float(r[2] or 0.0), float(r[1] or r[2] or 0.0)
                     ev_map[code], max_sh[code] = [("19900101", fs_v if fs_v > 0 else ts_v, ts_v)], ts_v
